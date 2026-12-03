@@ -20,6 +20,7 @@
 #include "../utils.h"
 #include "../systemconsts.h"
 #include "../settings.h"
+#include <qt_utils/utils.h>
 
 #include <QFileInfo>
 
@@ -381,14 +382,49 @@ void GDBMIDebuggerClient::handleStack(const QList<GDBMIResultParser::ParseValue>
     }
     debugger()->backtraceModel()->setTraces(traces);
 }
-
+TextDecoder Utf8Decoder=TextDecoder::decoderForUtf8();
 void GDBMIDebuggerClient::handleLocalVariables(const QList<GDBMIResultParser::ParseValue> &variables)
 {
     QStringList locals;
     foreach (const GDBMIResultParser::ParseValue& varValue, variables) {
         GDBMIResultParser::ParseObject varObject = varValue.object();
         QString name = QString(varObject["name"].value());
-        QString value = QString(varObject["value"].value());
+        QByteArray stringValue;
+        const char *p=varObject["value"].value().data();
+        while (*p!=0) {
+            if (*p=='\\' && *(p+1)!=0) {
+                p++;
+                switch (*p) {
+                case '0':
+                case '1':
+                case '2':
+                case '3':
+                case '4':
+                case '5':
+                case '6':
+                case '7':
+                {
+                    int i=0;
+                    for (i=0;i<3;i++) {
+                        if (*(p+i)<'0' || *(p+i)>'7')
+                            break;
+                    }
+                    QByteArray numStr(p,i);
+                    bool ok;
+                    unsigned char ch = numStr.toInt(&ok,8);
+                    stringValue+=ch;
+                    p+=i;
+                    break;
+                }
+                }
+            } else {
+                stringValue+=*p;
+                p++;
+            }
+        }
+        auto [result,value]= Utf8Decoder.decode(stringValue);
+        if (!result)
+                value = QString::fromLocal8Bit(stringValue);
         locals.append(
                     QString("%1 = %2")
                     .arg(
