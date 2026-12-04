@@ -163,10 +163,9 @@ void CppParser::internalParse(const QString &fileName)
             continue;
         }
         DeclarationInfo declaration;
-        CppSyntaxParser parser(cursor, [this] {
+        CppSyntaxParser parser(cursor, evaluationOptions(), [this] {
             return QString("__RED_PANDA_IDE__%1").arg(++mUniqId);
         });
-        parser.setCppVersion(mPreprocessor->cppVersion());
         stepTimer.start();
         if (parser.parseDeclaration(declaration)) {
             parseDeclarationsMs += stepTimer.restart();

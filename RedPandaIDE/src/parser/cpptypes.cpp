@@ -177,9 +177,17 @@ QString canonicalArithmeticName(const QString &name)
         {"signed long long int", "long long"},
         {"unsigned long long int", "unsigned long long"},
         {"long long unsigned", "unsigned long long"},
-        {"long long unsigned int", "unsigned long long"}
+        {"long long unsigned int", "unsigned long long"},
+        {"signed __int128", "__int128"}, {"__int128 signed", "__int128"},
+        {"__int128 unsigned", "unsigned __int128"}
     };
-    const QString simplified = name.simplified();
+    QString simplified = name.simplified();
+    if (simplified.startsWith("__complex__ "))
+        simplified = simplified.mid(12) + " _Complex";
+    else if (simplified.startsWith("_Complex "))
+        simplified = simplified.mid(9) + " _Complex";
+    else if (simplified.endsWith(" __complex__"))
+        simplified = simplified.left(simplified.size() - 12) + " _Complex";
     return aliases.value(simplified, simplified);
 }
 
@@ -191,16 +199,30 @@ ArithmeticInfo arithmeticInfo(const TypeInfo &type)
     result.name = canonicalArithmeticName(type.qualifiedName);
     result.isUnsigned = result.name.startsWith("unsigned ") || result.name == "char8_t"
             || result.name == "char16_t" || result.name == "char32_t";
-    if (result.name == "long double" || result.name == "double" || result.name == "float") {
+    if (result.name.endsWith(" _Complex")) {
+        TypeInfo realType;
+        realType.qualifiedName = result.name.left(result.name.size() - 9);
+        ArithmeticInfo real = arithmeticInfo(realType);
+        if (real.category == ArithmeticCategory::None)
+            return {};
+        result.category = ArithmeticCategory::Complex;
+        result.rank = real.rank;
+        result.bits = real.bits;
+        return result;
+    }
+    if (result.name == "__float128" || result.name == "long double"
+            || result.name == "double" || result.name == "float") {
         result.category = ArithmeticCategory::Floating;
-        result.rank = result.name == "long double" ? 90 : result.name == "double" ? 80 : 70;
+        result.rank = result.name == "__float128" ? 100
+                : result.name == "long double" ? 90 : result.name == "double" ? 80 : 70;
         return result;
     }
     static const QHash<QString, int> ranks{
         {"bool", 10}, {"char", 20}, {"signed char", 20}, {"unsigned char", 20},
         {"wchar_t", 20}, {"char8_t", 20}, {"char16_t", 20}, {"char32_t", 20},
         {"short", 30}, {"unsigned short", 30}, {"int", 40}, {"unsigned int", 40},
-        {"long", 50}, {"unsigned long", 50}, {"long long", 60}, {"unsigned long long", 60}
+        {"long", 50}, {"unsigned long", 50}, {"long long", 60}, {"unsigned long long", 60},
+        {"__int128", 70}, {"unsigned __int128", 70}
     };
     if (!ranks.contains(result.name))
         return {};
@@ -218,6 +240,8 @@ ArithmeticInfo arithmeticInfo(const TypeInfo &type)
 #else
         result.bits = sizeof(long) * 8;
 #endif
+    } else if (result.rank == 70) {
+        result.bits = 128;
     } else {
         result.bits = 64;
     }
@@ -255,6 +279,8 @@ TypeInfo promotedArithmeticType(const TypeInfo &type)
     ArithmeticInfo info = arithmeticInfo(type);
     if (info.category == ArithmeticCategory::None)
         return {};
+    if (info.category == ArithmeticCategory::Complex)
+        return arithmeticType(info.name);
     if (info.category == ArithmeticCategory::Floating)
         return arithmeticType(info.name == "float" ? "double" : info.name);
     if (info.name == "char32_t")
@@ -268,6 +294,18 @@ TypeInfo usualArithmeticType(const TypeInfo &left, const TypeInfo &right)
     ArithmeticInfo rightInfo = arithmeticInfo(right);
     if (leftInfo.category == ArithmeticCategory::None || rightInfo.category == ArithmeticCategory::None)
         return {};
+    if (leftInfo.category == ArithmeticCategory::Complex
+            || rightInfo.category == ArithmeticCategory::Complex) {
+        TypeInfo leftReal = arithmeticType(leftInfo.category == ArithmeticCategory::Complex
+                                           ? leftInfo.name.left(leftInfo.name.size() - 9)
+                                           : leftInfo.name);
+        TypeInfo rightReal = arithmeticType(rightInfo.category == ArithmeticCategory::Complex
+                                            ? rightInfo.name.left(rightInfo.name.size() - 9)
+                                            : rightInfo.name);
+        TypeInfo commonReal = usualArithmeticType(leftReal, rightReal);
+        return commonReal.qualifiedName.isEmpty()
+                ? TypeInfo() : arithmeticType(commonReal.qualifiedName + " _Complex");
+    }
     if (leftInfo.category == ArithmeticCategory::Floating
             || rightInfo.category == ArithmeticCategory::Floating) {
         const ArithmeticInfo &selected = leftInfo.rank >= rightInfo.rank ? leftInfo : rightInfo;

@@ -69,6 +69,7 @@
 - `testing/syntax-coverage.md`：按语法类别记录支持、部分支持、不支持、未覆盖及测试证据。
 - `testing/replay-scenarios.md`：预处理边界、Replay、失效、Statement 生命周期和缓存命中的场景清单。
 - `testing/public-api-baseline.md`：C/C++ 公开接口独立基准、生成来源、编译开关和 eval profile。
+- `testing/compiler-extension-audit.md`：GCC/Clang 扩展 token 审计工具、已验证形式和语义边界。
 
 性能基线与结果不放设计文档，统一由 `docs/profile/README.md` 索引。
 

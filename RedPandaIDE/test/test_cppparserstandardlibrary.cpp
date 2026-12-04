@@ -1,5 +1,7 @@
 #include <QTest>
 #include <QElapsedTimer>
+#include <QFile>
+#include <QTextStream>
 #include <QTemporaryDir>
 #include "test_cppparserstandardlibrary.h"
 #ifdef REDPANDA_PARSER_STDLIB_TEST
@@ -1775,6 +1777,46 @@ void TestCppParserStandardLibrary::test_aino_replay_and_lambda_navigation()
     QVERIFY(!windowsHeader.isEmpty());
     QCOMPARE(mParser->preprocessorEventCountsForTest(windowsHeader).scan, 1);
     QVERIFY(mParser->preprocessorEventCountsForTest(windowsHeader).replay > 0);
+}
+
+void TestCppParserStandardLibrary::test_standard_library_extension_token_audit()
+{
+    QString outputPath = qEnvironmentVariable("REDPANDA_PARSER_EXTENSION_AUDIT");
+    if (outputPath.isEmpty())
+        QSKIP("Set REDPANDA_PARSER_EXTENSION_AUDIT to write the token audit");
+
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QString main = tmp.filePath("main.cpp");
+    QVERIFY(writeLines(main, {"#include <bits/stdc++.h>", "#include <windows.h>"}));
+    QString bitsStdcpp;
+    QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
+    CppParser::parseFileBlocking(mParser, main, "");
+
+    struct Entry {
+        int count = 0;
+        QString sample;
+    };
+    QMap<QString, Entry> entries;
+    for (const CppTokenizer::Token &token : mParser->tokenizerTokensForTest()) {
+        if (token.kind != CppTokenizer::TokenKind::Identifier
+                || !token.text.startsWith("__"))
+            continue;
+        Entry &entry = entries[token.text];
+        ++entry.count;
+        if (entry.sample.isEmpty())
+            entry.sample = QString("%1:%2").arg(token.fileName).arg(token.position.line + 1);
+    }
+
+    QFile output(outputPath);
+    QVERIFY(output.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate));
+    QTextStream stream(&output);
+    stream << "name\tcount\tsample\n";
+    for (auto it = entries.constBegin(); it != entries.constEnd(); ++it)
+        stream << it.key() << '\t' << it.value().count << '\t' << it.value().sample << '\n';
+    stream.flush();
+    QVERIFY(!stream.status());
+    qWarning() << "EXTENSION_TOKEN_AUDIT" << entries.count() << outputPath;
 }
 
 #endif

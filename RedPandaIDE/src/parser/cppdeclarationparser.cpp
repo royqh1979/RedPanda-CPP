@@ -168,6 +168,15 @@ bool isClangTypeBuiltin(const QString &text)
     return names.contains(text);
 }
 
+bool supportsDeclarationName(CppCompilerType compilerType, const QString &text,
+                             const QSet<QString> &standard, const QSet<QString> &gcc,
+                             const QSet<QString> &clang)
+{
+    if (standard.contains(text))
+        return true;
+    return compilerType == CppCompilerType::GCC ? gcc.contains(text) : clang.contains(text);
+}
+
 bool isNonDeclarationStartKeyword(const QString &text)
 {
     static const QSet<QString> keywords{
@@ -204,8 +213,9 @@ bool isNormalizedSourceText(const QString &text)
 }
 
 CppDeclarationParser::CppDeclarationParser(
-        CppTokenCursor &cursor, SyntheticNameGenerator syntheticNameGenerator)
-    : mCursor(cursor), mSyntheticNameGenerator(std::move(syntheticNameGenerator))
+        CppTokenCursor &cursor, const CppEvaluationOptions &options,
+        SyntheticNameGenerator syntheticNameGenerator)
+    : mCursor(cursor), mSyntheticNameGenerator(std::move(syntheticNameGenerator)), mOptions(options)
 {
     if (!mSyntheticNameGenerator) {
         mSyntheticNameGenerator = [this] {
@@ -500,7 +510,7 @@ bool CppDeclarationParser::parseTemplatePrefix(DeclarationInfo &result)
         if (mCursor.consume("requires")) {
             CppTokenCursor::Checkpoint requiresStart = mCursor.checkpoint();
             skipTemplateRequiresClause();
-            if (mCppVersion >= CppVersion::Cpp20)
+            if (mOptions.cppVersion >= CppVersion::Cpp20)
                 result.templateRequiresClause = readConsumedText(requiresStart);
         }
     }
@@ -609,6 +619,24 @@ bool CppDeclarationParser::parseDeclSpecifierSeq(DeclSpecifierInfo &result)
     result = DeclSpecifierInfo();
     bool hasType = false;
     bool constructor = false;
+    static const QSet<QString> standardInlineSpecifiers{"inline"};
+    static const QSet<QString> gccInlineSpecifiers{"__inline", "__inline__"};
+    static const QSet<QString> clangInlineSpecifiers{"__inline", "__inline__", "__forceinline"};
+    static const QSet<QString> standardCvQualifiers{"const", "volatile"};
+    static const QSet<QString> gccCvQualifiers{"__volatile__"};
+    static const QSet<QString> clangCvQualifiers{"__volatile__"};
+    static const QSet<QString> standardIgnoredSpecifiers;
+    static const QSet<QString> gccIgnoredSpecifiers{
+        "__cdecl", "__stdcall", "__thiscall", "__fastcall"
+    };
+    static const QSet<QString> clangIgnoredSpecifiers{
+        "__cdecl", "__stdcall", "__thiscall", "__fastcall", "__vectorcall", "__unaligned"
+    };
+    static const QSet<QString> standardTypeSpecifiers{
+        "struct", "class", "union", "enum", "decltype", "typename"
+    };
+    static const QSet<QString> gccTypeSpecifiers{"__typeof", "__typeof__"};
+    static const QSet<QString> clangTypeSpecifiers{"__typeof", "__typeof__"};
     while (!mCursor.atEnd()) {
         constructor = isConstructorDeclaration();
         if (constructor)
@@ -620,7 +648,9 @@ bool CppDeclarationParser::parseDeclSpecifierSeq(DeclSpecifierInfo &result)
         else if (text == "register") property = DeclSpecifierProperty::Register;
         else if (text == "thread_local") property = DeclSpecifierProperty::ThreadLocal;
         else if (text == "mutable") property = DeclSpecifierProperty::Mutable;
-        else if (text == "inline") property = DeclSpecifierProperty::Inline;
+        else if (supportsDeclarationName(mOptions.compilerType, text, standardInlineSpecifiers,
+                                         gccInlineSpecifiers, clangInlineSpecifiers))
+            property = DeclSpecifierProperty::Inline;
         else if (text == "virtual") property = DeclSpecifierProperty::Virtual;
         else if (text == "friend") property = DeclSpecifierProperty::Friend;
         else if (text == "constexpr") property = DeclSpecifierProperty::Constexpr;
@@ -635,16 +665,22 @@ bool CppDeclarationParser::parseDeclSpecifierSeq(DeclSpecifierInfo &result)
                 skipBalancedToken();
             continue;
         }
-        if (text == "const" || text == "volatile") {
+        if (supportsDeclarationName(mOptions.compilerType, text, standardCvQualifiers,
+                                    gccCvQualifiers, clangCvQualifiers)) {
             result.type.qualifiers.setFlag(text == "const"
                     ? TypeQualifier::Const : TypeQualifier::Volatile);
             mCursor.advance();
             continue;
         }
+        if (supportsDeclarationName(mOptions.compilerType, text, standardIgnoredSpecifiers,
+                                    gccIgnoredSpecifiers, clangIgnoredSpecifiers)) {
+            mCursor.advance();
+            continue;
+        }
 
-        bool typeWord = isBuiltinType(text) || text == "struct" || text == "class"
-                || text == "union" || text == "enum" || text == "decltype"
-                || text == "typename"
+        bool typeWord = isBuiltinType(text)
+                || supportsDeclarationName(mOptions.compilerType, text, standardTypeSpecifiers,
+                                           gccTypeSpecifiers, clangTypeSpecifiers)
                 || (mCursor.current().kind == CppTokenizer::TokenKind::Identifier
                     && !isNonDeclarationStartKeyword(text));
         if (!typeWord || (hasType && !isBuiltinType(text)))
@@ -691,14 +727,7 @@ bool CppDeclarationParser::parseDeclarator(DeclaratorInfo &result)
         } else {
             break;
         }
-        while (!mCursor.atEnd()) {
-            if (mCursor.consume("const"))
-                derivation.qualifiers.setFlag(TypeQualifier::Const);
-            else if (mCursor.consume("volatile"))
-                derivation.qualifiers.setFlag(TypeQualifier::Volatile);
-            else if (mCursor.consume("__restrict") || mCursor.consume("__restrict__")) {
-            } else
-                break;
+        while (consumePointerQualifier(derivation)) {
         }
         prefix.append(derivation);
     }
@@ -710,14 +739,7 @@ bool CppDeclarationParser::parseDeclarator(DeclaratorInfo &result)
         if (memberClass.endsWith("::") && mCursor.consume("*")) {
             memberClass.chop(2);
             TypeDerivation derivation = TypeDerivation::memberPointer(memberClass);
-            while (!mCursor.atEnd()) {
-                if (mCursor.consume("const"))
-                    derivation.qualifiers.setFlag(TypeQualifier::Const);
-                else if (mCursor.consume("volatile"))
-                    derivation.qualifiers.setFlag(TypeQualifier::Volatile);
-                else if (mCursor.consume("__restrict") || mCursor.consume("__restrict__")) {
-                } else
-                    break;
+            while (consumePointerQualifier(derivation)) {
             }
             prefix.append(derivation);
         } else {
@@ -874,7 +896,7 @@ bool CppDeclarationParser::parseFunctionSuffix(TypeDerivation &function)
     if (mCursor.consume("requires")) {
         CppTokenCursor::Checkpoint requiresStart = mCursor.checkpoint();
         skipRequiresClause();
-        if (mCppVersion >= CppVersion::Cpp20)
+        if (mOptions.cppVersion >= CppVersion::Cpp20)
             function.requiresClause = readConsumedText(requiresStart);
     }
     QStringList parameters;
@@ -941,7 +963,13 @@ bool CppDeclarationParser::parseTypeName(TypeInfo &result)
         prefix = "typename";
     }
 
-    if (mCursor.consume("decltype")) {
+    static const QSet<QString> standardDecltypeSpecifiers{"decltype"};
+    static const QSet<QString> gccDecltypeSpecifiers{"__typeof", "__typeof__"};
+    static const QSet<QString> clangDecltypeSpecifiers{"__typeof", "__typeof__"};
+    if (supportsDeclarationName(mOptions.compilerType, mCursor.currentText(),
+                                standardDecltypeSpecifiers, gccDecltypeSpecifiers,
+                                clangDecltypeSpecifiers)) {
+        mCursor.advance();
         result.qualifiedName = "decltype";
         if (mCursor.currentText() == "(")
             result.qualifiedName += readBalancedToken("(", ")");
@@ -997,14 +1025,14 @@ bool CppDeclarationParser::parseTemplateArguments(TypeInfo &result)
     if (!mCursor.consume("<"))
         return false;
 
-    auto appendArgument = [&result](QString text) {
+    auto appendArgument = [&result, options = mOptions](QString text) {
         text = text.trimmed();
         if (text.isEmpty())
             return;
         CppTokenizer tokenizer;
         tokenizer.tokenize({text});
         CppTokenCursor cursor(tokenizer);
-        CppDeclarationParser parser(cursor);
+        CppDeclarationParser parser(cursor, options);
         DeclSpecifierInfo specifiers;
         if (parser.parseDeclSpecifierSeq(specifiers)) {
             if (cursor.currentText() == "(") {
@@ -1510,8 +1538,7 @@ bool CppDeclarationParser::parseLambda(LambdaInfo &result)
     CppTokenCursor bodyCursor = mCursor;
     auto body = std::make_shared<DeclarationInfo>();
     body->fileName = mCursor.current().fileName;
-    CppSyntaxParser bodyParser(mCursor, mSyntheticNameGenerator);
-    bodyParser.setCppVersion(mCppVersion);
+    CppSyntaxParser bodyParser(mCursor, mOptions, mSyntheticNameGenerator);
     if (!bodyParser.parseBlock(*body)) {
         mCursor.restore(start);
         return false;
@@ -1735,12 +1762,44 @@ void CppDeclarationParser::applyTrailingReturn(TypeDerivation &function)
 
 bool CppDeclarationParser::isBuiltinType(const QString &text) const
 {
-    static const QSet<QString> types{
+    static const QSet<QString> standardTypes{
         "auto", "void", "bool", "char", "wchar_t", "char8_t", "char16_t",
         "char32_t", "short", "int", "long", "signed", "unsigned", "float",
         "double", "_Complex"
     };
-    return types.contains(text);
+    static const QSet<QString> gccTypes{"__complex__", "__int128", "__float128"};
+    static const QSet<QString> clangTypes{"__complex__", "__int128", "__float128"};
+    return supportsDeclarationName(mOptions.compilerType, text, standardTypes, gccTypes, clangTypes);
+}
+
+bool CppDeclarationParser::consumePointerQualifier(TypeDerivation &derivation)
+{
+    if (mCursor.consume("const")) {
+        derivation.qualifiers.setFlag(TypeQualifier::Const);
+        return true;
+    }
+    static const QSet<QString> standardVolatileQualifiers{"volatile"};
+    static const QSet<QString> gccVolatileQualifiers{"__volatile__"};
+    static const QSet<QString> clangVolatileQualifiers{"__volatile__"};
+    if (supportsDeclarationName(mOptions.compilerType, mCursor.currentText(),
+                                standardVolatileQualifiers, gccVolatileQualifiers,
+                                clangVolatileQualifiers)) {
+        derivation.qualifiers.setFlag(TypeQualifier::Volatile);
+        mCursor.advance();
+        return true;
+    }
+    static const QSet<QString> standardIgnoredQualifiers;
+    static const QSet<QString> gccIgnoredQualifiers{"__restrict", "__restrict__"};
+    static const QSet<QString> clangIgnoredQualifiers{
+        "__restrict", "__restrict__", "__ptr64", "__unaligned"
+    };
+    if (supportsDeclarationName(mOptions.compilerType, mCursor.currentText(),
+                                standardIgnoredQualifiers, gccIgnoredQualifiers,
+                                clangIgnoredQualifiers)) {
+        mCursor.advance();
+        return true;
+    }
+    return false;
 }
 
 bool CppDeclarationParser::isDeclarationDelimiter(const QString &text) const

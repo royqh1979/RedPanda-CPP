@@ -92,8 +92,9 @@ private:
 }
 
 CppSyntaxParser::CppSyntaxParser(
-        CppTokenCursor &cursor, AnonymousTypeNameGenerator anonymousTypeNameGenerator)
-    : mCursor(cursor), mDeclarationParser(cursor, anonymousTypeNameGenerator),
+        CppTokenCursor &cursor, const CppEvaluationOptions &options,
+        AnonymousTypeNameGenerator anonymousTypeNameGenerator)
+    : mCursor(cursor), mDeclarationParser(cursor, options, anonymousTypeNameGenerator),
       mRootFileName(cursor.current().fileName),
       mAnonymousTypeNameGenerator(std::move(anonymousTypeNameGenerator)), mAnonymousTypeId(0)
 {
