@@ -1300,6 +1300,39 @@ void TestCppParserStandardLibrary::test_standard_library_atomic_macros()
     QVERIFY(mParser->findStatement("std::atomic_flag::operator="));
 }
 
+void TestCppParserStandardLibrary::test_standard_library_c_function_candidates_data()
+{
+    QTest::addColumn<QString>("headerName");
+    QTest::newRow("stdio") << "stdio.h";
+    QTest::newRow("cstdio") << "cstdio";
+}
+
+void TestCppParserStandardLibrary::test_standard_library_c_function_candidates()
+{
+    QFETCH(QString, headerName);
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QString main = tmp.filePath("main.cpp");
+    QVERIFY(writeLines(main, {
+        "#include <" + headerName + ">",
+        "int main() {",
+        "    printf(\"\");",
+        "}"
+    }));
+    QString bitsStdcpp;
+    QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
+    CppParser::parseFileBlocking(mParser, main, "");
+
+    PStatement function = mParser->findStatementOf(main, "printf", 2);
+    QVERIFY(function);
+    QCOMPARE(function->kind, StatementKind::Function);
+    QVERIFY(!std::dynamic_pointer_cast<Statement>(function)->args.isEmpty());
+    QList<PStatement> candidates = mParser->getListOfFunctions(main, "printf", 2);
+    QVERIFY(!candidates.isEmpty());
+    for (const PStatement &candidate : candidates)
+        QCOMPARE(candidate->kind, StatementKind::Function);
+}
+
 void TestCppParserStandardLibrary::test_standard_library_c_headers()
 {
     QTemporaryDir tmp;
