@@ -546,12 +546,8 @@ private:
 
 using PParsedFileInfo = std::shared_ptr<ParsedFileInfo>;
 
-class ReplayRecord {
+class ReplayOccurrence {
 public:
-    ReplayRecord() = default;
-    ReplayRecord(const ReplayRecord &)=delete;
-    ReplayRecord& operator=(const ReplayRecord&)=delete;
-
     void setReplayCondition(const QHash<QString, QString> &userMacros,
                             const QStringList &boundaryPrefix) {
         mUserMacros = userMacros;
@@ -561,6 +557,9 @@ public:
     bool hasReplayCondition() const { return mHasReplayCondition; }
     const QHash<QString, QString> &userMacros() const { return mUserMacros; }
     const QStringList &boundaryPrefix() const { return mBoundaryPrefix; }
+
+    void setIncludes(const QSet<QString> &includes) { mIncludes = includes; }
+    const QSet<QString> &includes() const { return mIncludes; }
 
     PDefineMap defines() const { return mDefines; }
     PDefineMap defines() {
@@ -579,8 +578,27 @@ private:
     bool mHasReplayCondition = false;
     QHash<QString, QString> mUserMacros;
     QStringList mBoundaryPrefix;
+    QSet<QString> mIncludes;
     PDefineMap mDefines;
     PDefineMap mUndefines;
+};
+
+using PReplayOccurrence = std::shared_ptr<ReplayOccurrence>;
+
+class ReplayRecord {
+public:
+    int occurrenceCount() const { return mOccurrences.count(); }
+    PReplayOccurrence occurrence(int index) const {
+        return index >= 0 && index < mOccurrences.count() ? mOccurrences[index] : nullptr;
+    }
+    PReplayOccurrence appendOccurrence() {
+        PReplayOccurrence result = std::make_shared<ReplayOccurrence>();
+        mOccurrences.append(result);
+        return result;
+    }
+
+private:
+    QVector<PReplayOccurrence> mOccurrences;
 };
 
 using PReplayRecord = std::shared_ptr<ReplayRecord>;

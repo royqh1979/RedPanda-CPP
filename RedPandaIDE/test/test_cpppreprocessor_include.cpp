@@ -7,6 +7,31 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+namespace {
+bool writeScenarioFile(const QString &path, const QStringList &lines)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return false;
+    file.write(lines.join('\n').toUtf8());
+    file.close();
+    return true;
+}
+
+void writeRepeatedHeader(const QString &path)
+{
+    writeScenarioFile(path, {
+        "#ifdef REPEAT_ACTIVE",
+        "int second_occurrence;",
+        "#undef REPEAT_ACTIVE",
+        "#else",
+        "int first_occurrence;",
+        "#define REPEAT_ACTIVE 1",
+        "#endif"
+    });
+}
+}
+
 TestCppPreprocessorInclude::TestCppPreprocessorInclude(QObject *parent):
     QObject{parent}
 {
@@ -1185,12 +1210,14 @@ void TestCppPreprocessorInclude::test_file_info_and_replay_record_partition()
     PReplayRecord rootReplay = p.replayRecordForTest(root);
     QVERIFY(rootReplay);
     QVERIFY(!p.replayRecordForTest(inner));
-    QVERIFY(rootReplay->hasReplayCondition());
-    QVERIFY(rootReplay->userMacros().contains("USER_MODE"));
-    QVERIFY(rootReplay->boundaryPrefix().isEmpty());
-    QVERIFY(!rootReplay->defines()->contains("ROOT_VALUE"));
-    QVERIFY(rootReplay->defines()->contains("INNER_VALUE"));
-    QVERIFY(rootReplay->undefines()->contains("ROOT_VALUE"));
+    PReplayOccurrence rootOccurrence = rootReplay->occurrence(0);
+    QVERIFY(rootOccurrence);
+    QVERIFY(rootOccurrence->hasReplayCondition());
+    QVERIFY(rootOccurrence->userMacros().contains("USER_MODE"));
+    QVERIFY(rootOccurrence->boundaryPrefix().isEmpty());
+    QVERIFY(!rootOccurrence->defines()->contains("ROOT_VALUE"));
+    QVERIFY(rootOccurrence->defines()->contains("INNER_VALUE"));
+    QVERIFY(rootOccurrence->undefines()->contains("ROOT_VALUE"));
 
     p.preprocess(pSession, main);
     QCOMPARE(p.eventCounts(root).scan, 1);
@@ -1643,6 +1670,267 @@ void TestCppPreprocessorInclude::test_replayed_subtree_marks_pragma_once_file_pr
     QCOMPARE(p.eventCounts(inner).skip, 2);
     QCOMPARE(pSession.boundaryPrefix, QStringList{outer});
     QCOMPARE(pSession.result.count("int inner_value;"), 0);
+}
+
+void TestCppPreprocessorInclude::test_repeated_unprotected_boundary_replay_data()
+{
+    QTest::addColumn<bool>("indirect");
+    QTest::newRow("direct") << false;
+    QTest::newRow("indirect") << true;
+}
+
+void TestCppPreprocessorInclude::test_repeated_unprotected_boundary_replay()
+{
+    QFETCH(bool, indirect);
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QString header = tmp.filePath("repeat.h");
+    QString main = tmp.filePath("main.cpp");
+    writeRepeatedHeader(header);
+    if (indirect) {
+        QString firstParent = tmp.filePath("b.h");
+        QString secondParent = tmp.filePath("c.h");
+        QVERIFY(writeScenarioFile(firstParent, {"#include <repeat.h>"}));
+        QVERIFY(writeScenarioFile(secondParent, {"#include <repeat.h>"}));
+        QVERIFY(writeScenarioFile(main, {"#include \"b.h\"", "#include \"c.h\""}));
+    } else {
+        QVERIFY(writeScenarioFile(main, {"#include <repeat.h>", "#include <repeat.h>"}));
+    }
+
+    CppPreprocessor p;
+    CppPreprocessor::Session pSession;
+    p.addIncludePath(tmp.path());
+    p.addProjectFile(main);
+    if (indirect) {
+        p.addProjectFile(tmp.filePath("b.h"));
+        p.addProjectFile(tmp.filePath("c.h"));
+    }
+    p.preprocess(pSession, main);
+    QCOMPARE(pSession.result.count("int first_occurrence;"), 1);
+    QCOMPARE(pSession.result.count("int second_occurrence;"), 1);
+    QVERIFY(!p.getDefine(pSession, "REPEAT_ACTIVE"));
+    QCOMPARE(p.eventCounts(header).scan, 2);
+
+    PReplayRecord record = p.findReplayRecord(header);
+    QVERIFY(record);
+    QCOMPARE(record->occurrenceCount(), 2);
+    PReplayOccurrence first = record->occurrence(0);
+    PReplayOccurrence second = record->occurrence(1);
+    QVERIFY(first && second);
+    QCOMPARE(first->boundaryPrefix(), QStringList());
+    QCOMPARE(second->boundaryPrefix(), QStringList({header}));
+    QVERIFY(first->defines()->contains("REPEAT_ACTIVE"));
+    QVERIFY(!first->undefines()->contains("REPEAT_ACTIVE"));
+    QVERIFY(!second->defines()->contains("REPEAT_ACTIVE"));
+    QVERIFY(second->undefines()->contains("REPEAT_ACTIVE"));
+
+    p.preprocess(pSession, main);
+    QCOMPARE(p.eventCounts(header).scan, 2);
+    QCOMPARE(p.eventCounts(header).replay, 2);
+    QCOMPARE(p.eventCounts(header).invalidate, 0);
+    QCOMPARE(p.findReplayRecord(header), record);
+    QCOMPARE(record->occurrenceCount(), 2);
+    QCOMPARE(pSession.result.count("int first_occurrence;"), 0);
+    QCOMPARE(pSession.result.count("int second_occurrence;"), 0);
+    QVERIFY(!p.getDefine(pSession, "REPEAT_ACTIVE"));
+}
+
+void TestCppPreprocessorInclude::test_repeated_unprotected_boundary_keeps_occurrence_includes()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QString first = tmp.filePath("first.h");
+    QString second = tmp.filePath("second.h");
+    QString header = tmp.filePath("repeat.h");
+    QString main = tmp.filePath("main.cpp");
+    QVERIFY(writeScenarioFile(first, {"#define FIRST_VALUE 1", "int first_value;"}));
+    QVERIFY(writeScenarioFile(second, {"#define SECOND_VALUE 1", "int second_value;"}));
+    QVERIFY(writeScenarioFile(header, {
+        "#ifdef REPEAT_ACTIVE",
+        "#include <second.h>",
+        "#undef REPEAT_ACTIVE",
+        "#else",
+        "#include <first.h>",
+        "#define REPEAT_ACTIVE 1",
+        "#endif"
+    }));
+    QVERIFY(writeScenarioFile(main, {"#include <repeat.h>", "#include <repeat.h>"}));
+
+    CppPreprocessor p;
+    CppPreprocessor::Session pSession;
+    p.addIncludePath(tmp.path());
+    p.addProjectFile(main);
+    p.preprocess(pSession, main);
+    QCOMPARE(pSession.result.count("int first_value;"), 1);
+    QCOMPARE(pSession.result.count("int second_value;"), 1);
+
+    PReplayRecord record = p.findReplayRecord(header);
+    QVERIFY(record);
+    QCOMPARE(record->occurrenceCount(), 2);
+    QCOMPARE(record->occurrence(0)->includes(), QSet<QString>{first});
+    QCOMPARE(record->occurrence(1)->includes(), QSet<QString>{second});
+    QVERIFY(record->occurrence(0)->defines()->contains("FIRST_VALUE"));
+    QVERIFY(!record->occurrence(0)->defines()->contains("SECOND_VALUE"));
+    QVERIFY(record->occurrence(1)->defines()->contains("SECOND_VALUE"));
+    QVERIFY(!record->occurrence(1)->defines()->contains("FIRST_VALUE"));
+
+    p.preprocess(pSession, main);
+    QCOMPARE(p.eventCounts(header).scan, 2);
+    QCOMPARE(p.eventCounts(header).replay, 2);
+    QCOMPARE(p.eventCounts(header).invalidate, 0);
+    QCOMPARE(p.findReplayRecord(header), record);
+    QCOMPARE(record->occurrence(0)->includes(), QSet<QString>{first});
+    QCOMPARE(record->occurrence(1)->includes(), QSet<QString>{second});
+
+    p.invalidateFileAndDependents(pSession, second);
+    QVERIFY(!p.hasReplayRecord(header));
+    p.preprocess(pSession, main);
+    QCOMPARE(p.eventCounts(header).scan, 4);
+    QCOMPARE(pSession.result.count("int first_value;"), 1);
+    QCOMPARE(pSession.result.count("int second_value;"), 1);
+}
+
+void TestCppPreprocessorInclude::test_new_boundary_record_builds_each_occurrence_without_restart()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QString existing = tmp.filePath("existing.h");
+    QString added = tmp.filePath("added.h");
+    QString main = tmp.filePath("main.cpp");
+    QVERIFY(writeScenarioFile(existing, {"#define EXISTING_VALUE 1"}));
+    QVERIFY(writeScenarioFile(added, {"int added_value;"}));
+    QVERIFY(writeScenarioFile(main, {"#include <existing.h>"}));
+
+    CppPreprocessor p;
+    CppPreprocessor::Session pSession;
+    p.addIncludePath(tmp.path());
+    p.addProjectFile(main);
+    p.preprocess(pSession, main);
+    PReplayRecord existingRecord = p.findReplayRecord(existing);
+    QVERIFY(existingRecord);
+    QCOMPARE(existingRecord->occurrenceCount(), 1);
+
+    QVERIFY(writeScenarioFile(main, {
+        "#include <existing.h>", "#include <added.h>", "#include <added.h>"
+    }));
+    p.preprocess(pSession, main);
+    QCOMPARE(p.eventCounts(existing).scan, 1);
+    QCOMPARE(p.eventCounts(existing).replay, 1);
+    QCOMPARE(p.eventCounts(existing).invalidate, 0);
+    QCOMPARE(p.eventCounts(added).scan, 2);
+    QCOMPARE(p.eventCounts(added).replay, 0);
+    QCOMPARE(p.findReplayRecord(existing), existingRecord);
+    PReplayRecord addedRecord = p.findReplayRecord(added);
+    QVERIFY(addedRecord);
+    QCOMPARE(addedRecord->occurrenceCount(), 2);
+    QCOMPARE(pSession.result.count("int added_value;"), 2);
+}
+
+void TestCppPreprocessorInclude::test_replay_mismatch_restarts_once()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QString header = tmp.filePath("repeat.h");
+    QString main = tmp.filePath("main.cpp");
+    writeRepeatedHeader(header);
+    QVERIFY(writeScenarioFile(main, {"#include <repeat.h>", "#include <repeat.h>"}));
+
+    CppPreprocessor p;
+    CppPreprocessor::Session pSession;
+    p.addIncludePath(tmp.path());
+    p.addProjectFile(main);
+    p.preprocess(pSession, main);
+    QCOMPARE(p.eventCounts(header).scan, 2);
+
+    QVERIFY(writeScenarioFile(main, {
+        "#define EXTERNAL_VALUE 1", "#include <repeat.h>", "#include <repeat.h>"
+    }));
+    p.preprocess(pSession, main);
+    QCOMPARE(p.eventCounts(header).scan, 4);
+    QCOMPARE(p.eventCounts(header).replay, 0);
+    QCOMPARE(p.eventCounts(header).invalidate, 1);
+    QCOMPARE(pSession.result.count("int first_occurrence;"), 1);
+    QCOMPARE(pSession.result.count("int second_occurrence;"), 1);
+    QVERIFY(!p.getDefine(pSession, "REPEAT_ACTIVE"));
+
+    p.preprocess(pSession, main);
+    QCOMPARE(p.eventCounts(header).scan, 4);
+    QCOMPARE(p.eventCounts(header).replay, 2);
+    QCOMPARE(p.eventCounts(header).invalidate, 1);
+    QCOMPARE(p.findReplayRecord(header)->occurrenceCount(), 2);
+}
+
+void TestCppPreprocessorInclude::test_removed_occurrence_restarts_once()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QString header = tmp.filePath("repeat.h");
+    QString main = tmp.filePath("main.cpp");
+    writeRepeatedHeader(header);
+    QVERIFY(writeScenarioFile(main, {"#include <repeat.h>", "#include <repeat.h>"}));
+
+    CppPreprocessor p;
+    CppPreprocessor::Session pSession;
+    p.addIncludePath(tmp.path());
+    p.addProjectFile(main);
+    p.preprocess(pSession, main);
+    QCOMPARE(p.eventCounts(header).scan, 2);
+
+    QVERIFY(writeScenarioFile(main, {"#include <repeat.h>"}));
+    p.preprocess(pSession, main);
+    QCOMPARE(p.eventCounts(header).scan, 3);
+    QCOMPARE(p.eventCounts(header).replay, 1);
+    QCOMPARE(p.eventCounts(header).invalidate, 1);
+    QCOMPARE(pSession.result.count("int first_occurrence;"), 1);
+    QCOMPARE(pSession.result.count("int second_occurrence;"), 0);
+    QCOMPARE(p.findReplayRecord(header)->occurrenceCount(), 1);
+
+    p.preprocess(pSession, main);
+    QCOMPARE(p.eventCounts(header).scan, 3);
+    QCOMPARE(p.eventCounts(header).replay, 2);
+    QCOMPARE(p.eventCounts(header).invalidate, 1);
+}
+
+void TestCppPreprocessorInclude::test_protected_repeat_ignores_later_environment()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QString header = tmp.filePath("protected.h");
+    QString main = tmp.filePath("main.cpp");
+    QVERIFY(writeScenarioFile(header, {
+        "#pragma once",
+        "#ifdef MODE",
+        "int protected_mode;",
+        "#else",
+        "int protected_default;",
+        "#endif"
+    }));
+    QVERIFY(writeScenarioFile(main, {
+        "#include <protected.h>",
+        "#define MODE 1",
+        "#include <protected.h>"
+    }));
+
+    CppPreprocessor p;
+    CppPreprocessor::Session pSession;
+    p.addIncludePath(tmp.path());
+    p.addProjectFile(main);
+    p.preprocess(pSession, main);
+    QCOMPARE(pSession.result.count("int protected_default;"), 1);
+    QCOMPARE(pSession.result.count("int protected_mode;"), 0);
+    QCOMPARE(p.eventCounts(header).scan, 1);
+    QCOMPARE(p.eventCounts(header).skip, 1);
+    PReplayRecord record = p.findReplayRecord(header);
+    QVERIFY(record);
+    QCOMPARE(record->occurrenceCount(), 1);
+
+    p.preprocess(pSession, main);
+    QCOMPARE(p.eventCounts(header).scan, 1);
+    QCOMPARE(p.eventCounts(header).replay, 1);
+    QCOMPARE(p.eventCounts(header).skip, 2);
+    QCOMPARE(p.eventCounts(header).invalidate, 0);
+    QCOMPARE(p.findReplayRecord(header), record);
+    QCOMPARE(record->occurrenceCount(), 1);
 }
 
 void TestCppPreprocessorInclude::test_replay_unguarded_cross_reparse()

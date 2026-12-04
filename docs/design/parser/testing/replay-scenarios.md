@@ -242,6 +242,41 @@
 - 判定依据：replay 恢复了 A 的完整 include 闭包，其语义效果等同于扫描 A；`processed` 因而必须包含闭包内文件，而非仅包含本轮实际读取的文件。
 - 测试：`test_replayed_subtree_marks_pragma_once_file_processed`。
 
+### G8 无保护边界头的多 occurrence replay
+
+- 操作：A 直接包含无保护 S 两次，以及 A 经 B/C 分别包含 S；S 在两个 occurrence 中产生不同声明和 define/undef。连续 reparse。
+- 预期：首轮分别扫描并保存两条条件；第二轮两个 occurrence 都 replay，Record 指针、两条条件和 Statement 数量保持稳定，不触发失效。
+- 判定依据：第 N 次实际包含只与上次第 N 条 occurrence 比较，后续 occurrence 不再覆盖第一次。
+- 测试：`test_repeated_unprotected_boundary_replay`（direct/indirect 数据行）。
+
+### G9 多 occurrence 的独立 include 闭包
+
+- 操作：S 的两个 occurrence 分别包含 X、Y，并产生不同声明和宏；稳定 reparse 后显式失效 Y。
+- 预期：Record 的第一条闭包只含 X，第二条只含 Y；稳定 reparse 两者均 replay。失效 Y 时 S 的记录失效，随后两个 occurrence 都按当前输入重建，结果与全量扫描一致。
+- 判定依据：replay 依赖和失效计算使用各 occurrence 自己的闭包，不能从后续 FileInfo 状态猜测。
+- 测试：`test_repeated_unprotected_boundary_keeps_occurrence_includes`。
+
+### G10 新 Record 逐 occurrence 构建
+
+- 操作：已有稳定头之后，在当前 root 新增一个无保护边界头并连续包含两次。
+- 预期：旧头继续 replay；新头两次都实际扫描并追加条件，不因第二次看到本轮新 Record 而误校验或整体重启。
+- 判定依据：是否校验只由本次 scan 开始前的旧快照决定；没有旧 Record 的文件不参与旧条件或旧数量比较。
+- 测试：`test_new_boundary_record_builds_each_occurrence_without_restart`。
+
+### G11 校验不一致只整体重启一次
+
+- 操作：先建立两个 occurrence，再修改 root 的进入宏使第一条失效；重启后的两个 occurrence 仍呈现交替宏状态。
+- 预期：只执行一次整体失效和全新扫描，两个 occurrence 均正确生成；后续稳定 reparse 两者都 replay，不循环重启。
+- 判定依据：只有旧 Record 的校验路径可以请求重启；重启后旧快照为空，所有文件都走新建路径。
+- 测试：`test_replay_mismatch_restarts_once`。
+
+### G12 尾部 occurrence 删除与保护 no-op
+
+- 操作：先把无保护 S 包含两次，再改为一次；另让 include-once 头在两次包含之间发生宏环境变化。
+- 预期：无保护场景首轮校验只命中前一项，结束时发现旧数量更大并只重启一次；保护场景第二次包含始终是 no-op，不占 occurrence、不比较环境，也不重启。
+- 判定依据：只 replay 上次 occurrence 的一部分并不完整；保护 no-op 则没有需要校验的新语义贡献。
+- 测试：`test_removed_occurrence_restarts_once`、`test_protected_repeat_ignores_later_environment`。
+
 ## 5. 文件与编辑器变化
 
 ### F1 磁盘 mtime/size 变化
@@ -433,3 +468,10 @@
 - 预期：同一轮第二次扫描复用已处理的行表，不重复读取或处理文件；新一轮 Session 清空缓存，必须重新取得内容，结果与 oracle 一致。
 - 判定依据：文件内容缓存只优化同一轮中的重复包含，生命周期随 Session 结束，不引入跨 TU 内容污染或全局 LRU 容量管理。
 - 测试：`test_session_file_cache_reuse_and_clear`。
+
+### R5 真实 `bits/stdc++.h` 多 occurrence replay
+
+- 操作：A 直接包含两次，以及 A 经 B/C 间接包含两次；通过另一 TU 切换后再次解析 A。
+- 预期：首轮两个 occurrence 实际扫描；再次解析两个都 replay，Record 不失效，Statement 数量和公开接口保持完整。
+- 判定依据：真实无保护根头同时包含有保护子树和无保护尾部，可验证多 occurrence replay、宏恢复和 Statement 复用。
+- 测试：`test_repeated_bits_stdcpp_replays_each_occurrence`（独立标准库开关）。

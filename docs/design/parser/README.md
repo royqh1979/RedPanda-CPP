@@ -75,6 +75,7 @@
 ## 方案与历史材料
 
 - `proposals/cpp17-support-plan.md`：按能力分层扩展 C++17 的后续计划，不代表所有列举能力已经实现。
+- `history/repeated-unprotected-boundary-replay-2026-12-04.md`：boundary 多 occurrence replay、逐次条件校验和整体重启的已实施方案及验收范围。
 - `history/parser-reparse-unification-2026-11-25.md`：统一重解析、多 TU 和 include paths 的已实施方案及审核记录。
 - `history/implementation-review-2026-11-25.md`：D01–D12 已解决的设计/实现一致性审查。
 - `history/cppparser-rewrite-design.md`：声明级递归下降重写前的方案比较、现状问题与历史实施记录。

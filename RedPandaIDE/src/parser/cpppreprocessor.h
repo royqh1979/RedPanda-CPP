@@ -27,6 +27,7 @@ struct ParsedFile {
     int branches; //branch levels;
     QMap<int, bool> branchVisibility;
     PParsedFileInfo fileInfo;
+    PReplayOccurrence replayOccurrence;
     bool boundaryEntry = false;
     QString boundaryAncestor;
     QHash<QString,QString> userMacros;
@@ -143,8 +144,11 @@ private:
         bool fileJustOpenned = false;
         QHash<QString, QStringList> fileCache;
         QStringList boundaryPrefix;
-        bool allBoundaryEntriesReplayed = true;
         QHash<QString, QStringList> boundaryAncestors;
+        QHash<QString, PReplayRecord> previousReplayRecords;
+        QSet<QString> previousRootRecords;
+        QHash<QString, int> occurrenceCounts;
+        bool restartRequested = false;
     };
 
     void getDefineParts(const QString& input, QString &name, QString &args, QString &value);
@@ -152,6 +156,9 @@ private:
     void removeReplayRecord(const QString& filename);
     QSet<QString> calculateAffectedFiles(const QString &fileName) const;
     void invalidateFileAndDependents(Session &session, const QString &fileName);
+    void invalidateForReplayRestart(const QString &rootFileName,
+                                    const PParsedFileInfo &oldRootInfo,
+                                    const PParsedFileInfo &currentRootInfo);
     static PDefine getDefine(const Session &session, const QString& name) {
         return session.defines.value(name,PDefine());
     }
@@ -242,7 +249,8 @@ private:
                     session.index+1,getCurrentBranch(session)==BranchResult::isTrue);
         }
     }
-    void addDefinesInFile(Session &session, const QString& fileName);
+    void applyReplayOccurrence(Session &session, const QString &fileName,
+                               const PReplayOccurrence &occurrence);
     void addDefineByParts(Session *session, const QString &fileName, const QString& name, const QString& args,
                           const QString& value, bool hardCoded);
     void addDefineByLine(const QString& line, bool hardCoded);
@@ -251,7 +259,7 @@ private:
     bool hasChangedFiles(const QString &fileName, const QSet<QString> &includes) const;
     bool isIncludeProtected(const QString &fileName) const;
     PReplayRecord findReplayRecord(const QString &fileName) const;
-    PReplayRecord replayRecordForFile(const Session &session, const QString &fileName) const;
+    PReplayOccurrence replayOccurrenceForFile(const Session &session) const;
 
 
     /*

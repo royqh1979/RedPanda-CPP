@@ -330,7 +330,7 @@ void TestCppParserInvalidation::test_boundary_invalidation_removes_defines_and_s
     QVERIFY(fileInfo);
     PReplayRecord replayRecord = mParser->findReplayRecord(header);
     QVERIFY(replayRecord);
-    QVERIFY(replayRecord->defines()->contains("BOUNDARY_VALUE"));
+    QVERIFY(replayRecord->occurrence(0)->defines()->contains("BOUNDARY_VALUE"));
     QVERIFY(fileInfo->statements().contains("boundary_statement"));
     QVERIFY(mParser->findStatement("boundary_statement"));
 
@@ -344,7 +344,7 @@ void TestCppParserInvalidation::test_boundary_invalidation_removes_defines_and_s
     QVERIFY(fileInfo);
     replayRecord = mParser->findReplayRecord(header);
     QVERIFY(replayRecord);
-    QVERIFY(replayRecord->defines()->contains("BOUNDARY_VALUE"));
+    QVERIFY(replayRecord->occurrence(0)->defines()->contains("BOUNDARY_VALUE"));
     QVERIFY(fileInfo->statements().contains("boundary_statement"));
     QVERIFY(mParser->findStatement("boundary_statement"));
 }

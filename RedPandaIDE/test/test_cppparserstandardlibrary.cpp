@@ -89,6 +89,50 @@ void TestCppParserStandardLibrary::test_bits_stdcpp_not_rescanned_on_stable_repa
     QCOMPARE(mParser->statementList().count(), statementCount);
 }
 
+void TestCppParserStandardLibrary::test_repeated_bits_stdcpp_replays_each_occurrence_data()
+{
+    QTest::addColumn<bool>("indirect");
+    QTest::newRow("direct") << false;
+    QTest::newRow("indirect") << true;
+}
+
+void TestCppParserStandardLibrary::test_repeated_bits_stdcpp_replays_each_occurrence()
+{
+    QFETCH(bool, indirect);
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QString main = tmp.filePath("main.cpp");
+    QString other = tmp.filePath("other.cpp");
+    QVERIFY(writeLines(other, {"// unrelated translation unit"}));
+    if (indirect) {
+        QVERIFY(writeLines(tmp.filePath("b.h"), {"#include <bits/stdc++.h>"}));
+        QVERIFY(writeLines(tmp.filePath("c.h"), {"#include <bits/stdc++.h>"}));
+        QVERIFY(writeLines(main, {"#include \"b.h\"", "#include \"c.h\""}));
+    } else {
+        QVERIFY(writeLines(main, {"#include <bits/stdc++.h>", "#include <bits/stdc++.h>"}));
+    }
+    QString bitsStdcpp;
+    QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
+
+    CppParser::parseFileBlocking(mParser, main, "");
+    QCOMPARE(mParser->preprocessorEventCountsForTest(bitsStdcpp).scan, 2);
+    int statementCount = mParser->statementList().count();
+    PReplayRecord record = mParser->findReplayRecord(bitsStdcpp);
+    QVERIFY(record);
+    QCOMPARE(record->occurrenceCount(), 2);
+
+    CppParser::parseFileBlocking(mParser, other, "");
+    CppParser::parseFileBlocking(mParser, main, "");
+    CppPreprocessor::EventCounts counts = mParser->preprocessorEventCountsForTest(bitsStdcpp);
+    QCOMPARE(counts.scan, 2);
+    QCOMPARE(counts.replay, 2);
+    QCOMPARE(counts.invalidate, 0);
+    QCOMPARE(mParser->findReplayRecord(bitsStdcpp), record);
+    QCOMPARE(mParser->statementList().count(), statementCount);
+    QVERIFY(mParser->findStatement("std::vector"));
+    QVERIFY(mParser->findStatement("std::basic_string::append"));
+}
+
 void TestCppParserStandardLibrary::test_standard_library_abort_alias()
 {
     QTemporaryDir tmp;
