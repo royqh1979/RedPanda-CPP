@@ -95,23 +95,22 @@ void FunctionTooltipWidget::setParamPos(int newParamPos)
 
 void FunctionTooltipWidget::nextTip()
 {
-    if (mInfoIndex>=mInfos.length()-1) {
-        hide();
-        return;
+    if (mInfos.length()>0) {
+        mInfoIndex++;
+        if (mInfoIndex>=mInfos.length())
+            mInfoIndex = 0;
     }
-    if (mInfos.length()>0)
-        mInfoIndex = std::min(mInfoIndex+1,mInfos.length()-1);
     updateTip();
 }
 
 void FunctionTooltipWidget::previousTip()
 {
-    if (mInfoIndex==0) {
-        hide();
-        return ;
+    if (mInfos.length()>0) {
+        if (mInfoIndex == 0)
+            mInfoIndex = mInfos.length() - 1;
+        else
+            mInfoIndex--;
     }
-    if (mInfos.length()>0)
-        mInfoIndex = std::max(mInfoIndex-1,0);
     updateTip();
 }
 

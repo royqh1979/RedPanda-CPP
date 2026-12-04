@@ -1,5 +1,6 @@
 Red Panda C++ Version 4.0
 
+  - enhancement: Up/Down key would loop instead of hide function tips when at first/last tip.
   - enhancement: Auto detect string encoding for vars in Debug Local Panel.
   - enhancement: Rewrite the C++ parser with structured declarations, scoped statements, and on-demand type evaluation.
   - enhancement: Make Find References and Rename Symbol scope-aware, with overload selection, linked symbol renaming, and atomic rename previews.
