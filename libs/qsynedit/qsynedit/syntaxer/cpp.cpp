@@ -234,6 +234,8 @@ CppSyntaxer::CppSyntaxer(): Syntaxer()
 
     mStringEscapeSequenceAttribute = std::make_shared<TokenAttribute>(SYNS_AttrStringEscapeSequences);
     addAttribute(mStringEscapeSequenceAttribute);
+    mStringFormatSpecifierAttribute = std::make_shared<TokenAttribute>(SYNS_AttrStringFormatSpecifiers);
+    addAttribute(mStringFormatSpecifierAttribute);
     mVariableAttribute = std::make_shared<TokenAttribute>(SYNS_AttrVariable);
     addAttribute(mVariableAttribute);
     CppSyntaxer::resetState();
@@ -1234,6 +1236,71 @@ void CppSyntaxer::procStringEscapeSeq()
         mRange.state = RangeState::rsChar;
 }
 
+int CppSyntaxer::stringFormatSpecifierEnd(int start) const
+{
+    if (start >= mLineSize || mLine[start] != '%' || start + 1 >= mLineSize)
+        return start;
+    int i = start + 1;
+    if (mLine[i] == '%')
+        return i + 1;
+    auto consumeDigits = [this, &i] {
+        while (i < mLineSize && mLine[i].isDigit())
+            ++i;
+    };
+    int argumentStart = i;
+    consumeDigits();
+    if (i < mLineSize && mLine[i] == '$') {
+        if (i == argumentStart)
+            return start;
+        ++i;
+    } else {
+        i = argumentStart;
+    }
+    static const QLatin1String flags("-+ #0'");
+    while (i < mLineSize && flags.contains(mLine[i]))
+        ++i;
+    if (i < mLineSize && mLine[i] == '*') {
+        ++i;
+        int widthArgumentStart = i;
+        consumeDigits();
+        if (i < mLineSize && mLine[i] == '$') {
+            if (i == widthArgumentStart)
+                return start;
+            ++i;
+        }
+    } else {
+        consumeDigits();
+    }
+    if (i < mLineSize && mLine[i] == '.') {
+        ++i;
+        if (i < mLineSize && mLine[i] == '*') {
+            ++i;
+            int precisionArgumentStart = i;
+            consumeDigits();
+            if (i < mLineSize && mLine[i] == '$') {
+                if (i == precisionArgumentStart)
+                    return start;
+                ++i;
+            }
+        } else {
+            consumeDigits();
+        }
+    }
+    QStringView remaining(mLine.constData() + i, mLineSize - i);
+    if (remaining.startsWith(QStringView(u"hh"))
+            || remaining.startsWith(QStringView(u"ll"))
+            || remaining.startsWith(QStringView(u"I32"))
+            || remaining.startsWith(QStringView(u"I64"))) {
+        i += remaining.startsWith(QStringView(u"I32"))
+                || remaining.startsWith(QStringView(u"I64")) ? 3 : 2;
+    } else if (i < mLineSize && QLatin1String("hlqjzZtLIw").contains(mLine[i])) {
+        ++i;
+    }
+    if (i >= mLineSize || !QLatin1String("diouxXfFeEgGaAcspnmbBCS").contains(mLine[i]))
+        return start;
+    return i + 1;
+}
+
 void CppSyntaxer::procString() {
     Q_ASSERT(mRun < mLineSize);
     mTokenId = TokenId::String;
@@ -1244,6 +1311,12 @@ void CppSyntaxer::procString() {
     } else if (isIdentStartChar(mLine[mRun])) {
         while (mRun < mLineSize && isIdentChar(mLine[mRun]))
             mRun++;
+        return;
+    }
+    int formatEnd = stringFormatSpecifierEnd(mRun);
+    if (formatEnd > mRun) {
+        mTokenId = TokenId::StringFormatSpecifier;
+        mRun = formatEnd;
         return;
     }
     while (mRun < mLineSize) {
@@ -1257,6 +1330,8 @@ void CppSyntaxer::procString() {
                 mRange.state = RangeState::rsStringEscapeSeq;
                 return;
             }
+        } else if (mLine[mRun]=='%' && stringFormatSpecifierEnd(mRun) > mRun) {
+            return;
         } else if (isIdentStartChar(mLine[mRun])) {
             return;
         }
@@ -1596,6 +1671,8 @@ const PTokenAttribute &CppSyntaxer::getTokenAttribute() const
         return mStringAttribute;
     case TokenId::StringEscapeSeq:
         return mStringEscapeSequenceAttribute;
+    case TokenId::StringFormatSpecifier:
+        return mStringFormatSpecifierAttribute;
     case TokenId::RawStringStart:
     case TokenId::RawStringNotEscaping:
     case TokenId::RawStringEnd:
@@ -1642,6 +1719,7 @@ TokenType CppSyntaxer::getTokenType() const
         return TokenType::Space;
     case TokenId::String:
     case TokenId::StringEscapeSeq:
+    case TokenId::StringFormatSpecifier:
     case TokenId::RawStringStart:
     case TokenId::RawStringNotEscaping:
     case TokenId::RawStringEnd:

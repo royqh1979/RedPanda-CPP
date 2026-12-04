@@ -79,6 +79,7 @@ private slots:
     void test_function_tip_filters_and_ranks_overloads();
     void test_rename_class_and_constructor();
     void test_rename_from_constructor();
+    void test_format_specifier_color_scheme_fallback();
     void test_editor_color_scheme_demo_parser_is_self_contained();
     void test_find_in_files_options_persistence();
     void test_line_number_text_editor_mismatch_format();

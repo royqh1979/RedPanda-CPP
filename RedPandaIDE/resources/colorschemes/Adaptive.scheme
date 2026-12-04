@@ -32,6 +32,9 @@
     "Local Variable" : {
         "foreground" : "#2381fe"
     },
+    "Format specifiers" : {
+        "foreground" : "#4bc854"
+    },
     "Number" : {
         "foreground" : "#4bc854"
     },

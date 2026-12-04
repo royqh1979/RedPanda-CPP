@@ -8534,6 +8534,11 @@
         <translation>Escape-последовательности</translation>
     </message>
     <message>
+        <location filename="../src/colorscheme.cpp" line="517"/>
+        <source>Format Specifiers</source>
+        <translation>Спецификаторы формата</translation>
+    </message>
+    <message>
         <location filename="../src/colorscheme.cpp" line="512"/>
         <source>Symbol</source>
         <translation>Символ</translation>

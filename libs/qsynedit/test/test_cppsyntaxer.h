@@ -20,6 +20,9 @@ private slots:
     void test_string_literal2();
     void test_string_literal3();
     void test_escape_sequence_tokens();
+    void test_string_space_and_escape_states();
+    void test_format_specifier_tokens();
+    void test_format_specifier_invalid_tokens();
 
     void test_rawstring_literal1();
     void test_rawstring_literal2();

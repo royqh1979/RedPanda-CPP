@@ -83,6 +83,13 @@
 		"underlined" : false,
 		"strikeout" : false
 	},
+	"Format specifiers" : {
+		"foreground" : "#B5CEA8",
+		"bold" : false,
+		"italic" : false,
+		"underlined" : false,
+		"strikeout" : false
+	},
 	"Number" : {
 		"foreground" : "#B5CEA8",
 		"bold" : false,
