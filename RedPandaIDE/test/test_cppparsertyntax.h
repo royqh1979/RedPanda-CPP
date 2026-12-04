@@ -18,6 +18,7 @@ private slots:
     void test_cppreference_structured_binding_syntax();
     void test_cppreference_range_for_syntax();
     void test_cppreference_ranges_syntax();
+    void test_gnu_attributes_before_function_declarations();
 };
 
 

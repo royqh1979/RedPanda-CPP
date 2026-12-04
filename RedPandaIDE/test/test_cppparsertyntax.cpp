@@ -141,6 +141,34 @@ void TestCppParserSyntax::test_cppreference_range_for_syntax()
     QCOMPARE(std::dynamic_pointer_cast<Statement>(mParser->findStatementOf(file, "a", 16))->args, "[]");
 }
 
+void TestCppParserSyntax::test_gnu_attributes_before_function_declarations()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QString file = tmp.filePath("attributes.cpp");
+    QVERIFY(writeLines(file, {
+        "__attribute__((__format__(__gnu_printf__,1,2))) __attribute__((__nonnull__(1)))",
+        "int global_print(const char *__restrict format, ...);",
+        "extern \"C++\" {",
+        "__attribute__((__format__(__gnu_printf__,1,2))) __attribute__((__nonnull__(1)))",
+        "int block_print(const char *format, ...);",
+        "}",
+        "extern \"C\" {",
+        "__attribute__((__format__(__gnu_printf__,1,2))) __attribute__((__nonnull__(1)))",
+        "int c_print(const char *__restrict__ format, ...);",
+        "}"
+    }));
+    CppParser::parseFileBlocking(mParser, file, "");
+
+    for (const char *name : {"global_print", "block_print", "c_print"}) {
+        PStatement statement = mParser->findStatement(QString::fromLatin1(name));
+        QVERIFY2(statement, name);
+        QCOMPARE(statement->kind, StatementKind::Function);
+        QCOMPARE(std::dynamic_pointer_cast<Statement>(statement)->args,
+                 "(const char *format,...)");
+    }
+}
+
 void TestCppParserSyntax::test_cppreference_ranges_syntax()
 {
     QString file = parseSyntaxResource(mParser, "ranges.cpp");

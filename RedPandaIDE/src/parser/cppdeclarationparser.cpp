@@ -696,7 +696,8 @@ bool CppDeclarationParser::parseDeclarator(DeclaratorInfo &result)
                 derivation.qualifiers.setFlag(TypeQualifier::Const);
             else if (mCursor.consume("volatile"))
                 derivation.qualifiers.setFlag(TypeQualifier::Volatile);
-            else
+            else if (mCursor.consume("__restrict") || mCursor.consume("__restrict__")) {
+            } else
                 break;
         }
         prefix.append(derivation);
@@ -714,7 +715,8 @@ bool CppDeclarationParser::parseDeclarator(DeclaratorInfo &result)
                     derivation.qualifiers.setFlag(TypeQualifier::Const);
                 else if (mCursor.consume("volatile"))
                     derivation.qualifiers.setFlag(TypeQualifier::Volatile);
-                else
+                else if (mCursor.consume("__restrict") || mCursor.consume("__restrict__")) {
+                } else
                     break;
             }
             prefix.append(derivation);

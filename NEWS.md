@@ -2,6 +2,7 @@ Red Panda C++ Version 4.0
 
   - enhancement: Up/Down key would loop instead of hide function tips when at first/last tip.
   - enhancement: Auto detect string encoding for vars in Debug Local Panel.
+  - fix: Parse GNU __restrict/__restrict__ pointer qualifiers in function declarations, restoring function tips for C headers such as stdio.h.
   - enhancement: Rewrite the C++ parser with structured declarations, scoped statements, and on-demand type evaluation.
   - enhancement: Make Find References and Rename Symbol scope-aware, with overload selection, linked symbol renaming, and atomic rename previews.
   - enhancement: Support atomic symbol renaming across project files while rejecting declarations, definitions, or references outside the project.

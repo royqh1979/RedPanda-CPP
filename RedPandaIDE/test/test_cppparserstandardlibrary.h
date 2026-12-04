@@ -29,6 +29,8 @@ private slots:
     void test_standard_library_nothrow_invocable();
     void test_standard_library_type_traits_builtins();
     void test_standard_library_atomic_macros();
+    void test_standard_library_c_function_candidates_data();
+    void test_standard_library_c_function_candidates();
     void test_standard_library_c_headers();
     void test_standard_library_filesystem();
     void test_standard_library_conversion_declarations();
