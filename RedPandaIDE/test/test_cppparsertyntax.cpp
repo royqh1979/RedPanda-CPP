@@ -169,6 +169,193 @@ void TestCppParserSyntax::test_gnu_attributes_before_function_declarations()
     }
 }
 
+void TestCppParserSyntax::test_gnu_declaration_extensions_data()
+{
+    QTest::addColumn<QString>("declaration");
+    QTest::addColumn<QString>("symbol");
+    QTest::addColumn<QString>("expectedType");
+    QTest::addColumn<int>("expectedKind");
+    QTest::addColumn<bool>("expectedInline");
+    QTest::addColumn<bool>("expectedVolatile");
+    QTest::addColumn<bool>("clangOnly");
+
+    QTest::newRow("inline-long")
+            << "__inline__ int function();" << "function" << "int"
+            << static_cast<int>(StatementKind::Function) << true << false << false;
+    QTest::newRow("inline-short")
+            << "__inline int function();" << "function" << "int"
+            << static_cast<int>(StatementKind::Function) << true << false << false;
+    QTest::newRow("volatile")
+            << "__volatile__ int value;" << "value" << "volatile int"
+            << static_cast<int>(StatementKind::Variable) << false << true << false;
+    QTest::newRow("decltype-standard-control")
+            << "decltype(1) inferred;" << "inferred" << "int"
+            << static_cast<int>(StatementKind::Variable) << false << false << false;
+    QTest::newRow("typeof")
+            << "__typeof__(1) inferred;" << "inferred" << "int"
+            << static_cast<int>(StatementKind::Variable) << false << false << false;
+    QTest::newRow("typeof-short")
+            << "__typeof(1) inferred;" << "inferred" << "int"
+            << static_cast<int>(StatementKind::Variable) << false << false << false;
+    QTest::newRow("declspec")
+            << "__declspec(noinline) int function();" << "function" << "int"
+            << static_cast<int>(StatementKind::Function) << false << false << false;
+    QTest::newRow("cdecl")
+            << "__cdecl int function();" << "function" << "int"
+            << static_cast<int>(StatementKind::Function) << false << false << false;
+    QTest::newRow("stdcall")
+            << "__stdcall int function();" << "function" << "int"
+            << static_cast<int>(StatementKind::Function) << false << false << false;
+    QTest::newRow("thiscall")
+            << "__thiscall int function();" << "function" << "int"
+            << static_cast<int>(StatementKind::Function) << false << false << false;
+    QTest::newRow("fastcall")
+            << "__fastcall int function();" << "function" << "int"
+            << static_cast<int>(StatementKind::Function) << false << false << false;
+    QTest::newRow("vectorcall")
+            << "__vectorcall int function();" << "function" << "int"
+            << static_cast<int>(StatementKind::Function) << false << false << true;
+    QTest::newRow("forceinline")
+            << "__forceinline int function();" << "function" << "int"
+            << static_cast<int>(StatementKind::Function) << true << false << true;
+    QTest::newRow("ptr64")
+            << "int *__ptr64 value;" << "value" << "int *"
+            << static_cast<int>(StatementKind::Variable) << false << false << true;
+    QTest::newRow("unaligned")
+            << "__unaligned int value;" << "value" << "int"
+            << static_cast<int>(StatementKind::Variable) << false << false << true;
+    QTest::newRow("asm-label")
+            << "int function() __asm__(\"label\");" << "function" << "int"
+            << static_cast<int>(StatementKind::Function) << false << false << false;
+}
+
+void TestCppParserSyntax::test_gnu_declaration_extensions()
+{
+    QFETCH(QString, declaration);
+    QFETCH(QString, symbol);
+    QFETCH(QString, expectedType);
+    QFETCH(int, expectedKind);
+    QFETCH(bool, expectedInline);
+    QFETCH(bool, expectedVolatile);
+    QFETCH(bool, clangOnly);
+
+    for (CppCompilerType compilerType : {CppCompilerType::GCC, CppCompilerType::Clang}) {
+        init_parser();
+        if (compilerType == CppCompilerType::Clang)
+            mParser->addHardDefineByLine("#define __clang__ 1");
+        QCOMPARE(mParser->compilerType(), compilerType);
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        QString file = tmp.filePath("extension.cpp");
+        QVERIFY(writeLines(file, {declaration}));
+        CppParser::parseFileBlocking(mParser, file, "");
+
+        PStatement statement = mParser->findStatement(symbol);
+        if (compilerType == CppCompilerType::GCC && clangOnly) {
+            if (!statement)
+                continue;
+            auto normal = std::dynamic_pointer_cast<Statement>(statement);
+            QVERIFY(normal);
+            QVERIFY(statementType(statement) != expectedType);
+            if (expectedInline)
+                QVERIFY(!normal->declSpecifierProperties.testFlag(DeclSpecifierProperty::Inline));
+            if (expectedVolatile)
+                QVERIFY(!normal->typeInfo.qualifiers.testFlag(TypeQualifier::Volatile));
+            continue;
+        }
+        QVERIFY(statement);
+        QCOMPARE(static_cast<int>(statement->kind), expectedKind);
+        if (declaration.contains("decltype") || declaration.contains("__typeof")) {
+            CppTokenizer tokenizer;
+            tokenizer.tokenize({symbol});
+            EvalResult result = mParser->evalExpression(file, tokenizer.tokens(), nullptr);
+            QVERIFY(result.isValid());
+            QCOMPARE(result.type.toString(), expectedType);
+        } else {
+            QCOMPARE(statementType(statement), expectedType);
+        }
+        auto normal = std::dynamic_pointer_cast<Statement>(statement);
+        QCOMPARE(normal->declSpecifierProperties.testFlag(DeclSpecifierProperty::Inline),
+                 expectedInline);
+        QCOMPARE(normal->typeInfo.qualifiers.testFlag(TypeQualifier::Volatile),
+                 expectedVolatile);
+        if (declaration.contains("__asm__"))
+            QVERIFY(!mParser->findStatement("__asm__"));
+    }
+}
+
+void TestCppParserSyntax::test_gnu_alignof_expressions_data()
+{
+    QTest::addColumn<QString>("expression");
+    QTest::newRow("standard-control") << "alignof(int)";
+    QTest::newRow("gnu-long") << "__alignof__(int)";
+    QTest::newRow("gnu-short") << "__alignof(int)";
+}
+
+void TestCppParserSyntax::test_gnu_alignof_expressions()
+{
+    QFETCH(QString, expression);
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QString file = tmp.filePath("alignof.cpp");
+    QVERIFY(writeLines(file, {"int value;"}));
+    CppParser::parseFileBlocking(mParser, file, "");
+
+    CppTokenizer tokenizer;
+    tokenizer.tokenize({expression});
+    EvalResult result = mParser->evalExpression(file, tokenizer.tokens(), nullptr);
+    QVERIFY(result.isValid());
+    QCOMPARE(result.type.qualifiedName, "std::size_t");
+}
+
+void TestCppParserSyntax::test_gnu_builtin_type_expressions_data()
+{
+    QTest::addColumn<QString>("declaration");
+    QTest::addColumn<QString>("expression");
+    QTest::addColumn<QString>("expectedType");
+    QTest::newRow("int128") << "__int128 value;" << "value + 1" << "__int128";
+    QTest::newRow("signed-int128") << "signed __int128 value;" << "value + 1" << "__int128";
+    QTest::newRow("signed-int128-reversed")
+            << "__int128 signed value;" << "value + 1" << "__int128";
+    QTest::newRow("unsigned-int128") << "unsigned __int128 value;" << "value + 1"
+                                     << "unsigned __int128";
+    QTest::newRow("unsigned-int128-reversed")
+            << "__int128 unsigned value;" << "value + 1" << "unsigned __int128";
+    QTest::newRow("float128") << "__float128 value;" << "value + 1.0" << "__float128";
+    QTest::newRow("float128-long-double")
+            << "__float128 value; long double other;" << "value + other" << "__float128";
+    QTest::newRow("complex-gnu") << "__complex__ double value;" << "value + 1.0"
+                                  << "double _Complex";
+    QTest::newRow("complex-gnu-reversed") << "double __complex__ value;" << "value + 1.0"
+                                           << "double _Complex";
+    QTest::newRow("complex-standard-control") << "_Complex double value;" << "value + 1.0"
+                                                << "double _Complex";
+    QTest::newRow("complex-mixed-real")
+            << "__complex__ double value; long double other;" << "value + other"
+            << "long double _Complex";
+    QTest::newRow("complex-integer-floating")
+            << "__complex__ int value; float other;" << "value + other" << "float _Complex";
+}
+
+void TestCppParserSyntax::test_gnu_builtin_type_expressions()
+{
+    QFETCH(QString, declaration);
+    QFETCH(QString, expression);
+    QFETCH(QString, expectedType);
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QString file = tmp.filePath("builtin_type.cpp");
+    QVERIFY(writeLines(file, {declaration}));
+    CppParser::parseFileBlocking(mParser, file, "");
+    QVERIFY(mParser->findStatement("value"));
+
+    CppTokenizer tokenizer;
+    tokenizer.tokenize({expression});
+    EvalResult result = mParser->evalExpression(file, tokenizer.tokens(), nullptr);
+    QVERIFY(result.isValid());
+    QCOMPARE(result.type.toString(), expectedType);
+}
+
 void TestCppParserSyntax::test_cppreference_ranges_syntax()
 {
     QString file = parseSyntaxResource(mParser, "ranges.cpp");

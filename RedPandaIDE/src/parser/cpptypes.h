@@ -176,7 +176,8 @@ struct TypeInfo {
 enum class ArithmeticCategory {
     None,
     Integral,
-    Floating
+    Floating,
+    Complex
 };
 
 ArithmeticCategory arithmeticCategory(const TypeInfo &type);

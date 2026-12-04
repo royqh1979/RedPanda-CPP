@@ -291,10 +291,19 @@ bool isBuiltinTypeName(const QString &name)
         "unsigned int", "long", "long int", "signed long", "signed long int", "unsigned long",
         "unsigned long int", "long long", "long long int", "signed long long",
         "signed long long int", "unsigned long long", "unsigned long long int", "float",
-        "double", "long double", "float _Complex", "double _Complex", "long double _Complex",
-        "_Complex float", "_Complex double", "_Complex long double"
+        "double", "long double", "__int128", "signed __int128", "unsigned __int128",
+        "__int128 signed", "__int128 unsigned", "__float128"
     };
-    return names.contains(name.simplified());
+    QString simplified = name.simplified();
+    if (simplified.startsWith("__complex__ "))
+        simplified = simplified.mid(12) + " _Complex";
+    else if (simplified.startsWith("_Complex "))
+        simplified = simplified.mid(9) + " _Complex";
+    else if (simplified.endsWith(" __complex__"))
+        simplified = simplified.left(simplified.size() - 12) + " _Complex";
+    if (simplified.endsWith(" _Complex"))
+        return isBuiltinTypeName(simplified.left(simplified.size() - 9));
+    return names.contains(simplified);
 }
 
 bool isBuiltinType(const TypeInfo &type)
@@ -2039,8 +2048,14 @@ CppTypeResolver::ClassInstance CppTypeResolver::resolveTypeInstance(
         derivation.parameters = resolvedParameters;
     }
 
-    const QString decltypePrefix = "decltype(";
-    if (text.startsWith(decltypePrefix) && text.endsWith(")")) {
+    QString decltypePrefix;
+    for (const QString &prefix : {QString("decltype("), QString("__typeof("), QString("__typeof__(")}) {
+        if (text.startsWith(prefix) && text.endsWith(")")) {
+            decltypePrefix = prefix;
+            break;
+        }
+    }
+    if (!decltypePrefix.isEmpty()) {
         CppTokenizer tokenizer;
         tokenizer.tokenize({text.mid(decltypePrefix.size(),
                                       text.size() - decltypePrefix.size() - 1)});

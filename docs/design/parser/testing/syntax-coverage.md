@@ -32,6 +32,7 @@
 | `noexcept` / `noexcept(expr)` | 部分支持 | 声明保存和选中调用求值已覆盖；部分构造函数、成员指针等路径仍返回 Unknown | `cpptype-evaluation-design.md` 的异常规格边界 |
 | `static`、`extern`、`register`、`thread_local`、`mutable` 等说明符 | 部分支持 | 保存声明属性并参与定义/合并；不同语境的语义分别测试 | `TestCppParserInvalidation`、static/extern 测试 |
 | `[[...]]`、GNU attribute、`alignas` | 部分支持 | 正确消费并保留后续声明；不建立属性语义模型 | Tokenizer/DeclarationParser 测试 |
+| GNU/MS 扩展说明符和类型 | 部分支持 | 已覆盖代表性 inline、volatile、typeof、调用约定、ptr64/unaligned、alignof、int128/float128 和 complex；调用约定等不建立额外语义，alignof 只求结果类型 | `compiler-extension-audit.md` 及三组 GNU 扩展测试 |
 | 函数 `=default` / `=delete` | 支持 | 区分定义存在性；deleted 不作为可用重载候选 | 函数语法与 goto/重载测试 |
 | 函数 try block 和 catch 参数 | 支持 | 保存函数定义、作用域和异常参数 | `functions.cpp` 中 `f2` |
 

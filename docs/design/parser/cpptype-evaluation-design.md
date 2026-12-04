@@ -599,6 +599,14 @@ const 数量猜测。后续设计至少需要区分“声明结构相同、cv �
 - `auto` 值推导去除引用和顶层 cv，`auto&/auto&&` 按声明保留并应用上述规则；
 - 不做额外数组到指针 decay，除非具体函数参数推导规则明确要求。
 
+### 8. 内建算术类型与 sizeof 系列
+
+内建算术类型统一分为 Integral、Floating 和 Complex。声明保留源码中的 `qualifiedNameText`；GNU `__typeof`/`__typeof__` 与标准 `decltype` 共用表达式求值路径，不另建一套名称解析规则。算术计算前再规范类型名：`__complex__ double`、`double __complex__` 和 `_Complex double` 均映射为 `double _Complex`，其它复数形式采用相同规则。
+
+`__int128` 按 128 位整数处理，区分 signed/unsigned 并参与现有整型提升和通常算术转换；`__float128` 的浮点等级高于 long double。复数参与二元算术时，先对两侧的对应实数类型执行通常算术转换，再生成对应的 Complex 结果，不能只比较整数与浮点共用的数值 rank。复数自身不在整型提升中降级或转换。
+
+sizeof、标准/GNU alignof 的结果类型均为 `std::size_t`。当前只恢复表达式类型，不计算对象大小、对齐值或复数值；不得把这一能力描述为常量布局计算。
+
 ## 求值上下文、终止与 memo
 
 ### 按需实例化原则

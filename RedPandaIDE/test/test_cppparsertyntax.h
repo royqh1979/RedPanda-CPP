@@ -19,6 +19,12 @@ private slots:
     void test_cppreference_range_for_syntax();
     void test_cppreference_ranges_syntax();
     void test_gnu_attributes_before_function_declarations();
+    void test_gnu_declaration_extensions_data();
+    void test_gnu_declaration_extensions();
+    void test_gnu_alignof_expressions_data();
+    void test_gnu_alignof_expressions();
+    void test_gnu_builtin_type_expressions_data();
+    void test_gnu_builtin_type_expressions();
 };
 
 

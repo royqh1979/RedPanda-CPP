@@ -4,6 +4,7 @@ Red Panda C++ Version 4.0
   - enhancement: Auto detect string encoding for vars in Debug Local Panel.
   - fix: Replay every matching occurrence of repeatedly included unguarded headers without overwriting earlier conditions or rebuilding stable statements.
   - fix: Parse GNU __restrict/__restrict__ pointer qualifiers in function declarations, restoring function tips for C headers such as stdio.h.
+  - enhancement: Support common GNU/MS declaration specifiers and expression types for typeof/alignof, __int128, __float128, and complex values.
   - enhancement: Rewrite the C++ parser with structured declarations, scoped statements, and on-demand type evaluation.
   - enhancement: Make Find References and Rename Symbol scope-aware, with overload selection, linked symbol renaming, and atomic rename previews.
   - enhancement: Support atomic symbol renaming across project files while rejecting declarations, definitions, or references outside the project.

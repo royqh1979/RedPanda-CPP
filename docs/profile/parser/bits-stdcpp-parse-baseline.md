@@ -2,8 +2,8 @@
 
 ## 1. 场景与方法
 
-- 第 4 节旧对照提交：`48119372 Fix std::function evaluation`；最新验收工作区见第 2 节。
-- 工具链：GCC 15.3 + libstdc++，C++17，Qt 5 Release；直接运行 `test-cppparser`，不使用 gdb。
+- 第 5 节旧对照提交：`48119372 Fix std::function evaluation`；最新验收工作区见第 7 节。
+- 工具链：GCC 15.3 + libstdc++ 与 Clang 23.1.5 + libc++ 分别测量，C++17，Qt 5 Release；直接运行 `test-cppparser`，不使用 gdb。
 - 测试入口：`TestCppParserStandardLibrary::test_standard_library_parse_baseline`。
 - 输入主文件包含 `<bits/stdc++.h>`，并声明、使用 `std::vector<std::string>`。
 - 正式基线为连续三次完整解析；`completeParseMs` 不包含测试初始化和清理。
@@ -91,3 +91,31 @@ LC_ALL=C QT_FORCE_STDERR_LOGGING=1 ./test-cppparser \
 - Statement model：60753 次 add，共 10.6 ms。
 
 当前没有单一占总耗时多数的 resolver self-time 尖峰。后续优化应先做相邻提交 A/B，区分累计功能成本与具体改动收益；不得用跳过必要类型解析来降低数字。
+
+## 7. 2026-12-04 编译器扩展修复验收
+
+本次使用两个独立 Release 构建目录，GCC 与 Clang 分别运行三次 `test_standard_library_parse_baseline`。两套工具链的耗时和 Statement 数量不合并统计；Release、Debug 全量回归均为 7/7 通过。
+
+### GCC 15.3 + libstdc++
+
+| 次数 | Preprocess | Tokenize | Parse declarations | Build statements | Declaration 合计 | 完整解析 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 316 | 103 | 305 | 79 | 590 | 1011 |
+| 2 | 306 | 101 | 282 | 79 | 563 | 972 |
+| 3 | 307 | 101 | 272 | 78 | 555 | 965 |
+| **中位数** | **307** | **101** | **282** | **79** | **563** | **972** |
+
+单位均为 ms。三次 Statement 数量均为 **61363**。完整解析中位数比第 2 节的 1006 ms 低 34 ms；这不是相邻提交的严格 A/B，不能把差异全部归因于静态集合分派。
+
+Statement 比第 2 节净增 15 项已逐项核对：`numeric_limits<unsigned __int128>` 恢复 9 个合法静态函数及各自 `__func__`，共新增 18 项；同时不再生成 2 个错误的 `__volatile__::__asm__` 局部 Statement 和 1 个误命名的 `__int128` 成员，净变化为 +15。其它文本差异包括 `__inline__` 不再混入返回类型，以及部分共享 Statement 的导航声明位置更新为实际可解析的位置。
+
+### Clang 23.1.5 + libc++
+
+| 次数 | Preprocess | Tokenize | Parse declarations | Build statements | Declaration 合计 | 完整解析 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 332 | 90 | 85 | 102 | 400 | 824 |
+| 2 | 330 | 90 | 87 | 105 | 407 | 829 |
+| 3 | 337 | 91 | 88 | 105 | 407 | 837 |
+| **中位数** | **332** | **90** | **87** | **105** | **407** | **829** |
+
+单位均为 ms。三次 Statement 数量均为 **57135**。两套标准库的 Statement 模型和头文件实现不同，不能用 GCC 的 61363 与 Clang 的 57135 判断解析完整性。

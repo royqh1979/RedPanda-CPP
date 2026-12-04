@@ -221,7 +221,8 @@ EvalResult CppExpressionEvaluator::evaluateUnary(
         evaluated.kind = EvalStatementKind::Literal;
         return evaluated;
     }
-    if (unaryOperator == "sizeof") {
+    static const QSet<QString> sizeOperators{"sizeof", "alignof", "__alignof", "__alignof__"};
+    if (sizeOperators.contains(unaryOperator)) {
         ++index;
         if (index < tokens.count() && tokens[index].text == "(") {
             int close = tokens[index].matchIndex;

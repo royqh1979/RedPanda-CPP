@@ -41,6 +41,7 @@ class CppDeclarationParser
 {
 public:
     explicit CppDeclarationParser(CppTokenCursor &cursor,
+                                  const CppEvaluationOptions &options = {},
                                   SyntheticNameGenerator syntheticNameGenerator = {});
 
     bool parseDeclaration(DeclarationInfo &result);
@@ -55,7 +56,6 @@ public:
     bool parseTemplatePattern(DeclaratorInfo &result, const CppTokenCursor::Checkpoint &nameStart,
                               const CppTokenCursor::Checkpoint &nameEnd);
     QString parseQualifiedNameText();
-    void setCppVersion(int cppVersion) { mCppVersion = cppVersion; }
     void setCurrentClassName(const QString &className);
     QString currentClassName() const { return mClassName; }
     int templateParameterCheckpoint() const { return mTemplateParameters.count(); }
@@ -90,6 +90,7 @@ private:
     void applyTrailingReturn(TypeDerivation &function);
     bool isBuiltinType(const QString &text) const;
     bool isDeclarationDelimiter(const QString &text) const;
+    bool consumePointerQualifier(TypeDerivation &derivation);
 
     struct TemplateParameterEntry {
         QString original;
@@ -101,7 +102,7 @@ private:
     QVector<TemplateParameterEntry> mTemplateParameters;
     SyntheticNameGenerator mSyntheticNameGenerator;
     int mSyntheticId = 0;
-    int mCppVersion = CppVersion::Cpp17;
+    CppEvaluationOptions mOptions;
 };
 
 #endif // CPPDECLARATIONPARSER_H

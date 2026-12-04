@@ -37,8 +37,7 @@ bool CppParserComponentTestCase::parseDeclarationText(const QString &text, Decla
     CppTokenizer tokenizer;
     tokenizer.tokenize(text.split('\n'));
     CppTokenCursor cursor(tokenizer);
-    CppDeclarationParser parser(cursor);
-    parser.setCppVersion(cppVersion);
+    CppDeclarationParser parser(cursor, {CppCompilerType::GCC, cppVersion});
     return parser.parseDeclaration(result);
 }
 
@@ -48,8 +47,7 @@ bool CppParserComponentTestCase::parseSyntaxText(const QString &text, QVector<De
     CppTokenizer tokenizer;
     tokenizer.tokenize(text.split('\n'));
     CppTokenCursor cursor(tokenizer);
-    CppSyntaxParser parser(cursor);
-    parser.setCppVersion(cppVersion);
+    CppSyntaxParser parser(cursor, {CppCompilerType::GCC, cppVersion});
     while (!cursor.atEnd()) {
         if (cursor.current().kind == CppTokenizer::TokenKind::Preprocessor
                 || cursor.current().kind == CppTokenizer::TokenKind::FileBoundary) {
