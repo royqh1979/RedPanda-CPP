@@ -589,6 +589,235 @@ void TestCppRefactor::test_rename_project_open_editor_undo_and_stale()
     QCOMPARE(QString::fromUtf8(input.readAll()).trimmed(), "void renamed();");
 }
 
+void TestCppRefactor::test_rename_project_after_tu_macro_replay_mismatch()
+{
+    QString config = QDir::current().absoluteFilePath("tmp/replay_config.h");
+    QString a = QDir::current().absoluteFilePath("tmp/replay_a.cpp");
+    QString b = QDir::current().absoluteFilePath("tmp/replay_b.cpp");
+    QString definition = QDir::current().absoluteFilePath("tmp/replay_definition.cpp");
+    mFiles[config] = QStringList{
+        "#ifdef USE_OTHER",
+        "#define DECLARED_SYMBOL other",
+        "#else",
+        "#define DECLARED_SYMBOL value",
+        "#endif"
+    };
+    mFiles[a] = QStringList{
+        "#include <replay_config.h>", "extern int value;", "void a(){value=1;}"};
+    mFiles[b] = QStringList{
+        "#define USE_OTHER 1", "#include <replay_config.h>",
+        "extern int other;", "void b(){other=2;}"};
+    mFiles[definition] = QStringList{"int value = 0;", "int other = 0;"};
+    mMainFile = a;
+    setProjectFiles({a, b, definition});
+    QFile configOutput(config);
+    QVERIFY(configOutput.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    configOutput.write(mFiles.value(config).join('\n').toUtf8());
+    configOutput.close();
+    mParser->addIncludePath(QDir::current().absoluteFilePath("tmp"));
+    CppParser::parseFileBlocking(mParser, a, "");
+
+    auto editor = makeEditor(a);
+    auto otherEditor = makeEditor(b);
+    auto definitionEditor = makeEditor(definition);
+    QList<std::shared_ptr<Editor>> editors{editor, otherEditor, definitionEditor};
+    CppRefactor::ContentProvider contentProvider = [&](const QString &fileName,
+                                                       QStringList &buffer) {
+        for (const auto &item : editors) {
+            if (item->filename() == fileName) {
+                buffer = item->content();
+                return true;
+            }
+        }
+        if (!mFiles.contains(fileName))
+            return false;
+        buffer = mFiles.value(fileName);
+        return true;
+    };
+    CppRefactor::EditorProvider editorProvider = [&](const QString &fileName) -> Editor * {
+        for (const auto &item : editors) {
+            if (item->filename() == fileName)
+                return item.get();
+        }
+        return nullptr;
+    };
+    CppRefactor refactor(mProject, contentProvider, editorProvider);
+    SymbolReferenceResults results;
+    QCOMPARE(refactor.prepareRename(editor.get(), {9, 2}, "renamed", std::nullopt, results),
+             RenameResult::Success);
+    QCOMPARE(results.count(), 3);
+    QCOMPARE(results.files.size(), 2);
+    QCOMPARE(refactor.applyRename(editor.get(), results, "renamed"), RenameResult::Success);
+
+    QHash<QString, QStringList> expected{
+        {a, {"#include <replay_config.h>", "extern int renamed;", "void a(){renamed=1;}"}},
+        {definition, {"int renamed = 0;", "int other = 0;"}}
+    };
+    QCOMPARE(editor->content(), expected.value(a));
+    QCOMPARE(definitionEditor->content(), expected.value(definition));
+    QCOMPARE(otherEditor->content(), mFiles.value(b));
+    for (const auto &item : {editor, definitionEditor}) {
+        QVERIFY(item->canUndo());
+        item->undo();
+        QCOMPARE(item->content(), mFiles.value(item->filename()));
+        item->redo();
+        QCOMPARE(item->content(), expected.value(item->filename()));
+    }
+}
+
+void TestCppRefactor::test_rename_project_after_partial_occurrence_replay()
+{
+    QString repeated = QDir::current().absoluteFilePath("tmp/repeat_project.h");
+    QString a = QDir::current().absoluteFilePath("tmp/partial_a.cpp");
+    QString b = QDir::current().absoluteFilePath("tmp/partial_b.cpp");
+    QString definition = QDir::current().absoluteFilePath("tmp/partial_definition.cpp");
+    mFiles[repeated] = QStringList{"#define REPLAY_VALUE 1"};
+    mFiles[a] = QStringList{
+        "#include <repeat_project.h>", "#include <repeat_project.h>",
+        "extern int value;", "void a(){value=1;}"};
+    mFiles[b] = QStringList{
+        "#include <repeat_project.h>", "void b(){value=2;}"};
+    mFiles[definition] = QStringList{"int value = 0;"};
+    mMainFile = a;
+    setProjectFiles({a, b, definition});
+    QFile repeatedOutput(repeated);
+    QVERIFY(repeatedOutput.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    repeatedOutput.write(mFiles.value(repeated).join('\n').toUtf8());
+    repeatedOutput.close();
+    mParser->addIncludePath(QDir::current().absoluteFilePath("tmp"));
+    CppParser::parseFileBlocking(mParser, a, "");
+
+    mFiles[a] = QStringList{
+        "#include <repeat_project.h>", "extern int value;", "void a(){value=1;}"};
+    auto editor = makeEditor(a);
+    auto otherEditor = makeEditor(b);
+    auto definitionEditor = makeEditor(definition);
+    QList<std::shared_ptr<Editor>> editors{editor, otherEditor, definitionEditor};
+    CppRefactor::ContentProvider contentProvider = [&](const QString &fileName,
+                                                       QStringList &buffer) {
+        for (const auto &item : editors) {
+            if (item->filename() == fileName) {
+                buffer = item->content();
+                return true;
+            }
+        }
+        if (!mFiles.contains(fileName))
+            return false;
+        buffer = mFiles.value(fileName);
+        return true;
+    };
+    CppRefactor::EditorProvider editorProvider = [&](const QString &fileName) -> Editor * {
+        for (const auto &item : editors) {
+            if (item->filename() == fileName)
+                return item.get();
+        }
+        return nullptr;
+    };
+    CppRefactor refactor(mProject, contentProvider, editorProvider);
+    SymbolReferenceResults results;
+    QCOMPARE(refactor.prepareRename(editor.get(), {9, 2}, "renamed", std::nullopt, results),
+             RenameResult::Success);
+    QCOMPARE(results.count(), 4);
+    QCOMPARE(results.files.size(), 3);
+    QCOMPARE(refactor.applyRename(editor.get(), results, "renamed"), RenameResult::Success);
+
+    QHash<QString, QStringList> expected{
+        {a, {"#include <repeat_project.h>", "extern int renamed;", "void a(){renamed=1;}"}},
+        {b, {"#include <repeat_project.h>", "void b(){renamed=2;}"}},
+        {definition, {"int renamed = 0;"}}
+    };
+    for (const auto &item : {editor, otherEditor, definitionEditor}) {
+        QCOMPARE(item->content(), expected.value(item->filename()));
+        QVERIFY(item->canUndo());
+        item->undo();
+        QCOMPARE(item->content(), mFiles.value(item->filename()));
+        item->redo();
+        QCOMPARE(item->content(), expected.value(item->filename()));
+    }
+}
+
+void TestCppRefactor::test_rename_project_after_include_order_replay_mismatch()
+{
+    QString first = QDir::current().absoluteFilePath("tmp/order_first.h");
+    QString second = QDir::current().absoluteFilePath("tmp/order_second.h");
+    QString a = QDir::current().absoluteFilePath("tmp/order_a.cpp");
+    QString b = QDir::current().absoluteFilePath("tmp/order_b.cpp");
+    QString definition = QDir::current().absoluteFilePath("tmp/order_definition.cpp");
+    mFiles[first] = QStringList{"#define FIRST_SEEN 1"};
+    mFiles[second] = QStringList{
+        "#ifdef FIRST_SEEN",
+        "#define ORDERED_SYMBOL value",
+        "#else",
+        "#define ORDERED_SYMBOL other",
+        "#endif"
+    };
+    mFiles[a] = QStringList{
+        "#include <order_first.h>", "#include <order_second.h>",
+        "extern int value;", "void a(){value=1;}"};
+    mFiles[b] = QStringList{
+        "#include <order_second.h>", "#include <order_first.h>",
+        "extern int other;", "void b(){other=2;}"};
+    mFiles[definition] = QStringList{"int value = 0;", "int other = 0;"};
+    mMainFile = a;
+    setProjectFiles({a, b, definition});
+    for (const QString &header : {first, second}) {
+        QFile output(header);
+        QVERIFY(output.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        output.write(mFiles.value(header).join('\n').toUtf8());
+        output.close();
+    }
+    mParser->addIncludePath(QDir::current().absoluteFilePath("tmp"));
+    CppParser::parseFileBlocking(mParser, a, "");
+
+    auto editor = makeEditor(a);
+    auto otherEditor = makeEditor(b);
+    auto definitionEditor = makeEditor(definition);
+    QList<std::shared_ptr<Editor>> editors{editor, otherEditor, definitionEditor};
+    CppRefactor::ContentProvider contentProvider = [&](const QString &fileName,
+                                                       QStringList &buffer) {
+        for (const auto &item : editors) {
+            if (item->filename() == fileName) {
+                buffer = item->content();
+                return true;
+            }
+        }
+        if (!mFiles.contains(fileName))
+            return false;
+        buffer = mFiles.value(fileName);
+        return true;
+    };
+    CppRefactor::EditorProvider editorProvider = [&](const QString &fileName) -> Editor * {
+        for (const auto &item : editors) {
+            if (item->filename() == fileName)
+                return item.get();
+        }
+        return nullptr;
+    };
+    CppRefactor refactor(mProject, contentProvider, editorProvider);
+    SymbolReferenceResults results;
+    QCOMPARE(refactor.prepareRename(editor.get(), {9, 3}, "renamed", std::nullopt, results),
+             RenameResult::Success);
+    QCOMPARE(results.count(), 3);
+    QCOMPARE(results.files.size(), 2);
+    QCOMPARE(refactor.applyRename(editor.get(), results, "renamed"), RenameResult::Success);
+
+    QHash<QString, QStringList> expected{
+        {a, {"#include <order_first.h>", "#include <order_second.h>",
+             "extern int renamed;", "void a(){renamed=1;}"}},
+        {definition, {"int renamed = 0;", "int other = 0;"}}
+    };
+    QCOMPARE(editor->content(), expected.value(a));
+    QCOMPARE(definitionEditor->content(), expected.value(definition));
+    QCOMPARE(otherEditor->content(), mFiles.value(b));
+    for (const auto &item : {editor, definitionEditor}) {
+        QVERIFY(item->canUndo());
+        item->undo();
+        QCOMPARE(item->content(), mFiles.value(item->filename()));
+        item->redo();
+        QCOMPARE(item->content(), expected.value(item->filename()));
+    }
+}
+
 void TestCppRefactor::test_rename_class_constructor_destructor()
 {
     mFiles[mMainFile] = QStringList{

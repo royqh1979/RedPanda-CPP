@@ -475,3 +475,10 @@
 - 预期：首轮两个 occurrence 实际扫描；再次解析两个都 replay，Record 不失效，Statement 数量和公开接口保持完整。
 - 判定依据：真实无保护根头同时包含有保护子树和无保护尾部，可验证多 occurrence replay、宏恢复和 Statement 复用。
 - 测试：`test_repeated_bits_stdcpp_replays_each_occurrence`（独立标准库开关）。
+
+### R6 项目 Refactor 与跨 TU replay 差异
+
+- 操作：项目源文件中的声明、定义和引用保持直接文本，系统配置头只负责制造不同 TU 的宏或 include 顺序条件；分别验证宏不一致、尾部 occurrence 删除和 include 顺序不一致后的项目 Rename。
+- 预期：Find References 和 Rename 使用重扫后的正确符号，目标声明、定义和引用全部修改；另一 TU 的无关同名符号不变；所有修改均支持 Undo/Redo。
+- 判定依据：replay 差异不能只验证预处理器计数，还必须覆盖项目语义查询和编辑结果。宏展开产生的声明名不直接作为本场景的重命名文本，避免把宏声明的可重命名性与 replay 生命周期混为一谈。
+- 测试：`test_rename_project_after_tu_macro_replay_mismatch`、`test_rename_project_after_partial_occurrence_replay`、`test_rename_project_after_include_order_replay_mismatch`。
