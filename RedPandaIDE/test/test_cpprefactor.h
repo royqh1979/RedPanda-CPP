@@ -27,6 +27,9 @@ private slots:
     void test_rename_rejects_project_external_reference();
     void test_rename_same_class_defined_in_multiple_tus();
     void test_rename_project_open_editor_undo_and_stale();
+    void test_rename_project_after_tu_macro_replay_mismatch();
+    void test_rename_project_after_partial_occurrence_replay();
+    void test_rename_project_after_include_order_replay_mismatch();
     void test_rename_class_constructor_destructor();
     void test_rename_overload_subset();
     void test_rename_overload_name_conflict_uses_signature();

@@ -2,7 +2,7 @@
 
 ## 1. 场景与方法
 
-- 第 3 节旧对照提交：`48119372 Fix std::function evaluation`；最新验收工作区见第 2 节。
+- 第 4 节旧对照提交：`48119372 Fix std::function evaluation`；最新验收工作区见第 2 节。
 - 工具链：GCC 15.3 + libstdc++，C++17，Qt 5 Release；直接运行 `test-cppparser`，不使用 gdb。
 - 测试入口：`TestCppParserStandardLibrary::test_standard_library_parse_baseline`。
 - 输入主文件包含 `<bits/stdc++.h>`，并声明、使用 `std::vector<std::string>`。
@@ -17,7 +17,22 @@ LC_ALL=C QT_FORCE_STDERR_LOGGING=1 ./test-cppparser \
 
 另设 `REDPANDA_PARSER_PROFILE=1` 采集一次详细调用结构。详细插桩会明显放大 tokenize 等阶段耗时，不能与正式基线直接比较。
 
-## 2. 2026-12-04 GNU restrict 修复验收
+## 2. 2026-12-04 多 Occurrence Replay 验收
+
+- 对照工作区：`e5759187` 及 boundary 多 occurrence replay 修复。
+- 工具链和测试方法不变；Release、Debug 全量回归均为 7/7 通过。
+- 三次 Statement 数量均为 **61348**。真实重复包含用例在两个 occurrence 上均 replay，Statement 数量稳定。
+
+| 次数 | Preprocess | Tokenize | Parse declarations | Build statements | Declaration 合计 | 完整解析 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 315 | 102 | 302 | 75 | 586 | 1006 |
+| 2 | 308 | 103 | 337 | 76 | 623 | 1036 |
+| 3 | 309 | 102 | 289 | 78 | 575 | 987 |
+| **中位数** | **309** | **102** | **302** | **76** | **586** | **1006** |
+
+单位均为 ms。完整解析中位数与上一工作区的 1004 ms 基本一致；该对照不是相邻提交 A/B，不作精确收益归因。
+
+## 3. 2026-12-04 GNU restrict 修复验收
 
 - 对照工作区：`1da6ccad` 及 GNU `__restrict` / `__restrict__` 声明解析修复。
 - 工具链和测试方法与下述旧基线一致；Release、Debug 全量回归均为 7/7 通过。
@@ -32,7 +47,7 @@ LC_ALL=C QT_FORCE_STDERR_LOGGING=1 ./test-cppparser \
 
 单位均为 ms。本次完整解析中位数比下述旧基线高 35 ms（约 3.6%），但两个工作区之间包含其它主干变化，且未做相邻提交 A/B，不能把差异归因于本次修复。
 
-## 3. 无插桩对照基线
+## 4. 无插桩对照基线
 
 | 次数 | Preprocess | Tokenize | Parse declarations | Build statements | Declaration 合计 | 完整解析 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -45,7 +60,7 @@ LC_ALL=C QT_FORCE_STDERR_LOGGING=1 ./test-cppparser \
 
 文档中 `20925702` 的旧基线为完整解析 930 ms、preprocess 301 ms、tokenize 100 ms、声明解析 245 ms、statement 构建 88 ms。当前中位数相对旧值增加 39 ms（约 4.2%），其中声明解析增加 28 ms、statement 构建增加 4 ms。两个提交之间包含累计功能变化，该差异不能直接归因于 `48119372`；精确回归分析需要另行做相邻提交 A/B 构建。
 
-## 4. 头文件耗时
+## 5. 头文件耗时
 
 三次 `PARSE_FILE_TIMING` 的中位数如下。该值是单文件 inclusive 时间，包含其子阶段，不能跨文件求和。
 
@@ -64,7 +79,7 @@ LC_ALL=C QT_FORCE_STDERR_LOGGING=1 ./test-cppparser \
 
 `bits/std_function.h` 不在最高耗时文件中；本轮整体基线不能用来推断 `std::function` 专项修复的收益或代价。
 
-## 5. 详细调用结构
+## 6. 详细调用结构
 
 一次 `REDPANDA_PARSER_PROFILE=1` 运行得到：
 

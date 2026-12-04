@@ -52,13 +52,13 @@ include 闭包也用于级联失效，但它不是 replay 条件本身。保护�
 
 只为边界外文件和跨边界头文件建立 `ReplayRecord`。边界内子树文件不建立独立 ReplayRecord，而是使用其跨边界祖先的记录。
 
-ReplayRecord 只保存 replay 专用信息：
+ReplayRecord 按实际生效顺序保存多个 ReplayOccurrence，每项只描述一次 occurrence：
 
-- 进入时的用户宏状态；
-- 本次生效时的有序跨边界前缀及条件完整性；
-- 本次扫描产生的聚合 define/undef，用于 replay 恢复宏环境及记录失效时撤销或恢复宏。
+- 进入时的用户宏状态及有序跨边界前缀；
+- 该 occurrence 实际形成的传递 include 闭包；
+- 该 occurrence 的聚合 define/undef，用于 replay 恢复宏环境及记录失效时撤销或恢复宏。
 
-define/undef 保持聚合结果语义，不另存逐文件副本或宏操作序列。ReplayRecord 不重复保存 include 闭包；依赖遍历、文件变化检查和级联失效均使用 replay 根实际文件 FileInfo 中的 include 闭包。
+同一文件在同一 TU 中重复出现时，第 N 次实际包含对应第 N 条 occurrence；保护 no-op 不占序号。define/undef 保持聚合结果语义，不另存逐文件副本或宏操作序列。每条 occurrence 都记录自身的最终 undef 效果，包括取消先前 occurrence 在同名文件中恢复的宏。Record 不复制 directIncludes 或 Statement 索引；Statement 清理仍使用 StatementOccurrence 和 FileInfo 的现有来源索引。
 
 ### 3.3 Registry
 
@@ -92,8 +92,9 @@ namespace 的每次出现都登记为 declaration occurrence，剩余 occurrence
 
 ### 4.1 开始预处理
 
-- 创建新的 Session，恢复 hard define。
-- 根文件按边界外文件处理；其上一轮记录先按 Parser 的编辑/失效流程处理。
+- 在任何失效或修改之前，捕获当前 root 的边界外 include 集合、上次涉及的系统 ReplayRecord 及其 occurrence 数量；本次校验期间旧快照保持只读。
+- 创建新的 Session，恢复 hard define，并保存本次开始前的全部 Record 快照。是否使用上次 occurrence 只由该快照决定，不能根据本轮 Registry 中是否已创建同名 Record 判断。
+- 根文件按边界外文件处理；其上一轮记录先按 Parser 的编辑/失效流程处理。已因真实内容变化删除的旧 Record 转为新建，不因缺少旧结果而请求 replay 重启。
 - 磁盘文件以 mtime/size 检测外部变化。文件变化后，其自身及所有依赖它的记录均不可靠，必须级联失效。
 - 编辑器提供的内容不以磁盘缓存代替；编辑器修改必须进入现有 invalidate 流程。
 
@@ -104,27 +105,28 @@ namespace 的每次出现都登记为 declaration occurrence，剩余 occurrence
 1. 检查 parser reset/stop 状态和最大嵌套深度。深度检查不依赖当前栈是否存在重复文件。
 2. 规范化文件名，确定包含者、被包含者和是否跨边界。被包含文件的系统头属性只计算一次，同时用于边界判定和扫描选项；父文件是否位于边界内直接由其 `boundaryEntry`/`boundaryAncestor` 推导，不重复执行路径检查。
 3. 更新必要的直接/传递 include 关系；保护导致的 no-op 不追加跨边界前缀。
-4. 若磁盘 stamp 变化，先级联失效。当前 include 栈上正在扫描的文件不得被失效。
-5. 若 include guard 或 `#pragma once` 使本次包含成为 no-op，直接跳过；不校验或追加跨边界前缀。
-6. 若存在跨边界记录，同时检查用户宏状态、当前跨边界前缀，以及本轮已生效前缀中的记录是否全部 replay 成功：
-   - 三项均满足且 include 闭包未失效：replay；
-   - 任一项不满足：失效该记录上一轮的 define/undef、statement、fileInfo 和派生缓存，然后重扫。
-7. 无可用记录时正常扫描。
-8. 重扫或 replay 使记录生效后，将完整路径追加到本轮跨边界前缀。
+4. 若 include guard 或 `#pragma once` 使本次包含成为 no-op，直接跳过；不占 occurrence 序号，也不校验宏或前缀。后续包含环境变化不会使保护 no-op 触发重启。
+5. 对实际跨边界 occurrence，若上次快照没有该文件 Record，则实际扫描并追加新 occurrence；本轮该文件后续 occurrence 仍走新建/追加，不与本轮刚生成的条件比较。
+6. 若上次已有 Record，则按 occurrence 序号检查对应旧项的文件闭包、用户宏和 boundaryPrefix：
+   - 全部一致则 replay；
+   - 旧项不存在或条件不一致则请求一次整体重启；
+   - 已因真实文件变化而删除的旧 Record 不属于校验不一致，按新建处理。
+7. 重扫或 replay 使 occurrence 生效后，将完整路径追加到本轮跨边界前缀。
+8. preprocess 结束时，只对上次 root 快照中的系统 Record 比较 occurrence 数量。上次存在多余 occurrence 表示只 replay 了前一部分，也必须整体重启；新 Record 不参与旧数量比较。
 
-前缀必须包含 replay 生效的记录；否则首轮记录的前缀在第二轮永远无法匹配。保护 no-op 不能追加，否则“上轮被跳过、本轮首次真正生效”的场景会误命中。只要已生效前缀中有一项经过重扫，本轮所有后续记录都不能 replay；Session 用一个布尔状态记录这一条件，无需逐项保存前缀的扫描来源。
+前缀必须包含 replay 生效的记录；否则首轮记录的前缀在第二轮永远无法匹配。保护 no-op 不能追加，否则“上轮被跳过、本轮首次真正生效”的场景会误命中。不再使用 `allBoundaryEntriesReplayed` 阻止后续 replay；每个旧 occurrence 独立校验，任何不一致统一由整体重启处理。
 
 完整 include guard 的宏与重复包含跳过在 Session 级生效，但 guard 闭合必须按当前文件判断。`ParsedFile::guardBranchDepth` 记录 guard 打开前的 Session 分支深度，`-1` 表示非 guard 候选；只有 `#endif` 后恢复到该深度且 guard 宏已定义，才把当前文件标记为 guard 闭合。外层文件尚未结束的条件分支不得阻止内层文件完成 guard 识别。
 
 ### 4.3 Replay 与重扫
 
-- Replay 恢复该记录的 define/undef 和 include 关系，不重新读取或扫描系统子树。恢复时先插入聚合 `defines`，再按聚合 `undefines` 从 Session 的宏表中删除对应名称；只恢复 define 会把本轮已被头文件取消的宏错误地带到后续边界入口。这里的 define/undef 都是该子树对进入环境的最终聚合影响，不是按时间排序的宏操作日志。
-- 同一个宏在 ReplayRecord 中只能保留一种最终状态：记录新 define 时删除同名 undef，记录新 undef 时删除同名 define。因此 replay 应用两个映射时不存在顺序歧义，也不需要通过 Define 指针身份或额外操作日志推断最后一次操作。
-- `undefines` 只表示“该子树使这些先前存在的宏不再定义”，供 replay 恢复最终宏表。replay 校验失败后直接失效并重扫，不在旧 Session 中逆向恢复 define/undef，也不保留对应的恢复接口。
-- 后续边界入口必须使用完成 define 和 undef 恢复后的 Session 计算用户宏快照。若前一边界 replay 后的宏表与全量扫描一致，后续记录应继续按自身条件校验，不得因漏恢复 undef 而形成级联重扫。
-- 有效记录的 Statement 保留在 StatementMap 中，replay 直接复用，不重复创建。Statement 需要重建即说明记录已失效，必须走重扫。
-- 重扫前必须清除该记录上一轮产物；不能等到扫描后清理，也不能与 Parser 中其它失效合并成一次模糊的全局删除。
-- 同一文件在同一 include 栈中重复出现时，两次包含的宏环境和传递闭包可能不同。不能仅按文件名复用当前栈记录。
+- Replay 恢复当前 occurrence 的聚合 define/undef，并用其 include 闭包直接标记本轮逻辑生效文件；不重新读取或扫描系统子树，也不递归读取 FileInfo。恢复时先插入聚合 `defines`，再按聚合 `undefines` 删除 Session 宏。这里的 define/undef 都是该 occurrence 子树的最终聚合影响，不是按时间排序的宏操作日志。
+- 同一个宏在同一 occurrence 中只能保留一种最终状态：记录新 define 时删除同名 undef，记录新 undef 时删除同名 define。后续 occurrence 的 undef 必须能够取消先前 occurrence 在同名文件中恢复的宏。
+- 后续边界入口必须使用完成 define 和 undef 恢复后的 Session 计算用户宏快照。若前一边界 replay 后的宏表与全量扫描一致，后续记录应继续按自身条件校验。
+- 有效 occurrence 的 Statement 保留在 StatementMap 中，replay 直接复用，不重复创建。相同输入的稳定 reparse 不得叠加另一轮 Statement。
+- 任一旧 occurrence 校验失败时，请求整体重启而非逐项失效重扫。重启失效当前 root、其新旧边界外 include 文件、所有系统 ReplayRecord 及其 include 闭包相关 Statement；无关的其它边界外 root 本地 Statement 保留。
+- 只有上次已有 Record 的校验路径可以请求重启。重启后上次快照为空，所有文件自然实际扫描并追加新 occurrence，因此不需要全局模式或重启计数器，也不会循环重启。真实 stop、读取失败和深度/扫描上限不得转化为 replay 重启。
+- 同一文件在同一 include 栈中重复出现时，两次包含的宏环境和传递闭包可能不同，不能仅按文件名复用当前栈记录；栈上重入仍不 replay。
 - 无保护文件允许按编译器语义重进；保护文件在环上重进是 no-op。所有路径都受统一嵌套深度上限约束。
 
 ## 5. 失效规则
@@ -145,14 +147,15 @@ namespace 的每次出现都登记为 declaration occurrence，剩余 occurrence
 
 ```text
 D = {A}
-    ∪ {Replay R | A ∈ R 的 FileInfo include 闭包}
-    ∪ {Replay R | A ∈ R 的 boundaryPrefix}
+    ∪ {Replay R | A ∈ R 当前 FileInfo 的 include 闭包}
+    ∪ {ReplayOccurrence O | A ∈ O 自己的 include 闭包}
+    ∪ {ReplayOccurrence O | A ∈ O 的 boundaryPrefix}
 只立即失效 D。
 ```
 
-include 闭包覆盖直接和间接内容包含者；boundaryPrefix 覆盖生效顺序依赖，即使对应记录并不包含 A，也不能继续复用。每条 ReplayRecord 保存完整有序前缀，因此一次遍历现有记录即可覆盖所有后缀，无需递归扫描 directIncludes、增加索引或执行迭代求闭包。位于 A 之前且不依赖 A 的记录必须保留。
+include 闭包覆盖直接和间接内容包含者；boundaryPrefix 覆盖生效顺序依赖，即使对应记录并不包含 A，也不能继续复用。每条 ReplayOccurrence 保存自己的闭包和有序前缀，因此一次遍历现有 Record 的 occurrence 即可覆盖所有后缀，无需递归扫描 directIncludes、增加索引或执行迭代求闭包。位于 A 之前且不依赖 A 的记录必须保留。
 
-共享内部头的后续边界记录也按上述规则立即失效，不需要转移 Statement 所有权。重扫某条记录前必须删除其旧 Statement 和 define/undef，避免与其它旧记录混杂。`allBoundaryEntriesReplayed` 仍用于阻止本轮前序实际重扫后的旧记录直接 replay，尤其覆盖前序文件本轮首次建立记录、没有旧记录可失效的情况；它不是省略立即级联失效的理由。
+共享内部头的后续边界记录也按上述规则立即失效，不需要转移 Statement 所有权。真实文件变化导致的局部失效仍先清理对应旧 Statement 和 define/undef；旧 occurrence 条件不一致则使用第 4.3 节的整体重启，不再逐项失效重扫。
 
 不做全局 orphan GC。因内容或前缀依赖而失效的记录不能作为其它 TU 的旧缓存继续 replay；与失效文件无关的旧缓存仍可保留，但不属于当前 TU 的生效集合。当前 TU 的新 include 闭包必须使不再包含的旧 Statement 在该 TU 的上下文查找中不可见。
 
@@ -188,7 +191,7 @@ Replay 正确后再处理其它缓存：
 - 场景和正确性证明见 `testing/replay-scenarios.md`。
 - 每个场景同时检查预处理结果、defines、StatementMap 和 scan/replay/skip/invalidate 计数。
 - 分别构造边界外文件、跨边界入口及其边界内子文件，逐文件验证 include 列表与闭包、statement、scope、using、分支和文件元数据；不得再把子文件信息并入 boundary FileInfo。
-- 对每个 replay 根验证用户宏快照、有序跨边界前缀、聚合 define/undef 和 replay 恢复结果；ReplayRecord 不重复保存 include 闭包，Registry 不重复维护 replay 根集合或文件元数据索引。
+- 对每个 replay 根的每条 occurrence 验证用户宏快照、有序跨边界前缀、include 闭包、聚合 define/undef 和 replay 恢复结果；Registry 不重复维护 replay 根集合或文件元数据索引。
 - 声明位置和定义位置按边界外、跨边界入口、边界内做 3×3 交叉组合。每种组合均验证首次 parse、稳定 reparse、声明侧失效、定义侧失效及恢复后的 statement 和逐文件索引；只失效一侧时，另一侧的 FileInfo 索引必须保留。
 - 使用无 replay 的全量扫描作为 oracle；结果一致但发生全扫的用例仍算失败。
 - 标准库公开接口验收测试由独立 CMake 开关控制，默认关闭。本机启用方式：配置时添加 `-DREDPANDA_PARSER_STDLIB_TEST=ON -DREDPANDA_PARSER_STDLIB_MINGW_ROOT=D:/mingw`，然后运行 `test-cppparser --suite=TestCppParserStandardLibrary test_bits_stdcpp_not_rescanned_on_stable_reparse test_standard_library_public_api_complete`。
