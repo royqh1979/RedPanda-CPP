@@ -70,7 +70,7 @@
         "underlined": false
     },
     "Escape sequences": {
-        "bold": false,
+        "bold": true,
         "foreground": "#ffff0000",
         "italic": false,
         "strikeout": false,
@@ -162,8 +162,8 @@
         "underlined": false
     },
     "Format specifiers": {
-        "bold": false,
-        "foreground": "#ff1750eb",
+        "bold": true,
+        "foreground": "#ff925c00",
         "italic": false,
         "strikeout": false,
         "underlined": false

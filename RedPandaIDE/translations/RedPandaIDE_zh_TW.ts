@@ -10543,6 +10543,11 @@ p, li { white-space: pre-wrap; }
     </message>
     <message>
         <location line="+4"/>
+        <source>Format Specifiers</source>
+        <translation>格式化佔位符</translation>
+    </message>
+    <message>
+        <location line="+4"/>
         <source>Symbol</source>
         <translation>符號</translation>
     </message>

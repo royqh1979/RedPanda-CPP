@@ -9015,6 +9015,11 @@
     </message>
     <message>
         <location line="+4"/>
+        <source>Format Specifiers</source>
+        <translation>Especificadores de formato</translation>
+    </message>
+    <message>
+        <location line="+4"/>
         <source>Symbol</source>
         <translation>Símbolo</translation>
     </message>
