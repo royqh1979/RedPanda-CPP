@@ -45,6 +45,11 @@ PColorScheme ColorScheme::fromJson(const QJsonObject &json)
         scheme->mItems.insert(SYNS_AttrReserveWord_Type,
                               ColorSchemeItem::fromJson(json[SYNS_AttrReservedWord].toObject()));
     }
+    if (!scheme->mItems.contains(SYNS_AttrStringFormatSpecifiers)
+            && scheme->mItems.contains(SYNS_AttrNumber)) {
+        scheme->mItems.insert(SYNS_AttrStringFormatSpecifiers,
+                              ColorSchemeItem::fromJson(json[SYNS_AttrNumber].toObject()));
+    }
     return scheme;
 }
 
@@ -506,6 +511,10 @@ void ColorManager::initItemDefines()
               true,true,true);
     addDefine(SYNS_AttrStringEscapeSequences,
               QObject::tr("Escape Sequences"),
+              QObject::tr("Syntax"),
+              true,true,true);
+    addDefine(SYNS_AttrStringFormatSpecifiers,
+              QObject::tr("Format Specifiers"),
               QObject::tr("Syntax"),
               true,true,true);
     addDefine(SYNS_AttrSymbol,

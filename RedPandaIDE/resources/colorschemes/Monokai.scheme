@@ -163,6 +163,13 @@
         "strikeout": false,
         "underlined": false
     },
+    "Format specifiers": {
+        "bold": false,
+        "foreground": "#ffaaaaff",
+        "italic": false,
+        "strikeout": false,
+        "underlined": false
+    },
     "Number": {
         "bold": false,
         "foreground": "#ffaaaaff",

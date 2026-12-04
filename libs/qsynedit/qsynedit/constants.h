@@ -47,6 +47,7 @@ extern const QString SoftBreakGlyph;
 #define SYNS_AttrReservedWord "Reserved Word"
 #define SYNS_AttrString "String"
 #define SYNS_AttrStringEscapeSequences "Escape sequences"
+#define SYNS_AttrStringFormatSpecifiers "Format specifiers"
 #define SYNS_AttrSymbol "Symbol"
 #define SYNS_AttrVariable "Variable"
 #define SYNS_AttrSpace "Space"

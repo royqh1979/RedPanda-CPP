@@ -195,6 +195,67 @@ void TestCppSyntaxer::test_escape_sequence_tokens()
     QCOMPARE(texts, QStringList({"\"", "a", "\\\\", "b", "\""}));
 }
 
+void TestCppSyntaxer::test_string_space_and_escape_states()
+{
+    TokenInfoList tokens = parseLine(&mSyntaxer, "\"a b\tc\\n\\\"d\"");
+    QCOMPARE(tokens.count(), 10);
+    QStringList texts;
+    for (const PTokenInfo &token : tokens)
+        texts.append(token->token);
+    QCOMPARE(texts, QStringList({"\"", "a", " ", "b", "\t", "c", "\\n", "\\\"", "d", "\""}));
+    for (int i = 0; i < 9; ++i)
+        QVERIFY(mSyntaxer.isStringNotFinished(tokens[i]->state));
+    QVERIFY(!mSyntaxer.isStringNotFinished(tokens[9]->state));
+    QCOMPARE(tokens[2]->attribute, mSyntaxer.whitespaceAttribute());
+    QCOMPARE(tokens[4]->attribute, mSyntaxer.whitespaceAttribute());
+    QCOMPARE(tokens[2]->type, QSynedit::TokenType::Space);
+    QCOMPARE(tokens[4]->type, QSynedit::TokenType::Space);
+    QCOMPARE(tokens[6]->attribute, mSyntaxer.stringEscapeSequenceAttribute());
+    QCOMPARE(tokens[7]->attribute, mSyntaxer.stringEscapeSequenceAttribute());
+    QCOMPARE(tokens[6]->type, QSynedit::TokenType::String);
+    QCOMPARE(tokens[7]->type, QSynedit::TokenType::String);
+}
+
+void TestCppSyntaxer::test_format_specifier_tokens()
+{
+    TokenInfoList tokens = parseLine(
+            &mSyntaxer, "\"%d|%s|%3.2f|%03d|%#x|%zu|%2$s|%.*f|%I64d|% d|%%\";");
+    QStringList formats = filterTokens({tokens}, mSyntaxer.stringFormatSpecifierAttribute());
+    QCOMPARE(formats, QStringList({"%d", "%s", "%3.2f", "%03d", "%#x", "%zu",
+                                   "%2$s", "%.*f", "%I64d", "% d", "%%"}));
+    QVERIFY(mSyntaxer.stringFormatSpecifierAttribute() != mSyntaxer.stringAttribute());
+    QVERIFY(mSyntaxer.stringFormatSpecifierAttribute() != mSyntaxer.stringEscapeSequenceAttribute());
+    QVERIFY(mSyntaxer.stringFormatSpecifierAttribute() != mSyntaxer.numberAttribute());
+    for (const PTokenInfo &token : tokens) {
+        if (token->attribute == mSyntaxer.stringFormatSpecifierAttribute()) {
+            QCOMPARE(token->type, QSynedit::TokenType::String);
+            QVERIFY(mSyntaxer.isStringNotFinished(token->state));
+        }
+    }
+    QVERIFY(!mSyntaxer.isStringNotFinished(tokens[tokens.count() - 2]->state));
+
+    QList<TokenInfoList> multiline = parseLines(&mSyntaxer, {"\"first %d\\", "second %s\""});
+    QCOMPARE(filterTokens(multiline, mSyntaxer.stringFormatSpecifierAttribute()),
+             QStringList({"%d", "%s"}));
+    for (const TokenInfoList &line : multiline) {
+        for (const PTokenInfo &token : line) {
+            if (token->attribute == mSyntaxer.stringFormatSpecifierAttribute())
+                QVERIFY(mSyntaxer.isStringNotFinished(token->state));
+        }
+    }
+}
+
+void TestCppSyntaxer::test_format_specifier_invalid_tokens()
+{
+    for (const QString &lineText : {
+             "\"100% ready|%q|%|%*$d|%.*$f\"", "R\"raw(%d)raw\"", "'%'",
+             "int value = a % d;"}) {
+        TokenInfoList tokens = parseLine(&mSyntaxer, lineText);
+        QVERIFY2(filterTokens({tokens}, mSyntaxer.stringFormatSpecifierAttribute()).isEmpty(),
+                 qPrintable(lineText));
+    }
+}
+
 void TestCppSyntaxer::test_rawstring_literal1()
 {
     //multiline

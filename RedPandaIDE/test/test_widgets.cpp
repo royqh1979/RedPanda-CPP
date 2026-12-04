@@ -18,6 +18,7 @@
 #include "src/editor/cppexpressionextractor.h"
 
 #include <QElapsedTimer>
+#include <QJsonObject>
 #include <QListView>
 #include <QSet>
 #include <QSignalSpy>
@@ -1530,6 +1531,32 @@ void TestWidgets::test_rename_from_constructor()
     CppRefactor refactor;
     refactor.renameSymbol(&editor, constructorPos, "Bar");
     QCOMPARE(editor.content(), expectedContent);
+}
+
+void TestWidgets::test_format_specifier_color_scheme_fallback()
+{
+    QVERIFY(mColorManager->getDefine(SYNS_AttrStringFormatSpecifiers));
+    QJsonObject number{
+        {"foreground", "#ff112233"},
+        {"bold", true}
+    };
+    PColorScheme scheme = ColorScheme::fromJson({{SYNS_AttrNumber, number}});
+    QVERIFY(scheme);
+    PColorSchemeItem item = scheme->items().value(SYNS_AttrStringFormatSpecifiers);
+    QVERIFY(item);
+    QCOMPARE(item->foreground(), QColor("#112233"));
+    QVERIFY(item->bold());
+
+    QJsonObject custom{
+        {"foreground", "#ff445566"},
+        {"italic", true}
+    };
+    scheme = ColorScheme::fromJson({{SYNS_AttrNumber, number},
+                                   {SYNS_AttrStringFormatSpecifiers, custom}});
+    item = scheme->items().value(SYNS_AttrStringFormatSpecifiers);
+    QVERIFY(item);
+    QCOMPARE(item->foreground(), QColor("#445566"));
+    QVERIFY(item->italic());
 }
 
 void TestWidgets::test_editor_color_scheme_demo_parser_is_self_contained()

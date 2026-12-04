@@ -44,6 +44,7 @@ public:
         Space,
         String,
         StringEscapeSeq,
+        StringFormatSpecifier,
         Symbol,
         Unknown,
         Char,
@@ -101,6 +102,8 @@ public:
     const PTokenAttribute &binAttribute() const { return mOctAttribute; }
 
     const PTokenAttribute &stringEscapeSequenceAttribute() const { return mStringEscapeSequenceAttribute; }
+
+    const PTokenAttribute &stringFormatSpecifierAttribute() const { return mStringFormatSpecifierAttribute; }
 
     const PTokenAttribute &charAttribute() const { return mCharAttribute; }
 
@@ -182,6 +185,7 @@ private:
     void procStringEscapeSeq();
     void procString();
     void procStringStart();
+    int stringFormatSpecifierEnd(int start) const;
     void procTilde();
     void procUnknown();
     void procXor();
@@ -226,6 +230,7 @@ private:
     PTokenAttribute mHexAttribute;
     PTokenAttribute mOctAttribute;
     PTokenAttribute mStringEscapeSequenceAttribute;
+    PTokenAttribute mStringFormatSpecifierAttribute;
     PTokenAttribute mCharAttribute;
     PTokenAttribute mVariableAttribute;
     PTokenAttribute mFunctionAttribute;
