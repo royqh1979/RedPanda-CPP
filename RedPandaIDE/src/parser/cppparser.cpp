@@ -1141,6 +1141,70 @@ QString CppParser::prettyPrintStatement(const PStatement &statement, const QStri
     return result;
 }
 
+QString CppParser::prettyPrintCall(const EvalResult &result) const
+{
+    QMutexLocker locker(&mMutex);
+    if (mParsing)
+        return {};
+    PStatement statement = result.invocation.statement;
+    if (!statement)
+        return {};
+    auto normal = std::dynamic_pointer_cast<Statement>(statement);
+    if (!normal)
+        return {};
+    CppTypeResolver resolver(*mStatementList, nullptr, evaluationOptions());
+    CppTypeResolver::EvaluationContext evaluation;
+    QStringList parameters;
+    for (const ParameterInfo &parameter : normal->parameters) {
+        ParameterInfo display = parameter;
+        if (parameter.type) {
+            TypeInfo resolved = resolver.resolveInContext(
+                        *parameter.type, result.invocation.bindings,
+                        statement->parentScope.lock(), &evaluation).type;
+            if (resolved.qualifiedName.isEmpty())
+                return {};
+            display.type = std::make_shared<TypeInfo>(std::move(resolved));
+        }
+        QString text = display.toString();
+        if (!parameter.defaultArgumentText.isEmpty())
+            text += " = " + parameter.defaultArgumentText;
+        parameters.append(text);
+    }
+    if (statement->properties.testFlag(StatementProperty::Variadic))
+        parameters.append("...");
+    QString arguments = '(' + parameters.join(", ") + ')' + statementFunctionSuffix(statement);
+    QString scope = getScopePrefix(statement);
+    if (!scope.isEmpty())
+        scope += ' ';
+    switch (statement->kind) {
+    case StatementKind::Function:
+    case StatementKind::OverloadedOperator: {
+        if (result.type.qualifiedName.isEmpty())
+            return {};
+        QString storage;
+        if (normal->declSpecifierProperties.testFlag(DeclSpecifierProperty::Static))
+            storage = "static ";
+        else if (normal->declSpecifierProperties.testFlag(DeclSpecifierProperty::Extern))
+            storage = "extern ";
+        return scope + storage + result.type.toString() + ' '
+                + statement->fullName + arguments;
+    }
+    case StatementKind::LiteralOperator:
+        if (result.type.qualifiedName.isEmpty())
+            return {};
+        return scope + result.type.toString() + " operator \"\" "
+                + statement->fullName + arguments;
+    case StatementKind::Constructor:
+        return scope + QObject::tr("constructor") + ' ' + statementType(statement) + ' '
+                + statement->fullName + arguments;
+    case StatementKind::Destructor:
+        return scope + QObject::tr("destructor") + ' ' + statementType(statement) + ' '
+                + statement->fullName + arguments;
+    default:
+        return prettyPrintStatement(statement, QString(), -1);
+    }
+}
+
 PStatement CppParser::findStatementStartingFrom(const QString &fileName, const QString &phrase,
                                                 const PStatement &startScope) const
 {

@@ -23,8 +23,10 @@ private slots:
     void test_completion_context_analysis();
     void test_completion_literal_operator_suffix();
     void test_completion_after_type_is_suppressed();
+    void test_parser_hint_resolved_call_signature();
     void test_completion_of_cplusplus_macro_after_ifdef();
 #ifdef REDPANDA_PARSER_STDLIB_TEST
+    void test_parser_hint_standard_library_remove();
     void test_completion_confirm_abort_from_standard_library();
     void test_completion_confirm_const_noarg_function();
 #endif

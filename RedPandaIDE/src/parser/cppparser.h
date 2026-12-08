@@ -119,6 +119,7 @@ public:
     void unFreeze();
     bool hasReplayRecord(const QString& fileName) const;
     QString prettyPrintStatement(const PStatement& statement, const QString& filename, int line = -1) const;
+    QString prettyPrintCall(const EvalResult &result) const;
     bool enabled() const;
     void setEnabled(bool newEnabled);
     void setOnGetFileStream(const GetFileStreamFunc &stream, const GetFileVersionFunc &version);

@@ -690,6 +690,45 @@ void TestEditorGeneral::test_completion_after_type_is_suppressed()
     }
 }
 
+void TestEditorGeneral::test_parser_hint_resolved_call_signature()
+{
+    initializeParserGlobals();
+    QStringList lines{
+        "struct string { string(const char*); };",
+        "template<typename T> struct list {",
+        "  void remove(const T& value);",
+        "};",
+        "struct Over {",
+        "  void choose(int value);",
+        "  void choose(const string& value);",
+        "};",
+        "list<string> lst;",
+        "Over over;",
+        "void f() {",
+        "  lst.remove(\"lala\");",
+        "  over.choose(\"lala\");",
+        "}"
+    };
+    PCppParser parser = std::make_shared<CppParser>();
+    parser->setOnGetFileStream([lines](const QString &, QStringList &buffer, int &) {
+        buffer = lines;
+        return true;
+    }, [](const QString &) { return 1; });
+    CppParser::parseFileBlocking(parser, "main.cpp", "");
+    mEditor->setFileType(FileType::CppSource, false);
+    mEditor->setFilename("main.cpp");
+    mEditor->loadContent(lines);
+    mEditor->setCppParser(parser);
+
+    int removeCh = lines[11].indexOf("remove") + 2;
+    QString removeHint = mEditor->getParserHint({"lst", ".", "remove"}, {removeCh, 11});
+    QVERIFY2(removeHint.contains("void list::remove(const string &value)"), qPrintable(removeHint));
+
+    int chooseCh = lines[12].indexOf("choose") + 2;
+    QString chooseHint = mEditor->getParserHint({"over", ".", "choose"}, {chooseCh, 12});
+    QVERIFY2(chooseHint.contains("void Over::choose(const string &value)"), qPrintable(chooseHint));
+}
+
 void TestEditorGeneral::test_completion_of_cplusplus_macro_after_ifdef()
 {
     PCppParser parser = std::make_shared<CppParser>();
@@ -722,6 +761,41 @@ void TestEditorGeneral::test_completion_of_cplusplus_macro_after_ifdef()
 }
 
 #ifdef REDPANDA_PARSER_STDLIB_TEST
+void TestEditorGeneral::test_parser_hint_standard_library_remove()
+{
+    QTemporaryDir temporaryDir;
+    QVERIFY(temporaryDir.isValid());
+    QString filename = temporaryDir.filePath("main.cpp");
+    QStringList lines{
+        "#include <list>",
+        "#include <string>",
+        "std::list<std::string> lst;",
+        "int main() {",
+        "    lst.remove(\"lala\");",
+        "}"
+    };
+    QFile file(filename);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QCOMPARE(file.write(lines.join('\n').toUtf8()), qint64(lines.join('\n').toUtf8().size()));
+    file.close();
+
+    PCppParser parser = std::make_shared<CppParser>();
+    QString bitsStdcpp;
+    QVERIFY(configureStandardLibraryParser(parser, bitsStdcpp));
+    CppParser::parseFileBlocking(parser, filename, "");
+    mEditor->setFileType(FileType::CppSource, false);
+    mEditor->setFilename(filename);
+    mEditor->loadContent(lines);
+    mEditor->setCppParser(parser);
+
+    int removeCh = lines[4].indexOf("remove") + 2;
+    QString hint = mEditor->getParserHint({"lst", ".", "remove"}, {removeCh, 4});
+    QVERIFY2(hint.contains("void"), qPrintable(hint));
+    QVERIFY2(hint.contains("basic_string"), qPrintable(hint));
+    QVERIFY2(hint.contains("__value"), qPrintable(hint));
+    QVERIFY2(!hint.contains("value_type"), qPrintable(hint));
+}
+
 void TestEditorGeneral::test_completion_confirm_abort_from_standard_library()
 {
     QTemporaryDir temporaryDir;
