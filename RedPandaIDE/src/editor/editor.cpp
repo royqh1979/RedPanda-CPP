@@ -2754,8 +2754,11 @@ bool Editor::handleCodeCompletion(QChar key)
             processCommand(QSynedit::EditCommand::Input,':');
             //setSelText(key);
             if ((caretCh() > 1) && (lineText().length() >= 2) &&
-                    (lineText()[caretCh() - 2] == ':'))
-                showCompletion("",false,CodeCompletionType::Normal);
+                    (lineText()[caretCh() - 2] == ':')) {
+                CodeCompletionType type = isUsingNamespaceDirectiveAtCaret()
+                        ? CodeCompletionType::Namespaces : CodeCompletionType::Normal;
+                showCompletion("",false,type);
+            }
             return true;
         case '/':
         case '\\':
@@ -2769,6 +2772,32 @@ bool Editor::handleCodeCompletion(QChar key)
         }
     }
     return false;
+}
+
+bool Editor::isUsingNamespaceDirectiveAtCaret()
+{
+    QSynedit::PSyntaxer syntaxer = this->syntaxer()->createInstance();
+    startParseLine(syntaxer.get(), caretLine());
+    QStringList tokens;
+    while (!syntaxer->eol()) {
+        if (syntaxer->getTokenPos() >= caretCh())
+            break;
+        QSynedit::TokenType tokenType = syntaxer->getTokenType();
+        if (tokenType != QSynedit::TokenType::Space
+                && tokenType != QSynedit::TokenType::Comment) {
+            tokens.append(syntaxer->getToken());
+        }
+        syntaxer->next();
+    }
+
+    int statementStart = 0;
+    for (int i = 0; i < tokens.size(); ++i) {
+        if (tokens[i] == ";" || tokens[i] == "{" || tokens[i] == "}")
+            statementStart = i + 1;
+    }
+    return tokens.size() - statementStart >= 2
+            && tokens[statementStart] == "using"
+            && tokens[statementStart + 1] == "namespace";
 }
 
 ParserLanguage Editor::calcParserLanguage() const

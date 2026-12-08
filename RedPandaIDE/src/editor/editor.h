@@ -393,6 +393,7 @@ private:
     bool handleGlobalIncludeSkip(QuoteStatus status);
 
     bool handleCodeCompletion(QChar key);
+    bool isUsingNamespaceDirectiveAtCaret();
     void undoSymbolCompletion(const QSynedit::CharPos &pos);
     QuoteStatus getQuoteStatus();
 

@@ -442,6 +442,62 @@ void TestEditorGeneral::test_completion_after_member_operator()
     mEditor->setCodeCompletionSettings(nullptr);
 }
 
+void TestEditorGeneral::test_completion_using_namespace_member_operator()
+{
+    initializeParserGlobals();
+    mEditor = std::make_shared<Editor>();
+    mEditor->setEditorSettings(mEditorSettings.get());
+    mEditor->setColorManager(mColorManager.get());
+    mEditor->setFileType(FileType::CppSource, false);
+    QStringList parsedLines{
+        "namespace std {",
+        "  inline namespace literals {",
+        "    inline namespace string_literals {}",
+        "  }",
+        "  class basic_string {};",
+        "  int cout;",
+        "}",
+        "using namespace std::literals;"
+    };
+    QStringList editorLines = parsedLines;
+    editorLines[7] = "using namespace std:";
+    PCppParser parser = std::make_shared<CppParser>();
+    parser->setOnGetFileStream([parsedLines](const QString &, QStringList &buffer, int &) {
+        buffer = parsedLines;
+        return true;
+    }, [](const QString &) { return 1; });
+    CppParser::parseFileBlocking(parser, "main.cpp", "");
+    mEditor->setFilename("main.cpp");
+    mEditor->loadContent(editorLines);
+    mEditor->setCaretPos({mEditor->lineText(7).length(), 7});
+    mEditor->setCppParser(parser);
+    CodeCompletionSettings completionSettings(mSettingsPersistor.get());
+    completionSettings.setEnabled(true);
+    mEditor->setCodeCompletionSettings(&completionSettings);
+    mEditor->mCodeCompletionEnabled = true;
+    CodeCompletionPopup popup(mColorManager.get(), nullptr);
+    popup.setShowEditorCaretFunc([] {});
+    mEditor->setCompletionPopup(&popup);
+
+    QVERIFY(mEditor->handleCodeCompletion(':'));
+
+    QCOMPARE(mEditor->lineText(7), QString("using namespace std::"));
+    QVERIFY(popup.isVisible());
+    QListView *view = popup.findChild<QListView *>();
+    QVERIFY(view);
+    CodeCompletionListModel *model = qobject_cast<CodeCompletionListModel *>(view->model());
+    QVERIFY(model);
+    QSet<QString> names;
+    for (int i = 0; i < model->rowCount({}); ++i) {
+        PStatement statement = model->statement(model->index(i, 0));
+        if (statement)
+            names.insert(statement->command);
+    }
+    QCOMPARE(names, QSet<QString>({"literals", "string_literals"}));
+    mEditor->setCompletionPopup(nullptr);
+    mEditor->setCodeCompletionSettings(nullptr);
+}
+
 void TestEditorGeneral::test_completion_of_cplusplus_macro_after_ifdef()
 {
     PCppParser parser = std::make_shared<CppParser>();

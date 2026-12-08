@@ -40,6 +40,7 @@ private slots:
     void test_code_completion_labels();
     void test_code_completion_function_without_definition();
     void test_code_completion_namespaces();
+    void test_code_completion_namespaces_respect_scope();
     void test_code_completion_inline_namespaces();
 #ifdef REDPANDA_PARSER_STDLIB_TEST
     void test_code_completion_standard_library_string();

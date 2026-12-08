@@ -751,11 +751,12 @@ void TestCppParserInvalidation::test_reset_parser_clears_registry_and_statements
     QString header = tmp.filePath("value.h");
     QString main = tmp.filePath("main.cpp");
     QVERIFY(writeLines(header, {"int header_value;"}));
-    QVERIFY(writeLines(main, {"#include \"value.h\"", "int main_value;"}));
+    QVERIFY(writeLines(main, {"#include \"value.h\"", "namespace MainNamespace {}", "int main_value;"}));
     mParser->addIncludePath(tmp.path());
     mParser->addProjectFile(main);
     CppParser::parseFileBlocking(mParser, main, "");
     QVERIFY(mParser->findStatement("header_value"));
+    QCOMPARE(mParser->findNamespace("MainNamespace")->count(), 1);
 
     mParser->resetForReuse();
     QCOMPARE(mParser->statementList().count(), 0);
@@ -763,7 +764,7 @@ void TestCppParserInvalidation::test_reset_parser_clears_registry_and_statements
     QVERIFY(!mParser->hasReplayRecord(header));
     QVERIFY(!mParser->findFileInfo(main));
     QVERIFY(!mParser->findFileInfo(header));
-    QVERIFY(mParser->namespaces().isEmpty());
+    QVERIFY(mParser->findNamespace("MainNamespace")->isEmpty());
     QVERIFY(mParser->projectFiles().isEmpty());
 
     mParser->addIncludePath(tmp.path());

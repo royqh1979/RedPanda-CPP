@@ -123,7 +123,7 @@ void CodeCompletionPopup::prepareSearch(
         getCompletionForFunctionWithoutDefinition(preWord, ownerExpression,memberOperator,memberExpression, filename,line);
         break;
     case CodeCompletionType::Namespaces:
-        getCompletionListForNamespaces(preWord,filename,line);
+        getCompletionListForNamespaces(ownerExpression, memberOperator, filename, line);
         break;
     case CodeCompletionType::KeywordsOnly:
         mIncludedFiles.clear();
@@ -1022,7 +1022,8 @@ void CodeCompletionPopup::getCompletionListForComplexKeyword(const QString &preW
     }
 }
 
-void CodeCompletionPopup::getCompletionListForNamespaces(const QString &/*preWord*/,
+void CodeCompletionPopup::getCompletionListForNamespaces(const QStringList &ownerExpression,
+                                                         const QString &memberOperator,
                                                          const QString& fileName,
                                                          int line)
 {
@@ -1035,16 +1036,43 @@ void CodeCompletionPopup::getCompletionListForNamespaces(const QString &/*preWor
         auto action = finally([this]{
             mParser->unFreeze();
         });
-        QList<QString> namespaceNames = mParser->namespaces();
-        foreach (const QString& name, namespaceNames) {
-            PStatementList namespaces = mParser->findNamespace(name);
-            foreach(const PStatement& statement, *namespaces) {
-                if (isStatementIncluded(statement)) {
-                    addStatement(statement,fileName,line);
+        auto addNamespaceChildren = [&](const PStatement &scopeStatement) {
+            const StatementList children = mParser->membersOfStatement(scopeStatement);
+            for (PStatement child : children) {
+                if (child->kind == StatementKind::InlineAlias)
+                    child = mParser->findAliasedStatement(child);
+                if (!child || (child->kind != StatementKind::Namespace
+                               && child->kind != StatementKind::NamespaceAlias)) {
                     continue;
                 }
+                if (isStatementIncluded(child))
+                    addStatement(child, fileName, line);
             }
+        };
 
+        if (memberOperator == "::") {
+            PStatement scopeStatement;
+            if (!ownerExpression.isEmpty()) {
+                QStringList expression = ownerExpression;
+                EvalResult owner = mParser->evalExpression(fileName, expression, mCurrentScope);
+                if (!owner.isValid() || owner.kind != EvalStatementKind::Namespace)
+                    return;
+                scopeStatement = owner.type.declaration.lock();
+                if (!scopeStatement || scopeStatement->kind != StatementKind::Namespace)
+                    return;
+            }
+            addNamespaceChildren(scopeStatement);
+            return;
+        }
+
+        PStatement scopeStatement = mCurrentScope;
+        for (;;) {
+            while (scopeStatement && scopeStatement->kind != StatementKind::Namespace)
+                scopeStatement = scopeStatement->parentScope.lock();
+            addNamespaceChildren(scopeStatement);
+            if (!scopeStatement)
+                break;
+            scopeStatement = scopeStatement->parentScope.lock();
         }
     }
 }

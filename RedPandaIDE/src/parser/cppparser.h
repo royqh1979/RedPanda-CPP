@@ -126,7 +126,6 @@ public:
     const StatementModel &statementList() const;
     ParserLanguage language() const;
     void setLanguage(ParserLanguage newLanguage);
-    QList<QString> namespaces();
 
     static bool isIdentifier(const QString& token) {
         return !token.isEmpty()

@@ -174,8 +174,9 @@ private:
     void getCompletionListForLabels(const QString& fileName,
                                     int line);
     void getCompletionListForComplexKeyword(const QString& preWord);
-    void getCompletionListForNamespaces(const QString &preWord,
-                                        const QString& fileName,
+    void getCompletionListForNamespaces(const QStringList &ownerExpression,
+                                        const QString &memberOperator,
+                                        const QString &fileName,
                                         int line);
     void getCompletionListForTypes(const QString &preWord,
                                         const QString& fileName,

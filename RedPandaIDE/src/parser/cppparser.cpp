@@ -1321,19 +1321,6 @@ void CppParser::setLanguage(ParserLanguage newLanguage)
     mLanguage = newLanguage;
 }
 
-QList<QString> CppParser::namespaces()
-{
-    QMutexLocker locker(&mMutex);
-    if (mParsing)
-        return {};
-    QSet<QString> result;
-    for (const PStatement &statement : mStatementList->statements()) {
-        if (statement->kind == StatementKind::Namespace)
-            result.insert(statement->fullName);
-    }
-    return result.values();
-}
-
 bool CppParser::sharedByFiles() const
 {
     return mSharedByFiles;

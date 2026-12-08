@@ -161,7 +161,7 @@ QSet<QString> completionNames(CodeCompletionPopup &popup, const QString &typeNam
     popup.setShowEditorCaretFunc([] {});
     popup.setKeypressedCallback([](QKeyEvent *) { return false; });
     popup.setCurrentScope(popup.parser()->findScopeStatement(fileName, line));
-    if (type == CodeCompletionType::Normal) {
+    if (type == CodeCompletionType::Normal || type == CodeCompletionType::Namespaces) {
         if (typeName.isEmpty()) {
             popup.prepareSearch(preWord, {}, "", {searchText}, fileName, line, type, customKeywords);
         } else {
@@ -337,7 +337,6 @@ void TestWidgets::test_code_completion_namespaces()
     PStatement namespaceStatement = mParser->findStatement("TestNamespace");
     QVERIFY(namespaceStatement);
     QCOMPARE(statementDeclarationForNavigation(namespaceStatement, mMainFile).fileName, mMainFile);
-    QVERIFY(mParser->namespaces().contains("TestNamespace"));
     PStatementList namespaces = mParser->findNamespace("TestNamespace");
     QVERIFY(namespaces && !namespaces->isEmpty());
     int line = mMainContent.indexOf("namespace TestNamespace { int value; }");
@@ -345,6 +344,55 @@ void TestWidgets::test_code_completion_namespaces()
     QCOMPARE(completionNames(popup, "", mMainFile, CodeCompletionType::Namespaces,
                              "", "TestNamespace", {}, line),
              QSet<QString>{"TestNamespace"});
+}
+
+void TestWidgets::test_code_completion_namespaces_respect_scope()
+{
+    mMainContent = QStringList{
+        "namespace std {",
+        "  inline namespace literals {",
+        "    inline namespace string_literals {}",
+        "  }",
+        "  class basic_string {};",
+        "  int value;",
+        "}",
+        "namespace Outer {",
+        "  namespace Inner {}",
+        "  int value;",
+        "}",
+        ""
+    };
+    mParser = std::make_shared<CppParser>();
+    mParser->setOnGetFileStream([this](const QString &, QStringList &buffer, int &) {
+        buffer = mMainContent;
+        return true;
+    }, [](const QString &) { return 1; });
+    mParser->addProjectFile(mMainFile);
+    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    int globalLine = mMainContent.count() - 1;
+
+    CodeCompletionPopup globalPopup(mColorManager.get(), nullptr);
+    globalPopup.setParser(mParser);
+    QCOMPARE(completionNames(globalPopup, "", mMainFile, CodeCompletionType::Namespaces,
+                             {}, {}, {}, globalLine),
+             QSet<QString>({"std", "Outer"}));
+    globalPopup.hide();
+
+    CodeCompletionPopup nestedPopup(mColorManager.get(), nullptr);
+    nestedPopup.setParser(mParser);
+    int nestedLine = mMainContent.lastIndexOf("  int value;");
+    QVERIFY(nestedLine >= 0);
+    QCOMPARE(completionNames(nestedPopup, "", mMainFile, CodeCompletionType::Namespaces,
+                             {}, {}, {}, nestedLine),
+             QSet<QString>({"std", "Outer", "Inner"}));
+    nestedPopup.hide();
+
+    CodeCompletionPopup qualifiedPopup(mColorManager.get(), nullptr);
+    qualifiedPopup.setParser(mParser);
+    QCOMPARE(completionNames(qualifiedPopup, "std", mMainFile, CodeCompletionType::Namespaces,
+                             {}, {}, {}, globalLine, "::", {}),
+             QSet<QString>({"literals", "string_literals"}));
+    qualifiedPopup.hide();
 }
 
 void TestWidgets::test_code_completion_inline_namespaces()
@@ -396,6 +444,29 @@ void TestWidgets::test_code_completion_standard_library_string()
     QVERIFY(names.contains("basic_string"));
     QVERIFY(names.contains("string"));
     QVERIFY(!names.contains(""));
+    popup.hide();
+
+    CodeCompletionPopup namespacePopup(mColorManager.get(), nullptr);
+    namespacePopup.setParser(mParser);
+    QSet<QString> globalNamespaces = completionNames(
+                namespacePopup, "", main, CodeCompletionType::Namespaces,
+                {}, {}, {}, 1);
+    QVERIFY(globalNamespaces.contains("std"));
+    QVERIFY(!globalNamespaces.contains("literals"));
+    QVERIFY(!globalNamespaces.contains("string_literals"));
+    QVERIFY(!globalNamespaces.contains("__cxx11"));
+    namespacePopup.hide();
+
+    CodeCompletionPopup qualifiedNamespacePopup(mColorManager.get(), nullptr);
+    qualifiedNamespacePopup.setParser(mParser);
+    QSet<QString> stdNamespaces = completionNames(
+                qualifiedNamespacePopup, "std", main, CodeCompletionType::Namespaces,
+                {}, {}, {}, 1, "::", {});
+    QVERIFY(stdNamespaces.contains("literals"));
+    QVERIFY(stdNamespaces.contains("string_literals"));
+    QVERIFY(!stdNamespaces.contains("basic_string"));
+    QVERIFY(!stdNamespaces.contains("string"));
+    qualifiedNamespacePopup.hide();
 }
 
 void TestWidgets::test_code_completion_standard_library_vector_subscript()
