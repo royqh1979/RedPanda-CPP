@@ -442,6 +442,117 @@ void TestEditorGeneral::test_completion_after_member_operator()
     mEditor->setCodeCompletionSettings(nullptr);
 }
 
+void TestEditorGeneral::test_completion_after_using_includes_namespaces()
+{
+    initializeParserGlobals();
+    QStringList parsedLines{
+        "namespace std { int cout; }",
+        "namespace n1 {}",
+        "using std::cout;"
+    };
+    QStringList editorLines = parsedLines;
+    editorLines[2] = "using ";
+    PCppParser parser = std::make_shared<CppParser>();
+    parser->setOnGetFileStream([parsedLines](const QString &, QStringList &buffer, int &) {
+        buffer = parsedLines;
+        return true;
+    }, [](const QString &) { return 1; });
+    CppParser::parseFileBlocking(parser, "main.cpp", "");
+    struct UsingCase {
+        QString input;
+        QStringList required;
+    };
+    const QVector<UsingCase> cases{{"s", {"std"}}, {"n", {"namespace", "n1"}}};
+    for (const auto &test : cases) {
+        mEditor = std::make_shared<Editor>();
+        mEditor->setEditorSettings(mEditorSettings.get());
+        mEditor->setColorManager(mColorManager.get());
+        mEditor->setFileType(FileType::CppSource, false);
+        mEditor->setFilename("main.cpp");
+        mEditor->loadContent(editorLines);
+        mEditor->setCaretPos({mEditor->lineText(2).length(), 2});
+        mEditor->setCppParser(parser);
+        CodeCompletionSettings completionSettings(mSettingsPersistor.get());
+        completionSettings.setEnabled(true);
+        completionSettings.setShowCompletionWhileInput(true);
+        completionSettings.setMinCharRequired(1);
+        mEditor->setCodeCompletionSettings(&completionSettings);
+        mEditor->mCodeCompletionEnabled = true;
+        CodeCompletionPopup popup(mColorManager.get(), nullptr);
+        popup.setShowEditorCaretFunc([] {});
+        mEditor->setCompletionPopup(&popup);
+
+        QChar ch = test.input.at(0);
+        QKeyEvent event(QEvent::KeyPress, ch.unicode(), Qt::NoModifier, ch);
+        mEditor->keyPressEvent(&event);
+
+        QVERIFY(popup.isVisible());
+        QListView *view = popup.findChild<QListView *>();
+        QVERIFY(view);
+        CodeCompletionListModel *model = qobject_cast<CodeCompletionListModel *>(view->model());
+        QVERIFY(model);
+        QSet<QString> names;
+        for (int i = 0; i < model->rowCount({}); ++i) {
+            PStatement statement = model->statement(model->index(i, 0));
+            if (statement)
+                names.insert(statement->command);
+        }
+        for (const QString &required : test.required)
+            QVERIFY2(names.contains(required), qPrintable(test.input + ": " + required));
+        mEditor->setCompletionPopup(nullptr);
+        mEditor->setCodeCompletionSettings(nullptr);
+    }
+}
+
+void TestEditorGeneral::test_completion_using_declaration_member_operator()
+{
+    initializeParserGlobals();
+    QStringList parsedLines{
+        "namespace std { int cout; inline namespace literals {} }",
+        "using std::cout;"
+    };
+    QStringList editorLines = parsedLines;
+    editorLines[1] = "using std:";
+    PCppParser parser = std::make_shared<CppParser>();
+    parser->setOnGetFileStream([parsedLines](const QString &, QStringList &buffer, int &) {
+        buffer = parsedLines;
+        return true;
+    }, [](const QString &) { return 1; });
+    CppParser::parseFileBlocking(parser, "main.cpp", "");
+    mEditor = std::make_shared<Editor>();
+    mEditor->setEditorSettings(mEditorSettings.get());
+    mEditor->setColorManager(mColorManager.get());
+    mEditor->setFileType(FileType::CppSource, false);
+    mEditor->setFilename("main.cpp");
+    mEditor->loadContent(editorLines);
+    mEditor->setCaretPos({mEditor->lineText(1).length(), 1});
+    mEditor->setCppParser(parser);
+    CodeCompletionSettings completionSettings(mSettingsPersistor.get());
+    completionSettings.setEnabled(true);
+    mEditor->setCodeCompletionSettings(&completionSettings);
+    mEditor->mCodeCompletionEnabled = true;
+    CodeCompletionPopup popup(mColorManager.get(), nullptr);
+    popup.setShowEditorCaretFunc([] {});
+    mEditor->setCompletionPopup(&popup);
+
+    QVERIFY(mEditor->handleCodeCompletion(':'));
+
+    QVERIFY(popup.isVisible());
+    QListView *view = popup.findChild<QListView *>();
+    QVERIFY(view);
+    CodeCompletionListModel *model = qobject_cast<CodeCompletionListModel *>(view->model());
+    QVERIFY(model);
+    QSet<QString> names;
+    for (int i = 0; i < model->rowCount({}); ++i) {
+        PStatement statement = model->statement(model->index(i, 0));
+        if (statement)
+            names.insert(statement->command);
+    }
+    QCOMPARE(names, QSet<QString>({"cout", "literals"}));
+    mEditor->setCompletionPopup(nullptr);
+    mEditor->setCodeCompletionSettings(nullptr);
+}
+
 void TestEditorGeneral::test_completion_using_namespace_member_operator()
 {
     initializeParserGlobals();
@@ -530,7 +641,7 @@ void TestEditorGeneral::test_completion_context_analysis()
     check("#ifdef __c", Editor::CompletionContextKind::MacroName);
     check("const s", Editor::CompletionContextKind::TypeName, "const");
     check("typedef s", Editor::CompletionContextKind::TypeName, "typedef");
-    check("using n", Editor::CompletionContextKind::KeywordContinuation, "using");
+    check("using n", Editor::CompletionContextKind::UsingName, "using");
     check("goto re", Editor::CompletionContextKind::LabelName);
     check("using namespace st", Editor::CompletionContextKind::NamespaceName);
     check("namespace st", Editor::CompletionContextKind::NamespaceName);

@@ -45,6 +45,7 @@ enum class CodeCompletionType {
     Normal,
     Labels,
     ComplexKeyword,
+    UsingDeclaration,
     FunctionWithoutDefinition,
     Namespaces,
     Types,
@@ -174,6 +175,7 @@ private:
     void getCompletionListForLabels(const QString& fileName,
                                     int line);
     void getCompletionListForComplexKeyword(const QString& preWord);
+    void getCompletionListForUsing(const QString &fileName, int line);
     void getCompletionListForNamespaces(const QStringList &ownerExpression,
                                         const QString &memberOperator,
                                         const QString &fileName,

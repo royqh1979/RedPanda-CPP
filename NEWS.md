@@ -4,6 +4,7 @@ Red Panda C++ Version 4.0
   - fix: Resolve types and members declared through global or local using-namespace directives during completion.
   - fix: Limit using-namespace completion to visible namespaces and only child namespaces after a scope operator.
   - fix: Suppress automatic completion while entering variable and parameter names after built-in, aliased, qualified, or template types.
+  - enhancement: Suggest both the namespace keyword and visible namespaces after using, and all members after using std::.
   - fix: Place the caret after empty parentheses for const no-argument functions and render function-tip qualifiers without an extra closing parenthesis.
   - enhancement: Up/Down key would loop instead of hide function tips when at first/last tip.
   - enhancement: Auto detect string encoding for vars in Debug Local Panel.

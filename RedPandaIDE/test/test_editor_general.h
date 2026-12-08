@@ -19,6 +19,8 @@ private slots:
     void test_export_files();
     void test_export_semantic_highlight();
     void test_completion_after_member_operator();
+    void test_completion_after_using_includes_namespaces();
+    void test_completion_using_declaration_member_operator();
     void test_completion_using_namespace_member_operator();
     void test_completion_context_analysis();
     void test_completion_literal_operator_suffix();
