@@ -194,7 +194,6 @@ public:
     void setActiveBreakpoint(int line);
     QString getPreviousWordAtPositionForSuggestion(const QSynedit::CharPos& p,
                                                    QSynedit::TokenType &tokenType);
-    QString getPreviousWordAtPositionForCompleteFunctionDefinition(const QSynedit::CharPos& p) const;
     void reformat(bool doReparse=true);
     void checkSyntaxInBack();
     void gotoDeclaration(const QSynedit::CharPos& pos);
@@ -368,6 +367,46 @@ private slots:
     void onParseFinished();
 
 private:
+    enum class LexicalRegion {
+        Code,
+        StringLiteral,
+        CharacterLiteral,
+        Comment,
+        Preprocessor
+    };
+    struct LexicalPosition {
+        LexicalRegion region;
+        int tokenStart;
+        int tokenEnd;
+        bool tokenClosed;
+    };
+    enum class CompletionContextKind {
+        None,
+        HeaderName,
+        PreprocessorDirective,
+        InStringLiteral,
+        InCharacterLiteral,
+        InComment,
+        DocumentationTag,
+        TypeName,
+        KeywordContinuation,
+        NamespaceName,
+        LabelName,
+        MacroName,
+        LiteralOperatorName,
+        DeclaratorName,
+        FunctionDefinitionName,
+        Expression,
+        MemberName
+    };
+    struct CompletionContext {
+        CompletionContextKind kind;
+        QString prefix;
+    };
+    LexicalPosition lexicalPositionAt(const QSynedit::CharPos &pos) const;
+    CompletionContext completionContextAt(const QSynedit::CharPos &pos) const;
+    void updateCompletionAt(const QSynedit::CharPos &pos, bool explicitRequest = false);
+
     std::unique_ptr<QMimeData> createCopyMimeData();
     bool completionPopupVisible() const;
     bool headerCompletionPopupVisible() const;
@@ -393,7 +432,6 @@ private:
     bool handleGlobalIncludeSkip(QuoteStatus status);
 
     bool handleCodeCompletion(QChar key);
-    bool isUsingNamespaceDirectiveAtCaret();
     void undoSymbolCompletion(const QSynedit::CharPos &pos);
     QuoteStatus getQuoteStatus();
 

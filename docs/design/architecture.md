@@ -37,9 +37,11 @@
 - `qsynedit/qsynedit-exporter-design.md` — HTML/RTF 导出、带格式复制的测试与兼容性约定。
 - `qsynedit/qsynedit-indent-tab-design.md`、`qsynedit-indent-tab-size-plan.md`、`qsynedit-indent-always-use-spaces-plan.md` — 缩进与 Tab 设计留痕。
 
-### Editor 生命周期与自动保存
+### Editor 生命周期、自动保存与补全
 
 - `editor/editor-auto-save-design.md` — 自动备份职责、EditorManager 自动保存及测试环境隔离。
+- `editor/editor-completion-design.md` — 补全词法区域、输入语境、声明名分析与统一分派。
+- `editor/history/completion-context-analysis-2026-12-08.md` — 补全语境重构的逐项分析与实施边界。
 
 ### Parser / C++ 语义
 

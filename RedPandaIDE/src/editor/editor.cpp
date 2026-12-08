@@ -16,6 +16,7 @@
  */
 #include "editor.h"
 #include "cppexpressionextractor.h"
+#include "../parser/cppdeclarationparser.h"
 
 #include <QtCore/QFileInfo>
 #include <QFont>
@@ -77,6 +78,110 @@ static QSet<QString> CppTypeQualifiers {
     "volatile",
     "inline"
 };
+
+namespace {
+struct CompletionToken {
+    QString text;
+    QSynedit::TokenType type;
+    int start;
+    int end;
+    bool commentRegion;
+    bool stringRegion;
+    bool characterRegion;
+};
+
+QVector<CompletionToken> completionTokens(const QSynedit::QSynEdit *editor,
+                                           const QSynedit::PSyntaxer &syntaxer, int line)
+{
+    QVector<CompletionToken> result;
+    auto cppSyntaxer = std::dynamic_pointer_cast<QSynedit::CppSyntaxer>(syntaxer);
+    editor->startParseLine(syntaxer.get(), line);
+    while (!syntaxer->eol()) {
+        int start = syntaxer->getTokenPos();
+        QString text = syntaxer->getToken();
+        QSynedit::PSyntaxState state = syntaxer->getState();
+        bool stringRegion = syntaxer->isStringNotFinished(state);
+        bool characterRegion = false;
+        if (cppSyntaxer) {
+            stringRegion = stringRegion || cppSyntaxer->isRawStringStart(state)
+                    || cppSyntaxer->isRawStringNoEscape(state);
+            characterRegion = cppSyntaxer->isCharNotFinished(state);
+        }
+        result.append({text, syntaxer->getTokenType(), start, start + text.size(),
+                       syntaxer->isCommentNotFinished(state), stringRegion, characterRegion});
+        syntaxer->next();
+    }
+    return result;
+}
+
+int previousCompletionToken(const QVector<CompletionToken> &tokens, int index)
+{
+    --index;
+    while (index >= 0) {
+        if (tokens[index].type != QSynedit::TokenType::Space
+                && tokens[index].type != QSynedit::TokenType::Comment) {
+            return index;
+        }
+        --index;
+    }
+    return -1;
+}
+
+bool completionTokenClosed(const CompletionToken &token)
+{
+    if (token.type == QSynedit::TokenType::Number)
+        return true;
+    if (token.type != QSynedit::TokenType::String
+            && token.type != QSynedit::TokenType::Character) {
+        return true;
+    }
+    if (token.text.size() < 2)
+        return false;
+    QChar quote = token.type == QSynedit::TokenType::String ? QChar('"') : QChar('\'');
+    if (!token.text.endsWith(quote))
+        return false;
+    int backslashes = 0;
+    for (int i = token.text.size() - 2; i >= 0 && token.text[i] == '\\'; --i)
+        ++backslashes;
+    return backslashes % 2 == 0;
+}
+
+bool completionTokenEndsLiteral(const CompletionToken &token)
+{
+    if (token.type == QSynedit::TokenType::Number)
+        return true;
+    if (token.type != QSynedit::TokenType::String
+            && token.type != QSynedit::TokenType::Character) {
+        return false;
+    }
+    if (token.stringRegion || token.characterRegion)
+        return false;
+    QChar quote = token.type == QSynedit::TokenType::String ? QChar('"') : QChar('\'');
+    return token.text.endsWith(quote);
+}
+
+bool completionTokenHasLiteralSuffix(const CompletionToken &token)
+{
+    if (token.type != QSynedit::TokenType::String
+            && token.type != QSynedit::TokenType::Character
+            && token.type != QSynedit::TokenType::Number) {
+        return false;
+    }
+    int suffixStart = token.text.size();
+    while (suffixStart > 0) {
+        QChar ch = token.text[suffixStart - 1];
+        if (ch != '_' && !ch.isLetterOrNumber())
+            break;
+        --suffixStart;
+    }
+    if (suffixStart == 0 || suffixStart == token.text.size())
+        return false;
+    if (token.type == QSynedit::TokenType::Number)
+        return true;
+    QChar quote = token.type == QSynedit::TokenType::String ? QChar('"') : QChar('\'');
+    return token.text[suffixStart - 1] == quote;
+}
+}
 
 static bool findComplement(const QString &s, const QChar &fromToken, const QChar &toToken, int &curPos, int increment)
 {
@@ -765,135 +870,15 @@ void Editor::keyPressEvent(QKeyEvent *event)
     QChar ch = t[0];
     int idCharPressed=previousIdChars(caretPos());
     if (isIdentStartChar(ch)) {
-        CharPos ws = CharPos{caretCh()-idCharPressed,caretLine()};
         idCharPressed++;
         if (mCodeCompletionEnabled
                 && mCodeCompletionSettings->showCompletionWhileInput()
                 && idCharPressed>=mCodeCompletionSettings->minCharRequired()) {
             if (mParser) {
-                if (mParser->isIncludeLine(lineText())) {
-                    // is a #include line
-                    processCommand(QSynedit::EditCommand::Input,ch);
-                    showHeaderCompletion(false);
-                    handled=true;
-                    return;
-                } else {
-                    QSynedit::TokenType tokenType = QSynedit::TokenType::Default;
-                    QString lastWord;
-                    lastWord = getPreviousWordAtPositionForSuggestion(ws, tokenType);
-                    if (mParser && (tokenType == QSynedit::TokenType::Keyword
-                                    || tokenType == QSynedit::TokenType::Identifier
-                                    || tokenType == QSynedit::TokenType::Preprocessor)) {
-                        if (CppTypeQualifiers.contains(lastWord)) {
-                            processCommand(QSynedit::EditCommand::Input,ch);
-                            showCompletion(lastWord,false, CodeCompletionType::Types);
-                            handled=true;
-                            return;
-                        } else if (lastWord == "typedef" ) {
-                            processCommand(QSynedit::EditCommand::Input,ch);
-                            showCompletion(lastWord,false, CodeCompletionType::Types);
-                            handled=true;
-                            return;
-                        } else if (lastWord == "using") {
-                            processCommand(QSynedit::EditCommand::Input,ch);
-                            showCompletion(lastWord,false, CodeCompletionType::ComplexKeyword);
-                            handled=true;
-                            return;
-                        } else if (lastWord == "goto") {
-                            processCommand(QSynedit::EditCommand::Input,ch);
-                            showCompletion(lastWord,false, CodeCompletionType::Labels);
-                            handled=true;
-                            return;
-                        } else if (lastWord == "namespace") {
-                            processCommand(QSynedit::EditCommand::Input,ch);
-                            showCompletion(lastWord,false, CodeCompletionType::Namespaces);
-                            handled=true;
-                            return;
-                        } else if (CppTypeKeywords.contains(lastWord)) {
-                            PStatement currentScope = mParser->findScopeStatement(mFilename,caretLine());
-                            while(currentScope && currentScope->kind==StatementKind::Block) {
-                                currentScope = currentScope->parentScope.lock();
-                            }
-                            if (!currentScope || currentScope->kind == StatementKind::Namespace
-                                   || currentScope->kind == StatementKind::Class) {
-                                //may define a function
-                                processCommand(QSynedit::EditCommand::Input,ch);
-                                showCompletion(lastWord,false,CodeCompletionType::FunctionWithoutDefinition);
-                                handled=true;
-                                return;
-                            }
-                            if (lastWord == "long" ||
-                                    lastWord == "short" ||
-                                    lastWord == "signed" ||
-                                    lastWord == "unsigned") {
-                                processCommand(QSynedit::EditCommand::Input,ch);
-                                showCompletion(lastWord,false, CodeCompletionType::ComplexKeyword);
-                                handled=true;
-                                return;
-                            }
-
-                            //last word is a type keyword, this is a var or param define, and dont show suggestion
-                            return;
-                        } else if (lastWord == "#ifdef" || lastWord == "#ifndef" || lastWord == "#undef") {
-                            processCommand(QSynedit::EditCommand::Input,ch);
-                            showCompletion(lastWord,false, CodeCompletionType::Macros);
-                            handled=true;
-                            return;
-                        }
-                        PStatement statement = mParser->findStatementOf(
-                                    mFilename,
-                                    lastWord,
-                                    caretLine());
-                        StatementKind kind = getKindOfStatement(statement);
-                        if (kind == StatementKind::Class
-                                || kind == StatementKind::EnumClassType
-                                || kind == StatementKind::EnumType
-                                || kind == StatementKind::Typedef) {
-
-                            PStatement currentScope = mParser->findScopeStatement(mFilename,caretLine());
-                            while(currentScope && currentScope->kind==StatementKind::Block) {
-                                currentScope = currentScope->parentScope.lock();
-                            }
-                            if (!currentScope || currentScope->kind == StatementKind::Namespace) {
-                                //may define a function
-                                processCommand(QSynedit::EditCommand::Input,ch);
-                                showCompletion("",false,CodeCompletionType::FunctionWithoutDefinition);
-                                handled=true;
-                                return;
-                            }
-
-                            //last word is a typedef/class/struct, this is a var or param define, and dont show suggestion
-                            return;
-                        }
-                    } else  if (mParser && (tokenType == QSynedit::TokenType::String
-                                            || tokenType == QSynedit::TokenType::Character
-                                            || tokenType == QSynedit::TokenType::Number
-                                            )) {
-                        processCommand(QSynedit::EditCommand::Input,ch);
-                        showCompletion(lastWord,false, CodeCompletionType::LiteralOperators);
-                        handled=true;
-                        return;
-                        return;
-                    }
-                    lastWord = getPreviousWordAtPositionForCompleteFunctionDefinition(ws);
-                    if (mParser && !lastWord.isEmpty()) {
-                        PStatement currentScope = mParser->findScopeStatement(mFilename,caretLine());
-                        while(currentScope && currentScope->kind==StatementKind::Block) {
-                            currentScope = currentScope->parentScope.lock();
-                        }
-                        if (!currentScope || currentScope->kind == StatementKind::Namespace) {
-                            //may define a function
-                            processCommand(QSynedit::EditCommand::Input,ch);
-                            showCompletion("",false,CodeCompletionType::FunctionWithoutDefinition);
-                            handled=true;
-                            return;
-                        }
-                    }
-                    processCommand(QSynedit::EditCommand::Input,ch);
-                    showCompletion("",false,CodeCompletionType::Normal);
-                    handled=true;
-                    return;
-                }
+                processCommand(QSynedit::EditCommand::Input,ch);
+                handled=true;
+                updateCompletionAt(caretPos());
+                return;
             } else {
                 //show keywords
                 processCommand(QSynedit::EditCommand::Input,ch);
@@ -1493,29 +1478,7 @@ void Editor::inputMethodEvent(QInputMethodEvent *event)
             idCharPressed += s.length();
             if (idCharPressed>=mCodeCompletionSettings->minCharRequired()) {
                 if (mParser) {
-                    QSynedit::TokenType wordType;
-                    CharPos ws{caretCh()-idCharPressed,caretLine()};
-                    QString lastWord = getPreviousWordAtPositionForSuggestion(ws, wordType);
-                    if (wordType == QSynedit::TokenType::Keyword
-                                    || wordType == QSynedit::TokenType::Identifier) {
-                        if (CppTypeKeywords.contains(lastWord))
-                            return;
-                        PStatement statement = mParser->findStatementOf(
-                                    mFilename,
-                                    lastWord,
-                                    caretLine());
-                        StatementKind kind = getKindOfStatement(statement);
-                        if (kind == StatementKind::Class
-                                || kind == StatementKind::EnumClassType
-                                || kind == StatementKind::EnumType
-                                || kind == StatementKind::Typedef) {
-                            //last word is a typedef/class/struct, this is a var or param define, and dont show suggestion
-      //                      if devEditor.UseTabnine then
-      //                        ShowTabnineCompletion;
-                            return;
-                        }
-                    }
-                    showCompletion("",false,CodeCompletionType::Normal);
+                    updateCompletionAt(caretPos());
                     return;
                 }
             }
@@ -2260,7 +2223,7 @@ void Editor::showCodeCompletion()
             // is a #include line
             showHeaderCompletion(false);
         } else {
-            showCompletion("",true,CodeCompletionType::Normal);
+            updateCompletionAt(caretPos(), true);
         }
     } else {
         showCompletion("",true,CodeCompletionType::KeywordsOnly);
@@ -2734,6 +2697,255 @@ bool Editor::handleGlobalIncludeSkip(QuoteStatus status)
     return true;
 }
 
+Editor::LexicalPosition Editor::lexicalPositionAt(const QSynedit::CharPos &pos) const
+{
+    LexicalPosition result{LexicalRegion::Code, -1, -1, true};
+    if (pos.line < 0 || pos.line >= lineCount() || pos.ch <= 0)
+        return result;
+    QSynedit::PSyntaxer syntaxer = this->syntaxer()->createInstance();
+    const QVector<CompletionToken> tokens = completionTokens(this, syntaxer, pos.line);
+    int target = pos.ch - 1;
+    for (const CompletionToken &token : tokens) {
+        if (target < token.start || target >= token.end)
+            continue;
+        result.tokenStart = token.start;
+        result.tokenEnd = token.end;
+        result.tokenClosed = completionTokenClosed(token);
+        if (token.commentRegion || token.type == QSynedit::TokenType::Comment)
+            result.region = LexicalRegion::Comment;
+        else if (token.stringRegion)
+            result.region = LexicalRegion::StringLiteral;
+        else if (token.characterRegion)
+            result.region = LexicalRegion::CharacterLiteral;
+        else if (token.type == QSynedit::TokenType::Preprocessor)
+            result.region = LexicalRegion::Preprocessor;
+        else
+            result.region = LexicalRegion::Code;
+        break;
+    }
+    return result;
+}
+
+Editor::CompletionContext Editor::completionContextAt(const QSynedit::CharPos &pos) const
+{
+    if (!mParser || pos.line < 0 || pos.line >= lineCount() || pos.ch <= 0)
+        return {CompletionContextKind::None, {}};
+    if (mParser->isIncludeLine(lineText(pos.line)))
+        return {CompletionContextKind::HeaderName, {}};
+
+    LexicalPosition lexical = lexicalPositionAt(pos);
+    if (lexical.region == LexicalRegion::Comment) {
+        QString text = lineText(pos.line).left(pos.ch);
+        int at = text.lastIndexOf('@');
+        if (at >= 0) {
+            QString suffix = text.mid(at + 1);
+            bool identifier = true;
+            for (const QChar &ch : suffix)
+                identifier = identifier && (isIdentChar(ch) || ch == '@');
+            if (identifier)
+                return {CompletionContextKind::DocumentationTag, {}};
+        }
+        return {CompletionContextKind::InComment, {}};
+    }
+    if (lexical.region == LexicalRegion::StringLiteral)
+        return {CompletionContextKind::InStringLiteral, {}};
+    if (lexical.region == LexicalRegion::CharacterLiteral)
+        return {CompletionContextKind::InCharacterLiteral, {}};
+
+    QSynedit::PSyntaxer syntaxer = this->syntaxer()->createInstance();
+    const QVector<CompletionToken> tokens = completionTokens(this, syntaxer, pos.line);
+    int target = pos.ch - 1;
+    int current = -1;
+    for (int i = 0; i < tokens.size(); ++i) {
+        if (target >= tokens[i].start && target < tokens[i].end) {
+            current = i;
+            break;
+        }
+    }
+    if (current < 0)
+        return {CompletionContextKind::Expression, {}};
+    int previous = previousCompletionToken(tokens, current);
+    if (tokens[current].type == QSynedit::TokenType::Space && previous >= 0) {
+        current = previous;
+        previous = previousCompletionToken(tokens, current);
+    }
+    if (current < 0)
+        return {CompletionContextKind::Expression, {}};
+
+    if (tokens[current].type == QSynedit::TokenType::Preprocessor)
+        return {CompletionContextKind::PreprocessorDirective, {}};
+    if (completionTokenHasLiteralSuffix(tokens[current]))
+        return {CompletionContextKind::LiteralOperatorName, {}};
+    if (previous >= 0 && tokens[previous].type == QSynedit::TokenType::Preprocessor
+            && (tokens[previous].text == "#ifdef" || tokens[previous].text == "#ifndef"
+                || tokens[previous].text == "#undef")) {
+        return {CompletionContextKind::MacroName, {}};
+    }
+    if (previous >= 0) {
+        const QString &word = tokens[previous].text;
+        if (word == "typedef" || CppTypeQualifiers.contains(word))
+            return {CompletionContextKind::TypeName, word};
+        if (word == "using" || word == "long" || word == "short"
+                || word == "signed" || word == "unsigned") {
+            return {CompletionContextKind::KeywordContinuation, word};
+        }
+        if (word == "namespace")
+            return {CompletionContextKind::NamespaceName, {}};
+        if (word == "goto")
+            return {CompletionContextKind::LabelName, {}};
+        if ((tokens[previous].type == QSynedit::TokenType::String
+             || tokens[previous].type == QSynedit::TokenType::Character
+             || tokens[previous].type == QSynedit::TokenType::Number)
+                && tokens[previous].end == tokens[current].start
+                && completionTokenEndsLiteral(tokens[previous])) {
+            return {CompletionContextKind::LiteralOperatorName, {}};
+        }
+    }
+
+    auto isMemberOperator = [](const QString &text) {
+        return text == "." || text == "->" || text == "::";
+    };
+    int operatorIndex = -1;
+    if (isMemberOperator(tokens[current].text))
+        operatorIndex = current;
+    else if (previous >= 0 && isMemberOperator(tokens[previous].text))
+        operatorIndex = previous;
+    if (operatorIndex >= 0) {
+        if (tokens[operatorIndex].text == "::") {
+            int statementStart = 0;
+            for (int i = 0; i < operatorIndex; ++i) {
+                if (tokens[i].text == ";" || tokens[i].text == "{"
+                        || tokens[i].text == "}") {
+                    statementStart = i + 1;
+                }
+            }
+            while (statementStart < operatorIndex
+                   && (tokens[statementStart].type == QSynedit::TokenType::Space
+                       || tokens[statementStart].type == QSynedit::TokenType::Comment)) {
+                ++statementStart;
+            }
+            int second = statementStart + 1;
+            while (second < operatorIndex
+                   && (tokens[second].type == QSynedit::TokenType::Space
+                       || tokens[second].type == QSynedit::TokenType::Comment)) {
+                ++second;
+            }
+            if (second < operatorIndex && tokens[statementStart].text == "using"
+                    && tokens[second].text == "namespace") {
+                return {CompletionContextKind::NamespaceName, {}};
+            }
+        }
+        return {CompletionContextKind::MemberName, {}};
+    }
+
+    if (tokens[current].type == QSynedit::TokenType::Identifier) {
+        QSet<int> starts{0};
+        for (int i = 0; i < current; ++i) {
+            if (tokens[i].text == ";" || tokens[i].text == "{" || tokens[i].text == "}"
+                    || tokens[i].text == "(" || tokens[i].text == ","
+                    || tokens[i].text == ":") {
+                starts.insert(i + 1);
+            }
+        }
+        bool declarator = false;
+        for (int start : starts) {
+            QString statementText;
+            int currentOffset = -1;
+            for (int i = start; i <= current; ++i) {
+                if (tokens[i].type == QSynedit::TokenType::Space
+                        || tokens[i].type == QSynedit::TokenType::Comment) {
+                    continue;
+                }
+                if (!statementText.isEmpty())
+                    statementText += ' ';
+                if (i == current)
+                    currentOffset = statementText.size();
+                statementText += tokens[i].text;
+            }
+            if (currentOffset < 0)
+                continue;
+            statementText += ';';
+            CppTokenizer tokenizer;
+            tokenizer.tokenize({statementText});
+            CppTokenCursor cursor(tokenizer);
+            CppDeclarationParser parser(cursor, {mParser->compilerType(), mParser->cppVersion()});
+            DeclarationInfo declaration;
+            if (!parser.parseDeclaration(declaration))
+                continue;
+            for (const DeclaratorInfo &candidate : declaration.declarators) {
+                if (candidate.name != tokens[current].text)
+                    continue;
+                if ((candidate.namePosition.line == 0
+                     && candidate.namePosition.ch == currentOffset)
+                        || !candidate.qualifier.isEmpty()) {
+                    declarator = true;
+                    break;
+                }
+            }
+            if (declarator)
+                break;
+        }
+        if (declarator) {
+            PStatement scope = mParser->findScopeStatement(mFilename, pos.line);
+            while (scope && scope->kind == StatementKind::Block)
+                scope = scope->parentScope.lock();
+            if (!scope || scope->kind == StatementKind::Namespace
+                    || scope->kind == StatementKind::Class) {
+                return {CompletionContextKind::FunctionDefinitionName, {}};
+            }
+            return {CompletionContextKind::DeclaratorName, {}};
+        }
+    }
+    return {CompletionContextKind::Expression, {}};
+}
+
+void Editor::updateCompletionAt(const QSynedit::CharPos &pos, bool explicitRequest)
+{
+    if (explicitRequest) {
+        showCompletion("", true, CodeCompletionType::Normal);
+        return;
+    }
+    CompletionContext context = completionContextAt(pos);
+    switch (context.kind) {
+    case CompletionContextKind::HeaderName:
+        showHeaderCompletion(false);
+        break;
+    case CompletionContextKind::PreprocessorDirective:
+    case CompletionContextKind::DocumentationTag:
+    case CompletionContextKind::Expression:
+    case CompletionContextKind::MemberName:
+        showCompletion("", false, CodeCompletionType::Normal);
+        break;
+    case CompletionContextKind::TypeName:
+        showCompletion(context.prefix, false, CodeCompletionType::Types);
+        break;
+    case CompletionContextKind::KeywordContinuation:
+        showCompletion(context.prefix, false, CodeCompletionType::ComplexKeyword);
+        break;
+    case CompletionContextKind::NamespaceName:
+        showCompletion("", false, CodeCompletionType::Namespaces);
+        break;
+    case CompletionContextKind::LabelName:
+        showCompletion("", false, CodeCompletionType::Labels);
+        break;
+    case CompletionContextKind::MacroName:
+        showCompletion("", false, CodeCompletionType::Macros);
+        break;
+    case CompletionContextKind::LiteralOperatorName:
+        showCompletion("", false, CodeCompletionType::LiteralOperators);
+        break;
+    case CompletionContextKind::FunctionDefinitionName:
+        showCompletion("", false, CodeCompletionType::FunctionWithoutDefinition);
+        break;
+    case CompletionContextKind::None:
+    case CompletionContextKind::InStringLiteral:
+    case CompletionContextKind::InCharacterLiteral:
+    case CompletionContextKind::InComment:
+    case CompletionContextKind::DeclaratorName:
+        break;
+    }
+}
+
 bool Editor::handleCodeCompletion(QChar key)
 {
     if (!mCompletionPopup || !mCompletionPopup->isEnabled())
@@ -2742,62 +2954,32 @@ bool Editor::handleCodeCompletion(QChar key)
         switch(key.unicode()) {
         case '.':
             processCommand(QSynedit::EditCommand::Input, key);
-            showCompletion("",false,CodeCompletionType::Normal);
+            updateCompletionAt(caretPos());
             return true;
         case '>':
             processCommand(QSynedit::EditCommand::Input, key);
             if ((caretCh() > 1) && (lineText().length() >= 2) &&
                     (lineText()[caretCh() - 2] == '-'))
-                showCompletion("",false,CodeCompletionType::Normal);
+                updateCompletionAt(caretPos());
             return true;
         case ':':
             processCommand(QSynedit::EditCommand::Input,':');
             //setSelText(key);
             if ((caretCh() > 1) && (lineText().length() >= 2) &&
-                    (lineText()[caretCh() - 2] == ':')) {
-                CodeCompletionType type = isUsingNamespaceDirectiveAtCaret()
-                        ? CodeCompletionType::Namespaces : CodeCompletionType::Normal;
-                showCompletion("",false,type);
-            }
+                    (lineText()[caretCh() - 2] == ':'))
+                updateCompletionAt(caretPos());
             return true;
         case '/':
         case '\\':
             processCommand(QSynedit::EditCommand::Input, key);
-            if (mParser->isIncludeLine(lineText())) {
-                showHeaderCompletion(false);
-            }
+            if (mParser->isIncludeLine(lineText()))
+                updateCompletionAt(caretPos());
             return true;
         default:
             return false;
         }
     }
     return false;
-}
-
-bool Editor::isUsingNamespaceDirectiveAtCaret()
-{
-    QSynedit::PSyntaxer syntaxer = this->syntaxer()->createInstance();
-    startParseLine(syntaxer.get(), caretLine());
-    QStringList tokens;
-    while (!syntaxer->eol()) {
-        if (syntaxer->getTokenPos() >= caretCh())
-            break;
-        QSynedit::TokenType tokenType = syntaxer->getTokenType();
-        if (tokenType != QSynedit::TokenType::Space
-                && tokenType != QSynedit::TokenType::Comment) {
-            tokens.append(syntaxer->getToken());
-        }
-        syntaxer->next();
-    }
-
-    int statementStart = 0;
-    for (int i = 0; i < tokens.size(); ++i) {
-        if (tokens[i] == ";" || tokens[i] == "{" || tokens[i] == "}")
-            statementStart = i + 1;
-    }
-    return tokens.size() - statementStart >= 2
-            && tokens[statementStart] == "using"
-            && tokens[statementStart + 1] == "namespace";
 }
 
 ParserLanguage Editor::calcParserLanguage() const
@@ -3150,10 +3332,10 @@ void Editor::showCompletion(const QString& preWord,bool autoComplete, CodeComple
             if (!word.startsWith('@')) {
                     return;
             }
-        } else if (
-                   (tokenType == QSynedit::TokenType::String) &&
-                   (tokenType != QSynedit::TokenType::Character)) {
-            return;
+        } else if (tokenType == QSynedit::TokenType::String
+                   || tokenType == QSynedit::TokenType::Character) {
+            if (type != CodeCompletionType::LiteralOperators)
+                return;
         } else if (type==CodeCompletionType::KeywordsOnly ) {
             if (syntaxer()->language()==QSynedit::ProgrammingLanguage::GNU_Assembly
                     && std::dynamic_pointer_cast<const QSynedit::GASSyntaxer>(syntaxer())->prefixRegisterNames() )
@@ -5007,60 +5189,6 @@ QString Editor::getPreviousWordAtPositionForSuggestion(const CharPos &p, QSynedi
         }
     }
     return "";
-}
-
-QString Editor::getPreviousWordAtPositionForCompleteFunctionDefinition(const CharPos &p) const
-{
-    QString result;
-    if (!validInDoc(p)) {
-        return "";
-    }
-
-    QString s = lineText(p.line);
-    int wordBegin;
-    int wordEnd = p.ch-1;
-    while (wordEnd > 0 &&  (isIdentChar(s[wordEnd]) || s[wordEnd] == ':')) {
-        wordEnd--;
-    }
-    int bracketLevel=0;
-    while (wordEnd > 0) {
-        if (s[wordEnd] == '>'
-               || s[wordEnd] == ']') {
-            bracketLevel++;
-        } else if (s[wordEnd] == '<'
-                   || s[wordEnd] == '[') {
-            if (bracketLevel>0)
-                bracketLevel--;
-            else
-                break;
-        } else if (bracketLevel==0) {
-            if (s[wordEnd]=='*' || s[wordEnd]=='&' || s[wordEnd]==' ' || s[wordEnd]=='\t') {
-                //do nothing
-            } else if (isIdentChar(s[wordEnd]))
-                break;
-            else
-                return ""; //error happened
-        }
-        wordEnd--;
-    }
-    if (wordEnd<=0)
-        return "";
-
-//        if (!isIdentChar(s[wordEnd]))
-//            return "";
-
-    wordBegin = wordEnd;
-    while ((wordBegin >= 0) && isIdentChar(s[wordBegin]) ) {
-        wordBegin--;
-    }
-    wordBegin++;
-
-    if (wordBegin<s.length() && s[wordBegin]>='0' && s[wordBegin]<='9') // not valid word
-        return "";
-
-    result = s.mid(wordBegin, wordEnd - wordBegin+1);
-
-    return result;
 }
 
 void Editor::reformat(bool doReparse)
