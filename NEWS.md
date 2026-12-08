@@ -2,6 +2,7 @@ Red Panda C++ Version 4.0
 
   - enhancement: Highlight printf-style format specifiers in C/C++ strings with an independently configurable color.
   - fix: Resolve types and members declared through global or local using-namespace directives during completion.
+  - fix: Place the caret after empty parentheses for const no-argument functions and render function-tip qualifiers without an extra closing parenthesis.
   - enhancement: Up/Down key would loop instead of hide function tips when at first/last tip.
   - enhancement: Auto detect string encoding for vars in Debug Local Panel.
   - fix: Replay every matching occurrence of repeatedly included unguarded headers without overwriting earlier conditions or rebuilding stable statements.

@@ -537,6 +537,70 @@ void TestEditorGeneral::test_completion_confirm_abort_from_standard_library()
     mEditor->setCompletionPopup(nullptr);
     mEditor->setCodeCompletionSettings(nullptr);
 }
+
+void TestEditorGeneral::test_completion_confirm_const_noarg_function()
+{
+    QTemporaryDir temporaryDir;
+    QVERIFY(temporaryDir.isValid());
+    QString filename = temporaryDir.filePath("main.cpp");
+    QStringList lines{
+        "#include <queue>",
+        "#include <string>",
+        "using namespace std;",
+        "queue<string> que;",
+        "int main() {",
+        "    que.ba",
+        "}"
+    };
+    QFile file(filename);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QCOMPARE(file.write(lines.join('\n').toUtf8()), qint64(lines.join('\n').toUtf8().size()));
+    file.close();
+
+    PCppParser parser = std::make_shared<CppParser>();
+    QString bitsStdcpp;
+    QVERIFY(configureStandardLibraryParser(parser, bitsStdcpp));
+    CppParser::parseFileBlocking(parser, filename, "");
+
+    mEditor->setFilename(filename);
+    mEditor->setFileType(FileType::CppSource, false);
+    mEditor->loadContent(lines);
+    mEditor->setCaretPos({mEditor->lineText(5).length(), 5});
+    mEditor->setCppParser(parser);
+    CodeCompletionSettings completionSettings(mSettingsPersistor.get());
+    completionSettings.load();
+    completionSettings.setEnabled(true);
+    completionSettings.setRecordUsage(false);
+    completionSettings.setAppendFunc(true);
+    mEditor->setCodeCompletionSettings(&completionSettings);
+    mEditor->mCodeCompletionEnabled = true;
+    CodeCompletionPopup popup(mColorManager.get(), nullptr);
+    popup.setShowEditorCaretFunc([] {});
+    mEditor->setCompletionPopup(&popup);
+
+    popup.setKeypressedCallback([this](QKeyEvent *event) {
+        return mEditor->onCompletionKeyPressed(event);
+    });
+    popup.setParser(parser);
+    popup.setCurrentScope(parser->findScopeStatement(filename, 5));
+    popup.prepareSearch("", {"que"}, ".", {}, filename, 5,
+                        CodeCompletionType::Normal, {});
+    popup.search("ba", false, mEditorSettings->colorScheme());
+    QListView *view = popup.findChild<QListView *>();
+    QVERIFY(view);
+    QVERIFY(popup.selectedStatement());
+    QCOMPARE(popup.selectedStatement()->command, QString("back"));
+    QCOMPARE(std::dynamic_pointer_cast<Statement>(popup.selectedStatement())->args,
+             QString("()"));
+
+    QTest::keyClick(view, Qt::Key_Return);
+
+    QCOMPARE(mEditor->lineText(5), QString("    que.back()"));
+    QCOMPARE(mEditor->caretPos(), (QSynedit::CharPos{mEditor->lineText(5).length(), 5}));
+    QVERIFY(!popup.isVisible());
+    mEditor->setCompletionPopup(nullptr);
+    mEditor->setCodeCompletionSettings(nullptr);
+}
 #endif
 
 void TestEditorGeneral::test_semantic_export_profile()

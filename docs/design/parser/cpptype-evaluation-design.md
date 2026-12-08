@@ -364,7 +364,7 @@ inline namespace，也不改变 Statement 树。
 
 ### 函数签名的规范化
 
-`Statement::args` 保留普通参数名和模板形参名，用于函数提示等界面显示。`Statement::normalizedArgs`
+`Statement::args` 保留普通参数名和模板形参名，用于函数提示等界面显示；它只包含参数列表，不混入函数 cv/ref 后缀。`Statement::normalizedArgs`
 仅用于声明合并、重载区分和内部索引：普通参数名省略，cv/ref、指针、数组、函数修饰和参数包等
 签名结构保留，默认实参不参与比较。模板形参按声明位置规范化为内部占位符：类型、非类型和模板
 模板形参分别使用 `@T0`、`@N0`、`@TT0` 等形式。占位符不是合法 C++ 标识符，避免与源码中的真实
@@ -373,8 +373,8 @@ inline namespace，也不改变 Statement 树。
 因此，同一函数模板在声明与定义中可以使用不同的模板形参名，仍合并为一个 Statement；真正不同的
 重载必须保持不同的 `normalizedArgs`。该规范化不实例化模板，也不改变 `args` 的显示内容。
 
-函数后缀的 const、volatile、`&` 和 `&&` 同时保存在现有 `Statement::properties` 位标志中，
-不另设平行的函数类型对象。`Statement::typeInfo` 继续只表示函数返回类型；static、extern 等声明
+函数后缀的 const、volatile、`&`、`&&` 和可变参数标志同时保存在现有 `Statement::properties` 位标志中，
+不另设平行的函数类型对象，也不重复拼入 `Statement::args`。显示函数签名时由参数列表和这些属性统一生成后缀。`Statement::typeInfo` 继续只表示函数返回类型；static、extern 等声明
 说明符仍由既有声明属性保存，访问级别仍由 `accessibility` 保存。
 
 ### 声明期只补充原文信息

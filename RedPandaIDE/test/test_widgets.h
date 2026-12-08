@@ -78,6 +78,7 @@ private slots:
     void test_ctrl_hover_uses_pointing_hand_cursor();
     void test_function_tip_class();
     void test_function_tip_filters_and_ranks_overloads();
+    void test_function_tip_const_noarg_function();
     void test_rename_class_and_constructor();
     void test_rename_from_constructor();
     void test_format_specifier_color_scheme_fallback();

@@ -285,6 +285,7 @@ void TestCppStatementBuilder::test_statement_builder_preserves_function_and_acce
                 "public:\n"
                 "  int overload();\n"
                 "  int overload() const;\n"
+                "  int noParams(void);\n"
                 "  int qualifiers() const volatile &;\n"
                 "  int rvalue() &&;\n"
                 "  static int count;\n"
@@ -318,10 +319,17 @@ void TestCppStatementBuilder::test_statement_builder_preserves_function_and_acce
             nonConstOverload = overload;
     }
     QVERIFY(constOverload && nonConstOverload);
-    QCOMPARE(std::dynamic_pointer_cast<Statement>(constOverload)->args, "() const");
+    QVERIFY(!statementHasParameters(constOverload));
+    QVERIFY(statementFunctionParameters(constOverload).isEmpty());
+    QCOMPARE(std::dynamic_pointer_cast<Statement>(constOverload)->args, "()");
     QCOMPARE(std::dynamic_pointer_cast<Statement>(constOverload)->normalizedArgs, "() const");
     QCOMPARE(std::dynamic_pointer_cast<Statement>(nonConstOverload)->args, "()");
     QCOMPARE(std::dynamic_pointer_cast<Statement>(nonConstOverload)->normalizedArgs, "()");
+
+    PStatement noParams = findStatement(std::dynamic_pointer_cast<Statement>(c)->children, "noParams");
+    QVERIFY(noParams);
+    QVERIFY(!statementHasParameters(noParams));
+    QCOMPARE(std::dynamic_pointer_cast<Statement>(noParams)->args, "(void)");
 
     PStatement qualifiers = findStatement(std::dynamic_pointer_cast<Statement>(c)->children, "qualifiers");
     QVERIFY(qualifiers);
@@ -329,7 +337,9 @@ void TestCppStatementBuilder::test_statement_builder_preserves_function_and_acce
     QVERIFY(qualifiers->properties.testFlag(StatementProperty::Volatile));
     QVERIFY(qualifiers->properties.testFlag(StatementProperty::LvalueReference));
     QVERIFY(!qualifiers->properties.testFlag(StatementProperty::RvalueReference));
+    QCOMPARE(std::dynamic_pointer_cast<Statement>(qualifiers)->args, "()");
     QCOMPARE(std::dynamic_pointer_cast<Statement>(qualifiers)->normalizedArgs, "() const volatile &");
+    QCOMPARE(statementFunctionSuffix(qualifiers), QString(" const volatile &"));
     PStatement rvalue = findStatement(std::dynamic_pointer_cast<Statement>(c)->children, "rvalue");
     QVERIFY(rvalue);
     QVERIFY(rvalue->properties.testFlag(StatementProperty::RvalueReference));

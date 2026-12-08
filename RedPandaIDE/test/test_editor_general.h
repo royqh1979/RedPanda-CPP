@@ -22,6 +22,7 @@ private slots:
     void test_completion_of_cplusplus_macro_after_ifdef();
 #ifdef REDPANDA_PARSER_STDLIB_TEST
     void test_completion_confirm_abort_from_standard_library();
+    void test_completion_confirm_const_noarg_function();
 #endif
     void test_semantic_export_profile();
     void test_load_file_skips_duplicate_reparse();

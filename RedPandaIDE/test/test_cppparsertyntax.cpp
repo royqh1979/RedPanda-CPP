@@ -166,6 +166,10 @@ void TestCppParserSyntax::test_gnu_attributes_before_function_declarations()
         QCOMPARE(statement->kind, StatementKind::Function);
         QCOMPARE(std::dynamic_pointer_cast<Statement>(statement)->args,
                  "(const char *format,...)");
+        QVERIFY(statement->properties.testFlag(StatementProperty::Variadic));
+        QVERIFY(statementHasParameters(statement));
+        QCOMPARE(statementFunctionParameters(statement),
+                 QStringList({"const char *format", "..."}));
     }
 }
 

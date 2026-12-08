@@ -25,8 +25,8 @@ struct FunctionInfo {
     QString name;
     QString fullname;
     QStringList params;
-    QStringList normalizedParams;
     QString returnType;
+    QString suffix;
 };
 
 using PFunctionInfo = std::shared_ptr<FunctionInfo>;
@@ -37,8 +37,8 @@ class FunctionTooltipWidget : public QFrame
 public:
     explicit FunctionTooltipWidget(QWidget *parent = nullptr);
     void addTip(const QString& name, const QString& fullName,
-                const QString& returnType, const QString& args,
-                const QString& normalizedArgs);
+                const QString& returnType, const QStringList &params,
+                const QString &suffix);
     void clearTips();
     int tipCount();
     int paramPos() const;
@@ -57,8 +57,6 @@ public:
     int minWidth() const;
     void setMinWidth(int newMinWidth);
 
-private:
-    QStringList splitArgs(QString args);
 private:
     QLabel* mInfoLabel;
     QLabel* mTotalLabel;

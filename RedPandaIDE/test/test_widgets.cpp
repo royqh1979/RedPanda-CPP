@@ -1515,6 +1515,24 @@ void TestWidgets::test_function_tip_filters_and_ranks_overloads()
     QCOMPARE(tooltip.tipCount(), 6);
 }
 
+void TestWidgets::test_function_tip_const_noarg_function()
+{
+    FunctionTooltipWidget tooltip;
+    tooltip.addTip("back", "std::queue::back", "const_reference", {}, "const");
+    tooltip.updateTip();
+    QLabel *label = tooltip.findChild<QLabel *>();
+    QVERIFY(label);
+    QCOMPARE(label->text(), QString("const_reference back() const"));
+
+    FunctionTooltipWidget variadicTooltip;
+    variadicTooltip.addTip("log", "log", "void",
+                           {"const char *format", "..."}, {});
+    variadicTooltip.updateTip();
+    QLabel *variadicLabel = variadicTooltip.findChild<QLabel *>();
+    QVERIFY(variadicLabel);
+    QCOMPARE(variadicLabel->text(), QString("void log( const char *format, ...)"));
+}
+
 void TestWidgets::test_rename_class_and_constructor()
 {
     Editor editor;

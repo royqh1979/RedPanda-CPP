@@ -3464,6 +3464,7 @@ void Editor::completionInsert(bool appendFunc)
     setCaretAndSelection(pStart,pStart,pEnd);
 
     // if we are inserting a function,
+    bool hasParameters = true;
     if (appendFunc) {
         if (statement->kind == StatementKind::Alias) {
             PStatement newStatement = mParser->findAliasedStatement(statement);
@@ -3480,13 +3481,14 @@ void Editor::completionInsert(bool appendFunc)
                 ||
                 (statement->kind == StatementKind::Preprocessor
                   && !std::dynamic_pointer_cast<Statement>(statement)->args.isEmpty())) {
+            hasParameters = statementHasParameters(statement);
             CharPos pos = nextNonSpaceChar(pEnd);
             QChar nextCh;
             if (pos.line == pEnd.line)
                 nextCh = charAt(nextNonSpaceChar(pEnd));
             if (nextCh=='(') {
                 funcAddOn = "";
-            } else if (std::dynamic_pointer_cast<Statement>(statement)->args != "()" &&(isIdentChar(nextCh) || nextCh == '"'
+            } else if (hasParameters && (isIdentChar(nextCh) || nextCh == '"'
                        || nextCh == '\'')) {
                 funcAddOn = '(';
             } else {
@@ -3512,9 +3514,7 @@ void Editor::completionInsert(bool appendFunc)
 //            mLastIdCharPressed = 0;
 
         // Move caret inside the ()'s, only when the user has something to do there...
-        if (!funcAddOn.isEmpty()
-                && (std::dynamic_pointer_cast<Statement>(statement)->args != "()")
-                && (std::dynamic_pointer_cast<Statement>(statement)->args != "(void)")) {
+        if (!funcAddOn.isEmpty() && hasParameters) {
             setCaretCh(caretCh() - funcAddOn.length()+1);
         } else {
             setCaretCh(caretCh());
@@ -4069,8 +4069,8 @@ void Editor::updateFunctionTip(bool showTip)
                         statement->command,
                         statement->fullName,
                         statementType(statement),
-                        std::dynamic_pointer_cast<Statement>(statement)->args,
-                        std::dynamic_pointer_cast<Statement>(statement)->normalizedArgs);
+                        statementFunctionParameters(statement),
+                        statementFunctionSuffix(statement));
         }
     }
 

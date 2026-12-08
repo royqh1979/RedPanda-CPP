@@ -104,7 +104,7 @@ bool isDeductionGuide(const DeclarationInfo &declaration, const DeclaratorInfo &
 }
 
 
-QString renderParameters(const TypeDerivation &function, bool includeNames)
+QString renderParameterList(const TypeDerivation &function, bool includeNames)
 {
     QStringList parameters;
     for (const ParameterInfo &parameter : function.parameters) {
@@ -115,7 +115,12 @@ QString renderParameters(const TypeDerivation &function, bool includeNames)
     }
     if (function.functionProperties.testFlag(FunctionProperty::Variadic))
         parameters.append("...");
-    QString result = "(" + parameters.join(",") + ")";
+    return "(" + parameters.join(",") + ")";
+}
+
+QString renderParameters(const TypeDerivation &function, bool includeNames)
+{
+    QString result = renderParameterList(function, includeNames);
     if (function.qualifiers.testFlag(TypeQualifier::Const))
         result += " const";
     if (function.qualifiers.testFlag(TypeQualifier::Volatile))
@@ -876,12 +881,14 @@ PStatement CppStatementBuilder::createStatement(const DeclarationInfo &declarati
         normalStatement->trailingReturnType = function.trailingReturnType;
         std::dynamic_pointer_cast<Statement>(statement)->typeInfo.derivations.removeFirst();
         std::dynamic_pointer_cast<Statement>(statement)->parameters = function.parameters;
-        std::dynamic_pointer_cast<Statement>(statement)->args = renderParameters(function, true);
+        std::dynamic_pointer_cast<Statement>(statement)->args = renderParameterList(function, true);
         std::dynamic_pointer_cast<Statement>(statement)->normalizedArgs = function.normalizedArgs.isEmpty()
                 ? renderNormalizedParameters(function, declaration.templateParameters)
                 : function.normalizedArgs;
         statement->properties.setFlag(StatementProperty::Override,
                                       function.functionProperties.testFlag(FunctionProperty::Override));
+        statement->properties.setFlag(StatementProperty::Variadic,
+                                      function.functionProperties.testFlag(FunctionProperty::Variadic));
         statement->properties.setFlag(StatementProperty::Const,
                                       function.qualifiers.testFlag(TypeQualifier::Const));
         statement->properties.setFlag(StatementProperty::Volatile,
@@ -900,12 +907,15 @@ PStatement CppStatementBuilder::createStatement(const DeclarationInfo &declarati
             if (derivation.kind == TypeDerivationKind::Function) {
                 bool empty = derivation.parameters.isEmpty()
                         && !derivation.functionProperties.testFlag(FunctionProperty::Variadic);
-                std::dynamic_pointer_cast<Statement>(statement)->args += empty ? "( )" : renderParameters(derivation, true);
+                std::dynamic_pointer_cast<Statement>(statement)->parameters = derivation.parameters;
+                std::dynamic_pointer_cast<Statement>(statement)->args += empty ? "( )" : renderParameterList(derivation, true);
                 std::dynamic_pointer_cast<Statement>(statement)->normalizedArgs += empty
                         ? "( )" : derivation.normalizedArgs.isEmpty()
                           ? renderNormalizedParameters(derivation, declaration.templateParameters)
                           : derivation.normalizedArgs;
                 statement->properties.setFlag(StatementProperty::FunctionPointer);
+                statement->properties.setFlag(StatementProperty::Variadic,
+                                              derivation.functionProperties.testFlag(FunctionProperty::Variadic));
             } else if (derivation.kind == TypeDerivationKind::Array) {
                 std::dynamic_pointer_cast<Statement>(statement)->args += derivation.text;
             }
@@ -1296,7 +1306,7 @@ void CppStatementBuilder::buildLambdas(const QVector<std::shared_ptr<LambdaInfo>
         TypeDerivation function = TypeDerivation::function(info->parameters);
         function.qualifiers.setFlag(TypeQualifier::Const, !info->isMutable);
         normalCall->parameters = info->parameters;
-        normalCall->args = renderParameters(function, true);
+        normalCall->args = renderParameterList(function, true);
         normalCall->normalizedArgs = renderNormalizedParameters(function, {});
         mModel.add(call);
         if (context.fileInfo)

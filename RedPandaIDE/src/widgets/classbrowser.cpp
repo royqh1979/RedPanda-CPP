@@ -137,18 +137,18 @@ QVariant ClassBrowserModel::data(const QModelIndex &index, int role) const
                     else
                         return node->statement->command + " : " + statementType(node->statement) + std::dynamic_pointer_cast<Statement>(node->statement)->args;
                 } else if (node->statement->kind == StatementKind::Function) {
-                    return node->statement->command + std::dynamic_pointer_cast<Statement>(node->statement)->args + " : " + statementType(node->statement);
+                    return node->statement->command + statementDisplayArgs(node->statement) + " : " + statementType(node->statement);
                 } else if (node->statement->kind == StatementKind::OverloadedOperator) {
                     if (!CppParser::isIdentifier(node->statement->command)) {
-                        return "operator"+node->statement->command + std::dynamic_pointer_cast<Statement>(node->statement)->args + " : " + statementType(node->statement);
+                        return "operator"+node->statement->command + statementDisplayArgs(node->statement) + " : " + statementType(node->statement);
                     } else if (node->statement->command == "new"
                                || node->statement->command == "delete") {
-                        return "operator "+node->statement->command + std::dynamic_pointer_cast<Statement>(node->statement)->args + " : " + statementType(node->statement);
+                        return "operator "+node->statement->command + statementDisplayArgs(node->statement) + " : " + statementType(node->statement);
                     } else {
-                        return "operator "+node->statement->command + std::dynamic_pointer_cast<Statement>(node->statement)->args + " : " + statementType(node->statement) + " " + node->statement->command;
+                        return "operator "+node->statement->command + statementDisplayArgs(node->statement) + " : " + statementType(node->statement) + " " + node->statement->command;
                     }
                 } else if (node->statement->kind == StatementKind::LiteralOperator) {
-                    return "operator \"\""+node->statement->command + std::dynamic_pointer_cast<Statement>(node->statement)->args + " : " + statementType(node->statement);
+                    return "operator \"\""+node->statement->command + statementDisplayArgs(node->statement) + " : " + statementType(node->statement);
                 }
             }
             if (node->statement->kind == StatementKind::Enum) {
@@ -160,7 +160,7 @@ QVariant ClassBrowserModel::data(const QModelIndex &index, int role) const
             if (node->statement->command == "{") {
                 return "anonymous";
             }
-            return node->statement->command + std::dynamic_pointer_cast<Statement>(node->statement)->args;
+            return node->statement->command + statementDisplayArgs(node->statement);
         }
     } else if (role == Qt::ForegroundRole) {
         if (mColors && node->statement) {

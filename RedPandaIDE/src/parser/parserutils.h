@@ -186,7 +186,8 @@ enum class StatementProperty {
     Const =               0x0800,
     Volatile =            0x1000,
     LvalueReference =     0x2000,
-    RvalueReference =     0x4000
+    RvalueReference =     0x4000,
+    Variadic =            0x8000
 };
 
 Q_DECLARE_FLAGS(StatementProperties, StatementProperty)
@@ -236,7 +237,7 @@ struct AbstractStatement {
 
 struct Statement : AbstractStatement {
     TypeInfo typeInfo;
-    QString args; // args "(int a,float b)"
+    QString args; // Parameter or declarator suffix text, without function cv/ref qualifiers
     QVector<ParameterInfo> parameters;
     QString value; // Macro/typedef text or a constexpr variable template initializer
     TemplateDeclarationKind templateKind = TemplateDeclarationKind::None;
@@ -426,6 +427,59 @@ inline QString statementType(const PStatement &statement) {
     if (hasArray && hasPointer)
         typeText += " (*)";
     return result + typeText;
+}
+
+inline QString statementFunctionSuffix(const PStatement &statement) {
+    if (!statement)
+        return {};
+    QString result;
+    if (statement->properties.testFlag(StatementProperty::Const))
+        result += " const";
+    if (statement->properties.testFlag(StatementProperty::Volatile))
+        result += " volatile";
+    if (statement->properties.testFlag(StatementProperty::LvalueReference))
+        result += " &";
+    else if (statement->properties.testFlag(StatementProperty::RvalueReference))
+        result += " &&";
+    return result;
+}
+
+inline QString statementDisplayArgs(const PStatement &statement) {
+    auto normal = std::dynamic_pointer_cast<Statement>(statement);
+    return normal ? normal->args + statementFunctionSuffix(statement) : QString();
+}
+
+inline QStringList statementFunctionParameters(const PStatement &statement) {
+    QStringList result;
+    auto normal = std::dynamic_pointer_cast<Statement>(statement);
+    if (!normal)
+        return result;
+    for (const ParameterInfo &parameter : normal->parameters) {
+        QString text = parameter.toString();
+        if (!parameter.defaultArgumentText.isEmpty())
+            text += " = " + parameter.defaultArgumentText;
+        result.append(text);
+    }
+    if (statement->properties.testFlag(StatementProperty::Variadic))
+        result.append("...");
+    return result;
+}
+
+inline bool statementHasParameters(const PStatement &statement) {
+    auto normal = std::dynamic_pointer_cast<Statement>(statement);
+    if (!normal)
+        return false;
+    if (statement->kind == StatementKind::Preprocessor)
+        return normal->args != "()";
+    bool hasParameters = !normal->parameters.isEmpty();
+    if (normal->parameters.count() == 1) {
+        const ParameterInfo &parameter = normal->parameters.first();
+        if (parameter.type && parameter.type->qualifiedName == "void"
+                && parameter.type->derivations.isEmpty()) {
+            hasParameters = false;
+        }
+    }
+    return hasParameters || statement->properties.testFlag(StatementProperty::Variadic);
 }
 
 struct EvalStatement;

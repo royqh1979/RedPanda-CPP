@@ -8586,9 +8586,8 @@ void MainWindow::on_actionRename_Symbol_triggered()
             QLabel label(tr("Select overloads to rename:"), &dialog);
             QListWidget list(&dialog);
             for (const PStatement &overload : overloads) {
-                auto normal = std::dynamic_pointer_cast<Statement>(overload);
                 QListWidgetItem *item = new QListWidgetItem(
-                            overload->fullName + normal->args, &list);
+                            overload->fullName + statementDisplayArgs(overload), &list);
                 item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
                 item->setCheckState(Qt::Checked);
             }

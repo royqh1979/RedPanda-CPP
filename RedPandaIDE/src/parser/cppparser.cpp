@@ -1105,7 +1105,10 @@ QString CppParser::prettyPrintStatement(const PStatement &statement, const QStri
             result += "(*" + statement->fullName + ")";
         else
             result += statement->fullName;
-        result += std::dynamic_pointer_cast<Statement>(statement)->args;
+        if (statement->kind == StatementKind::Function)
+            result += statementDisplayArgs(statement);
+        else
+            result += std::dynamic_pointer_cast<Statement>(statement)->args;
         if ((statement->kind == StatementKind::Variable
              || statement->kind == StatementKind::LocalVariable)
                 && !std::dynamic_pointer_cast<Statement>(statement)->value.isEmpty())
@@ -1114,23 +1117,23 @@ QString CppParser::prettyPrintStatement(const PStatement &statement, const QStri
     case StatementKind::OverloadedOperator:
         if (statement->scope != StatementScope::Local)
             result = getScopePrefix(statement) + ' ';
-        result += statementType(statement) + " operator " + statement->fullName + std::dynamic_pointer_cast<Statement>(statement)->args;
+        result += statementType(statement) + " operator " + statement->fullName + statementDisplayArgs(statement);
         break;
     case StatementKind::LiteralOperator:
         if (statement->scope != StatementScope::Local)
             result = getScopePrefix(statement) + ' ';
-        result += statementType(statement) + " operator \"\"" + statement->fullName + std::dynamic_pointer_cast<Statement>(statement)->args;
+        result += statementType(statement) + " operator \"\"" + statement->fullName + statementDisplayArgs(statement);
         break;
     case StatementKind::Namespace:
         result = statement->fullName;
         break;
     case StatementKind::Constructor:
         result = getScopePrefix(statement) + QObject::tr("constructor") + ' '
-                + statementType(statement) + ' ' + statement->fullName + std::dynamic_pointer_cast<Statement>(statement)->args;
+                + statementType(statement) + ' ' + statement->fullName + statementDisplayArgs(statement);
         break;
     case StatementKind::Destructor:
         result = getScopePrefix(statement) + QObject::tr("destructor") + ' '
-                + statementType(statement) + ' ' + statement->fullName + std::dynamic_pointer_cast<Statement>(statement)->args;
+                + statementType(statement) + ' ' + statement->fullName + statementDisplayArgs(statement);
         break;
     default:
         break;

@@ -60,14 +60,15 @@ FunctionTooltipWidget::FunctionTooltipWidget(QWidget *parent) :
 }
 
 void FunctionTooltipWidget::addTip(const QString &name, const QString& fullname,
-                                   const QString &returnType, const QString &args, const QString &normalizedArgs)
+                                   const QString &returnType, const QStringList &params,
+                                   const QString &suffix)
 {
     PFunctionInfo info = std::make_shared<FunctionInfo>();
     info->name = name;
     info->fullname = fullname;
     info->returnType = returnType;
-    info->params = splitArgs(args);
-    info->normalizedParams = splitArgs(normalizedArgs);
+    info->params = params;
+    info->suffix = suffix;
     mInfos.append(info);
 }
 
@@ -144,8 +145,12 @@ void FunctionTooltipWidget::updateTip()
                 displayList.append(param);
             }
         }
-        text += "( "+displayList.join(", ") + ") ";
-        originText += "( "+originList.join(", ") + ") ";
+        text += "( "+displayList.join(", ") + ")";
+        originText += "( "+originList.join(", ") + ")";
+    }
+    if (!info->suffix.isEmpty()) {
+        text += " " + info->suffix;
+        originText += " " + info->suffix;
     }
     if (mInfos.length()>1) {
         mTotalLabel->setText(QString("%1/%2").arg(mInfoIndex+1).arg(mInfos.length()));
@@ -172,37 +177,6 @@ void FunctionTooltipWidget::guessFunction(int commas)
     }
     mInfoIndex = 0;
     return;
-}
-
-QStringList FunctionTooltipWidget::splitArgs(QString argStr)
-{
-    int i = 0;
-    // Split up argument string by ,
-    if (argStr.startsWith('(')) {
-        i = 1; // assume it starts with ( and ends with )
-    } else {
-        i = 0;
-    }
-    int paramStart = i;
-
-    QStringList result;
-    while (i < argStr.length()) {
-        if ((argStr[i] == ',')) {
-            // We've found "int* a" for example
-            QString s = argStr.mid(paramStart,i-paramStart);
-            result.append(s);
-            paramStart = i + 1; // step over ,
-        }
-        i++;
-    }
-    QString s = argStr.mid(paramStart,i-paramStart);
-    s=s.trimmed();
-    if (!s.isEmpty()) {
-        if (s.endsWith(')'))
-            s.truncate(s.length()-1);
-        result.append(s);
-    }
-    return result;
 }
 
 int FunctionTooltipWidget::minWidth() const
