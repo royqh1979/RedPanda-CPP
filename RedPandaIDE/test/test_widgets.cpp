@@ -469,6 +469,37 @@ void TestWidgets::test_code_completion_standard_library_make_shared()
     QVERIFY(names.contains("append"));
 }
 
+void TestWidgets::test_code_completion_standard_library_using_namespace()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QString main = tmp.filePath("main.cpp");
+    QFile file(main);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    file.write("#include <queue>\n"
+               "#include <string>\n"
+               "using namespace std;\n"
+               "queue<string> que;\n"
+               "int main() {\n"
+               "    que.\n"
+               "}\n");
+    file.close();
+    QString bitsStdcpp;
+    mParser = std::make_shared<CppParser>();
+    QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
+    mParser->addProjectFile(main);
+    CppParser::parseFileBlocking(mParser, main, "");
+
+    CodeCompletionPopup popup(mColorManager.get(), nullptr);
+    popup.setParser(mParser);
+    QSet<QString> names = completionNames(popup, "que", main, CodeCompletionType::Normal,
+                                          {}, {}, {}, 5, ".", {});
+    QVERIFY(names.contains("front"));
+    QVERIFY(names.contains("back"));
+    QVERIFY(names.contains("push"));
+    QVERIFY(names.contains("pop"));
+}
+
 void TestWidgets::test_goto_standard_library_string()
 {
     QTemporaryDir tmp;

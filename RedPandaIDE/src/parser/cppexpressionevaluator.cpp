@@ -1006,7 +1006,9 @@ PStatement CppExpressionEvaluator::findVisibleStatement(const QString &name,
         }
         scope = scope->parentScope.lock();
     }
-    return findDirectStatement({}, name);
+    if (PStatement result = findDirectStatement({}, name))
+        return result;
+    return mResolver.findStatement(name);
 }
 
 PStatement CppExpressionEvaluator::findVisibleFunction(const QString &name,
@@ -1030,7 +1032,10 @@ PStatement CppExpressionEvaluator::findVisibleFunction(const QString &name,
         }
         scope = scope->parentScope.lock();
     }
-    return findDirectFunction({}, name);
+    if (PStatement result = findDirectFunction({}, name))
+        return result;
+    PStatement result = mResolver.findStatement(name);
+    return result && isFunction(result) ? result : PStatement();
 }
 
 PStatement CppExpressionEvaluator::findDirectStatement(const PStatement &scope,

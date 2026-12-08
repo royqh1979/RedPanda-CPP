@@ -649,7 +649,14 @@ CppTypeResolver::EvaluationContext::EvaluationContext()
 
 CppTypeResolver::CppTypeResolver(const StatementModel &model, EvaluationContext *evaluation,
                                  const CppEvaluationOptions &options)
-    : mModel(model), mEvaluation(evaluation), mOptions(options)
+    : CppTypeResolver(model, evaluation, options, nullptr)
+{
+}
+
+CppTypeResolver::CppTypeResolver(const StatementModel &model, EvaluationContext *evaluation,
+                                 const CppEvaluationOptions &options,
+                                 const ParsedFileInfo *fileInfo)
+    : mModel(model), mEvaluation(evaluation), mOptions(options), mFileInfo(fileInfo)
 {
 }
 
@@ -3546,6 +3553,19 @@ void CppTypeResolver::applyReference(TypeInfo &target, const TypeInfo &reference
 PStatement CppTypeResolver::findDeclaration(const QString &qualifiedName,
                                             const PStatement &context, bool typesOnly) const
 {
+    return findDeclarationImpl(qualifiedName, context, typesOnly, true);
+}
+
+PStatement CppTypeResolver::findDeclarationWithoutUsing(
+        const QString &qualifiedName, const PStatement &context, bool typesOnly) const
+{
+    return findDeclarationImpl(qualifiedName, context, typesOnly, false);
+}
+
+PStatement CppTypeResolver::findDeclarationImpl(
+        const QString &qualifiedName, const PStatement &context, bool typesOnly,
+        bool includeUsingDirectives) const
+{
     ResolverProfileScope profileScope(resolverProfile.declarationLookupNs,
                                       resolverProfile.declarationLookupCalls, "findDeclaration");
     ResolveOriginScope originScope("findDeclaration(" + qualifiedName + ")");
@@ -3559,7 +3579,8 @@ PStatement CppTypeResolver::findDeclaration(const QString &qualifiedName,
     const QStringList parts = splitQualifiedName(name);
     if (parts.isEmpty())
         return nullptr;
-    bool cacheEnabled = mEvaluation && !mEvaluation->allowModelChanges
+    bool cacheEnabled = includeUsingDirectives && mEvaluation
+            && !mEvaluation->allowModelChanges
             && mEvaluation->caches.testFlag(CacheLevel::Declaration);
     LookupKey cacheKey{initialContext.get(), name, typesOnly};
     if (cacheEnabled) {
@@ -3590,10 +3611,42 @@ PStatement CppTypeResolver::findDeclaration(const QString &qualifiedName,
         } else if (PStatement current = findMemberDeclaration(searchScope, parts.first(), typesOnly)) {
             return finish(findDeclarationRemainder(current, parts, typesOnly));
         }
+        if (includeUsingDirectives) {
+            const QSet<QString> &usingList = searchScope->kind == StatementKind::Namespace
+                    ? std::dynamic_pointer_cast<NamespaceStatement>(searchScope)->usingList
+                    : std::dynamic_pointer_cast<Statement>(searchScope)->usingList;
+            if (PStatement result = findInUsingDirectives(
+                        usingList, searchScope, parts, typesOnly)) {
+                return finish(result);
+            }
+        }
         searchScope = searchScope->parentScope.lock();
     }
     bool firstPartFound = false;
-    return finish(findInNamespaceScope({}, parts, firstPartFound, typesOnly));
+    PStatement result = findInNamespaceScope({}, parts, firstPartFound, typesOnly);
+    if (result || firstPartFound || !includeUsingDirectives)
+        return finish(result);
+    if (mFileInfo)
+        result = findInUsingDirectives(mFileInfo->usings(), {}, parts, typesOnly);
+    return finish(result);
+}
+
+PStatement CppTypeResolver::findInUsingDirectives(
+        const QSet<QString> &usingList, const PStatement &context, const QStringList &parts,
+        bool typesOnly) const
+{
+    for (const QString &usingName : usingList) {
+        PStatement target = findDeclarationWithoutUsing(usingName, context, true);
+        if (!target || (target->kind != StatementKind::Namespace
+                        && target->kind != StatementKind::EnumType
+                        && target->kind != StatementKind::EnumClassType)) {
+            continue;
+        }
+        bool firstPartFound = false;
+        if (PStatement result = findInNamespaceScope(target, parts, firstPartFound, typesOnly))
+            return result;
+    }
+    return {};
 }
 
 PStatement CppTypeResolver::findInNamespaceScope(const PStatement &scope,

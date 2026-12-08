@@ -196,6 +196,8 @@ public:
 
     explicit CppTypeResolver(const StatementModel &model, EvaluationContext *evaluation = nullptr,
                              const CppEvaluationOptions &options = {});
+    CppTypeResolver(const StatementModel &model, EvaluationContext *evaluation,
+                    const CppEvaluationOptions &options, const ParsedFileInfo *fileInfo);
 
     TypeInfo resolve(const TypeInfo &type, const TemplateBindings &bindings = {},
                      const PStatement &context = {}, EvaluationContext *evaluation = nullptr) const;
@@ -392,6 +394,13 @@ private:
     void applyReference(TypeInfo &target, const TypeInfo &reference) const;
     PStatement findDeclaration(const QString &qualifiedName, const PStatement &context,
                                bool typesOnly = false) const;
+    PStatement findDeclarationWithoutUsing(const QString &qualifiedName,
+                                           const PStatement &context, bool typesOnly) const;
+    PStatement findDeclarationImpl(const QString &qualifiedName, const PStatement &context,
+                                   bool typesOnly, bool includeUsingDirectives) const;
+    PStatement findInUsingDirectives(const QSet<QString> &usingList,
+                                     const PStatement &context, const QStringList &parts,
+                                     bool typesOnly) const;
     PStatement findInNamespaceScope(const PStatement &scope, const QStringList &parts,
                                     bool &firstPartFound, bool typesOnly) const;
     PStatement findDeclarationRemainder(const PStatement &statement,
@@ -409,6 +418,7 @@ private:
     const StatementModel &mModel;
     EvaluationContext *mEvaluation;
     CppEvaluationOptions mOptions;
+    const ParsedFileInfo *mFileInfo;
 };
 
 #endif // CPPTYPERESOLVER_H

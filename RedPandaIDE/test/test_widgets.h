@@ -45,6 +45,7 @@ private slots:
     void test_code_completion_standard_library_string();
     void test_code_completion_standard_library_vector_subscript();
     void test_code_completion_standard_library_make_shared();
+    void test_code_completion_standard_library_using_namespace();
     void test_goto_standard_library_string();
     void test_class_browser_standard_library_header_context();
     void test_class_browser_standard_library_ostream_context();

@@ -445,6 +445,48 @@ void TestCppParser::test_forward_declaration_prefers_definition_for_eval()
     QCOMPARE(statementDeclarationForNavigation(templateReference, QString()).range.start.line, 10);
 }
 
+void TestCppParser::test_file_using_namespace_type_lookup()
+{
+    mParser->setOnGetFileStream([](const QString &, QStringList &buffer, int &) {
+        buffer = QStringList{
+            "namespace std {",
+            "struct string { unsigned long size() const; };",
+            "template<typename T> struct queue { T& front(); };",
+            "};",
+            "using namespace std;",
+            "queue<string> que;",
+            "void global() {",
+            "    que.front().size();",
+            "}",
+            "void local() {",
+            "    using namespace std;",
+            "    queue<string> localQue;",
+            "    localQue.front().size();",
+            "}"
+        };
+        return true;
+    }, [](const QString &) { return 1; });
+    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+
+    PStatement queue = mParser->findStatement("std::queue");
+    PStatement stringSize = mParser->findStatement("std::string::size");
+    QVERIFY(queue);
+    QVERIFY(stringSize);
+    auto check = [&](const QString &variable, int line) {
+        PStatement scope = mParser->findScopeStatement("text.cpp", line);
+        QVERIFY(scope);
+        QStringList receiverExpression{variable, "."};
+        EvalResult receiver = mParser->evalExpression("text.cpp", receiverExpression, scope);
+        QVERIFY2(receiver.isValid(), receiver.type.toString().toUtf8().constData());
+        QCOMPARE(receiver.type.declaration.lock(), queue);
+        QCOMPARE(mParser->findStatementOf(
+                     "text.cpp", {variable, ".", "front", "(", ")", ".", "size"}, line),
+                 stringSize);
+    };
+    check("que", 7);
+    check("localQue", 12);
+}
+
 void TestCppParser::test_base_member_return_uses_declaration_bindings()
 {
     mParser->setOnGetFileStream([](const QString &, QStringList &buffer, int &) {

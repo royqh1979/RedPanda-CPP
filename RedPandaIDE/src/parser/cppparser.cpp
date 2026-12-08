@@ -776,14 +776,14 @@ bool CppParser::evalArgumentList(
         const PStatement &currentScope, QVector<TypeInfo> &arguments) const
 {
     QMutexLocker locker(&mMutex);
-    Q_UNUSED(fileName);
     arguments.clear();
     if (mParsing)
         return false;
     CppTokenizer tokenizer;
     tokenizer.tokenize(argumentListText.split('\n'));
     CppTypeResolver::EvaluationContext evaluation;
-    CppTypeResolver resolver(*mStatementList, &evaluation, evaluationOptions());
+    PParsedFileInfo info = mPreprocessor->findFileInfo(fileName);
+    CppTypeResolver resolver(*mStatementList, &evaluation, evaluationOptions(), info.get());
     TypeOperationRegistry operations(resolver);
     CppExpressionEvaluator evaluator(*mStatementList, resolver, operations);
     return evaluator.evaluateArgumentList(tokenizer, currentScope, arguments, &evaluation);
@@ -802,7 +802,6 @@ EvalResult CppParser::doEvalExpression(const QString &fileName, const CppTokeniz
                                        const PStatement &currentScope,
                                        ExpressionEvalTrace *trace) const
 {
-    Q_UNUSED(fileName);
     const bool profile = qEnvironmentVariableIsSet("REDPANDA_PARSER_PROFILE");
     QElapsedTimer timer;
     QString expressionText;
@@ -813,8 +812,8 @@ EvalResult CppParser::doEvalExpression(const QString &fileName, const CppTokeniz
     }
     CppTypeResolver::EvaluationContext evaluation;
     evaluation.allowModelChanges = mParsing;
-    CppTypeResolver resolver(*mStatementList, &evaluation,
-                             evaluationOptions());
+    PParsedFileInfo info = mPreprocessor->findFileInfo(fileName);
+    CppTypeResolver resolver(*mStatementList, &evaluation, evaluationOptions(), info.get());
     TypeOperationRegistry operations(resolver);
     CppExpressionEvaluator evaluator(*mStatementList, resolver, operations);
     EvalResult result = evaluator.evaluate(tokenizer, currentScope, &evaluation, trace);
@@ -826,25 +825,23 @@ EvalResult CppParser::doEvalExpression(const QString &fileName, const CppTokeniz
 PStatement CppParser::findTypeDefinitionOf(const QString &fileName, const QString &typeName,
                                            const PStatement &currentClass) const
 {
-    Q_UNUSED(fileName);
     QMutexLocker locker(&mMutex);
     if (mParsing)
         return nullptr;
-    CppTypeResolver resolver(*mStatementList, nullptr,
-                             evaluationOptions());
+    PParsedFileInfo info = mPreprocessor->findFileInfo(fileName);
+    CppTypeResolver resolver(*mStatementList, nullptr, evaluationOptions(), info.get());
     return resolver.resolve(parseTypeInfo(typeName), {}, currentClass).declaration.lock();
 }
 
 PStatement CppParser::findTypeDef(const PStatement &statement, const QString &fileName) const
 {
-    Q_UNUSED(fileName);
     QMutexLocker locker(&mMutex);
     if (mParsing)
         return nullptr;
     if (!statement)
         return {};
-    CppTypeResolver resolver(*mStatementList, nullptr,
-                             evaluationOptions());
+    PParsedFileInfo info = mPreprocessor->findFileInfo(fileName);
+    CppTypeResolver resolver(*mStatementList, nullptr, evaluationOptions(), info.get());
     return resolver.resolve(std::dynamic_pointer_cast<Statement>(statement)->typeInfo, {}, statement->parentScope.lock()).declaration.lock();
 }
 

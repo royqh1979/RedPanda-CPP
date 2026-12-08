@@ -2,7 +2,7 @@
 
 ## 1. 场景与方法
 
-- 第 5 节旧对照提交：`48119372 Fix std::function evaluation`；最新验收工作区见第 7 节。
+- 第 5 节旧对照提交：`48119372 Fix std::function evaluation`；最新验收工作区见第 8 节。
 - 工具链：GCC 15.3 + libstdc++ 与 Clang 23.1.5 + libc++ 分别测量，C++17，Qt 5 Release；直接运行 `test-cppparser`，不使用 gdb。
 - 测试入口：`TestCppParserStandardLibrary::test_standard_library_parse_baseline`。
 - 输入主文件包含 `<bits/stdc++.h>`，并声明、使用 `std::vector<std::string>`。
@@ -119,3 +119,31 @@ Statement 比第 2 节净增 15 项已逐项核对：`numeric_limits<unsigned __
 | **中位数** | **332** | **90** | **87** | **105** | **407** | **829** |
 
 单位均为 ms。三次 Statement 数量均为 **57135**。两套标准库的 Statement 模型和头文件实现不同，不能用 GCC 的 61363 与 Clang 的 57135 判断解析完整性。
+
+## 8. 2026-12-08 using-namespace 补全修复验收
+
+本次修复只改变查询期的 using 名称查找，不改变声明解析规则。GCC 与 Clang 分别使用独立 Release 构建；Release、Debug 全量回归均为 7/7 通过。
+
+### GCC 15.3 + libstdc++
+
+| 次数 | Preprocess | Tokenize | Parse declarations | Build statements | Declaration 合计 | 完整解析 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 291 | 102 | 280 | 76 | 556 | 950 |
+| 2 | 294 | 101 | 300 | 73 | 577 | 974 |
+| 3 | 304 | 100 | 298 | 73 | 575 | 981 |
+| **中位数** | **294** | **101** | **298** | **73** | **575** | **974** |
+
+单位均为 ms。三次 Statement 数量均为 **61363**。完整解析中位数与第 7 节的 972 ms 基本一致；这不是相邻提交 A/B，不作精确性能归因。
+
+### Clang 23.1.5 + libc++
+
+首次冷运行出现完整解析 4749 ms、preprocess 4273 ms 的离群值。随后连续三次稳定结果如下：
+
+| 次数 | Preprocess | Tokenize | Parse declarations | Build statements | Declaration 合计 | 完整解析 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 315 | 90 | 77 | 100 | 383 | 791 |
+| 2 | 310 | 90 | 77 | 98 | 387 | 789 |
+| 3 | 308 | 90 | 83 | 101 | 393 | 793 |
+| **中位数** | **310** | **90** | **77** | **100** | **387** | **791** |
+
+单位均为 ms。三次 Statement 数量均为 **57135**。完整解析中位数低于第 7 节的 829 ms；这不是相邻提交 A/B，不能将差异归因于本次查询期修复。
