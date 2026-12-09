@@ -841,6 +841,67 @@ void TestCppExpressionEvaluator::test_evaluator_internal_evaluation_stages()
     QVERIFY(!evaluator.evaluateLambda(invalidLambdaTokens, index, {}, &lambdaEvaluation).isValid());
 }
 
+void TestCppExpressionEvaluator::test_expression_evaluator_nonmember_binary_operators()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "namespace left {\n"
+                "  struct Value {};\n"
+                "  int operator+(Value, int);\n"
+                "}\n"
+                "namespace right {\n"
+                "  struct Value {};\n"
+                "  int operator+(int, Value);\n"
+                "}\n"
+                "namespace friendly {\n"
+                "  struct Value { friend short operator+(Value, int); };\n"
+                "}\n"
+                "namespace member {\n"
+                "  struct Value { double operator+(int); };\n"
+                "}\n"
+                "namespace deduction {\n"
+                "  template<typename T> struct Box {};\n"
+                "  int operator+(T, const Box<T>&);\n"
+                "  long operator+(const T*, const Box<T>&);\n"
+                "}\n"
+                "namespace ranking {\n"
+                "  struct Value {};\n"
+                "  int operator+(Value, int);\n"
+                "}\n"
+                "struct Global {};\n"
+                "long operator+(Global, Global);\n"
+                "long operator+(ranking::Value, long);\n"
+                "left::Value leftValue;\n"
+                "right::Value rightValue;\n"
+                "friendly::Value friendlyValue;\n"
+                "member::Value memberValue;\n"
+                "ranking::Value rankingValue;\n"
+                "deduction::Box<char> boxed;\n"
+                "Global globalValue;\n", declarations));
+    StatementModel model;
+    CppStatementBuilder builder(model);
+    StatementBuildContext context;
+    context.fileName = "/tmp/nonmember_binary_operators.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+    CppTypeResolver resolver(model);
+    TypeOperationRegistry operations(resolver);
+    CppExpressionEvaluator evaluator(model, resolver, operations);
+
+    auto evaluate = [&](const QString &text) {
+        CppTokenizer expression;
+        expression.tokenize({text});
+        return evaluator.evaluate(expression);
+    };
+    QCOMPARE(evaluate("leftValue + 1").type.qualifiedName, "int");
+    QCOMPARE(evaluate("1 + rightValue").type.qualifiedName, "int");
+    QCOMPARE(evaluate("friendlyValue + 1").type.qualifiedName, "short");
+    QCOMPARE(evaluate("memberValue + 1").type.qualifiedName, "double");
+    QCOMPARE(evaluate("globalValue + globalValue").type.qualifiedName, "long");
+    QCOMPARE(evaluate("rankingValue + 1").type.qualifiedName, "int");
+    QCOMPARE(evaluate("\"x\" + boxed").type.qualifiedName, "long");
+}
+
 void TestCppExpressionEvaluator::test_evaluator_internal_type_operations()
 {
     QVector<DeclarationInfo> declarations;
@@ -890,18 +951,18 @@ void TestCppExpressionEvaluator::test_evaluator_internal_type_operations()
     EvalResult floating = integer;
     floating.type.qualifiedName = "double";
     floating.instance = {};
-    QCOMPARE(evaluator.applyBinary(integer, floating, "+", &evaluation).type.qualifiedName,
+    QCOMPARE(evaluator.applyBinary(integer, floating, "+", {}, &evaluation).type.qualifiedName,
              "double");
-    QCOMPARE(evaluator.applyBinary(integer, integer, "==", &evaluation).type.qualifiedName,
+    QCOMPARE(evaluator.applyBinary(integer, integer, "==", {}, &evaluation).type.qualifiedName,
              "bool");
-    QCOMPARE(evaluator.applyBinary(pointer, pointer, "-", &evaluation).type.qualifiedName,
+    QCOMPARE(evaluator.applyBinary(pointer, pointer, "-", {}, &evaluation).type.qualifiedName,
              "std::ptrdiff_t");
-    QCOMPARE(evaluator.applyBinary(integer, floating, ",", &evaluation).type.qualifiedName,
+    QCOMPARE(evaluator.applyBinary(integer, floating, ",", {}, &evaluation).type.qualifiedName,
              "double");
-    QCOMPARE(evaluator.applyBinary(foo, integer, "+", &evaluation).type.qualifiedName, "int");
-    QCOMPARE(evaluator.applyBinary(foo, integer, "=", &evaluation).type.qualifiedName, "int");
+    QCOMPARE(evaluator.applyBinary(foo, integer, "+", {}, &evaluation).type.qualifiedName, "int");
+    QCOMPARE(evaluator.applyBinary(foo, integer, "=", {}, &evaluation).type.qualifiedName, "int");
     EvalResult memberPointer = integer;
     memberPointer.type.derivations.prepend(TypeDerivation::memberPointer("Foo"));
-    QCOMPARE(evaluator.applyBinary(foo, memberPointer, ".*", &evaluation).type.qualifiedName,
+    QCOMPARE(evaluator.applyBinary(foo, memberPointer, ".*", {}, &evaluation).type.qualifiedName,
              "int");
 }

@@ -27,6 +27,7 @@ private slots:
     void test_standard_library_expression_chains();
     void test_standard_library_trace_edge_cases();
     void test_standard_library_container_eval_profile();
+    void test_standard_library_string_operator_plus_eval_profile();
     void test_standard_library_algorithm_eval_profile();
     void test_standard_library_nothrow_invocable();
     void test_standard_library_type_traits_builtins();

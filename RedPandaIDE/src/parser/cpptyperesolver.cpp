@@ -1241,6 +1241,16 @@ TypeInfo CppTypeResolver::invokeFunction(
         EvaluationContext *evaluationContext, ClassInstance *resultInstance,
         const PTemplateBindingFrame &outerBindings, CallResolution *invocation) const
 {
+    return invokeFunctionCandidates(functionCandidates(function), arguments, explicitArguments,
+                                    evaluationContext, resultInstance, outerBindings, invocation);
+}
+
+TypeInfo CppTypeResolver::invokeFunctionCandidates(
+        const QList<PStatement> &functions, const QVector<TypeInfo> &arguments,
+        const QVector<TemplateArgument> &explicitArguments,
+        EvaluationContext *evaluationContext, ClassInstance *resultInstance,
+        const PTemplateBindingFrame &outerBindings, CallResolution *invocation) const
+{
     EvaluationContext localEvaluation;
     EvaluationContext &evaluation = evaluationContext ? *evaluationContext : localEvaluation;
     if (invocation)
@@ -1252,7 +1262,7 @@ TypeInfo CppTypeResolver::invokeFunction(
         int score;
     };
     QVector<MatchedCandidate> matches;
-    for (const PStatement &candidate : functionCandidates(function)) {
+    for (const PStatement &candidate : functions) {
         EvaluationContext candidateEvaluation = evaluation;
         candidateEvaluation.operationCount = 0;
         candidateEvaluation.resolutionFailed = false;
@@ -1314,6 +1324,50 @@ TypeInfo CppTypeResolver::invokeFunction(
     if (resultInstance)
         *resultInstance = {};
     return {};
+}
+
+MemberEvalResult CppTypeResolver::invokeNonMember(
+        const QString &functionName, const PStatement &context,
+        const QVector<TypeInfo> &arguments, EvaluationContext *evaluationContext,
+        const PTemplateBindingFrame &outerBindings) const
+{
+    EvaluationContext localEvaluation;
+    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : localEvaluation;
+    QList<PStatement> candidates;
+    QSet<const AbstractStatement *> seen;
+    for (const PStatement &candidate : functionCandidates(findDeclaration(functionName, context))) {
+        if (!seen.contains(candidate.get())) {
+            seen.insert(candidate.get());
+            candidates.append(candidate);
+        }
+    }
+
+    QSet<const AbstractStatement *> associatedScopes;
+    auto appendAssociatedScope = [&](const PStatement &scope) {
+        if (associatedScopes.contains(scope.get()))
+            return;
+        associatedScopes.insert(scope.get());
+        appendFunctionCandidates(scope, functionName, seen, candidates);
+    };
+    for (const TypeInfo &argument : arguments) {
+        PStatement declaration = argument.declaration.lock();
+        if (!declaration)
+            continue;
+        while (declaration) {
+            if (declaration->kind == StatementKind::Class
+                    || declaration->kind == StatementKind::Namespace) {
+                appendAssociatedScope(declaration);
+            }
+            declaration = declaration->parentScope.lock();
+        }
+        appendAssociatedScope({});
+    }
+
+    ClassInstance instance;
+    CallResolution invocation;
+    TypeInfo type = invokeFunctionCandidates(candidates, arguments, {}, &evaluation, &instance,
+                                             outerBindings, &invocation);
+    return {invocation.statement, type, instance, invocation};
 }
 
 static bool functionAcceptsArgumentCount(
@@ -1385,31 +1439,37 @@ QList<PStatement> CppTypeResolver::functionCandidates(const PStatement &function
     if (!function)
         return result;
     QSet<const AbstractStatement *> seen;
-    auto appendScope = [&](const PStatement &scope) {
-        const auto candidates = mModel.childrenStatements(scope).values(function->command);
-        for (const std::weak_ptr<AbstractStatement> &weak : candidates) {
-            PStatement candidate = weak.lock();
-            if (candidate && candidate->kind == StatementKind::InlineAlias) {
-                auto alias = std::dynamic_pointer_cast<InlineAliasStatement>(candidate);
-                candidate = alias->target.lock();
-            }
-            if (isInvocable(candidate) && !seen.contains(candidate.get())) {
-                seen.insert(candidate.get());
-                result.append(candidate);
-            }
-        }
-    };
     PStatement parent = function->parentScope.lock();
-    appendScope(parent);
+    appendFunctionCandidates(parent, function->command, seen, result);
     if (function->kind == StatementKind::Alias) {
         const Statement &alias = *std::dynamic_pointer_cast<Statement>(function);
         if (!alias.value.isEmpty()) {
             PStatement target = findStatement(alias.value, parent);
-            if (target)
-                appendScope(target->parentScope.lock());
+            if (target) {
+                appendFunctionCandidates(target->parentScope.lock(), function->command,
+                                         seen, result);
+            }
         }
     }
     return result;
+}
+
+void CppTypeResolver::appendFunctionCandidates(
+        const PStatement &scope, const QString &name,
+        QSet<const AbstractStatement *> &seen, QList<PStatement> &result) const
+{
+    const auto candidates = mModel.childrenStatements(scope).values(name);
+    for (const std::weak_ptr<AbstractStatement> &weak : candidates) {
+        PStatement candidate = weak.lock();
+        if (candidate && candidate->kind == StatementKind::InlineAlias) {
+            auto alias = std::dynamic_pointer_cast<InlineAliasStatement>(candidate);
+            candidate = alias->target.lock();
+        }
+        if (isInvocable(candidate) && !seen.contains(candidate.get())) {
+            seen.insert(candidate.get());
+            result.append(candidate);
+        }
+    }
 }
 
 PTemplateBindingFrame CppTypeResolver::matchFunctionCandidate(
@@ -1471,8 +1531,11 @@ PTemplateBindingFrame CppTypeResolver::matchFunctionCandidate(
     int count = qMin(std::dynamic_pointer_cast<Statement>(function)->parameters.count(), arguments.count());
     for (int i = 0; i < count; ++i) {
         if (std::dynamic_pointer_cast<Statement>(function)->parameters[i].type) {
-            bindParameterType(*std::dynamic_pointer_cast<Statement>(function)->parameters[i].type, arguments[i], templateParameters,
-                              frame->values, evaluation);
+            if (!bindParameterType(
+                        *std::dynamic_pointer_cast<Statement>(function)->parameters[i].type,
+                        arguments[i], templateParameters, frame->values, evaluation)) {
+                return {};
+            }
             ++frame->revision;
         }
     }
@@ -1911,7 +1974,7 @@ void CppTypeResolver::appendMembers(const PStatement &scope, bool inherited,
     }
 }
 
-void CppTypeResolver::bindParameterType(const TypeInfo &parameter, const TypeInfo &argument,
+bool CppTypeResolver::bindParameterType(const TypeInfo &parameter, const TypeInfo &argument,
                                         const QSet<QString> &templateParameters,
                                         TemplateBindings &bindings,
                                         EvaluationContext &evaluation) const
@@ -1934,13 +1997,17 @@ void CppTypeResolver::bindParameterType(const TypeInfo &parameter, const TypeInf
                 || formal.derivations.first().kind == TypeDerivationKind::Array)) {
         formal.derivations.removeFirst();
         actual.derivations.removeFirst();
-        bindParameterType(formal, actual, templateParameters, bindings, evaluation);
-        return;
+        return bindParameterType(formal, actual, templateParameters, bindings, evaluation);
     }
     if (templateParameters.contains(formal.qualifiedName)) {
-        if (!bindings.contains(formal.qualifiedName))
-            bindings.insert(formal.qualifiedName, TemplateArgument::fromType(actual));
-        return;
+        TemplateArgument actualArgument = TemplateArgument::fromType(actual);
+        auto existing = bindings.constFind(formal.qualifiedName);
+        if (existing != bindings.constEnd()) {
+            return existing->kind == actualArgument.kind
+                    && existing->toString() == actualArgument.toString();
+        }
+        bindings.insert(formal.qualifiedName, actualArgument);
+        return true;
     }
     if (formal.qualifiedName != actual.qualifiedName) {
         PStatement formalDeclaration = formal.declaration.lock();
@@ -1950,7 +2017,7 @@ void CppTypeResolver::bindParameterType(const TypeInfo &parameter, const TypeInf
                                                 actualDeclaration->parentScope.lock(), true);
         }
         if (!formalDeclaration || formalDeclaration != actualDeclaration)
-            return;
+            return true;
     }
     materializeTemplateArguments(formal, evaluation);
     materializeTemplateArguments(actual, evaluation);
@@ -1959,10 +2026,13 @@ void CppTypeResolver::bindParameterType(const TypeInfo &parameter, const TypeInf
         const TemplateArgument &formalArgument = formal.templateArguments[i];
         const TemplateArgument &actualArgument = actual.templateArguments[i];
         if (formalArgument.kind == TemplateArgumentKind::Type && formalArgument.type
-                && actualArgument.kind == TemplateArgumentKind::Type && actualArgument.type)
-            bindParameterType(*formalArgument.type, *actualArgument.type, templateParameters,
-                              bindings, evaluation);
+                && actualArgument.kind == TemplateArgumentKind::Type && actualArgument.type
+                && !bindParameterType(*formalArgument.type, *actualArgument.type,
+                                      templateParameters, bindings, evaluation)) {
+            return false;
+        }
     }
+    return true;
 }
 
 TypeInfo CppTypeResolver::resolveType(const TypeInfo &type,

@@ -996,6 +996,79 @@ void TestCppParserStandardLibrary::test_standard_library_container_eval_profile(
     QCOMPARE(failures, 0);
 }
 
+void TestCppParserStandardLibrary::test_standard_library_string_operator_plus_eval_profile()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QString main = tmp.filePath("main.cpp");
+    QVERIFY(writeLines(main, {
+        "#include <bits/stdc++.h>",
+        "",
+        "int main() {",
+        "    std::string sss;",
+        "    auto s2 = sss + \"lala\";",
+        "    auto s3 = \"lala\" + sss;",
+        "}"
+    }));
+    QString bitsStdcpp;
+    QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
+
+    QElapsedTimer timer;
+    timer.start();
+    CppParser::parseFileBlocking(mParser, main, "");
+    qWarning() << "STDLIB_OPERATOR_PARSE completeParseMs" << timer.elapsed();
+    qWarning() << "STDLIB_OPERATOR_STATEMENTS" << mParser->statementList().count();
+
+    PStatement basicString = mParser->findStatement("std::basic_string");
+    QVERIFY(basicString);
+    PStatement scope = mParser->findScopeStatement(main, 5);
+    QVERIFY(scope);
+    const QVector<QPair<QString, QStringList>> cases{
+        {"string_plus_literal", {"sss", "+", "\"lala\""}},
+        {"literal_plus_string", {"\"lala\"", "+", "sss"}}
+    };
+    int failures = 0;
+    for (const auto &test : cases) {
+        timer.restart();
+        QStringList expression = test.second;
+        EvalResult result = mParser->evalExpression(main, expression, scope);
+        const qint64 elapsedNs = timer.nsecsElapsed();
+        qWarning() << "STDLIB_OPERATOR_EVAL" << test.first << elapsedNs
+                   << result.isValid() << result.type.toString();
+        if (result.invocation.statement) {
+            qWarning() << "STDLIB_OPERATOR_SELECTED"
+                       << std::dynamic_pointer_cast<Statement>(result.invocation.statement)
+                                  ->normalizedArgs;
+        }
+        logEvalProfileCsv("STDLIB_OPERATOR_EVAL_CSV", test.first, elapsedNs, result);
+        bool correctCharacter = !result.type.templateArguments.isEmpty()
+                && result.type.templateArguments.first().type
+                && result.type.templateArguments.first().type->qualifiedName == "char"
+                && result.type.templateArguments.first().type->derivations.isEmpty();
+        if (result.type.declaration.lock() != basicString || !correctCharacter) {
+            ++failures;
+            qWarning() << "STDLIB_OPERATOR_INVALID" << test.first << result.type.toString();
+        }
+    }
+    QCOMPARE(failures, 0);
+    for (const QString &name : {QString("s2"), QString("s3")}) {
+        PStatement variable = mParser->findStatementOf(main, name, 5);
+        QVERIFY(variable);
+        const TypeInfo &type = std::dynamic_pointer_cast<Statement>(variable)->typeInfo;
+        QCOMPARE(type.declaration.lock(), basicString);
+        QVERIFY(!type.templateArguments.isEmpty());
+        QVERIFY(type.templateArguments.first().type);
+        QCOMPARE(type.templateArguments.first().type->qualifiedName, QString("char"));
+        QVERIFY(type.templateArguments.first().type->derivations.isEmpty());
+    }
+    QStringList sizeExpression{"s2", ".", "size", "(", ")"};
+    EvalResult size = mParser->evalExpression(main, sizeExpression, scope);
+    QVERIFY(size.isValid());
+    QVERIFY(size.invocation.statement);
+    QCOMPARE(size.invocation.statement->command, QString("size"));
+    QCOMPARE(size.invocation.statement->parentScope.lock(), basicString);
+}
+
 void TestCppParserStandardLibrary::test_standard_library_algorithm_eval_profile()
 {
     QTemporaryDir tmp;

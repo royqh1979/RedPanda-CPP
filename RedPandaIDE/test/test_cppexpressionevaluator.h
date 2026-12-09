@@ -22,6 +22,7 @@ private slots:
     void test_evaluator_internal_lookup_and_results();
     void test_evaluator_internal_token_parsing();
     void test_evaluator_internal_evaluation_stages();
+    void test_expression_evaluator_nonmember_binary_operators();
     void test_evaluator_internal_type_operations();
 };
 
