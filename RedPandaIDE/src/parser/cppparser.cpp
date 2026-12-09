@@ -1273,10 +1273,28 @@ TypeInfo displayCallType(const TypeInfo &original, const TypeInfo &resolved,
 
 CppParser::FunctionCallDisplay CppParser::functionCallDisplay(const EvalResult &result) const
 {
+    return functionCallDisplays({result}).value(0);
+}
+
+QVector<CppParser::FunctionCallDisplay> CppParser::functionCallDisplays(
+        const QVector<EvalResult> &results) const
+{
     QMutexLocker locker(&mMutex);
-    FunctionCallDisplay display;
+    QVector<FunctionCallDisplay> displays(results.size());
     if (mParsing)
-        return display;
+        return displays;
+    CppTypeResolver resolver(*mStatementList, nullptr, evaluationOptions());
+    CppTypeResolver::EvaluationContext evaluation;
+    for (int i = 0; i < results.size(); ++i)
+        displays[i] = doFunctionCallDisplay(results[i], resolver, evaluation);
+    return displays;
+}
+
+CppParser::FunctionCallDisplay CppParser::doFunctionCallDisplay(
+        const EvalResult &result, const CppTypeResolver &resolver,
+        CppTypeResolver::EvaluationContext &evaluation) const
+{
+    FunctionCallDisplay display;
     PStatement statement = result.invocation.statement;
     if (!statement)
         return display;
@@ -1287,8 +1305,6 @@ CppParser::FunctionCallDisplay CppParser::functionCallDisplay(const EvalResult &
     display.fullName = displayStatementName(statement, true);
     display.suffix = statementFunctionSuffix(statement);
 
-    CppTypeResolver resolver(*mStatementList, nullptr, evaluationOptions());
-    CppTypeResolver::EvaluationContext evaluation;
     for (const ParameterInfo &parameter : normal->parameters) {
         ParameterInfo parameterDisplay = parameter;
         if (parameter.type) {

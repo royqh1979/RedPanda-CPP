@@ -127,6 +127,7 @@ public:
     bool hasReplayRecord(const QString& fileName) const;
     QString prettyPrintStatement(const PStatement& statement, const QString& filename, int line = -1) const;
     FunctionCallDisplay functionCallDisplay(const EvalResult &result) const;
+    QVector<FunctionCallDisplay> functionCallDisplays(const QVector<EvalResult> &results) const;
     QString prettyPrintCall(const EvalResult &result) const;
     bool enabled() const;
     void setEnabled(bool newEnabled);
@@ -201,6 +202,9 @@ private:
     TypeInfo parseTypeInfo(const QString& text) const;
     PStatement findMacro(const QString& phrase, const QString& fileName) const;
     QString getScopePrefix(const PStatement& statement) const;
+    FunctionCallDisplay doFunctionCallDisplay(
+            const EvalResult &result, const CppTypeResolver &resolver,
+            CppTypeResolver::EvaluationContext &evaluation) const;
     void updateSerialId();
 
 private:

@@ -840,13 +840,20 @@ void TestWidgets::test_standard_library_template_consumers()
                 mParser->getListOfFunctions(main, "strings.begin", beginLine), {}, 0,
                 receiver.instance.bindings);
     QVERIFY(!beginMatches.isEmpty());
+    QVector<EvalResult> beginCalls;
     for (const RankedFunctionCandidate &match : beginMatches) {
         EvalResult call;
         call.invocation = {match.statement, match.bindings};
-        CppParser::FunctionCallDisplay display = mParser->functionCallDisplay(call);
-        QCOMPARE(display.fullName, QString("std::list::begin"));
-        QVERIFY((QSet<QString>{"iterator", "const_iterator"}.contains(display.returnType)));
+        beginCalls.append(call);
     }
+    const auto beginDisplays = mParser->functionCallDisplays(beginCalls);
+    QCOMPARE(beginDisplays.count(), beginMatches.count());
+    QSet<QString> returnTypes;
+    for (const auto &display : beginDisplays) {
+        QCOMPARE(display.fullName, QString("std::list::begin"));
+        returnTypes.insert(display.returnType);
+    }
+    QVERIFY((returnTypes == QSet<QString>{"iterator", "const_iterator"}));
 
     int atLine = content.indexOf("    mapping.at(0);");
     PStatement atScope = mParser->findScopeStatement(main, atLine);

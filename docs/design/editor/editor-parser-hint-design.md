@@ -42,6 +42,8 @@ Hover 表达式由 CppExpressionExtractor 提供 receiver/member 前缀。`hintC
 
 Function tooltip 与 hover 共用 `functionCallDisplay()` 的结构化结果。`RankedFunctionCandidate` 为每个候选保存独立的 Statement 和绑定帧；成员函数还必须把 receiver 的 `ClassInstance::bindings` 作为 `outerBindings` 传入候选匹配，否则无法解释类模板中的 `_Tp`、`value_type` 和返回类型。空实参列表以最小实参数 0 参与部分匹配，不能因此排除零参数函数。无法格式化的候选保留原声明显示。
 
+同一批 function tooltip 候选通过 `functionCallDisplays()` 一次加锁，并共享一个 Resolver 和 EvaluationContext；单个候选由内部 `doFunctionCallDisplay()` 处理。声明查找、绑定帧和特化结果因此可以复用共同的中间类型链。每个候选的 Statement、绑定和最终返回类型仍独立计算；不得因返回类型名称相同或 const 重载关系而直接复用最终签名。
+
 例如：
 
 ```cpp

@@ -7,6 +7,7 @@ Red Panda C++ Version 4.0
   - fix: Suppress automatic completion while entering variable and parameter names after built-in, aliased, qualified, or template types.
   - enhancement: Show resolved overload signatures with bound parameter types and source parameter names in parser hints, preserving concise public aliases and hiding inline namespace details.
   - fix: Resolve receiver and per-overload template bindings in function tips, including empty argument lists and same-class member types.
+  - enhancement: Share type-resolution caches across function-tip overloads while keeping each overload's result independent.
   - enhancement: Suggest both the namespace keyword and visible namespaces after using, and all members after using std::.
   - fix: Place the caret after empty parentheses for const no-argument functions and render function-tip qualifiers without an extra closing parenthesis.
   - enhancement: Up/Down key would loop instead of hide function tips when at first/last tip.

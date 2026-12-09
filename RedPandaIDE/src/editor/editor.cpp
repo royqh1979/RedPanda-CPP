@@ -4388,16 +4388,23 @@ void Editor::updateFunctionTip(bool showTip)
             const int minimumArgumentCount = argumentTypes.isEmpty() ? 0 : paramsCount;
             const QList<RankedFunctionCandidate> candidates = mParser->matchFunctionOverloads(
                         statements, argumentTypes, minimumArgumentCount, outerBindings);
+            QVector<EvalResult> calls;
+            calls.reserve(candidates.count());
             for (const RankedFunctionCandidate &candidate : candidates) {
                 EvalResult call;
                 call.invocation = {candidate.statement, candidate.bindings};
-                CppParser::FunctionCallDisplay display = mParser->functionCallDisplay(call);
-                if (display.fullName.isEmpty()) {
-                    addStatement(candidate.statement);
-                } else {
-                    mFunctionTooltip->addTip(display.name, display.fullName, display.returnType,
-                                             display.parameters, display.suffix);
+                calls.append(call);
+            }
+            const QVector<CppParser::FunctionCallDisplay> displays =
+                    mParser->functionCallDisplays(calls);
+            for (int i = 0; i < candidates.count(); ++i) {
+                if (i >= displays.count() || displays[i].fullName.isEmpty()) {
+                    addStatement(candidates[i].statement);
+                    continue;
                 }
+                const CppParser::FunctionCallDisplay &display = displays[i];
+                mFunctionTooltip->addTip(display.name, display.fullName, display.returnType,
+                                         display.parameters, display.suffix);
             }
         } else {
             for (const PStatement &statement : statements)
