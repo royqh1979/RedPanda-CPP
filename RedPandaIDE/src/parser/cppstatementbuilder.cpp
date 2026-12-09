@@ -1232,6 +1232,8 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::buildUsing(
         if (targetStatement->kind == StatementKind::Class
                 || targetStatement->kind == StatementKind::EnumType
                 || targetStatement->kind == StatementKind::EnumClassType
+                || targetStatement->kind == StatementKind::Typedef
+                || targetStatement->kind == StatementKind::Alias
                 || targetStatement->kind == StatementKind::Namespace) {
             std::dynamic_pointer_cast<Statement>(alias)->typeInfo.qualifiedName = targetStatement->fullName;
             std::dynamic_pointer_cast<Statement>(alias)->typeInfo.declaration = targetStatement;

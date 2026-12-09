@@ -172,7 +172,7 @@ CppScope 保存完整 SourceRange 和父索引。查询先按起点二分找到�
 
 for 和 catch 各自拥有独立 local Block：普通 for 的初始化声明、range-for 的循环变量以及 catch 的异常参数都挂在该 Block 下，块外不可见。while、if、try 和普通嵌套 `{}` 也建立 Block，外层变量通过 parentIndex 链查找。普通 for 与 range-for 不在 Statement 层区分；临时 DeclarationInfo 以 Block、rangeExpression 和循环变量 declarator 表示 range-for，range 表达式在 for 外部上下文求值。
 
-using 不创建作用域。using namespace/using enum 记录到当前 Statement 的 usingList（全局则记录到 ParsedFileInfo），using alias 在当前作用域创建 Alias Statement，using declaration 引入目标名称及类型。名称查找沿词法父链处理这些指令，局部 using 不因函数体解析而丢失。
+using 不创建作用域。using namespace/using enum 记录到当前 Statement 的 usingList（全局则记录到 ParsedFileInfo），using alias 在当前作用域创建 Alias Statement，using declaration 引入目标名称及类型。引入 class/enum/typedef/alias 时必须让 `typeInfo.declaration` 保留目标 Statement，并使用目标 fullName；不能只复制展开后的类型文本，否则会在使用处丢失目标真实的词法父作用域。名称查找沿词法父链处理这些指令，局部 using 不因函数体解析而丢失。
 
 `auto x = expression` 在创建变量 Statement 时求初始化表达式，普通 auto 去除结果引用和顶层 cv，auto 引用声明保留相应引用；算术运算应用通常算术转换，条件表达式合并两侧算术类型，并识别整数字面量和浮点字面量后缀。range-for 按声明形式使用 rangeValue 或 rangeReference。求值失败保留 auto，不影响其它声明。测试必须验证循环内部变量方法/属性、循环外不可见性、`while (++it != end)`、range-for、普通 for、catch 和局部 using。
 

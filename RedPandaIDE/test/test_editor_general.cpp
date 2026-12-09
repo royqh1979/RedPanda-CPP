@@ -1010,6 +1010,69 @@ void TestEditorGeneral::test_completion_confirm_abort_from_standard_library()
     mEditor->setCodeCompletionSettings(nullptr);
 }
 
+void TestEditorGeneral::test_completion_using_string_member()
+{
+    QTemporaryDir temporaryDir;
+    QVERIFY(temporaryDir.isValid());
+    QString filename = temporaryDir.filePath("main.cpp");
+    QStringList lines{
+        "#include <string>",
+        "",
+        "using std::string;",
+        "",
+        "int main() {",
+        "    string sss;",
+        "    sss.",
+        "}"
+    };
+    QFile file(filename);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QCOMPARE(file.write(lines.join('\n').toUtf8()), qint64(lines.join('\n').toUtf8().size()));
+    file.close();
+
+    PCppParser parser = std::make_shared<CppParser>();
+    QString bitsStdcpp;
+    QVERIFY(configureStandardLibraryParser(parser, bitsStdcpp));
+    CppParser::parseFileBlocking(parser, filename, "");
+    PStatement variable = parser->findStatementOf(filename, "sss", 6);
+    PStatement imported = parser->findStatement("string");
+    PStatement stringAlias = parser->findStatement("std::string");
+    QVERIFY(variable && imported && stringAlias);
+    QCOMPARE(imported->kind, StatementKind::Alias);
+    QCOMPARE(std::dynamic_pointer_cast<Statement>(imported)->typeInfo.declaration.lock(),
+             stringAlias);
+    QStringList ownerExpression{"sss", "."};
+    EvalResult owner = parser->evalExpression(
+                filename, ownerExpression, parser->findScopeStatement(filename, 6));
+    QVERIFY(owner.isValid());
+    QCOMPARE(owner.type.declaration.lock(), parser->findStatement("std::basic_string"));
+    mEditor->setFilename(filename);
+    mEditor->setFileType(FileType::CppSource, false);
+    mEditor->loadContent(lines);
+    mEditor->setCaretPos({mEditor->lineText(6).length(), 6});
+    mEditor->setCppParser(parser);
+
+    CodeCompletionPopup popup(mColorManager.get(), nullptr);
+    popup.setShowEditorCaretFunc([] {});
+    popup.setParser(parser);
+    popup.setCurrentScope(parser->findScopeStatement(filename, 6));
+    popup.prepareSearch("", {"sss"}, ".", {}, filename, 6,
+                        CodeCompletionType::Normal, {});
+    popup.search("", false, mEditorSettings->colorScheme());
+    QListView *view = popup.findChild<QListView *>();
+    QVERIFY(view);
+    CodeCompletionListModel *model = qobject_cast<CodeCompletionListModel *>(view->model());
+    QVERIFY(model);
+    QSet<QString> names;
+    for (int i = 0; i < model->rowCount({}); ++i) {
+        PStatement statement = model->statement(model->index(i, 0));
+        if (statement)
+            names.insert(statement->command);
+    }
+    QVERIFY2(names.contains("size"), qPrintable(QStringList(names.values()).join(",")));
+    QVERIFY2(names.contains("append"), qPrintable(QStringList(names.values()).join(",")));
+}
+
 void TestEditorGeneral::test_completion_confirm_const_noarg_function()
 {
     QTemporaryDir temporaryDir;
