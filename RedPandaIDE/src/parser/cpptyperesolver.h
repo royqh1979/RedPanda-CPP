@@ -127,6 +127,7 @@ struct EvalResult {
     EvalStatementKind kind = EvalStatementKind::Literal;
     PStatement baseStatement;
     PStatement statement;
+    int statementTokenIndex = -1;
     QVector<TemplateArgument> explicitTemplateArguments;
     CallResolution invocation;
 

@@ -2,7 +2,7 @@
 
 ## 1. 普通声明显示
 
-`Editor::getParserHint()` 保留原有 Statement 导航和 `prettyPrintStatement()` 路径。变量、类型、宏、声明页以及无法求值的调用继续使用该显示，文件、1 基行号和 Ctrl+click 信息由 Editor 追加。
+`Editor::getParserHint()` 保留原有 Statement 导航和 `prettyPrintStatement()` 路径。变量、类型、宏、声明页以及无法求值的调用继续使用该显示，文件、1 基行号和 Ctrl+click 信息由 Editor 追加。普通 Alias 的 Hint 与导航保留 Alias Statement，不依赖其目标能否展开；`prettyPrintStatement()` 使用 `using 名称 = 目标` 形式，不能遗漏别名名称。
 
 ## 2. 完整调用识别
 

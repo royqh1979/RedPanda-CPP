@@ -32,6 +32,8 @@ private slots:
     void test_trailing_return_member_template();
     void test_find_statement_of_overload_resolution();
     void test_find_statement_of_template_specialization();
+    void test_alias_statement_identity();
+    void test_overload_statement_identity_trace();
     void test_expression_identifier_trace();
     void test_parse_vars();
     void test_struct();

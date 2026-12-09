@@ -115,14 +115,25 @@ TypeInfo floatingLiteralType(const QString &literal)
 }
 
 void recordIdentifierTrace(CppTypeResolver::EvaluationContext *evaluation,
-                           int tokenIndex, const EvalResult &result)
+                           int tokenIndex, EvalResult &result)
 {
     if (!evaluation || !evaluation->identifierTrace)
         return;
-    evaluation->identifierTrace->append({
-        tokenIndex,
-        result.statement ? result.statement : result.type.declaration.lock()
-    });
+    result.statementTokenIndex = tokenIndex;
+    evaluation->identifierTrace->append({tokenIndex, result.statement});
+}
+
+void updateInvocationTrace(CppTypeResolver::EvaluationContext *evaluation,
+                           const EvalResult &result)
+{
+    if (!evaluation || !evaluation->identifierTrace || result.statementTokenIndex < 0
+            || !result.invocation.statement) {
+        return;
+    }
+    for (ExpressionEvalTraceEntry &entry : *evaluation->identifierTrace) {
+        if (entry.tokenIndex == result.statementTokenIndex)
+            entry.statement = result.invocation.statement;
+    }
 }
 }
 
@@ -144,7 +155,8 @@ EvalResult CppExpressionEvaluator::evaluate(
     evaluation->identifierTrace = trace;
     int index = 0;
     EvalResult result = evaluateBinary(tokenizer.tokens(), index, context, 1, evaluation);
-    return result.isValid() && index == tokenizer.tokenCount() ? result : EvalResult();
+    return index == tokenizer.tokenCount() && (result.isValid() || result.statement)
+            ? result : EvalResult();
 }
 
 EvalResult CppExpressionEvaluator::evaluateBinary(
@@ -346,7 +358,9 @@ EvalResult CppExpressionEvaluator::evaluatePostfixTail(
         EvalResult result, const TokenList &tokens, int &index, const PStatement &context,
         CppTypeResolver::EvaluationContext *evaluation) const
 {
-    while (index < tokens.count() && result.isValid()) {
+    while (index < tokens.count()
+           && (result.isValid()
+               || (result.statement && tokens[index].text == "<"))) {
         const QString operation = tokens[index].text;
         if (operation == "<") {
             int start = index;
@@ -364,6 +378,11 @@ EvalResult CppExpressionEvaluator::evaluatePostfixTail(
                     result.instance = mResolver.resolveInstance(explicitResult, {}, {}, evaluation);
                     result.statement = result.instance.declaration;
                     result.kind = typeResult ? EvalStatementKind::Type : EvalStatementKind::Variable;
+                    continue;
+                }
+                if (result.kind == EvalStatementKind::Type && result.statement) {
+                    result.type = {};
+                    result.instance = {};
                     continue;
                 }
             }
@@ -520,6 +539,7 @@ EvalResult CppExpressionEvaluator::evaluatePostfixTail(
                                                        result.explicitTemplateArguments, evaluation,
                                                        &called, mBindings, &result.invocation);
                 result.instance = called;
+                updateInvocationTrace(evaluation, result);
             } else {
                 QVector<TypeInfo> arguments;
                 if (!evaluateArguments(tokens, index, context, arguments, evaluation))

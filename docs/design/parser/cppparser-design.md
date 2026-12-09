@@ -223,7 +223,7 @@ Statement 直接保存结构化 TypeInfo，不再同时保存一份类型文本�
 
 TypeInfo 中持久保存的声明引用使用 weak_ptr，防止类、成员 Statement 和类型声明之间形成所有权环。模板绑定上下文由求值过程持有，不形成额外的 Statement 持久所有权。
 
-表达式求值返回 EvalResult，包含 TypeInfo、表达式类别、原始 Statement 和必要的模板绑定上下文。容器元素、迭代器值/引用和 range 元素不增加固定字段，而由 containerValue、iteratorValue、iteratorReference、rangeReference、invokeResult 等统一类型操作计算。
+表达式求值返回 EvalResult，包含 TypeInfo、表达式类别、当前标识符直接引用的 Statement 和必要的模板绑定上下文。直接 Statement 与解析后的类型/实例、实际调用候选是不同信息：Alias 查询保留 Alias 自身，为后续成员访问才解析其目标，调用候选由 invocation 单独保存。完整消费表达式后，即使类型未知，也可以返回带直接 Statement 的部分结果；isValid() 仍只表示完整求值成功，类型调用方不得把部分结果当作成功。容器元素、迭代器值/引用和 range 元素不增加固定字段，而由 containerValue、iteratorValue、iteratorReference、rangeReference、invokeResult 等统一类型操作计算。
 
 求值器保持旧实现的递归表达式语义，不建立表达式 AST，也不在解析其它声明时预先计算。二元运算按 comma、赋值、条件、逻辑、位运算、比较、移位、加减、乘除和成员指针的优先级递归；括号内调用完整子表达式，类型转换与普通分组分别处理。`new`、一元运算、字面量、类型/`::` 名称、函数调用、初始化、`[]`、`.`、`->` 和前后缀自增减都进入同一求值路径。下标内容利用 matchIndex 跳过；成员调用的各实参分别递归求值，逗号只作为实参分隔符。
 

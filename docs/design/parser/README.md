@@ -77,6 +77,7 @@
 
 - `history/nonmember-operator-evaluation-2026-12-09.md`：非成员二元运算符查找、统一候选评分和模板推导一致性的已实施方案。
 - `proposals/cpp17-support-plan.md`：按能力分层扩展 C++17 的后续计划，不代表所有列举能力已经实现。
+- `history/statement-identity-query-2026-12-10.md`：当前符号直接 Statement、按需前缀解析和逐符号 Trace 的已实施方案。
 - `history/repeated-unprotected-boundary-replay-2026-12-04.md`：boundary 多 occurrence replay、逐次条件校验和整体重启的已实施方案及验收范围。
 - `history/parser-reparse-unification-2026-11-25.md`：统一重解析、多 TU 和 include paths 的已实施方案及审核记录。
 - `history/implementation-review-2026-11-25.md`：D01–D12 已解决的设计/实现一致性审查。

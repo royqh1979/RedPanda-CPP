@@ -39,6 +39,8 @@ private slots:
     void test_rename_partial_template_specialization();
     void test_rename_visibility_and_using_declaration();
     void test_rename_namespace_alias_and_enum();
+    void test_rename_type_alias_preserves_target();
+    void test_rename_member_through_alias_preserves_alias();
     void test_rename_local_lambda_and_structured_binding();
     void test_rename_undefined_local_conflict_and_scope();
     void test_rename_invalid_and_cross_file();

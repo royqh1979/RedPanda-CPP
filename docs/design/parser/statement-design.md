@@ -125,7 +125,7 @@ NamespaceStatement 保留实际父子关系和实际 fullName。inline 属性根
 - class 补全通过 resolveMembersOfClass() 处理继承成员和访问域；
 - namespace 补全读取直接 children，并解析 InlineAlias。
 
-树形视图可以同时显示实际声明和投影。using 的跳转、hint、function tips 和类型求值均指向实际目标。Class Browser 直接显示唯一实体，不需要为重开 namespace 创建 dummy Statement；Block/Lambda 的 DummyStatement 与此无关。
+树形视图可以同时显示实际声明和投影。using/typedef 引用在查询、Hint、goto 和 Rename 中保留当前 Alias Statement，不因这些用途主动替换为目标；只有该 Alias 需要作为后续成员访问或调用的前缀时才解析实际目标。function tips 和类型求值可以消费目标及绑定信息，但不得覆盖引用身份。Class Browser 直接显示唯一实体，不需要为重开 namespace 创建 dummy Statement；Block/Lambda 的 DummyStatement 与此无关。
 
 ## 7. 声明与定义合并
 

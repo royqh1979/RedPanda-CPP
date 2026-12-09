@@ -1089,7 +1089,7 @@ QString CppParser::prettyPrintStatement(const PStatement &statement, const QStri
             result += " " + std::dynamic_pointer_cast<Statement>(statement)->args;
         break;
     case StatementKind::Alias:
-        result = "using " + statementType(statement);
+        result = "using " + statement->fullName + " = " + statementType(statement);
         break;
     case StatementKind::InlineAlias:
         result = statement->command;

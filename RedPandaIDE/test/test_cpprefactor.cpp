@@ -1056,6 +1056,92 @@ void TestCppRefactor::test_rename_namespace_alias_and_enum()
                  "E value=E::A;"}));
 }
 
+void TestCppRefactor::test_rename_type_alias_preserves_target()
+{
+    QString header = QDir::current().absoluteFilePath("tmp/rename_type_alias.h");
+    QString a = QDir::current().absoluteFilePath("tmp/rename_alias_a.cpp");
+    QString b = QDir::current().absoluteFilePath("tmp/rename_alias_b.cpp");
+    mFiles[header] = QStringList{
+        "namespace N { struct String { void append(); }; }",
+        "using Alias = N::String;"
+    };
+    mFiles[a] = QStringList{"#include \"rename_type_alias.h\"", "void a(){Alias value; value.append();}"};
+    mFiles[b] = QStringList{"#include \"rename_type_alias.h\"", "void b(){Alias value; value.append();}"};
+    setProjectFiles({header, a, b});
+    CppParser::parseFileBlocking(mParser, header, "");
+    auto editor = makeEditor(header);
+    CppRefactor refactor(mProject, [this](const QString &fileName, QStringList &buffer) {
+        if (!mFiles.contains(fileName))
+            return false;
+        buffer = mFiles.value(fileName);
+        return true;
+    });
+
+    int aliasPos = mFiles[header][1].indexOf("Alias");
+    QCOMPARE(refactor.renameSymbol(editor.get(), {aliasPos, 1}, "Text"), RenameResult::Success);
+    QCOMPARE(editor->content(), QStringList({
+        "namespace N { struct String { void append(); }; }",
+        "using Text = N::String;"
+    }));
+    for (const QString &path : {a, b}) {
+        QFile input(path);
+        QVERIFY(input.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(input.readAll()).replace("\r\n", "\n").trimmed().split('\n'),
+                 QStringList({"#include \"rename_type_alias.h\"",
+                              path == a ? "void a(){Text value; value.append();}"
+                                        : "void b(){Text value; value.append();}"}));
+    }
+}
+
+void TestCppRefactor::test_rename_member_through_alias_preserves_alias()
+{
+    QString header = QDir::current().absoluteFilePath("tmp/rename_member_alias.h");
+    QString a = QDir::current().absoluteFilePath("tmp/rename_member_a.cpp");
+    QString b = QDir::current().absoluteFilePath("tmp/rename_member_b.cpp");
+    mFiles[header] = QStringList{
+        "namespace N { struct String { void append(); }; }",
+        "using Alias = N::String;"
+    };
+    mFiles[a] = QStringList{"#include \"rename_member_alias.h\"", "void a(){Alias value; value.append();}"};
+    mFiles[b] = QStringList{"#include \"rename_member_alias.h\"", "void b(){Alias value; value.append();}"};
+    setProjectFiles({header, a, b});
+    CppParser::parseFileBlocking(mParser, a, "");
+    auto editor = makeEditor(a);
+    CppRefactor refactor(mProject, [this](const QString &fileName, QStringList &buffer) {
+        if (!mFiles.contains(fileName))
+            return false;
+        buffer = mFiles.value(fileName);
+        return true;
+    });
+
+    int memberPos = mFiles[a][1].indexOf("append");
+    SymbolReferenceResults results;
+    QCOMPARE(refactor.prepareRename(editor.get(), {memberPos, 1}, "appendText",
+                                    std::nullopt, results),
+             RenameResult::Success);
+    QStringList resultFiles;
+    for (const SymbolReferenceFile &file : results.files)
+        resultFiles.append(QFileInfo(file.fileName).fileName());
+    QCOMPARE(resultFiles.size(), 3);
+    QVERIFY(resultFiles.contains(QFileInfo(a).fileName()));
+    QVERIFY(resultFiles.contains(QFileInfo(b).fileName()));
+    QVERIFY(resultFiles.contains(QFileInfo(header).fileName()));
+    QCOMPARE(refactor.applyRename(editor.get(), results, "appendText"),
+             RenameResult::Success);
+    QCOMPARE(editor->content(), QStringList({
+        "#include \"rename_member_alias.h\"", "void a(){Alias value; value.appendText();}"}));
+    QFile headerInput(header);
+    QVERIFY(headerInput.open(QIODevice::ReadOnly));
+    QCOMPARE(QString::fromUtf8(headerInput.readAll()).replace("\r\n", "\n").trimmed().split('\n'),
+             QStringList({"namespace N { struct String { void appendText(); }; }",
+                          "using Alias = N::String;"}));
+    QFile input(b);
+    QVERIFY(input.open(QIODevice::ReadOnly));
+    QCOMPARE(QString::fromUtf8(input.readAll()).replace("\r\n", "\n").trimmed().split('\n'),
+             QStringList({"#include \"rename_member_alias.h\"",
+                          "void b(){Alias value; value.appendText();}"}));
+}
+
 void TestCppRefactor::test_rename_local_lambda_and_structured_binding()
 {
     mFiles[mMainFile] = QStringList{

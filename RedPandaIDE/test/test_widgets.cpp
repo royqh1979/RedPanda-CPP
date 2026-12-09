@@ -615,6 +615,77 @@ void TestWidgets::test_goto_standard_library_string()
     QCOMPARE(target.line, stringAlias->definition.range.start.line);
 }
 
+void TestWidgets::test_goto_standard_library_conditional_alias()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QString main = tmp.filePath("main.cpp");
+    QFile mainFile(main);
+    QVERIFY(mainFile.open(QIODevice::WriteOnly));
+    mainFile.write("#include <string>\nstd::string value;");
+    mainFile.close();
+    QString bitsStdcpp;
+    mParser = std::make_shared<CppParser>();
+    QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
+    CppParser::parseFileBlocking(mParser, main, "");
+    PStatement basicString = mParser->findStatement("std::basic_string");
+    PStatement alias = mParser->findStatement("std::basic_string::_If_sv");
+    QVERIFY(basicString && alias);
+
+    const QString header = basicString->definition.fileName;
+    QFile file(header);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QStringList content = QString::fromUtf8(file.readAll()).split('\n');
+    int declarationLine = -1;
+    int useLine = -1;
+    for (int i = 0; i < content.count(); ++i) {
+        if (declarationLine < 0 && content[i].contains("using _If_sv"))
+            declarationLine = i;
+        if (useLine < 0 && content[i].contains("_If_sv<_Tp, basic_string&>")
+                && i + 1 < content.count()
+                && content[i + 1].contains("append(const _Tp& __svt)")) {
+            useLine = i;
+        }
+    }
+    QVERIFY(declarationLine >= 0 && useLine >= 0);
+
+    Editor editor;
+    editor.setEditorSettings(&pSettings->editor());
+    editor.setColorManager(mColorManager.get());
+    editor.setFilename(header);
+    editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
+    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.applySettings();
+    editor.setFileType(FileType::CppSource);
+    editor.loadContent(content);
+    editor.setCppParser(mParser);
+    QString targetFile;
+    QSynedit::CharPos target{-1, -1};
+    QObject context;
+    connect(&editor, &Editor::openFileRequested, &context,
+            [&targetFile, &target](const QString &fileName, FileType, const QString &,
+                                   const QSynedit::CharPos &caretPos) {
+        targetFile = fileName;
+        target = caretPos;
+    });
+
+    const QSynedit::CharPos usePos{content[useLine].indexOf("_If_sv") + 2, useLine};
+    const QStringList expression = CppExpressionExtractor::extract(
+                &editor, editor.syntaxer(), usePos);
+    const QString hint = editor.getParserHint(expression, usePos);
+    QVERIFY(hint.contains("_If_sv"));
+    editor.gotoDeclaration(usePos);
+    QCOMPARE(targetFile, alias->definition.fileName);
+    QCOMPARE(target.line, alias->definition.range.start.line);
+    QCOMPARE(target.ch, alias->definition.range.start.ch);
+    targetFile.clear();
+    target = {-1, -1};
+    editor.gotoDefinition(usePos);
+    QCOMPARE(targetFile, alias->definition.fileName);
+    QCOMPARE(target.line, alias->definition.range.start.line);
+    QCOMPARE(target.ch, alias->definition.range.start.ch);
+}
+
 void TestWidgets::test_class_browser_standard_library_header_context()
 {
     QString bitsStdcpp;

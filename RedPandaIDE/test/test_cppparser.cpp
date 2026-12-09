@@ -763,6 +763,85 @@ void TestCppParser::test_find_statement_of_template_specialization()
     }
 }
 
+void TestCppParser::test_alias_statement_identity()
+{
+    mParser->setOnGetFileStream([](const QString &, QStringList &buffer, int &) {
+        buffer = QStringList{
+            "struct Target { void member(); };",
+            "using Alias = Target;",
+            "template<typename T> struct C {",
+            "    template<typename U> using Dependent = typename U::type;",
+            "};",
+            "Alias value;",
+            "void f() { value.member(); }"
+        };
+        return true;
+    }, [](const QString &) { return 1; });
+    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+
+    PStatement alias = mParser->findStatement("Alias");
+    PStatement dependent = mParser->findStatement("C::Dependent");
+    PStatement member = mParser->findStatement("Target::member");
+    QVERIFY(alias && dependent && member);
+    QCOMPARE(mParser->prettyPrintStatement(alias, "text.cpp", 4),
+             QString("using Alias = Target"));
+    QCOMPARE(mParser->findStatementOf("text.cpp", QStringList{"Alias"}, 4), alias);
+    QCOMPARE(mParser->findStatementOf("text.cpp", QStringList{"Dependent"}, 3), dependent);
+    QCOMPARE(mParser->findStatementOf("text.cpp", QStringList{"Alias", "::", "member"}, 5),
+             member);
+
+    QStringList expression{"Dependent"};
+    EvalResult result = mParser->evalExpression(
+                "text.cpp", expression, mParser->findScopeStatement("text.cpp", 3));
+    QVERIFY(!result.isValid());
+    QCOMPARE(result.statement, dependent);
+}
+
+void TestCppParser::test_overload_statement_identity_trace()
+{
+    mParser->setOnGetFileStream([](const QString &, QStringList &buffer, int &) {
+        buffer = QStringList{
+            "struct C { void select(int); long select(double); };",
+            "C value;",
+            "int overloaded(int);",
+            "long overloaded(double);",
+            "void f() {",
+            "    value.select(1.0);",
+            "    overloaded(1.0);",
+            "}"
+        };
+        return true;
+    }, [](const QString &) { return 1; });
+    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    PStatement scope = mParser->findScopeStatement("text.cpp", 5);
+    QVERIFY(scope);
+
+    auto check = [&](const QString &argument, const QString &returnType) {
+        QStringList expression{"overloaded", "(", argument, ")"};
+        PStatement selected = mParser->findStatementOf("text.cpp", expression, 6);
+        QVERIFY(selected);
+        QCOMPARE(statementType(selected), returnType);
+        ExpressionEvalTrace trace;
+        mParser->evalExpression("text.cpp", expression, scope, &trace);
+        QCOMPARE(trace.size(), 1);
+        QCOMPARE(trace.first().statement, selected);
+    };
+    check("1", "int");
+    check("1.0", "long");
+
+    QStringList nested{"overloaded", "(", "overloaded", "(", "1", ")", ")"};
+    PStatement selected = mParser->findStatementOf(
+                "text.cpp", QStringList{"overloaded", "(", "1", ")"}, 6);
+    QVERIFY(selected);
+    ExpressionEvalTrace trace;
+    mParser->evalExpression("text.cpp", nested, scope, &trace);
+    QCOMPARE(trace.size(), 2);
+    QCOMPARE(trace[0].tokenIndex, 0);
+    QCOMPARE(trace[1].tokenIndex, 2);
+    QCOMPARE(trace[0].statement, selected);
+    QCOMPARE(trace[1].statement, selected);
+}
+
 void TestCppParser::test_expression_identifier_trace()
 {
     mParser->setOnGetFileStream([](const QString &, QStringList &buffer, int &) {
