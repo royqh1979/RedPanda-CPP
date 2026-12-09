@@ -53,6 +53,7 @@ private slots:
     void test_token_paste_chain();
     void test_named_args_with_varargs();
     void test_args_comma_in_parens();
+    void test_args_comma_in_braces_and_brackets();
     void test_args_comma_in_template_angle();
     void test_zero_param_macro();
     void test_empty_args();

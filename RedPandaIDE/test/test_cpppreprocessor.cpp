@@ -645,6 +645,15 @@ void TestCppPreprocessor::test_args_comma_in_parens()
     QCOMPARE(p.expandMacros("F((1,2),3)"), "(1,2)+3");
 }
 
+void TestCppPreprocessor::test_args_comma_in_braces_and_brackets()
+{
+    CppPreprocessor p;
+    p.addHardDefineByLine("#define SECOND(a,b) b");
+    QCOMPARE(p.expandMacros("SECOND({1,2})"), "2}");
+    QCOMPARE(p.expandMacros("SECOND([1,2])"), "2]");
+    QCOMPARE(p.expandMacros("SECOND((1,2),3)"), "3");
+}
+
 void TestCppPreprocessor::test_args_comma_in_template_angle()
 {
     // Consistent with real compilers, an invocation whose argument count
