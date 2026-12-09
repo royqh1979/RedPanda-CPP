@@ -35,6 +35,44 @@
 被排除。实现已按通用规则拒绝不一致推导，因此两个方向都选择 `const CharT*` 重载；没有按
 `std::string` 或 `operator+` 特判。
 
+## 候选匹配热点
+
+开启 `REDPANDA_PARSER_PROFILE=1`，并在每次直接 Eval 前重置 Resolver 统计；将后续 `size()` 验证
+移到直接 Eval 之前，最终统计只包含一次 `literal + string`。原始日志为
+`R:/nonmember-operator-profile-isolated{,-trace}.log`。
+
+- `std` 中实际有 26 个 `operator+` 声明：25 个二元、1 个一元；每个表达式都检查这些候选。
+- 一次反向拼接有 344 次 `resolveType`、165 次 `resolveSegments`、132 次特化选择、150 次绑定和
+  292 次声明查找。开启计时后的 Eval 为 2.6804 ms，其中 `resolveType` 总计时 3.0797 ms，
+  `resolveSegments` 为 2.1379 ms（约占 `resolveType` 的 69%）；分段自身只占 0.2005 ms，
+  主要成本在分段后的递归声明、绑定和特化处理，而不是字符串扫描。
+- trace 中有 152 次函数候选匹配，包含运算符匹配期间递归进入的构造函数。73 次 `resolveType`
+  来自 `compatibleArgument -> matchFunctionCandidate -> compatibleArgument`，说明不匹配候选又
+  触发了大量用户定义转换试探。
+
+修改前 `bindParameterType()` 遇到不同的 class/template 声明时保留候选，随后
+`classifyArgumentConversion()` 继续尝试构造转换。对于依赖模板形参的形参，例如
+`const valarray<T>&` 对 `std::string`，模板推导应在结构不一致时直接失败，不能再用转换弥补；
+非依赖形参仍保留现有转换规则。
+
+## 依赖形参提前淘汰结果
+
+实现已按上述通用规则提前淘汰不匹配候选，并增加“存在构造函数也不能恢复失败的依赖推导”和
+“模板函数中的非依赖形参仍可转换”两类回归。原始日志为
+`R:/nonmember-operator-dependent-{1,2,3}.log` 和 `nonmember-operator-dependent-profile.log`。
+
+| 指标 | 提前淘汰前 | 提前淘汰后中位数 | 变化 |
+|---|---:|---:|---:|
+| `string + literal` Eval | 2.8005 ms | 0.3708 ms | -86.8% |
+| `literal + string` Eval | 2.6344 ms | 0.3049 ms | -88.4% |
+| 完整 Parse | 987 ms | 978 ms | -9 ms（约 -0.9%） |
+| Statement 数 | 61365 | 61365 | 0 |
+
+隔离后的最后一次反向拼接仍有 26 个直接运算符候选，但函数候选匹配总数从 152 降为 26，
+不再递归尝试无关构造函数；`resolveType` 从 344 降为 37，`resolveSegments` 从 165 降为 13，
+特化选择从 132 降为 16，绑定从 150 降为 17，声明查找从 292 降为 31。收益来自正确的提前
+淘汰，而不是缓存或减少必要候选。
+
 ## 复现
 
 ```sh

@@ -864,6 +864,18 @@ void TestCppExpressionEvaluator::test_expression_evaluator_nonmember_binary_oper
                 "  int operator+(T, const Box<T>&);\n"
                 "  long operator+(const T*, const Box<T>&);\n"
                 "}\n"
+                "namespace dependent {\n"
+                "  struct Source {};\n"
+                "  template<typename T> struct Target { Target(const Source&); };\n"
+                "  template<typename T> int operator+(const Target<T>&, int);\n"
+                "}\n"
+                "namespace conversion {\n"
+                "  struct Source {};\n"
+                "  struct Target { Target(const Source&); };\n"
+                "  template<typename T> struct Box {};\n"
+                "  int operator+(const Target&, int);\n"
+                "  template<typename T> int operator+(const Box<T>&, Target);\n"
+                "}\n"
                 "namespace ranking {\n"
                 "  struct Value {};\n"
                 "  int operator+(Value, int);\n"
@@ -875,6 +887,8 @@ void TestCppExpressionEvaluator::test_expression_evaluator_nonmember_binary_oper
                 "right::Value rightValue;\n"
                 "friendly::Value friendlyValue;\n"
                 "member::Value memberValue;\n"
+                "dependent::Source dependentSource;\n"
+                "conversion::Source conversionSource;\n"
                 "ranking::Value rankingValue;\n"
                 "deduction::Box<char> boxed;\n"
                 "Global globalValue;\n", declarations));
@@ -900,6 +914,17 @@ void TestCppExpressionEvaluator::test_expression_evaluator_nonmember_binary_oper
     QCOMPARE(evaluate("globalValue + globalValue").type.qualifiedName, "long");
     QCOMPARE(evaluate("rankingValue + 1").type.qualifiedName, "int");
     QCOMPARE(evaluate("\"x\" + boxed").type.qualifiedName, "long");
+    CppTypeResolver::EvaluationContext evaluation;
+    EvalResult source = evaluator.createResult(
+                resolver.findStatement("dependentSource"), &evaluation);
+    TypeInfo intType;
+    intType.qualifiedName = "int";
+    MemberEvalResult dependentCall = resolver.invokeNonMember(
+                "operator+", resolver.findStatement("dependent"), {source.type, intType},
+                &evaluation);
+    QVERIFY(dependentCall.type.qualifiedName.isEmpty());
+    QCOMPARE(evaluate("conversionSource + 1").type.qualifiedName, "int");
+    QCOMPARE(evaluate("conversion::Box<int>() + conversionSource").type.qualifiedName, "int");
 }
 
 void TestCppExpressionEvaluator::test_evaluator_internal_type_operations()

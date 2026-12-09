@@ -1023,12 +1023,21 @@ void TestCppParserStandardLibrary::test_standard_library_string_operator_plus_ev
     QVERIFY(basicString);
     PStatement scope = mParser->findScopeStatement(main, 5);
     QVERIFY(scope);
+    QStringList sizeExpression{"s2", ".", "size", "(", ")"};
+    EvalResult size = mParser->evalExpression(main, sizeExpression, scope);
+    QVERIFY(size.isValid());
+    QVERIFY(size.invocation.statement);
+    QCOMPARE(size.invocation.statement->command, QString("size"));
+    QCOMPARE(size.invocation.statement->parentScope.lock(), basicString);
+
     const QVector<QPair<QString, QStringList>> cases{
         {"string_plus_literal", {"sss", "+", "\"lala\""}},
         {"literal_plus_string", {"\"lala\"", "+", "sss"}}
     };
     int failures = 0;
     for (const auto &test : cases) {
+        if (qEnvironmentVariableIsSet("REDPANDA_PARSER_PROFILE"))
+            qputenv("REDPANDA_PARSER_PROFILE_RESET_RESOLVER", "1");
         timer.restart();
         QStringList expression = test.second;
         EvalResult result = mParser->evalExpression(main, expression, scope);
@@ -1061,12 +1070,6 @@ void TestCppParserStandardLibrary::test_standard_library_string_operator_plus_ev
         QCOMPARE(type.templateArguments.first().type->qualifiedName, QString("char"));
         QVERIFY(type.templateArguments.first().type->derivations.isEmpty());
     }
-    QStringList sizeExpression{"s2", ".", "size", "(", ")"};
-    EvalResult size = mParser->evalExpression(main, sizeExpression, scope);
-    QVERIFY(size.isValid());
-    QVERIFY(size.invocation.statement);
-    QCOMPARE(size.invocation.statement->command, QString("size"));
-    QCOMPARE(size.invocation.statement->parentScope.lock(), basicString);
 }
 
 void TestCppParserStandardLibrary::test_standard_library_algorithm_eval_profile()

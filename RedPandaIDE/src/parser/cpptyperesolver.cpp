@@ -450,6 +450,59 @@ bool isInvocable(const PStatement &statement)
     }
 }
 
+bool dependsOnTemplateParameters(const TypeInfo &type, const QSet<QString> &parameters)
+{
+    QString firstName = type.qualifiedName.section("::", 0, 0);
+    for (const QString &keyword : {QString("typename"), QString("class"), QString("struct"),
+                                   QString("union"), QString("enum")}) {
+        if (firstName.startsWith(keyword + ' '))
+            firstName = firstName.mid(keyword.length()).trimmed();
+    }
+    if (parameters.contains(firstName))
+        return true;
+    for (const QString &segment : splitQualifiedName(type.qualifiedNameText)) {
+        int templateStart = segment.indexOf('<');
+        if (templateStart < 0)
+            continue;
+        CppTokenizer tokenizer;
+        tokenizer.tokenize({segment.mid(templateStart)});
+        for (const CppTokenizer::Token &token : tokenizer.tokens()) {
+            if (token.kind == CppTokenizer::TokenKind::Identifier
+                    && parameters.contains(token.text)) {
+                return true;
+            }
+        }
+    }
+    for (const TemplateArgument &argument : type.templateArguments) {
+        if (argument.kind == TemplateArgumentKind::Type && argument.type) {
+            if (dependsOnTemplateParameters(*argument.type, parameters))
+                return true;
+        } else if (argument.kind == TemplateArgumentKind::NonType
+                   && parameters.contains(argument.constantExpression.trimmed())) {
+            return true;
+        }
+    }
+    for (const TypeDerivation &derivation : type.derivations) {
+        if (derivation.kind == TypeDerivationKind::MemberPointer
+                && parameters.contains(derivation.memberClass)) {
+            return true;
+        }
+        if (derivation.kind == TypeDerivationKind::Array
+                && parameters.contains(derivation.text.trimmed())) {
+            return true;
+        }
+        if (derivation.kind == TypeDerivationKind::Function) {
+            for (const ParameterInfo &parameter : derivation.parameters) {
+                if (parameter.type
+                        && dependsOnTemplateParameters(*parameter.type, parameters)) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 TypeInfo invocableReturnType(const PStatement &statement)
 {
     auto normal = std::dynamic_pointer_cast<Statement>(statement);
@@ -2009,6 +2062,8 @@ bool CppTypeResolver::bindParameterType(const TypeInfo &parameter, const TypeInf
         bindings.insert(formal.qualifiedName, actualArgument);
         return true;
     }
+    materializeTemplateArguments(formal, evaluation);
+    materializeTemplateArguments(actual, evaluation);
     if (formal.qualifiedName != actual.qualifiedName) {
         PStatement formalDeclaration = formal.declaration.lock();
         PStatement actualDeclaration = actual.declaration.lock();
@@ -2016,11 +2071,11 @@ bool CppTypeResolver::bindParameterType(const TypeInfo &parameter, const TypeInf
             formalDeclaration = findDeclaration(formal.qualifiedName,
                                                 actualDeclaration->parentScope.lock(), true);
         }
-        if (!formalDeclaration || formalDeclaration != actualDeclaration)
-            return true;
+        if ((!formalDeclaration || formalDeclaration != actualDeclaration)
+                && dependsOnTemplateParameters(formal, templateParameters)) {
+            return false;
+        }
     }
-    materializeTemplateArguments(formal, evaluation);
-    materializeTemplateArguments(actual, evaluation);
     int count = qMin(formal.templateArguments.count(), actual.templateArguments.count());
     for (int i = 0; i < count; ++i) {
         const TemplateArgument &formalArgument = formal.templateArguments[i];
