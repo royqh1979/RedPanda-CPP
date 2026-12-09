@@ -125,8 +125,8 @@ void FunctionTooltipWidget::updateTip()
     if (mInfos.length()<=0)
         return;
     PFunctionInfo info = mInfos[mInfoIndex];
-    QString text = info->returnType+ " " + info->name;
-    QString originText = text;
+    QString text = info->returnType.toHtmlEscaped() + " " + info->name.toHtmlEscaped();
+    QString originText = info->returnType + " " + info->name;
     if (info->params.length()==0) {
         text += "()";
         originText += "()";
@@ -134,11 +134,8 @@ void FunctionTooltipWidget::updateTip()
         QStringList displayList;
         QStringList originList;
         for (int i=0;i<info->params.length();i++){
-            QString param = info->params[i];
-            originList.append(param);
-
-            param.replace("<","&lt;");
-            param.replace(">","&gt;");
+            QString param = info->params[i].toHtmlEscaped();
+            originList.append(info->params[i]);
             if (mParamIndex == i) {
                 displayList.append(QString("<b>%1</b>").arg(param));
             } else {
@@ -149,7 +146,7 @@ void FunctionTooltipWidget::updateTip()
         originText += "( "+originList.join(", ") + ")";
     }
     if (!info->suffix.isEmpty()) {
-        text += " " + info->suffix;
+        text += " " + info->suffix.toHtmlEscaped();
         originText += " " + info->suffix;
     }
     if (mInfos.length()>1) {

@@ -38,7 +38,7 @@ Hover 表达式由 CppExpressionExtractor 提供 receiver/member 前缀。`hintC
 
 `TypeInfo::aliasDeclaration` 是解析期间保留的弱引用显示元数据，与表示实际声明的 `declaration` 分离。它不改变 `TypeInfo::toString()` 的默认输出、模板绑定、候选匹配或 StatementModel。
 
-当类型声明与函数同属一个类时，参数和返回类型省略该类前缀，例如 `std::list::begin()` 的返回类型显示为 `iterator`/`const_iterator`，而不是 `std::list::iterator`；其它参数和模板实参不变。
+当类型声明与函数同属一个类时，参数和返回类型省略该类前缀；仅当返回类型就是当前类自身时，还省略其显示用的模板实参，例如 `std::basic_string::append()` 的返回类型显示为 `basic_string &`，而不是展开后的 `basic_string<char, ...> &`。`std::list::begin()` 的返回类型显示为 `iterator`/`const_iterator`，而不是 `std::list::iterator`；同类参数及其它类型的模板实参不变，例如 `list::assign(const list<string> &)` 保留 `string`。
 
 Function tooltip 与 hover 共用 `functionCallDisplay()` 的结构化结果。`RankedFunctionCandidate` 为每个候选保存独立的 Statement 和绑定帧；成员函数还必须把 receiver 的 `ClassInstance::bindings` 作为 `outerBindings` 传入候选匹配，否则无法解释类模板中的 `_Tp`、`value_type` 和返回类型。空实参列表以最小实参数 0 参与部分匹配，不能因此排除零参数函数。无法格式化的候选保留原声明显示。
 

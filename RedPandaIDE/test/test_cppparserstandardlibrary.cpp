@@ -1199,6 +1199,8 @@ void TestCppParserStandardLibrary::test_standard_library_call_display_profile()
         "    strings.begin();",
         "    mapping.at(0);",
         "    strings.size();",
+        "    std::string text;",
+        "    text.append(\"x\");",
         "}"
     }));
     QString bitsStdcpp;
@@ -1213,8 +1215,14 @@ void TestCppParserStandardLibrary::test_standard_library_call_display_profile()
     EvalResult sizeResult = evaluate({"strings", ".", "size", "(", ")"});
     EvalResult beginResult = evaluate({"strings", ".", "begin", "(", ")"});
     EvalResult atResult = evaluate({"mapping", ".", "at", "(", "0", ")"});
+    EvalResult appendResult = evaluate({"text", ".", "append", "(", "\"x\"", ")"});
     QVERIFY(removeResult.invocation.statement && sizeResult.invocation.statement
-            && beginResult.invocation.statement && atResult.invocation.statement);
+            && beginResult.invocation.statement && atResult.invocation.statement
+            && appendResult.invocation.statement);
+    EvalResult appendFunctionTip;
+    appendFunctionTip.invocation = appendResult.invocation;
+    QCOMPARE(mParser->functionCallDisplay(appendFunctionTip).returnType,
+             QString("basic_string &"));
     QVERIFY(mParser->prettyPrintCall(removeResult).contains(
                 "void std::list::remove(const std::string &__value)"));
     QVERIFY(mParser->prettyPrintCall(atResult).contains("std::string"));

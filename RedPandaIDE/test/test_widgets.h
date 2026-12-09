@@ -80,6 +80,7 @@ private slots:
     void test_function_tip_class();
     void test_function_tip_filters_and_ranks_overloads();
     void test_function_tip_const_noarg_function();
+    void test_function_tip_escapes_cpp_types();
     void test_rename_class_and_constructor();
     void test_rename_from_constructor();
     void test_format_specifier_color_scheme_fallback();

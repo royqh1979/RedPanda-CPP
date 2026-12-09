@@ -1337,8 +1337,11 @@ CppParser::FunctionCallDisplay CppParser::doFunctionCallDisplay(
     }
     if (actualReturn.qualifiedName.isEmpty())
         return {};
-    display.returnType = displayCallType(normal->typeInfo, actualReturn,
-                                         statement->parentScope.lock(), resolver).toString();
+    TypeInfo returnDisplay = displayCallType(
+                normal->typeInfo, actualReturn, statement->parentScope.lock(), resolver);
+    if (actualReturn.declaration.lock() == statement->parentScope.lock())
+        returnDisplay.templateArguments.clear();
+    display.returnType = returnDisplay.toString();
     return display;
 }
 

@@ -24,6 +24,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextDocumentFragment>
 #include <QTreeView>
 #ifdef REDPANDA_PARSER_STDLIB_TEST
 #include "test_parser_utils.h"
@@ -1675,6 +1676,20 @@ void TestWidgets::test_function_tip_const_noarg_function()
     QLabel *variadicLabel = variadicTooltip.findChild<QLabel *>();
     QVERIFY(variadicLabel);
     QCOMPARE(variadicLabel->text(), QString("void log( const char *format, ...)"));
+}
+
+void TestWidgets::test_function_tip_escapes_cpp_types()
+{
+    FunctionTooltipWidget tooltip;
+    tooltip.addTip("append", "std::basic_string::append",
+                   "basic_string<char, std::char_traits<char>, std::allocator<char>> &",
+                   {"const std::pair<int, std::string> &value"}, "const");
+    tooltip.updateTip();
+    QLabel *label = tooltip.findChild<QLabel *>();
+    QVERIFY(label);
+    QCOMPARE(QTextDocumentFragment::fromHtml(label->text()).toPlainText(),
+             QString("basic_string<char, std::char_traits<char>, std::allocator<char>> & "
+                     "append( const std::pair<int, std::string> &value) const"));
 }
 
 void TestWidgets::test_rename_class_and_constructor()
