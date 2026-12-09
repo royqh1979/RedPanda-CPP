@@ -1,5 +1,6 @@
 Red Panda C++ Version 4.0
 
+  - fix: Resolve namespace-scope binary operators during expression evaluation, including std::string concatenation and auto type deduction.
   - enhancement: Highlight printf-style format specifiers in C/C++ strings with an independently configurable color.
   - fix: Resolve types and members declared through global or local using-namespace directives during completion.
   - fix: Limit using-namespace completion to visible namespaces and only child namespaces after a scope operator.

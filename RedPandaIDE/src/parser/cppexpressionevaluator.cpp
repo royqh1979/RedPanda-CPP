@@ -166,7 +166,7 @@ EvalResult CppExpressionEvaluator::evaluateBinary(
             EvalResult whenFalse = evaluateBinary(tokens, index, context, precedence, evaluation);
             if (!whenFalse.isValid())
                 return {};
-            left = applyBinary(left, whenFalse, operatorName, evaluation);
+            left = applyBinary(left, whenFalse, operatorName, context, evaluation);
             if (isArithmeticType(whenTrue.type) && isArithmeticType(whenFalse.type)) {
                 left.type = usualArithmeticType(whenTrue.type, whenFalse.type);
                 left.instance = {};
@@ -178,7 +178,7 @@ EvalResult CppExpressionEvaluator::evaluateBinary(
                                           evaluation);
         if (!right.isValid())
             return {};
-        left = applyBinary(left, right, operatorName, evaluation);
+        left = applyBinary(left, right, operatorName, context, evaluation);
     }
     return left;
 }
@@ -919,7 +919,7 @@ bool CppExpressionEvaluator::evaluateArguments(
 
 EvalResult CppExpressionEvaluator::applyBinary(
         const EvalResult &left, const EvalResult &right, const QString &operatorName,
-        CppTypeResolver::EvaluationContext *evaluation) const
+        const PStatement &context, CppTypeResolver::EvaluationContext *evaluation) const
 {
     EvalResult result = left;
     MemberEvalResult overloaded = mResolver.invokeMember(
@@ -931,6 +931,19 @@ EvalResult CppExpressionEvaluator::applyBinary(
         result.instance = overloaded.instance;
         result.kind = EvalStatementKind::Variable;
         return result;
+    }
+    if (left.type.declaration.lock() || right.type.declaration.lock()) {
+        overloaded = mResolver.invokeNonMember(
+                    "operator" + operatorName, context, {left.type, right.type},
+                    evaluation, mBindings);
+        if (!overloaded.type.qualifiedName.isEmpty()) {
+            result.statement = overloaded.statement;
+            result.type = overloaded.type;
+            result.instance = overloaded.instance;
+            result.invocation = overloaded.invocation;
+            result.kind = EvalStatementKind::Variable;
+            return result;
+        }
     }
     if (operatorName == "|") {
         TypeInfo piped = mOperations.pipeResult(left.type, right.type, evaluation);

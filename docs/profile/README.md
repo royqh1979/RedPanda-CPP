@@ -35,6 +35,7 @@
 - `parser/bits-stdcpp-parse-baseline.md` — GCC 15.3 与 Clang 23.1.5 分开测量的 `bits/stdc++.h` 完整解析基线、阶段成本与头文件热点。
 - `parser/parse-time-declaration-merge.md` — Parse 阶段声明/定义合并的 9 次对照、Statement 变化与测量脚本。
 - `parser/replay-undef-invalidation-result.md` — Replay undef 恢复、重复失效清理热点及真实 IDE 复测结果。
+- `parser/nonmember-operator-evaluation.md` — 非成员二元运算符求值的 Parse/Eval 对照和模板推导一致性修正。
 
 ## 4. 试题集
 

@@ -233,6 +233,10 @@ public:
     ConstraintSatisfaction evaluateNoexceptExpression(
             const QString &expression, const PStatement &context = {},
             const PTemplateBindingFrame &bindings = {}, EvaluationContext *evaluation = nullptr) const;
+    MemberEvalResult invokeNonMember(const QString &functionName, const PStatement &context,
+                                     const QVector<TypeInfo> &arguments,
+                                     EvaluationContext *evaluation = nullptr,
+                                     const PTemplateBindingFrame &outerBindings = {}) const;
     TypeInfo invokeFunction(const PStatement &function, const QVector<TypeInfo> &arguments,
                             const QVector<TemplateArgument> &explicitArguments = {},
                             EvaluationContext *evaluation = nullptr,
@@ -277,12 +281,20 @@ private:
                          StatementAccessibility &inheritance) const;
     StatementAccessibility applyInheritance(
             StatementAccessibility member, StatementAccessibility inheritance) const;
-    void bindParameterType(const TypeInfo &parameter, const TypeInfo &argument,
+    bool bindParameterType(const TypeInfo &parameter, const TypeInfo &argument,
                            const QSet<QString> &templateParameters, TemplateBindings &bindings,
                            EvaluationContext &evaluation) const;
     void materializeTemplateArguments(TypeInfo &type, EvaluationContext &evaluation) const;
     void materializeTemplateArgumentPatterns(TypeInfo &type, EvaluationContext &evaluation) const;
     QList<PStatement> functionCandidates(const PStatement &function) const;
+    void appendFunctionCandidates(const PStatement &scope, const QString &name,
+                                  QSet<const AbstractStatement *> &seen,
+                                  QList<PStatement> &result) const;
+    TypeInfo invokeFunctionCandidates(
+            const QList<PStatement> &functions, const QVector<TypeInfo> &arguments,
+            const QVector<TemplateArgument> &explicitArguments,
+            EvaluationContext *evaluation, ClassInstance *resultInstance,
+            const PTemplateBindingFrame &outerBindings, CallResolution *invocation) const;
     PTemplateBindingFrame matchFunctionCandidate(
             const PStatement &function, const QVector<TypeInfo> &arguments,
             const QVector<TemplateArgument> &explicitArguments,
