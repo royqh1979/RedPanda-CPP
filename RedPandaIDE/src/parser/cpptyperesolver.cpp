@@ -2465,6 +2465,8 @@ CppTypeResolver::ClassInstance CppTypeResolver::resolveSegments(
             evaluation.aliases.remove(aliasKey);
             if (target.type.qualifiedName.isEmpty())
                 return {};
+            if (!target.type.aliasDeclaration.lock())
+                target.type.aliasDeclaration = declaration;
             if (index + 1 == segments.count()) {
                 applyReference(target.type, reference);
                 return target;

@@ -4080,7 +4080,7 @@ QString Editor::getHintForFunction(const EvalResult &result, const QString &file
 
 QStringList Editor::hintCallExpression(const QStringList &expression, const QSynedit::CharPos &pos) const
 {
-    if (expression.isEmpty())
+    if (expression.isEmpty() || !validInDoc(pos))
         return expression;
     CharPos open = nextNonSpaceChar(getTokenEnd(pos));
     if (open.line < 0 || open.line >= lineCount() || charAt(open) != '(')

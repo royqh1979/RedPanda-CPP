@@ -26,8 +26,28 @@ Hover 表达式由 CppExpressionExtractor 提供 receiver/member 前缀。`hintC
 - `invocation.bindings` 在声明父作用域中解析每个参数类型；
 - 参数名保留源码原文。
 
-函数名保留实际 Statement fullName，不用文本替换伪造接收者名称。任一参数无法解析时返回空并回退旧提示。该接口读取 StatementModel 并执行类型解析，因此入口加锁且在 mParsing 时返回空；只格式化调用方 Statement 的 `prettyPrintStatement()` 仍不属于这一类别。
+函数名按真实 Statement 的父作用域链生成，不用文本替换伪造接收者名称。函数名及所属类名省略模板实参，inline namespace 根据其 `Inline` 声明属性省略；参数类型中的实际模板实参必须保留，避免重载签名丢失区分信息。任一参数无法解析时返回空并回退旧提示。该接口读取 StatementModel 并执行类型解析，因此入口加锁且在 mParsing 时返回空；只格式化调用方 Statement 的 `prettyPrintStatement()` 仍不属于这一类别。
+
+别名显示只改变名称，不改变实际类型：
+
+- `using` 别名保留，不展开；
+- private typedef 展开；
+- public typedef 直接映射模板形参，或最终解析为无 derivation 的 primitive type 时展开；
+- 其它 public typedef 保留，例如 `std::string` 不展开为 `basic_string`；
+- 直接模板形参别名展开后仍可使用实际绑定中记录的别名，因此 `value_type = T` 在 `T = std::string` 时显示 `std::string`。
+
+`TypeInfo::aliasDeclaration` 是解析期间保留的弱引用显示元数据，与表示实际声明的 `declaration` 分离。它不改变 `TypeInfo::toString()` 的默认输出、模板绑定、候选匹配或 StatementModel。
+
+例如：
+
+```cpp
+void std::list::remove(const std::string &__value)
+long long unsigned int std::list::size() const
+void list::assign(const list<string> &other)
+```
+
+`hintCallExpression()` 对空文档、非法光标位置直接返回原表达式，不得调用要求 `validInDoc()` 的 token 接口。
 
 ## 5. 验证
 
-测试覆盖自定义模板 value_type/T 绑定、字符串字面量用户定义转换的重载选择，以及 GCC 15.3 的 `std::list<std::string>::remove("lala")`。实际提示包含 void、basic_string 和源码参数名 `__value`，不再显示 value_type。
+测试覆盖 value_type/T、primitive size_type、private typedef、保留 using 和普通 public typedef，以及参数模板实参。GCC 15.3 验收 `std::list<std::string>::remove("lala")` 和 `size()`：实际提示保留 `std::string`、隐藏 `__cxx11`，不再显示 value_type/size_type 或 basic_string。另覆盖空文档中硬编码宏的提示，确保 Debug 不断言。

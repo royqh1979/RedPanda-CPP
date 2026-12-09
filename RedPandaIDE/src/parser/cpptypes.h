@@ -165,6 +165,7 @@ struct TypeInfo {
     QString qualifiedName;
     QString qualifiedNameText;
     std::weak_ptr<AbstractStatement> declaration;
+    std::weak_ptr<AbstractStatement> aliasDeclaration;
     QVector<TemplateArgument> templateArguments;
     QVector<TypeDerivation> derivations;
     TypeQualifiers qualifiers = TypeQualifier::None;
