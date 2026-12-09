@@ -73,6 +73,33 @@
 特化选择从 132 降为 16，绑定从 150 降为 17，声明查找从 292 降为 31。收益来自正确的提前
 淘汰，而不是缓存或减少必要候选。
 
+## 参数匹配顺序 A/B
+
+A 分支 `operator-order-left-first` 保持从左到右，B 分支 `operator-order-right-first` 只反转参数绑定
+和转换检查顺序，评分仍按原参数位置。共用测试覆盖字符串两个方向、vector 迭代器两个方向、整数、
+浮点和混合算术；另跑完整 container 与 algorithm profile。每个场景最终使用两个独立 Release
+构建交替执行 7 轮，容器和算法交替执行 3 轮。
+
+| 场景 | 左到右中位数 | 右到左中位数 | 变化 |
+|---|---:|---:|---:|
+| `string + literal` | 0.3861 ms | 0.3553 ms | -8.0% |
+| `literal + string` | 0.2975 ms | 0.3043 ms | +2.3% |
+| `iterator + integer` | 0.3762 ms | 0.3798 ms | +1.0% |
+| `integer + iterator` | 0.4006 ms | 0.3927 ms | -2.0% |
+| 整数加法（未走重载路径） | 0.0171 ms | 0.0176 ms | +2.9% |
+| 浮点乘法（未走重载路径） | 0.0135 ms | 0.0138 ms | +2.2% |
+| 混合加法（未走重载路径） | 0.0126 ms | 0.0129 ms | +2.4% |
+| 上述场景的中位数总和 | 1.5036 ms | 1.4764 ms | -1.8% |
+| container 场景中位数总和 | 18.0777 ms | 17.6501 ms | -2.4% |
+| algorithm 场景中位数总和 | 63.7982 ms | 63.2160 ms | -0.9% |
+
+右到左不是数量级优化，个别方向仍有小幅负收益，普通算术的漂移也说明不能只看单个样本；但三组
+总量均为小幅正收益，且语义测试一致，因此采用该顺序。没有按运算符、类型或参数位置增加特判。
+
+原始日志为 `R:/operator-order-{left,right}-interleaved-*.log` 及对应 container/algorithm 日志；
+汇总 JSON 为 `R:/operator-order*-comparison.json`。复用脚本为
+`RedPandaIDE/test/resources/stdlib/compare_eval_profiles.py`，用法见测试资源 README。
+
 ## 复现
 
 ```sh
