@@ -1201,6 +1201,8 @@ void TestCppParserStandardLibrary::test_standard_library_call_display_profile()
         "    strings.size();",
         "    std::string text;",
         "    text.append(\"x\");",
+        "    std::string_view view;",
+        "    text.append(view);",
         "}"
     }));
     QString bitsStdcpp;
@@ -1223,6 +1225,29 @@ void TestCppParserStandardLibrary::test_standard_library_call_display_profile()
     appendFunctionTip.invocation = appendResult.invocation;
     QCOMPARE(mParser->functionCallDisplay(appendFunctionTip).returnType,
              QString("basic_string &"));
+    EvalResult viewAppend = evaluate({"text", ".", "append", "(", "view", ")"});
+    QVERIFY(viewAppend.invocation.statement);
+    QCOMPARE(viewAppend.type.declaration.lock(), mParser->findStatement("std::basic_string"));
+    QCOMPARE(mParser->functionCallDisplay(viewAppend).returnType,
+             QString("basic_string &"));
+    EvalResult textReceiver = evaluate({"text"});
+    const QList<RankedFunctionCandidate> emptyAppendMatches = mParser->matchFunctionOverloads(
+                mParser->getListOfFunctions(main, "text.append", 9), {}, 0,
+                textReceiver.instance.bindings);
+    int conditionalAppendCount = 0;
+    for (const RankedFunctionCandidate &match : emptyAppendMatches) {
+        auto function = std::dynamic_pointer_cast<Statement>(match.statement);
+        if (function->typeInfo.qualifiedName != "_If_sv")
+            continue;
+        ++conditionalAppendCount;
+        EvalResult call;
+        call.invocation = {match.statement, match.bindings};
+        CppParser::FunctionCallDisplay display = mParser->functionCallDisplay(call);
+        QCOMPARE(display.returnType, QString("basic_string &"));
+        QVERIFY(!display.parameters.isEmpty());
+        QCOMPARE(display.parameters.first(), QString("const _Tp &__svt"));
+    }
+    QCOMPARE(conditionalAppendCount, 2);
     QVERIFY(mParser->prettyPrintCall(removeResult).contains(
                 "void std::list::remove(const std::string &__value)"));
     QVERIFY(mParser->prettyPrintCall(atResult).contains("std::string"));

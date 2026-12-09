@@ -1938,6 +1938,21 @@ void TestCppTypeResolver::test_type_resolver_internal_binding_interfaces()
                                         resolvedParameter));
     QVERIFY(!resolver.compatibleArgument(type("Base"), type("Other"), {}, {}, evaluation,
                                          resolvedParameter));
+    evaluation.strictPointerConversions = true;
+    QVERIFY(resolver.compatibleArgument(type("const int*"), type("int*"), {}, {}, evaluation,
+                                        resolvedParameter));
+    QVERIFY(!resolver.compatibleArgument(type("int*"), type("const int*"), {}, {}, evaluation,
+                                         resolvedParameter));
+    QVERIFY(resolver.compatibleArgument(type("void*"), type("int*"), {}, {}, evaluation,
+                                        resolvedParameter));
+    QVERIFY(!resolver.compatibleArgument(type("int*"), type("void*"), {}, {}, evaluation,
+                                         resolvedParameter));
+    QVERIFY(resolver.compatibleArgument(type("Base*"), type("Derived*"), {}, {}, evaluation,
+                                        resolvedParameter));
+    QVERIFY(!resolver.compatibleArgument(type("Derived*"), type("Base*"), {}, {}, evaluation,
+                                         resolvedParameter));
+    QVERIFY(!resolver.compatibleArgument(type("Base*"), type("Other*"), {}, {}, evaluation,
+                                         resolvedParameter));
 
     TemplateArgument constant = resolver.resolveArgument(
                 "true", TemplateParameterKind::NonType, {}, {}, evaluation);

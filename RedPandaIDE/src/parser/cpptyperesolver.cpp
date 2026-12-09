@@ -779,6 +779,42 @@ ClassInstance CppTypeResolver::resolveInContext(
     return evaluation.resolutionFailed ? ClassInstance() : result;
 }
 
+TypeInfo CppTypeResolver::resolveConditionalResultForDisplay(
+        const TypeInfo &type, const PTemplateBindingFrame &bindings,
+        const PStatement &context, EvaluationContext &evaluation) const
+{
+    PStatement declaration = type.aliasDeclaration.lock();
+    if (!declaration)
+        declaration = type.declaration.lock();
+    if (!declaration)
+        declaration = findDeclaration(type.qualifiedName, context, true);
+    if (!declaration || declaration->kind != StatementKind::Alias
+            || declaration->accessibility != StatementAccessibility::Private) {
+        return {};
+    }
+    TypeInfo target = std::dynamic_pointer_cast<Statement>(declaration)->typeInfo;
+    if (target.templateArguments.isEmpty() && !target.qualifiedNameText.isEmpty())
+        target = parseTypeText(target.qualifiedNameText, evaluation);
+    PStatement targetDeclaration = target.declaration.lock();
+    if (!targetDeclaration)
+        targetDeclaration = findDeclaration(target.qualifiedName,
+                                            declaration->parentScope.lock(), true);
+    if (!targetDeclaration
+            || (targetDeclaration->fullName != "std::enable_if_t"
+                && targetDeclaration->fullName != "std::__enable_if_t")
+            || target.templateArguments.count() != 2
+            || target.templateArguments[1].kind != TemplateArgumentKind::Type
+            || !target.templateArguments[1].type) {
+        return {};
+    }
+    PTemplateBindingFrame localBindings = declarationBindings(
+                declaration, type, bindings, evaluation);
+    if (!localBindings)
+        return {};
+    return resolveType(*target.templateArguments[1].type, localBindings,
+                       declaration->parentScope.lock(), evaluation);
+}
+
 PStatement CppTypeResolver::findStatement(const QString &qualifiedName,
                                           const PStatement &context) const
 {
@@ -1752,8 +1788,38 @@ CppTypeResolver::ArgumentConversion CppTypeResolver::classifyArgumentConversion(
         argumentDeclaration = findDeclaration(argumentValue.qualifiedName, context, true);
     const bool formalPointer = pointerLike(formalValue);
     const bool argumentPointer = pointerLike(argumentValue);
-    if (!formalPointer && !argumentPointer && formalInstance.declaration
-            && formalInstance.declaration->kind == StatementKind::Class) {
+    auto qualificationConversion = [](const TypeInfo &target, const TypeInfo &source) {
+        auto qualifiersPreserved = [](TypeQualifiers targetQualifiers,
+                                      TypeQualifiers sourceQualifiers) {
+            return (targetQualifiers | sourceQualifiers) == targetQualifiers;
+        };
+        if (!qualifiersPreserved(target.qualifiers, source.qualifiers)
+                || target.derivations.count() != source.derivations.count()) {
+            return false;
+        }
+        TypeInfo unqualifiedTarget = target;
+        TypeInfo unqualifiedSource = source;
+        unqualifiedTarget.qualifiers = TypeQualifier::None;
+        unqualifiedSource.qualifiers = TypeQualifier::None;
+        for (int i = 0; i < target.derivations.count(); ++i) {
+            if (!qualifiersPreserved(target.derivations[i].qualifiers,
+                                     source.derivations[i].qualifiers)) {
+                return false;
+            }
+            unqualifiedTarget.derivations[i].qualifiers = TypeQualifier::None;
+            unqualifiedSource.derivations[i].qualifiers = TypeQualifier::None;
+        }
+        if (target.qualifiedName == "void")
+            return target.derivations.count() == 1;
+        return unqualifiedTarget.toString() == unqualifiedSource.toString();
+    };
+    const bool singlePointerConversion = formalPointer && argumentPointer
+            && formalValue.derivations.count() == 1 && argumentValue.derivations.count() == 1
+            && formalValue.derivations.first().kind == TypeDerivationKind::Pointer
+            && argumentValue.derivations.first().kind == TypeDerivationKind::Pointer;
+    if (((!formalPointer && !argumentPointer)
+         || (singlePointerConversion && evaluation.strictPointerConversions))
+            && formalInstance.declaration && formalInstance.declaration->kind == StatementKind::Class) {
         if (argumentDeclaration == formalInstance.declaration
                 && formalValue.toString() == argumentValue.toString()) {
             return ArgumentConversion::Exact;
@@ -1777,9 +1843,14 @@ CppTypeResolver::ArgumentConversion CppTypeResolver::classifyArgumentConversion(
             }
         }
     }
-    if (formalPointer && argumentPointer)
-        return formalValue.toString() == argumentValue.toString()
-                ? ArgumentConversion::Exact : ArgumentConversion::Conversion;
+    if (formalPointer && argumentPointer) {
+        if (formalValue.toString() == argumentValue.toString())
+            return ArgumentConversion::Exact;
+        if (qualificationConversion(formalValue, argumentValue))
+            return ArgumentConversion::Conversion;
+        return evaluation.strictPointerConversions
+                ? ArgumentConversion::NoMatch : ArgumentConversion::Conversion;
+    }
     if (formalPointer && argumentValue.qualifiedName == "std::nullptr_t")
         return ArgumentConversion::Conversion;
     if (formalValue.qualifiedName == argumentValue.qualifiedName
@@ -4559,8 +4630,10 @@ QString CppTypeResolver::resolveConstantExpression(
         TypeInfo source = resolveType(*trait.type.templateArguments[0].type,
                                       logicalBindings, logicalContext, evaluation);
         TypeInfo resolvedTarget;
+        EvaluationContext convertibleEvaluation = evaluation;
+        convertibleEvaluation.strictPointerConversions = true;
         bool convertible = compatibleArgument(target, source, {}, logicalContext,
-                                              evaluation, resolvedTarget);
+                                              convertibleEvaluation, resolvedTarget);
         return convertible ? "true" : "false";
     }
     static const QHash<QString, QString> trivialTraits{

@@ -1184,7 +1184,7 @@ bool directTemplateParameterAlias(const PStatement &alias)
 bool preserveAliasForDisplay(const PStatement &alias, const TypeInfo &resolved)
 {
     if (alias->kind == StatementKind::Alias)
-        return true;
+        return alias->accessibility != StatementAccessibility::Private;
     if (alias->kind != StatementKind::Typedef
             || alias->accessibility == StatementAccessibility::Private
             || directTemplateParameterAlias(alias)) {
@@ -1265,8 +1265,10 @@ TypeInfo displayCallType(const TypeInfo &original, const TypeInfo &resolved,
 {
     TypeInfo display = resolved;
     PStatement alias = aliasForDisplay(original, context, resolver);
-    if (alias && preserveAliasForDisplay(alias, resolved))
+    if (alias && (preserveAliasForDisplay(alias, resolved)
+                  || alias->accessibility == StatementAccessibility::Private)) {
         display.aliasDeclaration = alias;
+    }
     return displayResolvedType(display, context);
 }
 }
@@ -1311,10 +1313,17 @@ CppParser::FunctionCallDisplay CppParser::doFunctionCallDisplay(
             TypeInfo resolved = resolver.resolveInContext(
                         *parameter.type, result.invocation.bindings,
                         statement->parentScope.lock(), &evaluation).type;
-            if (resolved.qualifiedName.isEmpty())
-                return {};
-            parameterDisplay.type = std::make_shared<TypeInfo>(displayCallType(
+            if (resolved.qualifiedName.isEmpty()) {
+                bool templateParameter = false;
+                for (const TemplateParameterInfo &candidate : normal->templateParameters)
+                    templateParameter |= candidate.name == parameter.type->qualifiedName;
+                if (!templateParameter)
+                    return {};
+                parameterDisplay.type = std::make_shared<TypeInfo>(*parameter.type);
+            } else {
+                parameterDisplay.type = std::make_shared<TypeInfo>(displayCallType(
                         *parameter.type, resolved, statement->parentScope.lock(), resolver));
+            }
         }
         QString text = parameterDisplay.toString();
         if (!parameter.defaultArgumentText.isEmpty())
@@ -1334,6 +1343,11 @@ CppParser::FunctionCallDisplay CppParser::doFunctionCallDisplay(
         actualReturn = resolver.resolveInContext(
                     normal->typeInfo, result.invocation.bindings,
                     statement->parentScope.lock(), &evaluation).type;
+    }
+    if (actualReturn.qualifiedName.isEmpty()) {
+        actualReturn = resolver.resolveConditionalResultForDisplay(
+                    normal->typeInfo, result.invocation.bindings,
+                    statement->parentScope.lock(), evaluation);
     }
     if (actualReturn.qualifiedName.isEmpty())
         return {};

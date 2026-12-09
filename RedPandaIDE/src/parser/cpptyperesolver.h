@@ -194,6 +194,7 @@ public:
         bool resolutionFailed = false;
         bool allowModelChanges = false;
         bool allowUserDefinedConversions = true;
+        bool strictPointerConversions = false;
         ExpressionEvalTrace *identifierTrace = nullptr;
     };
     using ClassInstance = ::ClassInstance;
@@ -257,6 +258,7 @@ public:
                                             const PStatement &accessScope) const;
 
 private:
+    friend class CppParser;
     friend class TestCppTypeResolver;
 
     struct MemberResolution {
@@ -322,6 +324,9 @@ private:
             EvaluationContext &evaluation, TypeInfo &resolvedParameter) const;
     TypeInfo resolveType(const TypeInfo &type, const PTemplateBindingFrame &bindings,
                          const PStatement &context, EvaluationContext &evaluation) const;
+    TypeInfo resolveConditionalResultForDisplay(
+            const TypeInfo &type, const PTemplateBindingFrame &bindings,
+            const PStatement &context, EvaluationContext &evaluation) const;
     ClassInstance resolveTypeInstance(const TypeInfo &type, const PTemplateBindingFrame &bindings,
                                       const PStatement &context, EvaluationContext &evaluation) const;
     ClassInstance resolveSegments(const TypeInfo &reference, const QVector<TypeNameSegment> &segments,
