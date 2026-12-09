@@ -1456,14 +1456,15 @@ static bool functionAcceptsArgumentCount(
             && (argumentCount <= parameterCount || parameterPack || variadic);
 }
 
-QList<PStatement> CppTypeResolver::rankFunctionCandidates(
+QList<RankedFunctionCandidate> CppTypeResolver::rankFunctionCandidates(
         const QList<PStatement> &candidates, const QVector<TypeInfo> &arguments,
-        int minimumArgumentCount, EvaluationContext *evaluationContext) const
+        int minimumArgumentCount, EvaluationContext *evaluationContext,
+        const PTemplateBindingFrame &outerBindings) const
 {
     EvaluationContext localEvaluation;
     EvaluationContext &evaluation = evaluationContext ? *evaluationContext : localEvaluation;
     struct MatchedCandidate {
-        PStatement statement;
+        RankedFunctionCandidate candidate;
         int score;
     };
     QVector<MatchedCandidate> matches;
@@ -1478,16 +1479,16 @@ QList<PStatement> CppTypeResolver::rankFunctionCandidates(
         candidateEvaluation.resolvingConstraints.clear();
         int score = 0;
         PTemplateBindingFrame bindings = matchFunctionCandidate(
-                    candidate, arguments, {}, candidateEvaluation, {}, &score, true);
+                    candidate, arguments, {}, candidateEvaluation, outerBindings, &score, true);
         if (bindings)
-            matches.append({candidate, score});
+            matches.append({{candidate, bindings}, score});
     }
     std::stable_sort(matches.begin(), matches.end(), [](const auto &left, const auto &right) {
         return left.score > right.score;
     });
-    QList<PStatement> result;
+    QList<RankedFunctionCandidate> result;
     for (const MatchedCandidate &match : matches)
-        result.append(match.statement);
+        result.append(match.candidate);
     return result;
 }
 
@@ -2465,6 +2466,8 @@ CppTypeResolver::ClassInstance CppTypeResolver::resolveSegments(
             evaluation.aliases.remove(aliasKey);
             if (target.type.qualifiedName.isEmpty())
                 return {};
+            if (!target.type.aliasDeclaration.lock())
+                target.type.aliasDeclaration = declaration;
             if (index + 1 == segments.count()) {
                 applyReference(target.type, reference);
                 return target;

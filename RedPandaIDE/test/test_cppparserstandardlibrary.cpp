@@ -1,4 +1,5 @@
 #include <QTest>
+#include <algorithm>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QTextStream>
@@ -1153,6 +1154,122 @@ void TestCppParserStandardLibrary::test_standard_library_operator_order_eval_pro
         QCOMPARE(std::dynamic_pointer_cast<Statement>(variable)->typeInfo.qualifiedName,
                  test.second);
     }
+}
+
+void TestCppParserStandardLibrary::test_standard_library_call_display_profile()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QString main = tmp.filePath("main.cpp");
+    QVERIFY(writeLines(main, {
+        "#include <bits/stdc++.h>",
+        "std::list<std::string> strings;",
+        "std::map<int, std::string> mapping;",
+        "int main() {",
+        "    strings.remove(\"x\");",
+        "    strings.begin();",
+        "    mapping.at(0);",
+        "    strings.size();",
+        "}"
+    }));
+    QString bitsStdcpp;
+    QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
+    CppParser::parseFileBlocking(mParser, main, "");
+    PStatement scope = mParser->findScopeStatement(main, 4);
+    QVERIFY(scope);
+    auto evaluate = [&](QStringList expression) {
+        return mParser->evalExpression(main, expression, scope);
+    };
+    EvalResult removeResult = evaluate({"strings", ".", "remove", "(", "\"x\"", ")"});
+    EvalResult sizeResult = evaluate({"strings", ".", "size", "(", ")"});
+    EvalResult beginResult = evaluate({"strings", ".", "begin", "(", ")"});
+    EvalResult atResult = evaluate({"mapping", ".", "at", "(", "0", ")"});
+    QVERIFY(removeResult.invocation.statement && sizeResult.invocation.statement
+            && beginResult.invocation.statement && atResult.invocation.statement);
+    QVERIFY(mParser->prettyPrintCall(removeResult).contains(
+                "void std::list::remove(const std::string &__value)"));
+    QVERIFY(mParser->prettyPrintCall(atResult).contains("std::string"));
+
+    QVector<TypeInfo> removeArguments;
+    QVERIFY(mParser->evalArgumentList(main, "(\"x\")", scope, removeArguments));
+    EvalResult stringsReceiver = evaluate({"strings"});
+    QList<PStatement> removeStatements = mParser->getListOfFunctions(
+                main, "strings.remove", 4);
+    QList<RankedFunctionCandidate> removeMatches = mParser->matchFunctionOverloads(
+                removeStatements, removeArguments, 1, stringsReceiver.instance.bindings);
+    QList<RankedFunctionCandidate> emptyRemoveMatches = mParser->matchFunctionOverloads(
+                removeStatements, {}, 0, stringsReceiver.instance.bindings);
+    QList<RankedFunctionCandidate> beginMatches = mParser->matchFunctionOverloads(
+                mParser->getListOfFunctions(main, "strings.begin", 5), {}, 0,
+                stringsReceiver.instance.bindings);
+    QVector<TypeInfo> atArguments;
+    QVERIFY(mParser->evalArgumentList(main, "(0)", scope, atArguments));
+    EvalResult mappingReceiver = evaluate({"mapping"});
+    QList<RankedFunctionCandidate> atMatches = mParser->matchFunctionOverloads(
+                mParser->getListOfFunctions(main, "mapping.at", 6), atArguments, 1,
+                mappingReceiver.instance.bindings);
+    QVERIFY(!removeMatches.isEmpty() && !emptyRemoveMatches.isEmpty()
+            && !beginMatches.isEmpty() && !atMatches.isEmpty());
+
+    int failures = 0;
+    auto profile = [&](const char *name, auto display) {
+        QByteArray filter = qgetenv("REDPANDA_CALL_DISPLAY_CASE");
+        if (!filter.isEmpty() && filter != name)
+            return;
+        int repeat = qEnvironmentVariableIntValue("REDPANDA_CALL_DISPLAY_REPEAT");
+        if (repeat <= 0)
+            repeat = 20;
+        if (qEnvironmentVariableIsSet("REDPANDA_PARSER_PROFILE"))
+            qputenv("REDPANDA_PARSER_PROFILE_RESET_RESOLVER", "1");
+        QVector<qint64> samples;
+        samples.reserve(repeat);
+        for (int i = 0; i < repeat; ++i) {
+            QElapsedTimer timer;
+            timer.start();
+            bool valid = display();
+            samples.append(timer.nsecsElapsed());
+            if (!valid)
+                ++failures;
+        }
+        std::sort(samples.begin(), samples.end());
+        qWarning() << "CALL_DISPLAY_PROFILE" << name << "repeat" << repeat
+                   << "medianNs" << samples[repeat / 2]
+                   << "minNs" << samples.first() << "maxNs" << samples.last();
+    };
+    profile("parser.remove", [&] {
+        return !mParser->prettyPrintCall(removeResult).isEmpty();
+    });
+    profile("parser.size", [&] {
+        return !mParser->prettyPrintCall(sizeResult).isEmpty();
+    });
+    profile("parser.begin", [&] {
+        return !mParser->prettyPrintCall(beginResult).isEmpty();
+    });
+    profile("parser.map_at", [&] {
+        return !mParser->prettyPrintCall(atResult).isEmpty();
+    });
+    auto displayMatches = [&](const QList<RankedFunctionCandidate> &matches) {
+        QVector<EvalResult> calls;
+        calls.reserve(matches.count());
+        for (const RankedFunctionCandidate &match : matches) {
+            EvalResult call;
+            call.invocation = {match.statement, match.bindings};
+            calls.append(call);
+        }
+        const auto displays = mParser->functionCallDisplays(calls);
+        if (displays.count() != matches.count())
+            return false;
+        for (const auto &display : displays) {
+            if (display.fullName.isEmpty())
+                return false;
+        }
+        return true;
+    };
+    profile("function.remove", [&] { return displayMatches(removeMatches); });
+    profile("function.remove_empty", [&] { return displayMatches(emptyRemoveMatches); });
+    profile("function.begin", [&] { return displayMatches(beginMatches); });
+    profile("function.map_at", [&] { return displayMatches(atMatches); });
+    QCOMPARE(failures, 0);
 }
 
 void TestCppParserStandardLibrary::test_standard_library_algorithm_eval_profile()

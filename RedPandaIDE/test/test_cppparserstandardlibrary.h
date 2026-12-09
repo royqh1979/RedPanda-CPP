@@ -29,6 +29,7 @@ private slots:
     void test_standard_library_container_eval_profile();
     void test_standard_library_string_operator_plus_eval_profile();
     void test_standard_library_operator_order_eval_profile();
+    void test_standard_library_call_display_profile();
     void test_standard_library_algorithm_eval_profile();
     void test_standard_library_nothrow_invocable();
     void test_standard_library_type_traits_builtins();

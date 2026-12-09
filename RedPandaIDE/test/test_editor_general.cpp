@@ -801,6 +801,75 @@ void TestEditorGeneral::test_completion_after_type_is_suppressed()
     }
 }
 
+void TestEditorGeneral::test_parser_hint_resolved_call_signature()
+{
+    initializeParserGlobals();
+    QStringList lines{
+        "struct string { string(const char*); };",
+        "template<typename T> struct list {",
+        "  typedef T value_type;",
+        "  typedef unsigned long size_type;",
+        "  using using_type = T;",
+        "  private: typedef T hidden_type;",
+        "  public:",
+        "  void remove(const value_type& value);",
+        "  size_type size();",
+        "  void select(using_type value);",
+        "  void hidden(const hidden_type& value);",
+        "  void assign(const list<T>& other);",
+        "};",
+        "typedef string PublicString;",
+        "struct Over {",
+        "  void choose(int value);",
+        "  void choose(const string& value);",
+        "  void choosePublic(const PublicString& value);",
+        "};",
+        "list<string> lst;",
+        "Over over;",
+        "void f() {",
+        "  lst.remove(\"lala\");",
+        "  lst.size();",
+        "  lst.select(\"x\");",
+        "  lst.hidden(\"x\");",
+        "  lst.assign(lst);",
+        "  over.choose(\"lala\");",
+        "  over.choosePublic(\"lala\");",
+        "}"
+    };
+    PCppParser parser = std::make_shared<CppParser>();
+    parser->setOnGetFileStream([lines](const QString &, QStringList &buffer, int &) {
+        buffer = lines;
+        return true;
+    }, [](const QString &) { return 1; });
+    CppParser::parseFileBlocking(parser, "main.cpp", "");
+    mEditor->setFileType(FileType::CppSource, false);
+    mEditor->setFilename("main.cpp");
+    mEditor->loadContent(lines);
+    mEditor->setCppParser(parser);
+
+    auto check = [&](const QString &source, const QString &expression,
+                     const QString &expected) {
+        int line = lines.indexOf(source);
+        QVERIFY(line >= 0);
+        QStringList tokens = expression.split(' ', Qt::SkipEmptyParts);
+        QString hint = mEditor->getParserHint(tokens, {source.indexOf(tokens.last()) + 2, line});
+        QVERIFY2(hint.contains(expected), qPrintable(hint));
+    };
+    check("  lst.remove(\"lala\");", "lst . remove",
+          "void list::remove(const string &value)");
+    check("  lst.size();", "lst . size", "unsigned long list::size()");
+    check("  lst.select(\"x\");", "lst . select",
+          "void list::select(using_type value)");
+    check("  lst.hidden(\"x\");", "lst . hidden",
+          "void list::hidden(const string &value)");
+    check("  lst.assign(lst);", "lst . assign",
+          "void list::assign(const list<string> &other)");
+    check("  over.choose(\"lala\");", "over . choose",
+          "void Over::choose(const string &value)");
+    check("  over.choosePublic(\"lala\");", "over . choosePublic",
+          "void Over::choosePublic(const PublicString &value)");
+}
+
 void TestEditorGeneral::test_completion_of_cplusplus_macro_after_ifdef()
 {
     PCppParser parser = std::make_shared<CppParser>();
@@ -833,6 +902,50 @@ void TestEditorGeneral::test_completion_of_cplusplus_macro_after_ifdef()
 }
 
 #ifdef REDPANDA_PARSER_STDLIB_TEST
+void TestEditorGeneral::test_parser_hint_standard_library_remove()
+{
+    QTemporaryDir temporaryDir;
+    QVERIFY(temporaryDir.isValid());
+    QString filename = temporaryDir.filePath("main.cpp");
+    QStringList lines{
+        "#include <bits/stdc++.h>",
+        "std::list<std::string> lst;",
+        "int main() {",
+        "    lst.remove(\"lala\");",
+        "    lst.size();",
+        "}"
+    };
+    QFile file(filename);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QCOMPARE(file.write(lines.join('\n').toUtf8()), qint64(lines.join('\n').toUtf8().size()));
+    file.close();
+
+    PCppParser parser = std::make_shared<CppParser>();
+    QString bitsStdcpp;
+    QVERIFY(configureStandardLibraryParser(parser, bitsStdcpp));
+    CppParser::parseFileBlocking(parser, filename, "");
+    mEditor->setFileType(FileType::CppSource, false);
+    mEditor->setFilename(filename);
+    mEditor->loadContent(lines);
+    mEditor->setCppParser(parser);
+
+    int removeLine = lines.indexOf("    lst.remove(\"lala\");");
+    QString hint = mEditor->getParserHint({"lst", ".", "remove"},
+                                          {lines[removeLine].indexOf("remove") + 2, removeLine});
+    QVERIFY2(hint.contains("void std::list::remove(const std::string &__value)"),
+             qPrintable(hint));
+    QVERIFY2(!hint.contains("value_type"), qPrintable(hint));
+    QVERIFY2(!hint.contains("__cxx11"), qPrintable(hint));
+    QVERIFY2(!hint.contains("basic_string"), qPrintable(hint));
+
+    int sizeLine = lines.indexOf("    lst.size();");
+    QString sizeHint = mEditor->getParserHint({"lst", ".", "size"},
+                                              {lines[sizeLine].indexOf("size") + 2, sizeLine});
+    QVERIFY2(sizeHint.contains("long long unsigned int std::list::size() const"),
+             qPrintable(sizeHint));
+    QVERIFY2(!sizeHint.contains("size_type"), qPrintable(sizeHint));
+}
+
 void TestEditorGeneral::test_completion_confirm_abort_from_standard_library()
 {
     QTemporaryDir temporaryDir;

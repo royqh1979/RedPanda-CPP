@@ -103,7 +103,7 @@ Compiler 的 Parser 是准备 autolink 参数的必需输入。Compiler 任务�
 
 读取 StatementModel、ParsedFileInfo 或其它共享分析结果的 public 查询接口，在入口加锁并检查 `mParsing`；解析中按类型返回空结果。private `do*` 实现不加锁，内部调用只走 `do*`，避免重复加锁。
 
-只使用调用方传入 Statement、且不读取 Parser 共享状态的接口不机械加锁，例如 `prettyPrintStatement()` 和 `getFunctionParameterNames()`。
+只使用调用方传入 Statement、且不读取 Parser 共享状态的接口不机械加锁，例如 `prettyPrintStatement()` 和 `getFunctionParameterNames()`。`prettyPrintCall()` 需要使用 invocation.bindings 在 StatementModel 中解析参数，属于普通共享查询，必须加锁并在解析中返回空。
 
 实际解析期间不能全程持锁，否则 `resetForReuse()` 无法及时设置停止状态，public 查询也不能快速返回。解析停止和清理必须在发布结果前完成。
 

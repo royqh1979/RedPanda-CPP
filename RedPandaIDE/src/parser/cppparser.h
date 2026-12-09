@@ -39,6 +39,13 @@ public:
         QString contextFilename;
         bool updateView;
     };
+    struct FunctionCallDisplay {
+        QString name;
+        QString fullName;
+        QString returnType;
+        QStringList parameters;
+        QString suffix;
+    };
     using PParseFileCommand = std::unique_ptr<ParseFileCommand>;
 
     explicit CppParser();
@@ -51,9 +58,9 @@ public:
     void addIncludePath(const QString& value);
     void removeProjectFile(const QString& value);
     QList<PStatement> getListOfFunctions(const QString& fileName, const QString& phrase, int line) const;
-    QList<PStatement> matchFunctionOverloads(
+    QList<RankedFunctionCandidate> matchFunctionOverloads(
             const QList<PStatement> &candidates, const QVector<TypeInfo> &arguments,
-            int minimumArgumentCount) const;
+            int minimumArgumentCount, const PTemplateBindingFrame &outerBindings = {}) const;
     PStatement findScopeStatement(const QString& filename, int line) const;
     PParsedFileInfo findFileInfo(const QString &filename) const;
     PStatement findFunctionAt(const QString& fileName, int line) const;
@@ -119,6 +126,9 @@ public:
     void unFreeze();
     bool hasReplayRecord(const QString& fileName) const;
     QString prettyPrintStatement(const PStatement& statement, const QString& filename, int line = -1) const;
+    FunctionCallDisplay functionCallDisplay(const EvalResult &result) const;
+    QVector<FunctionCallDisplay> functionCallDisplays(const QVector<EvalResult> &results) const;
+    QString prettyPrintCall(const EvalResult &result) const;
     bool enabled() const;
     void setEnabled(bool newEnabled);
     void setOnGetFileStream(const GetFileStreamFunc &stream, const GetFileVersionFunc &version);
@@ -192,6 +202,9 @@ private:
     TypeInfo parseTypeInfo(const QString& text) const;
     PStatement findMacro(const QString& phrase, const QString& fileName) const;
     QString getScopePrefix(const PStatement& statement) const;
+    FunctionCallDisplay doFunctionCallDisplay(
+            const EvalResult &result, const CppTypeResolver &resolver,
+            CppTypeResolver::EvaluationContext &evaluation) const;
     void updateSerialId();
 
 private:

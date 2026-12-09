@@ -460,6 +460,10 @@ private:
     QString getErrorHint(const PSyntaxIssue& issue);
     QString getHintForFunction(const PStatement& statement,
                                const QString& filename, int line);
+    QString getHintForFunction(const EvalResult &result,
+                               const QString& filename, int line);
+    QStringList hintCallExpression(const QStringList &expression,
+                                   const QSynedit::CharPos &pos) const;
 
     void updateFunctionTip(bool showTip);
     void clearUserCodeInTabStops();

@@ -2034,15 +2034,18 @@ void TestCppTypeResolver::test_type_resolver_ranks_partial_function_candidates()
     PStatement select = resolver.findStatement("select");
     QList<PStatement> candidates = resolver.functionCandidates(select);
     QCOMPARE(candidates.count(), 5);
-    QList<PStatement> matches = resolver.rankFunctionCandidates(
+    QList<RankedFunctionCandidate> matches = resolver.rankFunctionCandidates(
                 candidates, {type("const char*")}, 2);
     QCOMPARE(matches.count(), 1);
-    QVERIFY(std::dynamic_pointer_cast<Statement>(matches.first())->normalizedArgs.contains("char"));
+    QVERIFY(std::dynamic_pointer_cast<Statement>(matches.first().statement)
+                    ->normalizedArgs.contains("char"));
 
     matches = resolver.rankFunctionCandidates(candidates, {type("int")}, 2);
     QCOMPARE(matches.count(), 2);
-    QCOMPARE(std::dynamic_pointer_cast<Statement>(matches.first())->normalizedArgs, "(int,int)");
-    QVERIFY(std::dynamic_pointer_cast<Statement>(matches.last())->normalizedArgs.contains("double"));
+    QCOMPARE(std::dynamic_pointer_cast<Statement>(matches.first().statement)->normalizedArgs,
+             "(int,int)");
+    QVERIFY(std::dynamic_pointer_cast<Statement>(matches.last().statement)
+                    ->normalizedArgs.contains("double"));
 
     matches = resolver.rankFunctionCandidates(candidates, {}, 2);
     QCOMPARE(matches.count(), 4);

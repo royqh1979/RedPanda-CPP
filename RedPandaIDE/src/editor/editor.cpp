@@ -3982,6 +3982,22 @@ QString Editor::getParserHint(const QStringList& expression, const CharPos& p)
     // This piece of code changes the parser database, possibly making hints and code completion invalid...
     QString result;
     // Exit early, don't bother creating a stream (which is slow)
+    QStringList callExpression = hintCallExpression(expression, p);
+    if (callExpression.size() != expression.size()) {
+        PStatement scope = mParser->findScopeStatement(mFilename, p.line);
+        EvalResult callResult = mParser->evalExpression(mFilename, callExpression, scope);
+        if (callResult.isValid() && callResult.invocation.statement) {
+            PStatement callStatement = resolveClassOrConstructorAt(
+                        callResult.invocation.statement, p);
+            if (callStatement && (callStatement->kind == StatementKind::Function
+                                  || callStatement->kind == StatementKind::Constructor
+                                  || callStatement->kind == StatementKind::Destructor)) {
+                result = getHintForFunction(callResult, mFilename, p.line);
+                if (!result.isEmpty())
+                    return result;
+            }
+        }
+    }
     PStatement statement = mParser->findStatementOf(
                 mFilename,expression,
                 p.line);
@@ -4045,6 +4061,78 @@ QString Editor::getHintForFunction(const PStatement &statement, const QString& f
             + QString("%1(%2) ").arg(fileInfo.fileName()).arg(declaration.range.start.line+1)
             + tr("Ctrl+click for more info");
     return result;
+}
+
+QString Editor::getHintForFunction(const EvalResult &result, const QString &filename, int line)
+{
+    PStatement statement = result.invocation.statement;
+    if (!statement)
+        return {};
+    QString formatted = mParser->prettyPrintCall(result);
+    if (formatted.isEmpty())
+        return {};
+    StatementOccurrence declaration = statementDeclarationForNavigation(statement, filename);
+    QFileInfo fileInfo(declaration.fileName);
+    return formatted + " - "
+            + QString("%1(%2) ").arg(fileInfo.fileName()).arg(declaration.range.start.line + 1)
+            + tr("Ctrl+click for more info");
+}
+
+QStringList Editor::hintCallExpression(const QStringList &expression, const QSynedit::CharPos &pos) const
+{
+    if (expression.isEmpty() || !validInDoc(pos))
+        return expression;
+    CharPos open = nextNonSpaceChar(getTokenEnd(pos));
+    if (open.line < 0 || open.line >= lineCount() || charAt(open) != '(')
+        return expression;
+
+    QStringList result = expression;
+    int depth = 0;
+    bool inString = false;
+    bool inCharacter = false;
+    for (int line = open.line; line < lineCount() && line - open.line < 10; ++line) {
+        QSynedit::PSyntaxer syntaxer = this->syntaxer()->createInstance();
+        startParseLine(syntaxer.get(), line);
+        while (!syntaxer->eol()) {
+            int start = syntaxer->getTokenPos();
+            QString token = syntaxer->getToken();
+            QSynedit::TokenType type = syntaxer->getTokenType();
+            if (line == open.line && start < open.ch) {
+                syntaxer->next();
+                continue;
+            }
+            if (type == QSynedit::TokenType::Space || type == QSynedit::TokenType::Comment) {
+                syntaxer->next();
+                continue;
+            }
+            if (type == QSynedit::TokenType::String) {
+                if (!inString)
+                    result.append("\"\"");
+                inString = true;
+                syntaxer->next();
+                continue;
+            }
+            inString = false;
+            if (type == QSynedit::TokenType::Character) {
+                if (!inCharacter)
+                    result.append("'0'");
+                inCharacter = true;
+                syntaxer->next();
+                continue;
+            }
+            inCharacter = false;
+            result.append(token);
+            if (token == "(")
+                ++depth;
+            else if (token == ")") {
+                --depth;
+                if (depth == 0)
+                    return result;
+            }
+            syntaxer->next();
+        }
+    }
+    return expression;
 }
 
 void Editor::updateFunctionTip(bool showTip)
@@ -4256,10 +4344,10 @@ void Editor::updateFunctionTip(bool showTip)
     bool argumentsEvaluated = false;
     const QString argumentsText = textBetween(
                 {functionStartPos.ch + 1, functionStartPos.line}, caret);
+    PStatement currentScope = mParser->findScopeStatement(mFilename, functionNamePos.line);
     if (!argumentsText.trimmed().isEmpty()) {
         const bool nextArgument = ch == ',';
         const QString argumentList = "(" + argumentsText + (nextArgument ? "0)" : ")");
-        PStatement currentScope = mParser->findScopeStatement(mFilename, functionNamePos.line);
         argumentsEvaluated = mParser->evalArgumentList(
                     mFilename, argumentList, currentScope, argumentTypes);
         if (argumentsEvaluated && !argumentTypes.isEmpty()) {
@@ -4270,23 +4358,57 @@ void Editor::updateFunctionTip(bool showTip)
         } else {
             argumentsEvaluated = false;
         }
+    } else {
+        argumentsEvaluated = mParser->evalArgumentList(
+                    mFilename, "()", currentScope, argumentTypes);
+    }
+
+    PTemplateBindingFrame outerBindings;
+    if (argumentsEvaluated && functionExpression.count() >= 3) {
+        QStringList receiverExpression = functionExpression;
+        receiverExpression.removeLast();
+        receiverExpression.removeLast();
+        EvalResult receiver = mParser->evalExpression(mFilename, receiverExpression, currentScope);
+        outerBindings = receiver.instance.bindings;
     }
 
     if (!mParser->parsing()) {
         mFunctionTooltip->clearTips();
         QList<PStatement> statements = mParser->getListOfFunctions(
                     mFilename, s, functionNamePos.line);
-        if (argumentsEvaluated) {
-            statements = mParser->matchFunctionOverloads(
-                        statements, argumentTypes, paramsCount);
-        }
-        foreach (const PStatement statement, statements) {
+        auto addStatement = [&](const PStatement &statement) {
             mFunctionTooltip->addTip(
                         statement->command,
                         statement->fullName,
                         statementType(statement),
                         statementFunctionParameters(statement),
                         statementFunctionSuffix(statement));
+        };
+        if (argumentsEvaluated) {
+            const int minimumArgumentCount = argumentTypes.isEmpty() ? 0 : paramsCount;
+            const QList<RankedFunctionCandidate> candidates = mParser->matchFunctionOverloads(
+                        statements, argumentTypes, minimumArgumentCount, outerBindings);
+            QVector<EvalResult> calls;
+            calls.reserve(candidates.count());
+            for (const RankedFunctionCandidate &candidate : candidates) {
+                EvalResult call;
+                call.invocation = {candidate.statement, candidate.bindings};
+                calls.append(call);
+            }
+            const QVector<CppParser::FunctionCallDisplay> displays =
+                    mParser->functionCallDisplays(calls);
+            for (int i = 0; i < candidates.count(); ++i) {
+                if (i >= displays.count() || displays[i].fullName.isEmpty()) {
+                    addStatement(candidates[i].statement);
+                    continue;
+                }
+                const CppParser::FunctionCallDisplay &display = displays[i];
+                mFunctionTooltip->addTip(display.name, display.fullName, display.returnType,
+                                         display.parameters, display.suffix);
+            }
+        } else {
+            for (const PStatement &statement : statements)
+                addStatement(statement);
         }
     }
 

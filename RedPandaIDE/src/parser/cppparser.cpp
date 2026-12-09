@@ -484,15 +484,16 @@ QList<PStatement> CppParser::getListOfFunctions(const QString &fileName,
     return result;
 }
 
-QList<PStatement> CppParser::matchFunctionOverloads(
+QList<RankedFunctionCandidate> CppParser::matchFunctionOverloads(
         const QList<PStatement> &candidates, const QVector<TypeInfo> &arguments,
-        int minimumArgumentCount) const
+        int minimumArgumentCount, const PTemplateBindingFrame &outerBindings) const
 {
     QMutexLocker locker(&mMutex);
     if (mParsing)
         return {};
     CppTypeResolver resolver(*mStatementList, nullptr, evaluationOptions());
-    return resolver.rankFunctionCandidates(candidates, arguments, minimumArgumentCount);
+    return resolver.rankFunctionCandidates(candidates, arguments, minimumArgumentCount,
+                                           nullptr, outerBindings);
 }
 
 PStatement CppParser::findScopeStatement(const QString &filename, int line) const
@@ -1139,6 +1140,242 @@ QString CppParser::prettyPrintStatement(const PStatement &statement, const QStri
         break;
     }
     return result;
+}
+
+namespace {
+QString displayStatementName(const PStatement &statement, bool stripTemplateArguments)
+{
+    QStringList parts;
+    for (PStatement current = statement; current; current = current->parentScope.lock()) {
+        if (current->kind == StatementKind::Namespace
+                && std::dynamic_pointer_cast<NamespaceStatement>(current)
+                           ->declSpecifierProperties.testFlag(DeclSpecifierProperty::Inline)) {
+            continue;
+        }
+        QString part = current->command;
+        if (stripTemplateArguments && !part.startsWith("operator")) {
+            int templateStart = part.indexOf('<');
+            if (templateStart >= 0)
+                part.truncate(templateStart);
+        }
+        if (!part.isEmpty())
+            parts.prepend(part);
+    }
+    return parts.join("::");
+}
+
+bool directTemplateParameterAlias(const PStatement &alias)
+{
+    auto aliasStatement = std::dynamic_pointer_cast<Statement>(alias);
+    if (!aliasStatement)
+        return false;
+    for (PStatement scope = alias->parentScope.lock(); scope; scope = scope->parentScope.lock()) {
+        auto normal = std::dynamic_pointer_cast<Statement>(scope);
+        if (!normal)
+            continue;
+        for (const TemplateParameterInfo &parameter : normal->templateParameters) {
+            if (aliasStatement->typeInfo.qualifiedName == parameter.name)
+                return true;
+        }
+    }
+    return false;
+}
+
+bool preserveAliasForDisplay(const PStatement &alias, const TypeInfo &resolved)
+{
+    if (alias->kind == StatementKind::Alias)
+        return true;
+    if (alias->kind != StatementKind::Typedef
+            || alias->accessibility == StatementAccessibility::Private
+            || directTemplateParameterAlias(alias)) {
+        return false;
+    }
+    return !resolved.derivations.isEmpty()
+            || (arithmeticCategory(resolved) == ArithmeticCategory::None
+                && resolved.qualifiedName != "void"
+                && resolved.qualifiedName != "std::nullptr_t");
+}
+
+TypeInfo displayResolvedType(TypeInfo type, const PStatement &classScope)
+{
+    PStatement alias = type.aliasDeclaration.lock();
+    if (alias && preserveAliasForDisplay(alias, type)) {
+        type.declaration = alias;
+        type.qualifiedName = displayStatementName(alias, false);
+        auto normal = std::dynamic_pointer_cast<Statement>(alias);
+        if (normal && normal->templateParameters.isEmpty())
+            type.templateArguments.clear();
+    } else {
+        type.aliasDeclaration.reset();
+        PStatement declaration = type.declaration.lock();
+        if (declaration) {
+            type.qualifiedName = displayStatementName(
+                        declaration, !type.templateArguments.isEmpty());
+        }
+    }
+    PStatement declaration = type.declaration.lock();
+    if (declaration && classScope && classScope->kind == StatementKind::Class
+            && (declaration == classScope || declaration->parentScope.lock() == classScope)) {
+        type.qualifiedName = declaration->command;
+        if (!type.templateArguments.isEmpty()) {
+            int templateStart = type.qualifiedName.indexOf('<');
+            if (templateStart >= 0)
+                type.qualifiedName.truncate(templateStart);
+        }
+    }
+    type.qualifiedNameText = type.qualifiedName;
+    for (TemplateArgument &argument : type.templateArguments) {
+        if (argument.kind == TemplateArgumentKind::Type && argument.type) {
+            argument.type = std::make_shared<TypeInfo>(
+                        displayResolvedType(*argument.type, classScope));
+        }
+    }
+    for (TypeDerivation &derivation : type.derivations) {
+        if (derivation.kind != TypeDerivationKind::Function)
+            continue;
+        for (ParameterInfo &parameter : derivation.parameters) {
+            if (parameter.type) {
+                parameter.type = std::make_shared<TypeInfo>(
+                            displayResolvedType(*parameter.type, classScope));
+            }
+        }
+    }
+    return type;
+}
+
+PStatement aliasForDisplay(const TypeInfo &original, const PStatement &context,
+                           const CppTypeResolver &resolver)
+{
+    PStatement alias = original.aliasDeclaration.lock();
+    if (!alias)
+        alias = original.declaration.lock();
+    if (!alias || (alias->kind != StatementKind::Alias
+                   && alias->kind != StatementKind::Typedef)) {
+        alias = resolver.findStatement(original.qualifiedName, context);
+    }
+    if (alias && (alias->kind == StatementKind::Alias
+                  || alias->kind == StatementKind::Typedef)) {
+        return alias;
+    }
+    return {};
+}
+
+TypeInfo displayCallType(const TypeInfo &original, const TypeInfo &resolved,
+                         const PStatement &context, const CppTypeResolver &resolver)
+{
+    TypeInfo display = resolved;
+    PStatement alias = aliasForDisplay(original, context, resolver);
+    if (alias && preserveAliasForDisplay(alias, resolved))
+        display.aliasDeclaration = alias;
+    return displayResolvedType(display, context);
+}
+}
+
+CppParser::FunctionCallDisplay CppParser::functionCallDisplay(const EvalResult &result) const
+{
+    return functionCallDisplays({result}).value(0);
+}
+
+QVector<CppParser::FunctionCallDisplay> CppParser::functionCallDisplays(
+        const QVector<EvalResult> &results) const
+{
+    QMutexLocker locker(&mMutex);
+    QVector<FunctionCallDisplay> displays(results.size());
+    if (mParsing)
+        return displays;
+    CppTypeResolver resolver(*mStatementList, nullptr, evaluationOptions());
+    CppTypeResolver::EvaluationContext evaluation;
+    for (int i = 0; i < results.size(); ++i)
+        displays[i] = doFunctionCallDisplay(results[i], resolver, evaluation);
+    return displays;
+}
+
+CppParser::FunctionCallDisplay CppParser::doFunctionCallDisplay(
+        const EvalResult &result, const CppTypeResolver &resolver,
+        CppTypeResolver::EvaluationContext &evaluation) const
+{
+    FunctionCallDisplay display;
+    PStatement statement = result.invocation.statement;
+    if (!statement)
+        return display;
+    auto normal = std::dynamic_pointer_cast<Statement>(statement);
+    if (!normal)
+        return display;
+    display.name = statement->command;
+    display.fullName = displayStatementName(statement, true);
+    display.suffix = statementFunctionSuffix(statement);
+
+    for (const ParameterInfo &parameter : normal->parameters) {
+        ParameterInfo parameterDisplay = parameter;
+        if (parameter.type) {
+            TypeInfo resolved = resolver.resolveInContext(
+                        *parameter.type, result.invocation.bindings,
+                        statement->parentScope.lock(), &evaluation).type;
+            if (resolved.qualifiedName.isEmpty())
+                return {};
+            parameterDisplay.type = std::make_shared<TypeInfo>(displayCallType(
+                        *parameter.type, resolved, statement->parentScope.lock(), resolver));
+        }
+        QString text = parameterDisplay.toString();
+        if (!parameter.defaultArgumentText.isEmpty())
+            text += " = " + parameter.defaultArgumentText;
+        display.parameters.append(text);
+    }
+    if (statement->properties.testFlag(StatementProperty::Variadic))
+        display.parameters.append("...");
+
+    if (statement->kind == StatementKind::Constructor
+            || statement->kind == StatementKind::Destructor) {
+        display.returnType = statementType(statement);
+        return display;
+    }
+    TypeInfo actualReturn = result.type;
+    if (actualReturn.qualifiedName.isEmpty()) {
+        actualReturn = resolver.resolveInContext(
+                    normal->typeInfo, result.invocation.bindings,
+                    statement->parentScope.lock(), &evaluation).type;
+    }
+    if (actualReturn.qualifiedName.isEmpty())
+        return {};
+    display.returnType = displayCallType(normal->typeInfo, actualReturn,
+                                         statement->parentScope.lock(), resolver).toString();
+    return display;
+}
+
+QString CppParser::prettyPrintCall(const EvalResult &result) const
+{
+    PStatement statement = result.invocation.statement;
+    if (!statement)
+        return {};
+    FunctionCallDisplay display = functionCallDisplay(result);
+    if (display.fullName.isEmpty())
+        return {};
+    auto normal = std::dynamic_pointer_cast<Statement>(statement);
+    QString arguments = '(' + display.parameters.join(", ") + ')' + display.suffix;
+    QString scope = getScopePrefix(statement);
+    if (!scope.isEmpty())
+        scope += ' ';
+    switch (statement->kind) {
+    case StatementKind::Function:
+    case StatementKind::OverloadedOperator: {
+        QString storage;
+        if (normal->declSpecifierProperties.testFlag(DeclSpecifierProperty::Static))
+            storage = "static ";
+        else if (normal->declSpecifierProperties.testFlag(DeclSpecifierProperty::Extern))
+            storage = "extern ";
+        return scope + storage + display.returnType + ' ' + display.fullName + arguments;
+    }
+    case StatementKind::LiteralOperator:
+        return scope + display.returnType + " operator \"\" " + display.fullName + arguments;
+    case StatementKind::Constructor:
+        return scope + QObject::tr("constructor") + ' ' + display.returnType + ' '
+                + display.fullName + arguments;
+    case StatementKind::Destructor:
+        return scope + QObject::tr("destructor") + ' ' + display.returnType + ' '
+                + display.fullName + arguments;
+    default:
+        return prettyPrintStatement(statement, QString(), -1);
+    }
 }
 
 PStatement CppParser::findStatementStartingFrom(const QString &fileName, const QString &phrase,
