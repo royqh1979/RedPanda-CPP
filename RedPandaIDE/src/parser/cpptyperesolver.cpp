@@ -1587,7 +1587,7 @@ PTemplateBindingFrame CppTypeResolver::matchFunctionCandidate(
     }
 
     int count = qMin(std::dynamic_pointer_cast<Statement>(function)->parameters.count(), arguments.count());
-    for (int i = 0; i < count; ++i) {
+    for (int i = count - 1; i >= 0; --i) {
         if (std::dynamic_pointer_cast<Statement>(function)->parameters[i].type) {
             if (!bindParameterType(
                         *std::dynamic_pointer_cast<Statement>(function)->parameters[i].type,
@@ -1611,9 +1611,8 @@ PTemplateBindingFrame CppTypeResolver::matchFunctionCandidate(
         ++frame->revision;
         frame->values.insert(parameter.name, argument);
     }
-    QVector<ArgumentConversion> conversions;
-    conversions.reserve(count);
-    for (int i = 0; i < count; ++i) {
+    QVector<ArgumentConversion> conversions(count);
+    for (int i = count - 1; i >= 0; --i) {
         TypeInfo resolvedParameter;
         ArgumentConversion conversion = ArgumentConversion::Exact;
         if (std::dynamic_pointer_cast<Statement>(function)->parameters[i].type) {
@@ -1623,7 +1622,7 @@ PTemplateBindingFrame CppTypeResolver::matchFunctionCandidate(
             if (conversion == ArgumentConversion::NoMatch)
                 return {};
         }
-        conversions.append(conversion);
+        conversions[i] = conversion;
     }
     ConstraintSatisfaction satisfaction = constraintsSatisfied(
             function, frame, function->parentScope.lock(), evaluation);
