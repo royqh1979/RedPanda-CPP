@@ -452,20 +452,23 @@ bool isInvocable(const PStatement &statement)
 
 bool dependsOnTemplateParameters(const TypeInfo &type, const QSet<QString> &parameters)
 {
-    QString firstName = type.qualifiedName.section("::", 0, 0);
-    for (const QString &keyword : {QString("typename"), QString("class"), QString("struct"),
-                                   QString("union"), QString("enum")}) {
-        if (firstName.startsWith(keyword + ' '))
-            firstName = firstName.mid(keyword.length()).trimmed();
+    const QStringList nameSegments = splitQualifiedName(type.qualifiedNameText);
+    if (nameSegments.count() == 1) {
+        QString firstName = type.qualifiedName;
+        for (const QString &keyword : {QString("typename"), QString("class"), QString("struct"),
+                                       QString("union"), QString("enum")}) {
+            if (firstName.startsWith(keyword + ' '))
+                firstName = firstName.mid(keyword.length()).trimmed();
+        }
+        if (parameters.contains(firstName))
+            return true;
     }
-    if (parameters.contains(firstName))
-        return true;
-    for (const QString &segment : splitQualifiedName(type.qualifiedNameText)) {
-        int templateStart = segment.indexOf('<');
-        if (templateStart < 0)
-            continue;
+    const bool deducibleTemplate = !nameSegments.isEmpty()
+            && nameSegments.last().contains('<');
+    if (deducibleTemplate) {
+        const QString &segment = nameSegments.last();
         CppTokenizer tokenizer;
-        tokenizer.tokenize({segment.mid(templateStart)});
+        tokenizer.tokenize({segment.mid(segment.indexOf('<'))});
         for (const CppTokenizer::Token &token : tokenizer.tokens()) {
             if (token.kind == CppTokenizer::TokenKind::Identifier
                     && parameters.contains(token.text)) {
@@ -473,13 +476,15 @@ bool dependsOnTemplateParameters(const TypeInfo &type, const QSet<QString> &para
             }
         }
     }
-    for (const TemplateArgument &argument : type.templateArguments) {
-        if (argument.kind == TemplateArgumentKind::Type && argument.type) {
-            if (dependsOnTemplateParameters(*argument.type, parameters))
+    if (type.qualifiedNameText.isEmpty() || deducibleTemplate) {
+        for (const TemplateArgument &argument : type.templateArguments) {
+            if (argument.kind == TemplateArgumentKind::Type && argument.type) {
+                if (dependsOnTemplateParameters(*argument.type, parameters))
+                    return true;
+            } else if (argument.kind == TemplateArgumentKind::NonType
+                       && parameters.contains(argument.constantExpression.trimmed())) {
                 return true;
-        } else if (argument.kind == TemplateArgumentKind::NonType
-                   && parameters.contains(argument.constantExpression.trimmed())) {
-            return true;
+            }
         }
     }
     for (const TypeDerivation &derivation : type.derivations) {

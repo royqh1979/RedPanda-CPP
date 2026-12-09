@@ -1072,6 +1072,89 @@ void TestCppParserStandardLibrary::test_standard_library_string_operator_plus_ev
     }
 }
 
+void TestCppParserStandardLibrary::test_standard_library_operator_order_eval_profile()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QString main = tmp.filePath("main.cpp");
+    QVERIFY(writeLines(main, {
+        "#include <bits/stdc++.h>",
+        "",
+        "int main() {",
+        "    std::string sss;",
+        "    auto s2 = sss + \"lala\";",
+        "    auto s3 = \"lala\" + sss;",
+        "    std::vector<int> values;",
+        "    auto i1 = values.begin() + 2;",
+        "    auto i2 = 2 + values.begin();",
+        "    auto integer = 1 + 2;",
+        "    auto floating = 1.5 * 2.0;",
+        "    auto mixed = 1 + 2.5;",
+        "}"
+    }));
+    QString bitsStdcpp;
+    QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
+    CppParser::parseFileBlocking(mParser, main, "");
+
+    PStatement basicString = mParser->findStatement("std::basic_string");
+    PStatement normalIterator = mParser->findStatement("__gnu_cxx::__normal_iterator");
+    QVERIFY(basicString && normalIterator);
+    PStatement scope = mParser->findScopeStatement(main, 8);
+    QVERIFY(scope);
+    struct Case {
+        const char *name;
+        QStringList expression;
+        PStatement declaration;
+        QString builtinType;
+    };
+    const QVector<Case> cases{
+        {"string_plus_literal", {"sss", "+", "\"lala\""}, basicString, {}},
+        {"literal_plus_string", {"\"lala\"", "+", "sss"}, basicString, {}},
+        {"iterator_plus_integer", {"values", ".", "begin", "(", ")", "+", "2"},
+         normalIterator, {}},
+        {"integer_plus_iterator", {"2", "+", "values", ".", "begin", "(", ")"},
+         normalIterator, {}},
+        {"integer_addition", {"1", "+", "2"}, {}, "int"},
+        {"floating_multiplication", {"1.5", "*", "2.0"}, {}, "double"},
+        {"mixed_addition", {"1", "+", "2.5"}, {}, "double"}
+    };
+    QElapsedTimer timer;
+    int failures = 0;
+    for (const Case &test : cases) {
+        if (qEnvironmentVariableIsSet("REDPANDA_PARSER_PROFILE"))
+            qputenv("REDPANDA_PARSER_PROFILE_RESET_RESOLVER", "1");
+        timer.start();
+        QStringList expression = test.expression;
+        EvalResult result = mParser->evalExpression(main, expression, scope);
+        const qint64 elapsedNs = timer.nsecsElapsed();
+        qWarning() << "STDLIB_OPERATOR_ORDER_EVAL" << test.name << elapsedNs
+                   << result.isValid() << result.type.toString();
+        logEvalProfileCsv("STDLIB_OPERATOR_ORDER_EVAL_CSV", test.name, elapsedNs, result);
+        bool correct = test.declaration
+                ? result.type.declaration.lock() == test.declaration
+                : result.type.qualifiedName == test.builtinType;
+        if (!correct) {
+            ++failures;
+            qWarning() << "STDLIB_OPERATOR_ORDER_INVALID" << test.name << result.type.toString();
+        }
+    }
+    QCOMPARE(failures, 0);
+    for (const QString &name : {QString("i1"), QString("i2")}) {
+        PStatement variable = mParser->findStatementOf(main, name, 8);
+        QVERIFY(variable);
+        QCOMPARE(std::dynamic_pointer_cast<Statement>(variable)->typeInfo.declaration.lock(),
+                 normalIterator);
+    }
+    for (const auto &test : {QPair<QString, QString>{"integer", "int"},
+                            QPair<QString, QString>{"floating", "double"},
+                            QPair<QString, QString>{"mixed", "double"}}) {
+        PStatement variable = mParser->findStatementOf(main, test.first, 10);
+        QVERIFY(variable);
+        QCOMPARE(std::dynamic_pointer_cast<Statement>(variable)->typeInfo.qualifiedName,
+                 test.second);
+    }
+}
+
 void TestCppParserStandardLibrary::test_standard_library_algorithm_eval_profile()
 {
     QTemporaryDir tmp;
