@@ -14,3 +14,9 @@
 与本功能合入前同机近期对照 996 ms 相比没有负向趋势，但两次运行不是相邻提交交替 A/B，不作精确收益归因。
 
 Release、Debug 全量回归均为 7/7 通过。Debug 还覆盖并修正了空文档硬编码宏提示的非法位置访问。
+
+## Function tooltip 候选绑定
+
+随后将 receiver 绑定和各候选绑定接入 function tooltip。相同 Parse 用例三次为 **970、967、968 ms**，
+中位数 **968 ms**，Statement 数仍为 **61363**。原始日志为
+`R:/function-tip-binding-parse-{1,2,3}.log`。该变化不改变 Parse 语义，测量用于排除意外开销。

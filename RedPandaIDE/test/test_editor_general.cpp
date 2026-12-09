@@ -859,7 +859,7 @@ void TestEditorGeneral::test_parser_hint_resolved_call_signature()
           "void list::remove(const string &value)");
     check("  lst.size();", "lst . size", "unsigned long list::size()");
     check("  lst.select(\"x\");", "lst . select",
-          "void list::select(list::using_type value)");
+          "void list::select(using_type value)");
     check("  lst.hidden(\"x\");", "lst . hidden",
           "void list::hidden(const string &value)");
     check("  lst.assign(lst);", "lst . assign",
@@ -908,8 +908,7 @@ void TestEditorGeneral::test_parser_hint_standard_library_remove()
     QVERIFY(temporaryDir.isValid());
     QString filename = temporaryDir.filePath("main.cpp");
     QStringList lines{
-        "#include <list>",
-        "#include <string>",
+        "#include <bits/stdc++.h>",
         "std::list<std::string> lst;",
         "int main() {",
         "    lst.remove(\"lala\");",
@@ -930,16 +929,18 @@ void TestEditorGeneral::test_parser_hint_standard_library_remove()
     mEditor->loadContent(lines);
     mEditor->setCppParser(parser);
 
-    int removeCh = lines[4].indexOf("remove") + 2;
-    QString hint = mEditor->getParserHint({"lst", ".", "remove"}, {removeCh, 4});
+    int removeLine = lines.indexOf("    lst.remove(\"lala\");");
+    QString hint = mEditor->getParserHint({"lst", ".", "remove"},
+                                          {lines[removeLine].indexOf("remove") + 2, removeLine});
     QVERIFY2(hint.contains("void std::list::remove(const std::string &__value)"),
              qPrintable(hint));
     QVERIFY2(!hint.contains("value_type"), qPrintable(hint));
     QVERIFY2(!hint.contains("__cxx11"), qPrintable(hint));
     QVERIFY2(!hint.contains("basic_string"), qPrintable(hint));
 
-    int sizeCh = lines[5].indexOf("size") + 2;
-    QString sizeHint = mEditor->getParserHint({"lst", ".", "size"}, {sizeCh, 5});
+    int sizeLine = lines.indexOf("    lst.size();");
+    QString sizeHint = mEditor->getParserHint({"lst", ".", "size"},
+                                              {lines[sizeLine].indexOf("size") + 2, sizeLine});
     QVERIFY2(sizeHint.contains("long long unsigned int std::list::size() const"),
              qPrintable(sizeHint));
     QVERIFY2(!sizeHint.contains("size_type"), qPrintable(sizeHint));

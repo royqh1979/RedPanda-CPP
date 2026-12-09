@@ -38,6 +38,10 @@ Hover 表达式由 CppExpressionExtractor 提供 receiver/member 前缀。`hintC
 
 `TypeInfo::aliasDeclaration` 是解析期间保留的弱引用显示元数据，与表示实际声明的 `declaration` 分离。它不改变 `TypeInfo::toString()` 的默认输出、模板绑定、候选匹配或 StatementModel。
 
+当类型声明与函数同属一个类时，参数和返回类型省略该类前缀，例如 `std::list::begin()` 的返回类型显示为 `iterator`/`const_iterator`，而不是 `std::list::iterator`；其它参数和模板实参不变。
+
+Function tooltip 与 hover 共用 `functionCallDisplay()` 的结构化结果。`RankedFunctionCandidate` 为每个候选保存独立的 Statement 和绑定帧；成员函数还必须把 receiver 的 `ClassInstance::bindings` 作为 `outerBindings` 传入候选匹配，否则无法解释类模板中的 `_Tp`、`value_type` 和返回类型。空实参列表以最小实参数 0 参与部分匹配，不能因此排除零参数函数。无法格式化的候选保留原声明显示。
+
 例如：
 
 ```cpp
@@ -50,4 +54,4 @@ void list::assign(const list<string> &other)
 
 ## 5. 验证
 
-测试覆盖 value_type/T、primitive size_type、private typedef、保留 using 和普通 public typedef，以及参数模板实参。GCC 15.3 验收 `std::list<std::string>::remove("lala")` 和 `size()`：实际提示保留 `std::string`、隐藏 `__cxx11`，不再显示 value_type/size_type 或 basic_string。另覆盖空文档中硬编码宏的提示，确保 Debug 不断言。
+测试覆盖 value_type/T、primitive size_type、private typedef、保留 using 和普通 public typedef，以及参数模板实参。GCC 15.3 验收 `std::list<std::string>::remove("lala")` 和 `size()`：实际提示保留 `std::string`、隐藏 `__cxx11`，不再显示 value_type/size_type 或 basic_string。Function tip 另外覆盖 remove 的全部候选、空实参列表、map::at 的 `_Tp` 返回值，以及 begin 的同类 iterator/const_iterator。另覆盖空文档中硬编码宏的提示，确保 Debug 不断言。

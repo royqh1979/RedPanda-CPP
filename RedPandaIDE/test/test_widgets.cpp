@@ -719,6 +719,11 @@ void TestWidgets::test_standard_library_template_consumers()
         "    it->size();",
         "    auto found = std::find_if(lst.begin(), lst.end(), [](const std::string &s) { return s.empty(); });",
         "    found->size();",
+        "    std::list<std::string> strings;",
+        "    strings.remove(\"x\");",
+        "    strings.begin();",
+        "    std::map<int, std::string> mapping;",
+        "    mapping.at(0);",
         "}"
     };
     QFile file(main);
@@ -800,6 +805,67 @@ void TestWidgets::test_standard_library_template_consumers()
     QVERIFY(QMetaObject::invokeMethod(&editor, "onFunctionTipsTimer", Qt::DirectConnection));
     QVERIFY(tooltip.tipCount() > 0);
     QVERIFY(label->text().contains("size"));
+
+    int removeLine = content.indexOf("    strings.remove(\"x\");");
+    PStatement removeScope = mParser->findScopeStatement(main, removeLine);
+    QVector<TypeInfo> removeArguments;
+    QVERIFY(mParser->evalArgumentList(main, "(\"x\")", removeScope, removeArguments));
+    QList<PStatement> removeCandidates = mParser->getListOfFunctions(
+                main, "strings.remove", removeLine);
+    QStringList receiverExpression{"strings"};
+    EvalResult receiver = mParser->evalExpression(main, receiverExpression, removeScope);
+    QList<RankedFunctionCandidate> removeMatches = mParser->matchFunctionOverloads(
+                removeCandidates, removeArguments, 1, receiver.instance.bindings);
+    QVERIFY(!removeMatches.isEmpty());
+    for (const RankedFunctionCandidate &match : removeMatches) {
+        EvalResult call;
+        call.invocation = {match.statement, match.bindings};
+        CppParser::FunctionCallDisplay display = mParser->functionCallDisplay(call);
+        QCOMPARE(display.fullName, QString("std::list::remove"));
+        QCOMPARE(display.returnType, QString("void"));
+        QCOMPARE(display.parameters.join(", "), QString("const std::string &__value"));
+    }
+    QList<RankedFunctionCandidate> emptyMatches = mParser->matchFunctionOverloads(
+                removeCandidates, {}, 0, receiver.instance.bindings);
+    QVERIFY(!emptyMatches.isEmpty());
+    for (const RankedFunctionCandidate &match : emptyMatches) {
+        EvalResult call;
+        call.invocation = {match.statement, match.bindings};
+        CppParser::FunctionCallDisplay display = mParser->functionCallDisplay(call);
+        QCOMPARE(display.parameters.join(", "), QString("const std::string &__value"));
+    }
+
+    int beginLine = content.indexOf("    strings.begin();");
+    QList<RankedFunctionCandidate> beginMatches = mParser->matchFunctionOverloads(
+                mParser->getListOfFunctions(main, "strings.begin", beginLine), {}, 0,
+                receiver.instance.bindings);
+    QVERIFY(!beginMatches.isEmpty());
+    for (const RankedFunctionCandidate &match : beginMatches) {
+        EvalResult call;
+        call.invocation = {match.statement, match.bindings};
+        CppParser::FunctionCallDisplay display = mParser->functionCallDisplay(call);
+        QCOMPARE(display.fullName, QString("std::list::begin"));
+        QVERIFY((QSet<QString>{"iterator", "const_iterator"}.contains(display.returnType)));
+    }
+
+    int atLine = content.indexOf("    mapping.at(0);");
+    PStatement atScope = mParser->findScopeStatement(main, atLine);
+    QVector<TypeInfo> atArguments;
+    QVERIFY(mParser->evalArgumentList(main, "(0)", atScope, atArguments));
+    QStringList atReceiverExpression{"mapping"};
+    EvalResult atReceiver = mParser->evalExpression(main, atReceiverExpression, atScope);
+    QList<RankedFunctionCandidate> atMatches = mParser->matchFunctionOverloads(
+                mParser->getListOfFunctions(main, "mapping.at", atLine), atArguments, 1,
+                atReceiver.instance.bindings);
+    QVERIFY(!atMatches.isEmpty());
+    for (const RankedFunctionCandidate &match : atMatches) {
+        EvalResult call;
+        call.invocation = {match.statement, match.bindings};
+        CppParser::FunctionCallDisplay display = mParser->functionCallDisplay(call);
+        QCOMPARE(display.fullName, QString("std::map::at"));
+        QVERIFY(display.returnType.contains("std::string"));
+        QVERIFY(!display.returnType.contains("_Tp"));
+    }
 }
 #endif
 

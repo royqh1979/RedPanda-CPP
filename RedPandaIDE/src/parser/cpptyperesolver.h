@@ -116,6 +116,11 @@ struct CallResolution {
     PTemplateBindingFrame bindings;
 };
 
+struct RankedFunctionCandidate {
+    PStatement statement;
+    PTemplateBindingFrame bindings;
+};
+
 struct EvalResult {
     TypeInfo type;
     ClassInstance instance;
@@ -243,9 +248,10 @@ public:
                             ClassInstance *resultInstance = nullptr,
                             const PTemplateBindingFrame &outerBindings = {},
                             CallResolution *invocation = nullptr) const;
-    QList<PStatement> rankFunctionCandidates(
+    QList<RankedFunctionCandidate> rankFunctionCandidates(
             const QList<PStatement> &candidates, const QVector<TypeInfo> &arguments,
-            int minimumArgumentCount, EvaluationContext *evaluation = nullptr) const;
+            int minimumArgumentCount, EvaluationContext *evaluation = nullptr,
+            const PTemplateBindingFrame &outerBindings = {}) const;
     QList<PStatement> membersOf(const PStatement &scope) const;
     QList<PStatement> resolveMembersOfClass(const PStatement &classStatement,
                                             const PStatement &accessScope) const;

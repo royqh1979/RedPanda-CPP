@@ -4344,10 +4344,10 @@ void Editor::updateFunctionTip(bool showTip)
     bool argumentsEvaluated = false;
     const QString argumentsText = textBetween(
                 {functionStartPos.ch + 1, functionStartPos.line}, caret);
+    PStatement currentScope = mParser->findScopeStatement(mFilename, functionNamePos.line);
     if (!argumentsText.trimmed().isEmpty()) {
         const bool nextArgument = ch == ',';
         const QString argumentList = "(" + argumentsText + (nextArgument ? "0)" : ")");
-        PStatement currentScope = mParser->findScopeStatement(mFilename, functionNamePos.line);
         argumentsEvaluated = mParser->evalArgumentList(
                     mFilename, argumentList, currentScope, argumentTypes);
         if (argumentsEvaluated && !argumentTypes.isEmpty()) {
@@ -4358,23 +4358,50 @@ void Editor::updateFunctionTip(bool showTip)
         } else {
             argumentsEvaluated = false;
         }
+    } else {
+        argumentsEvaluated = mParser->evalArgumentList(
+                    mFilename, "()", currentScope, argumentTypes);
+    }
+
+    PTemplateBindingFrame outerBindings;
+    if (argumentsEvaluated && functionExpression.count() >= 3) {
+        QStringList receiverExpression = functionExpression;
+        receiverExpression.removeLast();
+        receiverExpression.removeLast();
+        EvalResult receiver = mParser->evalExpression(mFilename, receiverExpression, currentScope);
+        outerBindings = receiver.instance.bindings;
     }
 
     if (!mParser->parsing()) {
         mFunctionTooltip->clearTips();
         QList<PStatement> statements = mParser->getListOfFunctions(
                     mFilename, s, functionNamePos.line);
-        if (argumentsEvaluated) {
-            statements = mParser->matchFunctionOverloads(
-                        statements, argumentTypes, paramsCount);
-        }
-        foreach (const PStatement statement, statements) {
+        auto addStatement = [&](const PStatement &statement) {
             mFunctionTooltip->addTip(
                         statement->command,
                         statement->fullName,
                         statementType(statement),
                         statementFunctionParameters(statement),
                         statementFunctionSuffix(statement));
+        };
+        if (argumentsEvaluated) {
+            const int minimumArgumentCount = argumentTypes.isEmpty() ? 0 : paramsCount;
+            const QList<RankedFunctionCandidate> candidates = mParser->matchFunctionOverloads(
+                        statements, argumentTypes, minimumArgumentCount, outerBindings);
+            for (const RankedFunctionCandidate &candidate : candidates) {
+                EvalResult call;
+                call.invocation = {candidate.statement, candidate.bindings};
+                CppParser::FunctionCallDisplay display = mParser->functionCallDisplay(call);
+                if (display.fullName.isEmpty()) {
+                    addStatement(candidate.statement);
+                } else {
+                    mFunctionTooltip->addTip(display.name, display.fullName, display.returnType,
+                                             display.parameters, display.suffix);
+                }
+            }
+        } else {
+            for (const PStatement &statement : statements)
+                addStatement(statement);
         }
     }
 
