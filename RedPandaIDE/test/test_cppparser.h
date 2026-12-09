@@ -49,6 +49,7 @@ private slots:
     void test_member_alias_template_specialization();
     void test_unknown_non_type_default_preserves_alias_resolution();
     void test_using_declaration_function_overload_set();
+    void test_using_declaration_preserves_alias_display();
     void test_overload_rejects_unrelated_class_specialization();
     void test_empty_template_argument_list();
     void test_const_template_parameter_substitution();

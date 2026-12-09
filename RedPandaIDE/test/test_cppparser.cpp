@@ -1543,6 +1543,51 @@ void TestCppParser::test_using_declaration_function_overload_set()
     QCOMPARE(result.type.declaration.lock(), mParser->findStatement("Result"));
 }
 
+void TestCppParser::test_using_declaration_preserves_alias_display()
+{
+    mParser->setOnGetFileStream([](const QString &, QStringList &buffer, int &) {
+        buffer = QStringList{
+            "namespace impl {",
+            "struct String {};",
+            "template<typename T> struct List {",
+            "  typedef T value_type;",
+            "  void remove(const value_type &value);",
+            "};",
+            "}",
+            "using impl::String;",
+            "using impl::List;",
+            "List<String> lst;",
+            "void f() {",
+            "  lst.remove(String());",
+            "}"
+        };
+        return true;
+    }, [](const QString &) { return 1; });
+    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+
+    QStringList expression{"lst", ".", "remove", "(", "String", "(", ")", ")"};
+    PStatement scope = mParser->findScopeStatement("text.cpp", 11);
+    EvalResult result = mParser->evalExpression("text.cpp", expression, scope);
+    QVERIFY(result.isValid());
+    QVERIFY(result.invocation.statement);
+    QCOMPARE(result.invocation.statement->fullName, QString("impl::List::remove"));
+    PStatement stringAlias = mParser->findStatement("impl::String");
+    PStatement visibleAlias = mParser->findStatement("String");
+    QVERIFY(stringAlias && visibleAlias && visibleAlias != stringAlias);
+    bool foundValue = false;
+    for (auto frame = result.invocation.bindings; frame; frame = frame->parent) {
+        auto argument = frame->values.constFind("T");
+        if (argument == frame->values.constEnd())
+            continue;
+        foundValue = true;
+        QVERIFY(argument.value().type);
+        QCOMPARE(argument.value().type->declaration.lock(), stringAlias);
+        QCOMPARE(argument.value().type->aliasDeclaration.lock(), visibleAlias);
+    }
+    QVERIFY(foundValue);
+    QVERIFY(mParser->prettyPrintCall(result).contains("const String &value"));
+}
+
 void TestCppParser::test_overload_rejects_unrelated_class_specialization()
 {
     mParser->setOnGetFileStream([](const QString &, QStringList &buffer, int &) {
