@@ -113,6 +113,9 @@ void CodeCompletionPopup::prepareSearch(
     case CodeCompletionType::ComplexKeyword:
         getCompletionListForComplexKeyword(preWord);
         break;
+    case CodeCompletionType::UsingDeclaration:
+        getCompletionListForUsing(filename, line);
+        break;
     case CodeCompletionType::Labels:
         getCompletionListForLabels(filename,line);
         break;
@@ -1020,6 +1023,12 @@ void CodeCompletionPopup::getCompletionListForComplexKeyword(const QString &preW
     } else if (preWord == "using") {
         addKeyword("namespace");
     }
+}
+
+void CodeCompletionPopup::getCompletionListForUsing(const QString &fileName, int line)
+{
+    addKeyword("namespace");
+    getCompletionListForNamespaces({}, "", fileName, line);
 }
 
 void CodeCompletionPopup::getCompletionListForNamespaces(const QStringList &ownerExpression,

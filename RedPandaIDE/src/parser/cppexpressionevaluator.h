@@ -62,7 +62,7 @@ private:
     bool readTemplateArguments(const TokenList &tokens, int &index,
                                QVector<TemplateArgument> &arguments) const;
     EvalResult applyBinary(const EvalResult &left, const EvalResult &right,
-                           const QString &operatorName,
+                           const QString &operatorName, const PStatement &context,
                            CppTypeResolver::EvaluationContext *evaluation) const;
     PStatement findVisibleStatement(const QString &name, const PStatement &context) const;
     PStatement findVisibleFunction(const QString &name, const PStatement &context) const;

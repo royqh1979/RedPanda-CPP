@@ -25,6 +25,8 @@ C++ 自动补全按以下优先级分类：
 
 `DeclaratorName`、普通注释和字面量内部不自动弹普通补全。手动 `actionCode_Completion` 保持显式 Normal 请求；字符串/注释内的显示防护仍由 showCompletion 保留。
 
+`using` 后的初始输入为 `UsingName`，由独立 `UsingDeclaration` 候选类型同时提供 `namespace` 关键字和当前可见命名空间，因此 `using n` 可同时出现关键字和 `n1` 等名称。`using std::` 是普通 using-declaration，显示 std 的全部子成员；`using namespace std::` 是 using-directive，仍只显示子命名空间。
+
 ## 3. 声明名分析
 
 声明名不再通过上一个单词的 Statement 类型猜测。分析器：

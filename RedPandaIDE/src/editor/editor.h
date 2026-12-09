@@ -390,6 +390,7 @@ private:
         DocumentationTag,
         TypeName,
         KeywordContinuation,
+        UsingName,
         NamespaceName,
         LabelName,
         MacroName,

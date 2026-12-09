@@ -49,3 +49,14 @@ python RedPandaIDE/test/resources/stdlib/analyze_resolver_trace.py \
 ```
 
 `--top` 控制每类输出的条目数。它用于区分相同语义键的重复解析与不同绑定环境下的必要解析，不把短类型名的重复直接当成缓存问题。
+
+`compare_eval_profiles.py` 用于比较运算符、容器和算法 Eval 日志，输出逐场景中位数、原始样本及场景中位数总和。`--kind` 分别取 `operator`、`container`、`algorithm`，基线和候选各接受一个或多个日志：
+
+```sh
+python RedPandaIDE/test/resources/stdlib/compare_eval_profiles.py \
+  --kind operator \
+  --baseline R:/operator-order-left-interleaved-*.log \
+  --candidate R:/operator-order-right-interleaved-*.log
+```
+
+它用于参数匹配顺序等 A/B 实验。原始日志和 JSON 输出可留在临时构建盘，脚本和关键结论必须保留。

@@ -2785,7 +2785,9 @@ Editor::CompletionContext Editor::completionContextAt(const QSynedit::CharPos &p
         const QString &word = tokens[previous].text;
         if (word == "typedef" || CppTypeQualifiers.contains(word))
             return {CompletionContextKind::TypeName, word};
-        if (word == "using" || word == "long" || word == "short"
+        if (word == "using")
+            return {CompletionContextKind::UsingName, word};
+        if (word == "long" || word == "short"
                 || word == "signed" || word == "unsigned") {
             return {CompletionContextKind::KeywordContinuation, word};
         }
@@ -2921,6 +2923,9 @@ void Editor::updateCompletionAt(const QSynedit::CharPos &pos, bool explicitReque
         break;
     case CompletionContextKind::KeywordContinuation:
         showCompletion(context.prefix, false, CodeCompletionType::ComplexKeyword);
+        break;
+    case CompletionContextKind::UsingName:
+        showCompletion("", false, CodeCompletionType::UsingDeclaration);
         break;
     case CompletionContextKind::NamespaceName:
         showCompletion("", false, CodeCompletionType::Namespaces);
