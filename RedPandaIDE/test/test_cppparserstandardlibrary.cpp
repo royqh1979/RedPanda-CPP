@@ -156,6 +156,35 @@ void TestCppParserStandardLibrary::test_standard_library_abort_alias()
         QVERIFY(target != alias);
 }
 
+void TestCppParserStandardLibrary::test_standard_library_list_remove_return_type_navigation()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString main = tmp.filePath("main.cpp");
+    QVERIFY(writeLines(main, {
+        "#include <string>",
+        "#include <list>",
+        "int main() {",
+        "    std::list<std::string> values;",
+        "    values.remove(\"value\");",
+        "}"
+    }));
+    QString bitsStdcpp;
+    QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
+    CppParser::parseFileBlocking(mParser, main, "");
+
+    const QString listTcc = mParser->getHeaderFileName(main, "<bits/list.tcc>");
+    QVERIFY2(QFileInfo::exists(listTcc), qPrintable(listTcc));
+    PStatement expected = mParser->findStatement("std::list::__remove_return_type");
+    QVERIFY(expected);
+    QStringList expression{"list", "<", "_Tp", ",", "_Alloc", ">", "::",
+                           "__remove_return_type"};
+    EvalResult result = mParser->evalExpression(
+                listTcc, expression, mParser->findScopeStatement(listTcc, 324));
+    QCOMPARE(result.statement, expected);
+    QCOMPARE(mParser->findStatementOf(listTcc, expression, 324), expected);
+}
+
 void TestCppParserStandardLibrary::test_standard_library_function_eval_data()
 {
     QTest::addColumn<QString>("expression");

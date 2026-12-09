@@ -13,6 +13,7 @@ private slots:
     void test_repeated_bits_stdcpp_replays_each_occurrence_data();
     void test_repeated_bits_stdcpp_replays_each_occurrence();
     void test_standard_library_abort_alias();
+    void test_standard_library_list_remove_return_type_navigation();
     void test_standard_library_function_eval_data();
     void test_standard_library_function_eval();
     void test_standard_library_string();

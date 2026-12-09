@@ -1476,16 +1476,23 @@ PStatement CppParser::visibleStatement(const QString &fileName,
     if (statementHasDefinition(statement) && statement->definition.fileName.isEmpty())
         return statement;
     PParsedFileInfo info = mPreprocessor->findFileInfo(fileName);
+    const QString contextFile = mActiveContextFilename.isEmpty()
+            ? mActiveFileName : mActiveContextFilename;
+    if (contextFile != fileName) {
+        PParsedFileInfo contextInfo = mPreprocessor->findFileInfo(contextFile);
+        if (contextInfo && contextInfo->including(fileName))
+            info = contextInfo;
+    }
     if (!info)
         return statement;
-    if (statement->declarations.contains(fileName))
+    if (statement->declarations.contains(info->fileName()))
         return statement;
     for (const StatementOccurrence &occurrence : statement->declarations) {
-        if (occurrence.fileName == fileName || info->including(occurrence.fileName))
+        if (occurrence.fileName == info->fileName() || info->including(occurrence.fileName))
             return statement;
     }
     if (statementHasDefinition(statement)
-            && (statement->definition.fileName == fileName
+            && (statement->definition.fileName == info->fileName()
                 || info->including(statement->definition.fileName)))
         return statement;
     return {};

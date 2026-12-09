@@ -384,6 +384,35 @@ void TestCppParser::test_nested_template_member_definition()
     QVERIFY(!mParser->findStatement("C<T>"));
 }
 
+void TestCppParser::test_nested_return_type_navigation()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString header = dir.filePath("C.h");
+    const QString implementation = dir.filePath("C.tcc");
+    QVERIFY(writeLines(header, {
+        "template<typename T> class C {",
+        "    using result_type = T;",
+        "    void f();",
+        "};",
+        "#include \"C.tcc\""
+    }));
+    QVERIFY(writeLines(implementation, {
+        "template<typename T>",
+        "typename C<T>::result_type",
+        "C<T>::f() { return {}; }"
+    }));
+    CppParser::parseFileBlocking(mParser, implementation, header);
+
+    PStatement expected = mParser->findStatement("C::result_type");
+    QVERIFY(expected);
+    QStringList expression{"C", "<", "T", ">", "::", "result_type"};
+    EvalResult result = mParser->evalExpression(
+                implementation, expression, mParser->findScopeStatement(implementation, 1));
+    QCOMPARE(result.statement, expected);
+    QCOMPARE(mParser->findStatementOf(implementation, expression, 1), expected);
+}
+
 void TestCppParser::test_extern_template_class_declaration()
 {
     mParser->setOnGetFileStream([](const QString &, QStringList &buffer, int &) {

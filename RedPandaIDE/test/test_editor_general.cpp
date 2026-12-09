@@ -14,6 +14,7 @@
 #include "src/settings/editorsettings.h"
 #include "test_editor_general.h"
 #ifdef REDPANDA_PARSER_STDLIB_TEST
+#include "src/editor/cppexpressionextractor.h"
 #include "test_parser_utils.h"
 #endif
 
@@ -944,6 +945,47 @@ void TestEditorGeneral::test_parser_hint_standard_library_remove()
     QVERIFY2(sizeHint.contains("long long unsigned int std::list::size() const"),
              qPrintable(sizeHint));
     QVERIFY2(!sizeHint.contains("size_type"), qPrintable(sizeHint));
+}
+
+void TestEditorGeneral::test_parser_hint_standard_library_nested_return_type()
+{
+    QTemporaryDir temporaryDir;
+    QVERIFY(temporaryDir.isValid());
+    const QString main = temporaryDir.filePath("main.cpp");
+    QFile mainFile(main);
+    QVERIFY(mainFile.open(QIODevice::WriteOnly));
+    QCOMPARE(mainFile.write("#include <list>"), qint64(15));
+    mainFile.close();
+
+    PCppParser parser = std::make_shared<CppParser>();
+    QString bitsStdcpp;
+    QVERIFY(configureStandardLibraryParser(parser, bitsStdcpp));
+    CppParser::parseFileBlocking(parser, main, "");
+    const QString listTcc = parser->getHeaderFileName(main, "<bits/list.tcc>");
+    QFile file(listTcc);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QStringList lines = QString::fromUtf8(file.readAll()).split('\n');
+    const int line = lines.indexOf("    typename list<_Tp, _Alloc>::__remove_return_type");
+    QVERIFY(line >= 0);
+
+    mEditor->setFileType(FileType::CppSource, false);
+    mEditor->setFilename(listTcc);
+    mEditor->loadContent(lines);
+    mEditor->setCppParser(parser);
+    const QSynedit::CharPos pos{lines[line].indexOf("__remove_return_type") + 2, line};
+    const QStringList expression = CppExpressionExtractor::extract(
+                mEditor.get(), mEditor->syntaxer(), pos);
+    QCOMPARE(expression, (QStringList{"list", "<", "_Tp", ",", "_Alloc", ">", "::",
+                                      "__remove_return_type"}));
+    const QString hint = mEditor->getParserHint(expression, pos);
+    QVERIFY2(hint.contains("__remove_return_type"), qPrintable(hint));
+    QVERIFY2(hint.contains("stl_list.h("), qPrintable(hint));
+
+    PStatement statement = parser->findStatementOf(listTcc, expression, line);
+    QVERIFY(statement);
+    StatementOccurrence declaration = statementDeclarationForNavigation(statement, listTcc);
+    QVERIFY(declaration.range.start.isValid());
+    QCOMPARE(QFileInfo(declaration.fileName).fileName(), QString("stl_list.h"));
 }
 
 void TestEditorGeneral::test_completion_confirm_abort_from_standard_library()

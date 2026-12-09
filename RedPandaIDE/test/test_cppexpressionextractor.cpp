@@ -118,6 +118,9 @@ void TestCppExpressionExtractor::test_extract_data()
     QTest::newRow("nested template member")
             << "std::vector<std::string>::|iterator"
             << QStringList{"std", "::", "vector", "<", "std", "::", "string", ">", "::", "iterator"};
+    QTest::newRow("dependent nested return type")
+            << "typename list<_Tp, _Alloc>::|__remove_return_type"
+            << QStringList{"list", "<", "_Tp", ",", "_Alloc", ">", "::", "__remove_return_type"};
     QTest::newRow("deeply nested template member")
             << "std::vector<std::vector<int>>::|iterator"
             << QStringList{"std", "::", "vector", "<", "std", "::", "vector", "<", "int", ">>", "::", "iterator"};

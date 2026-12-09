@@ -21,6 +21,7 @@ private slots:
     void test_extern_function_declaration_definition_order();
     void test_unresolved_member_function_reference();
     void test_nested_template_member_definition();
+    void test_nested_return_type_navigation();
     void test_extern_template_class_declaration();
     void test_forward_declaration_prefers_definition_for_eval();
     void test_file_using_namespace_type_lookup();
