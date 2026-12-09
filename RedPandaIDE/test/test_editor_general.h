@@ -29,6 +29,8 @@ private slots:
     void test_completion_of_cplusplus_macro_after_ifdef();
 #ifdef REDPANDA_PARSER_STDLIB_TEST
     void test_parser_hint_standard_library_remove();
+    void test_parser_hint_unqualified_std_remove_data();
+    void test_parser_hint_unqualified_std_remove();
     void test_completion_using_string_member();
     void test_completion_confirm_abort_from_standard_library();
     void test_completion_confirm_const_noarg_function();

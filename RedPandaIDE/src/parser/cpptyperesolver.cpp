@@ -416,6 +416,21 @@ bool isAlias(const PStatement &statement)
                          || statement->kind == StatementKind::Typedef);
 }
 
+void inheritDisplayAliases(const TypeInfo &source, TypeInfo &target)
+{
+    if (!target.aliasDeclaration.lock())
+        target.aliasDeclaration = source.aliasDeclaration.lock();
+    int count = qMin(source.templateArguments.count(), target.templateArguments.count());
+    for (int i = 0; i < count; ++i) {
+        if (source.templateArguments[i].kind == TemplateArgumentKind::Type
+                && target.templateArguments[i].kind == TemplateArgumentKind::Type
+                && source.templateArguments[i].type && target.templateArguments[i].type) {
+            inheritDisplayAliases(*source.templateArguments[i].type,
+                                  *target.templateArguments[i].type);
+        }
+    }
+}
+
 bool isTypeDeclaration(const PStatement &statement)
 {
     if (!statement)
@@ -2466,6 +2481,13 @@ CppTypeResolver::ClassInstance CppTypeResolver::resolveSegments(
             evaluation.aliases.remove(aliasKey);
             if (target.type.qualifiedName.isEmpty())
                 return {};
+            inheritDisplayAliases(targetType, target.type);
+            if (!target.type.aliasDeclaration.lock()) {
+                const TemplateArgument *binding = findBinding(
+                            localBindings, targetType.qualifiedName);
+                if (binding && binding->kind == TemplateArgumentKind::Type && binding->type)
+                    target.type.aliasDeclaration = binding->type->aliasDeclaration.lock();
+            }
             if (!target.type.aliasDeclaration.lock())
                 target.type.aliasDeclaration = declaration;
             if (index + 1 == segments.count()) {

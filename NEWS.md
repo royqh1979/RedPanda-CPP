@@ -1,6 +1,7 @@
 Red Panda C++ Version 4.0
 
   - fix: Preserve declaration identity through using-declarations, restoring member completion for types imported with using std::string.
+  - fix: Preserve alias display metadata through alias target reconstruction and template bindings in parser hints.
   - fix: Resolve namespace-scope binary operators during expression evaluation, including std::string concatenation and auto type deduction.
   - enhancement: Highlight printf-style format specifiers in C/C++ strings with an independently configurable color.
   - fix: Resolve types and members declared through global or local using-namespace directives during completion.

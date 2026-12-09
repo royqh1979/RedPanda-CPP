@@ -1010,6 +1010,52 @@ void TestEditorGeneral::test_completion_confirm_abort_from_standard_library()
     mEditor->setCodeCompletionSettings(nullptr);
 }
 
+void TestEditorGeneral::test_parser_hint_unqualified_std_remove_data()
+{
+    QTest::addColumn<QStringList>("directives");
+    QTest::newRow("using-declarations") << QStringList{"using std::string;", "using std::list;"};
+    QTest::newRow("using-directive") << QStringList{"using namespace std;"};
+}
+
+void TestEditorGeneral::test_parser_hint_unqualified_std_remove()
+{
+    QFETCH(QStringList, directives);
+    QTemporaryDir temporaryDir;
+    QVERIFY(temporaryDir.isValid());
+    QString filename = temporaryDir.filePath("main.cpp");
+    QStringList lines{"#include <string>", "#include <list>"};
+    lines += directives;
+    lines += {
+        "",
+        "int main() {",
+        "    string sss;",
+        "    list<string> lst;",
+        "    lst.remove(\"lala\");",
+        "}"
+    };
+    QFile file(filename);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QCOMPARE(file.write(lines.join('\n').toUtf8()), qint64(lines.join('\n').toUtf8().size()));
+    file.close();
+
+    PCppParser parser = std::make_shared<CppParser>();
+    QString bitsStdcpp;
+    QVERIFY(configureStandardLibraryParser(parser, bitsStdcpp));
+    CppParser::parseFileBlocking(parser, filename, "");
+    mEditor->setFileType(FileType::CppSource, false);
+    mEditor->setFilename(filename);
+    mEditor->loadContent(lines);
+    mEditor->setCppParser(parser);
+
+    int removeLine = lines.indexOf("    lst.remove(\"lala\");");
+    QString hint = mEditor->getParserHint({"lst", ".", "remove"},
+                                          {lines[removeLine].indexOf("remove") + 2, removeLine});
+    QVERIFY2(hint.contains("void std::list::remove(const std::string &__value)"),
+             qPrintable(hint));
+    QVERIFY2(!hint.contains("basic_string"), qPrintable(hint));
+    QVERIFY2(!hint.contains("__cxx11"), qPrintable(hint));
+}
+
 void TestEditorGeneral::test_completion_using_string_member()
 {
     QTemporaryDir temporaryDir;
