@@ -901,6 +901,59 @@ void TestCppParser::test_expression_identifier_trace()
     check({"object", ".", "missing"}, {0, 2});
 }
 
+void TestCppParser::test_semantic_statement_identity_eval()
+{
+    mParser->setOnGetFileStream([](const QString &, QStringList &buffer, int &) {
+        buffer = QStringList{
+            "struct Object { int select(int); long select(double); };",
+            "Object make();",
+            "Object object;",
+            "void f() {",
+            "    object.select(1);",
+            "    make().select();",
+            "}"
+        };
+        return true;
+    }, [](const QString &) { return 1; });
+    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    PStatement scope = mParser->findScopeStatement("text.cpp", 4);
+    QVERIFY(scope);
+
+    auto compareTraces = [](const ExpressionEvalTrace &identity,
+                            const ExpressionEvalTrace &complete) {
+        QCOMPARE(identity.size(), complete.size());
+        for (int i = 0; i < identity.size(); ++i) {
+            QCOMPARE(identity[i].tokenIndex, complete[i].tokenIndex);
+            QCOMPARE(identity[i].statement, complete[i].statement);
+        }
+    };
+    auto checkTerminal = [&](QStringList expression) {
+        ExpressionEvalTrace completeTrace;
+        EvalResult complete = mParser->evalExpression(
+                    "text.cpp", expression, scope, &completeTrace);
+        ExpressionEvalTrace identityTrace;
+        EvalResult identity = mParser->evalExpression(
+                    "text.cpp", expression, scope, &identityTrace,
+                    ExpressionEvaluationMode::StatementIdentity);
+        QVERIFY(complete.statement);
+        QVERIFY(!complete.type.qualifiedName.isEmpty());
+        QCOMPARE(identity.statement, complete.statement);
+        QVERIFY(identity.type.qualifiedName.isEmpty());
+        compareTraces(identityTrace, completeTrace);
+    };
+    checkTerminal({"object", ".", "select"});
+    checkTerminal({"make", "(", ")", ".", "select"});
+
+    QStringList call{"object", ".", "select", "(", "1", ")"};
+    ExpressionEvalTrace trace;
+    EvalResult result = mParser->evalExpression(
+                "text.cpp", call, scope, &trace,
+                ExpressionEvaluationMode::StatementIdentity);
+    QCOMPARE(result.type.toString(), QString("int"));
+    QCOMPARE(trace.size(), 2);
+    QCOMPARE(trace[1].statement, result.invocation.statement);
+}
+
 void TestCppParser::test_parse_vars()
 {
     mParser->setOnGetFileStream(nullptr, nullptr);

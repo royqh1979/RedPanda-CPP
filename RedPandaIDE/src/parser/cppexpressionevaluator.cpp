@@ -459,10 +459,16 @@ EvalResult CppExpressionEvaluator::evaluatePostfixTail(
             bool argumentsValid = !call || evaluateArguments(tokens, index, context, arguments, evaluation);
             if (!argumentsValid)
                 return {};
-            MemberEvalResult member = call
-                    ? mResolver.invokeMember(receiver, memberName, arguments, explicitArguments,
-                                             evaluation)
-                    : mResolver.memberAccess(receiver, memberName, evaluation);
+            MemberEvalResult member;
+            if (evaluation->expressionMode == ExpressionEvaluationMode::StatementIdentity
+                    && !call && index == tokens.count()) {
+                member.statement = mResolver.memberStatement(receiver, memberName, evaluation);
+            } else if (call) {
+                member = mResolver.invokeMember(receiver, memberName, arguments, explicitArguments,
+                                                evaluation);
+            } else {
+                member = mResolver.memberAccess(receiver, memberName, evaluation);
+            }
             result.statement = member.statement;
             result.type = member.type;
             result.instance = member.instance;

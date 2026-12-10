@@ -1,5 +1,6 @@
 Red Panda C++ Version 4.0
 
+  - enhancement: Avoid unnecessary terminal member return-type evaluation during semantic highlighting.
   - fix: Preserve direct symbol identity for aliases and overloads in hints, navigation, semantic highlighting, and project rename, including dependent aliases such as basic_string::_If_sv.
   - fix: Escape C++ template types in function tips and simplify same-class and conditional return types without losing parameter bindings.
   - fix: Preserve declaration identity through using-declarations, restoring member completion for types imported with using std::string.

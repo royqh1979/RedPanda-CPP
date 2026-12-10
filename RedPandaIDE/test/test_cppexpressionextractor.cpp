@@ -290,6 +290,9 @@ void TestCppExpressionExtractor::test_extract_line_data()
             << 0 << QStringList{"other -> field", "object . member"};
     QTest::newRow("nested argument member")
             << "foo(a.bar())" << 0 << QStringList{"a . bar", "foo"};
+    QTest::newRow("nested call arguments stay independent")
+            << "s.append(b.begin() + c.end())" << 0
+            << QStringList{"c . end", "b . begin", "s . append"};
     QTest::newRow("target call argument stays independent")
             << "f(a()).b(c())" << 0 << QStringList{"c", "f ( a ( ) ) . b"};
     QTest::newRow("nested template member")

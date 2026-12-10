@@ -737,14 +737,15 @@ QList<PStatement> CppParser::doListStatements(const QString &fileName, int line,
 
 EvalResult CppParser::evalExpression(const QString &fileName, QStringList &expression,
                                      const PStatement &currentScope,
-                                     ExpressionEvalTrace *trace) const
+                                     ExpressionEvalTrace *trace,
+                                     ExpressionEvaluationMode mode) const
 {
     QMutexLocker locker(&mMutex);
     if (trace)
         trace->clear();
     if (mParsing)
         return {};
-    EvalResult result = doEvalExpression(fileName, expression, currentScope, trace);
+    EvalResult result = doEvalExpression(fileName, expression, currentScope, trace, mode);
     if (trace) {
         for (ExpressionEvalTraceEntry &entry : *trace)
             entry.statement = visibleStatement(fileName, entry.statement);
@@ -755,7 +756,8 @@ EvalResult CppParser::evalExpression(const QString &fileName, QStringList &expre
 EvalResult CppParser::evalExpression(const QString &fileName,
                                      const CppTokenizer::TokenList &expression,
                                      const PStatement &currentScope,
-                                     ExpressionEvalTrace *trace) const
+                                     ExpressionEvalTrace *trace,
+                                     ExpressionEvaluationMode mode) const
 {
     QMutexLocker locker(&mMutex);
     if (trace)
@@ -764,7 +766,7 @@ EvalResult CppParser::evalExpression(const QString &fileName,
         return {};
     CppTokenizer tokenizer;
     tokenizer.setTokens(expression);
-    EvalResult result = doEvalExpression(fileName, tokenizer, currentScope, trace);
+    EvalResult result = doEvalExpression(fileName, tokenizer, currentScope, trace, mode);
     if (trace) {
         for (ExpressionEvalTraceEntry &entry : *trace)
             entry.statement = visibleStatement(fileName, entry.statement);
@@ -792,16 +794,18 @@ bool CppParser::evalArgumentList(
 
 EvalResult CppParser::doEvalExpression(const QString &fileName, QStringList &expression,
                                        const PStatement &currentScope,
-                                       ExpressionEvalTrace *trace) const
+                                       ExpressionEvalTrace *trace,
+                                       ExpressionEvaluationMode mode) const
 {
     CppTokenizer tokenizer;
     tokenizer.tokenize({expression.join(' ')});
-    return doEvalExpression(fileName, tokenizer, currentScope, trace);
+    return doEvalExpression(fileName, tokenizer, currentScope, trace, mode);
 }
 
 EvalResult CppParser::doEvalExpression(const QString &fileName, const CppTokenizer &tokenizer,
                                        const PStatement &currentScope,
-                                       ExpressionEvalTrace *trace) const
+                                       ExpressionEvalTrace *trace,
+                                       ExpressionEvaluationMode mode) const
 {
     const bool profile = qEnvironmentVariableIsSet("REDPANDA_PARSER_PROFILE");
     QElapsedTimer timer;
@@ -813,6 +817,7 @@ EvalResult CppParser::doEvalExpression(const QString &fileName, const CppTokeniz
     }
     CppTypeResolver::EvaluationContext evaluation;
     evaluation.allowModelChanges = mParsing;
+    evaluation.expressionMode = mode;
     PParsedFileInfo info = mPreprocessor->findFileInfo(fileName);
     CppTypeResolver resolver(*mStatementList, &evaluation, evaluationOptions(), info.get());
     TypeOperationRegistry operations(resolver);

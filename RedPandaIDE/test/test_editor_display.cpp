@@ -13,6 +13,7 @@
 #include "src/editor/editor.h"
 #include "src/editor/cppexpressionextractor.h"
 #include "src/parser/cppparser.h"
+#include "src/colorscheme.h"
 #include "src/reformatter/basereformatter.h"
 #include <qsynedit/syntaxer/cpp.h>
 
@@ -534,6 +535,47 @@ void TestEditorDisplay::test_semantic_highlight_cache_survives_edit_until_parse(
     QCOMPARE(mEditor->mIdCache.value("test-key"), StatementKind::Class);
     mEditor->onParseFinished();
     QVERIFY(mEditor->mIdCache.isEmpty());
+}
+
+void TestEditorDisplay::test_semantic_highlight_terminal_members()
+{
+    auto inspectionEditor = std::make_shared<PaintInspectionEditor>();
+    mEditor = inspectionEditor;
+    mEditor->setEditorSettings(mEditorSettings.get());
+    mEditor->setColorManager(mColorManager.get());
+    mEditor->setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
+    mEditor->applySettings();
+    QStringList lines{
+        "struct Object { void append(int); void begin(); void end(); };",
+        "Object s; Object b; Object c;",
+        "void f() {",
+        "    s.append(b.begin() + c.end());",
+        "}"
+    };
+    PCppParser parser = std::make_shared<CppParser>();
+    parser->setOnGetFileStream([lines](const QString &, QStringList &buffer, int &) {
+        buffer = lines;
+        return true;
+    }, [](const QString &) { return 1; });
+    CppParser::parseFileBlocking(parser, "main.cpp", "");
+    mEditor->setFilename("main.cpp");
+    mEditor->loadContent(lines);
+    mEditor->setCppParser(parser);
+    mEditor->resize(800, 400);
+    const QColor functionColor(7, 8, 9);
+    auto item = std::make_shared<ColorSchemeItem>();
+    item->setForeground(functionColor);
+    mEditor->mStatementColors->insert(StatementKind::Function, item);
+
+    inspectionEditor->inspectLine(3);
+    QSet<QString> found;
+    for (const QSynedit::PaintHighlightToken &token : inspectionEditor->capturedTokens) {
+        if (token.text == "append" || token.text == "begin" || token.text == "end") {
+            QCOMPARE(token.foreground, functionColor);
+            found.insert(token.text);
+        }
+    }
+    QCOMPARE(found, QSet<QString>({"append", "begin", "end"}));
 }
 
 void TestEditorDisplay::test_open_miniaudio()

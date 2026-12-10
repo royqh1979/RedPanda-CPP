@@ -831,6 +831,15 @@ PStatement CppTypeResolver::memberStatement(const TypeInfo &receiver,
     return findMember(instance, memberName, evaluation).statement;
 }
 
+PStatement CppTypeResolver::memberStatement(const ClassInstance &receiver,
+                                            const QString &memberName,
+                                            EvaluationContext *evaluationContext) const
+{
+    EvaluationContext localEvaluation;
+    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : localEvaluation;
+    return findMember(receiver, memberName, evaluation).statement;
+}
+
 TypeInfo CppTypeResolver::memberType(const TypeInfo &receiver, const QString &memberName,
                                      EvaluationContext *evaluationContext) const
 {

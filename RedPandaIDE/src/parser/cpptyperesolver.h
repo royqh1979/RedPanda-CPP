@@ -196,6 +196,7 @@ public:
         bool allowModelChanges = false;
         bool allowUserDefinedConversions = true;
         bool strictPointerConversions = false;
+        ExpressionEvaluationMode expressionMode = ExpressionEvaluationMode::Complete;
         ExpressionEvalTrace *identifierTrace = nullptr;
     };
     using ClassInstance = ::ClassInstance;
@@ -216,6 +217,8 @@ public:
                                    EvaluationContext *evaluation = nullptr) const;
     PStatement findStatement(const QString &qualifiedName, const PStatement &context = {}) const;
     PStatement memberStatement(const TypeInfo &receiver, const QString &memberName,
+                               EvaluationContext *evaluation = nullptr) const;
+    PStatement memberStatement(const ClassInstance &receiver, const QString &memberName,
                                EvaluationContext *evaluation = nullptr) const;
     TypeInfo memberType(const TypeInfo &receiver, const QString &memberName,
                         EvaluationContext *evaluation = nullptr) const;

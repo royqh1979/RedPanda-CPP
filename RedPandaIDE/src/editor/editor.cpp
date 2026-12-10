@@ -1201,7 +1201,8 @@ void Editor::prepareHighlightTokens(
                 expression.append(std::move(token));
             }
             ExpressionEvalTrace trace;
-            mParser->evalExpression(mFilename, expression, scope, &trace);
+            mParser->evalExpression(mFilename, expression, scope, &trace,
+                                    ExpressionEvaluationMode::StatementIdentity);
             for (const ExpressionEvalTraceEntry &entry : trace) {
                 if (entry.tokenIndex < 0
                         || entry.tokenIndex >= unit.inputTokenIndexes.size()) {

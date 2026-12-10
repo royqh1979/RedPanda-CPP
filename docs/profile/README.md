@@ -27,6 +27,7 @@
 - `qsynedit/qsynedit-bulk-insert-deferred-result.md` — 批量插入 deferred 重解析优化。
 - `qsynedit/qsynedit-bulk-fold-delete-result.md` — 折叠块批量删除优化。
 - `qsynedit/qsynedit-reparse-loop-result.md` — 重解析内循环优化。
+- `qsynedit/qsynedit-semantic-highlight-identity-result.md` — 语义高亮终端成员身份求值的绘制、Parse 与完整 Eval 对照。
 
 ## 3. C++ Parser
 

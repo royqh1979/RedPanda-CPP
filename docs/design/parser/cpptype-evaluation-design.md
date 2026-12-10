@@ -652,6 +652,8 @@ alias 目标、函数返回类型和成员类型不得先退回 `TypeInfo` 再�
 
 类型链不改变符号的直接引用身份。EvalResult 的 statement 保留当前标识符直接引用的 Statement，invocation 单独保存实际调用候选；Alias 不因自身被查询而主动展开，只有后续成员或调用需要时才解析前缀。完整消费表达式后允许返回 Statement 已知但类型未知的部分结果，isValid() 仍只表示完整求值成功。ExpressionEvalTrace 以 tokenIndex 记录每个标识符的直接 Statement，调用决议后更新同一索引为实际函数候选，不使用表达式最终类型替代各符号身份。
 
+表达式求值分为 Complete 和 StatementIdentity 模式；只有 Editor 语义高亮使用后者。该模式中，没有目标调用括号且位于表达式末端的成员只查询直接 Statement，不解析其最终返回类型；接收者及链式中间调用仍完整求值。Parser Hint、Function Tip、goto、Rename 和其它调用方使用 Complete，实际重载匹配继续解析返回类型中的 SFINAE 条件。
+
 ### 求值上下文的共享边界
 
 每次顶层表达式求值只在栈上创建一个 `EvaluationContext`，并显式以引用传递到整个调用链：

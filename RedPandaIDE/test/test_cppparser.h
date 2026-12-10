@@ -35,6 +35,7 @@ private slots:
     void test_alias_statement_identity();
     void test_overload_statement_identity_trace();
     void test_expression_identifier_trace();
+    void test_semantic_statement_identity_eval();
     void test_parse_vars();
     void test_struct();
     void test_resolve_members_of_class_access_scope();

@@ -81,10 +81,12 @@ public:
     QList<PStatement> listLiteralOperators(const QString& fileName, int line) const;
     EvalResult evalExpression(const QString& fileName, QStringList& expression,
                               const PStatement& currentScope,
-                              ExpressionEvalTrace *trace = nullptr) const;
+                              ExpressionEvalTrace *trace = nullptr,
+                              ExpressionEvaluationMode mode = ExpressionEvaluationMode::Complete) const;
     EvalResult evalExpression(const QString &fileName, const CppTokenizer::TokenList &expression,
                               const PStatement &currentScope,
-                              ExpressionEvalTrace *trace = nullptr) const;
+                              ExpressionEvalTrace *trace = nullptr,
+                              ExpressionEvaluationMode mode = ExpressionEvaluationMode::Complete) const;
     bool evalArgumentList(const QString &fileName, const QString &argumentListText,
                           const PStatement &currentScope, QVector<TypeInfo> &arguments) const;
     PStatement findTypeDefinitionOf(const QString& fileName, const QString& typeName,
@@ -183,10 +185,12 @@ private:
     PStatement doFindStatementOf(const QString& fileName, const QStringList& expression, int line) const;
     EvalResult doEvalExpression(const QString& fileName, QStringList& expression,
                                 const PStatement& currentScope,
-                                ExpressionEvalTrace *trace = nullptr) const;
+                                ExpressionEvalTrace *trace = nullptr,
+                                ExpressionEvaluationMode mode = ExpressionEvaluationMode::Complete) const;
     EvalResult doEvalExpression(const QString &fileName, const CppTokenizer &tokenizer,
                                 const PStatement &currentScope,
-                                ExpressionEvalTrace *trace) const;
+                                ExpressionEvalTrace *trace,
+                                ExpressionEvaluationMode mode) const;
     PStatementList doFindNamespace(const QString& name, bool includeInline = false) const;
     QList<PStatement> doMembersOfStatement(const PStatement &scopeStatement) const;
     PStatement findStatementStartingFrom(const QString& fileName, const QString& phrase,

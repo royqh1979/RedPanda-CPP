@@ -45,6 +45,11 @@ struct CppEvaluationOptions {
     int cppVersion = CppVersion::Cpp17;
 };
 
+enum class ExpressionEvaluationMode {
+    Complete,
+    StatementIdentity
+};
+
 struct SourcePosition {
     int line = -1;
     int ch = -1;
