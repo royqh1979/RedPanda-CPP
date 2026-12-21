@@ -53,6 +53,7 @@ protected:
     void setTokenAttribute(const PaintHighlightToken &token) override;
 protected:
     QString getStartLineNumberString(int startLine, int endLine) override;
+    QString getLineNumberString(int line) override;
     QString getEndLineNumberString(int startLine, int endLine) override;
 private:
     QHash<QString,QString> mCssNames;

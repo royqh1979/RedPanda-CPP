@@ -137,7 +137,13 @@ void HTMLExporter::formatBeforeFirstAttribute(bool, bool, FontStyles)
 
 void HTMLExporter::formatNewLine()
 {
-    addNewLine();
+    if (mExportLineNumber) {
+        if (!mFirstAttribute)
+            formatAfterLastAttribute();
+        addData("</td></tr><tr>");
+    } else {
+        addData("<br/>");
+    }
 }
 
 QString HTMLExporter::getFooter()
@@ -209,21 +215,24 @@ void HTMLExporter::setTokenAttribute(const PaintHighlightToken &token)
 
 QString HTMLExporter::getStartLineNumberString(int startLine, int endLine)
 {
-    int maxLineNumberWidth = (QString("%1").arg(endLine).length()+1) * fontPointSize();
-    QString result =
-            QString("<table style='width:100%; border:1px; cellspacing:1px;background-color: %1; '><tr><td style=\"width: %2pt; font: %3pt '%4'; color: %5; text-align: right; padding-right: 0.5em; \">")
-            .arg(colorToHTML(mBackgroundColor))
-            .arg(maxLineNumberWidth)
-            .arg(fontPointSize())
-            .arg(replaceReservedChars(mFont.family()),
-                 colorToHTML(mLineNumberColor))
-            +lineBreak();
-    for (int i=startLine;i<=endLine;i++)
-        result+=QString("<span>%1</span><br/>").arg(i)+lineBreak();
-    result+=QString("</td><td style=\"font: %1pt '%2';\">")
+    Q_UNUSED(startLine)
+    Q_UNUSED(endLine)
+    return QString("<table style='width:100%; border:1px; cellspacing:1px;background-color: %1; '><tr>")
+            .arg(colorToHTML(mBackgroundColor));
+}
+
+QString HTMLExporter::getLineNumberString(int line)
+{
+    QString result = QString("<td style=\"font: %1pt '%2'; color: %3; text-align: right; padding-right: 0.5em; white-space: nowrap;\"><span>%4</span></td>")
             .arg(fontPointSize())
             .arg(replaceReservedChars(mFont.family()))
-            +lineBreak();
+            .arg(colorToHTML(mLineNumberColor))
+            .arg(line);
+    result += QString("<td style=\"font: %1pt '%2';\">")
+            .arg(fontPointSize())
+            .arg(replaceReservedChars(mFont.family()));
+    if (!mFirstAttribute)
+        result += QString("<span class=\"%1\">").arg(getStyleName(mSyntaxer, mLastToken));
     return result;
 }
 

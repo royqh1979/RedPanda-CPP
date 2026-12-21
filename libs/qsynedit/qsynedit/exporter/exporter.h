@@ -144,6 +144,7 @@ protected:
     QColor mLastBG;
     QColor mLastFG;
     FontStyles mLastStyle;
+    bool mFirstAttribute;
     QMap<QChar,QString> mReplaceReserved;
     QString mTitle;
     bool mUseBackground;
@@ -271,7 +272,6 @@ protected:
     double fontPointSize() const;
 private:
     QString mText;
-    bool mFirstAttribute;
     FormatTokensHandler mOnFormatTokens;
 
 };

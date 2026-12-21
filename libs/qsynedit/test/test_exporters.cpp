@@ -159,10 +159,10 @@ void TestHTMLExporter::test_line_numbers_data()
     QTest::addColumn<bool>("recalculate");
     QTest::addColumn<bool>("startFromZero");
     QTest::addColumn<QStringList>("numbers");
-    QTest::newRow("original one based") << false << false << QStringList{"2", "3"};
-    QTest::newRow("original zero based") << false << true << QStringList{"1", "2"};
-    QTest::newRow("recalculated one based") << true << false << QStringList{"1", "2"};
-    QTest::newRow("recalculated zero based") << true << true << QStringList{"0", "1"};
+    QTest::newRow("original one based") << false << false << QStringList{"2", "3", "4"};
+    QTest::newRow("original zero based") << false << true << QStringList{"1", "2", "3"};
+    QTest::newRow("recalculated one based") << true << false << QStringList{"1", "2", "3"};
+    QTest::newRow("recalculated zero based") << true << true << QStringList{"0", "1", "2"};
 }
 
 void TestHTMLExporter::test_line_numbers()
@@ -174,9 +174,18 @@ void TestHTMLExporter::test_line_numbers()
     exporter->setExportLineNumber(true);
     exporter->setRecalcLineNumber(recalculate);
     exporter->setLineNumberStartFromZero(startFromZero);
-    exporter->exportRange(makeDocument("int a;\nint b;\nint c;\nint d;"), {0, 1}, {7, 2});
+    exporter->exportRange(makeDocument("int a;\nint b;\n\nint d;"), {0, 1}, {7, 3});
     for (int i = 0; i < numbers.size(); ++i)
         QVERIFY(exporter->text().contains(QString("<span>%1</span>").arg(numbers.at(i))));
+    int tableStart = exporter->text().indexOf("<table");
+    int tableEnd = exporter->text().indexOf("</table>");
+    QVERIFY(tableStart >= 0);
+    QVERIFY(tableEnd > tableStart);
+    QString table = exporter->text().mid(tableStart, tableEnd + 8 - tableStart);
+    QVERIFY(!table.contains('\r'));
+    QVERIFY(!table.contains('\n'));
+    QVERIFY(!table.contains("<br/>"));
+    QCOMPARE(table.count("<tr>"), numbers.size());
 }
 
 void TestHTMLExporter::test_combined_text_decorations()

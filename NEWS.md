@@ -1,5 +1,6 @@
 Red Panda C++ Version 4.0
 
+  - fix: Preserve line breaks and line-number alignment when copying syntax-highlighted HTML into Microsoft Word.
   - enhancement: auto detect encoding of gdb output.
   - enhancement: Avoid unnecessary terminal member return-type evaluation during semantic highlighting.
   - fix: Preserve direct symbol identity for aliases and overloads in hints, navigation, semantic highlighting, and project rename, including dependent aliases such as basic_string::_If_sv.
