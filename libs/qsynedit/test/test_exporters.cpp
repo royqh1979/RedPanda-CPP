@@ -186,6 +186,42 @@ void TestHTMLExporter::test_line_numbers()
     QVERIFY(!table.contains('\n'));
     QVERIFY(!table.contains("<br/>"));
     QCOMPARE(table.count("<tr>"), numbers.size());
+    QCOMPARE(table.count("vertical-align: top;"), numbers.size());
+}
+
+void TestHTMLExporter::test_line_number_width_data()
+{
+    QTest::addColumn<int>("lineCount");
+    QTest::addColumn<int>("startLine");
+    QTest::addColumn<int>("endLine");
+    QTest::addColumn<bool>("recalculate");
+    QTest::addColumn<bool>("startFromZero");
+    QTest::addColumn<int>("expectedWidth");
+    QTest::newRow("single digit") << 9 << 0 << 8 << true << false << 2;
+    QTest::newRow("two digits") << 10 << 0 << 9 << true << false << 3;
+    QTest::newRow("three digits") << 100 << 0 << 99 << true << false << 4;
+    QTest::newRow("original line numbers") << 120 << 98 << 99 << false << false << 4;
+    QTest::newRow("recalculated selection") << 120 << 98 << 99 << true << false << 2;
+    QTest::newRow("zero based boundary") << 10 << 0 << 9 << true << true << 2;
+}
+
+void TestHTMLExporter::test_line_number_width()
+{
+    QFETCH(int, lineCount);
+    QFETCH(int, startLine);
+    QFETCH(int, endLine);
+    QFETCH(bool, recalculate);
+    QFETCH(bool, startFromZero);
+    QFETCH(int, expectedWidth);
+    auto exporter = makeHTMLExporter();
+    exporter->setExportLineNumber(true);
+    exporter->setRecalcLineNumber(recalculate);
+    exporter->setLineNumberStartFromZero(startFromZero);
+    exporter->exportRange(makeDocument(makeLargeSource(lineCount)),
+                          {0, startLine}, {INT_MAX, endLine});
+
+    QString width = QString("width: %1em;").arg(expectedWidth);
+    QCOMPARE(exporter->text().count(width), endLine - startLine + 1);
 }
 
 void TestHTMLExporter::test_line_number_whitespace()

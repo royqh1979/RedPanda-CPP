@@ -15,6 +15,8 @@ private slots:
     void test_write_errors();
     void test_line_numbers_data();
     void test_line_numbers();
+    void test_line_number_width_data();
+    void test_line_number_width();
     void test_line_number_whitespace();
     void test_combined_text_decorations();
     void test_line_format_tokens();

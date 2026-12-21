@@ -216,14 +216,15 @@ void HTMLExporter::setTokenAttribute(const PaintHighlightToken &token)
 QString HTMLExporter::getStartLineNumberString(int startLine, int endLine)
 {
     Q_UNUSED(startLine)
-    Q_UNUSED(endLine)
+    mLineNumberWidth = QString::number(endLine).length() + 1;
     return QString("<table style='width:100%; border:1px; cellspacing:1px;background-color: %1; '><tr>")
             .arg(colorToHTML(mBackgroundColor));
 }
 
 QString HTMLExporter::getLineNumberString(int line)
 {
-    QString result = QString("<td style=\"font: %1pt '%2'; color: %3; text-align: right; padding-right: 0.5em; white-space: nowrap;\"><span>%4</span></td>")
+    QString result = QString("<td style=\"width: %1em; font: %2pt '%3'; color: %4; text-align: right; vertical-align: top; padding-right: 0.5em; white-space: nowrap;\"><span>%5</span></td>")
+            .arg(mLineNumberWidth)
             .arg(fontPointSize())
             .arg(replaceReservedChars(mFont.family()))
             .arg(colorToHTML(mLineNumberColor))

@@ -3291,6 +3291,10 @@ void TestQSyneditDisplay::test_multi_line_setline_background_layout()
 {
     EditorOptions options = mEdit->getOptions();
     const EditorOptions oldOptions = options;
+    auto restore = finally([this, oldOptions] {
+        mEdit->hide();
+        mEdit->setOptions(oldOptions);
+    });
     options.setFlag(EditorOption::WordWrap, true);
     mEdit->setOptions(options);
     QStringList lines = makeLines(120);
@@ -3324,7 +3328,8 @@ void TestQSyneditDisplay::test_multi_line_setline_background_layout()
     };
 
     setLines(80, 3, QString(500, 'x'));
-    QCOMPARE(mEdit->mWrapJobState->jobsInFlight, 1);
+    QCOMPARE(mEdit->mWrapJobState->latestContentVersion,
+             mEdit->document()->contentVersion());
     QVERIFY(!mEdit->mWrapAllComputed);
     expectPendingEstimates(80, 3);
 
@@ -3341,14 +3346,12 @@ void TestQSyneditDisplay::test_multi_line_setline_background_layout()
     expectRowMapping();
 
     setLines(80, 3, "x");
-    QCOMPARE(mEdit->mWrapJobState->jobsInFlight, 1);
+    QCOMPARE(mEdit->mWrapJobState->latestContentVersion,
+             mEdit->document()->contentVersion());
     expectPendingEstimates(80, 3);
     drainLayoutJobs();
     QCOMPARE(mEdit->mMaxLineWidthSeq, mEdit->document()->getLineSeq(5));
     expectRowMapping();
-
-    mEdit->hide();
-    mEdit->setOptions(oldOptions);
 }
 
 void TestQSyneditDisplay::test_max_width_notifications()
@@ -3392,7 +3395,8 @@ void TestQSyneditDisplay::test_max_width_notifications()
     mEdit->properSetLine(0, QString(1000, 'a'), false);
     mEdit->properSetLine(1, QString(1200, 'b'), true);
     mEdit->document()->endUpdate();
-    QCOMPARE(mEdit->mWrapJobState->jobsInFlight, 1);
+    QCOMPARE(mEdit->mWrapJobState->latestContentVersion,
+             mEdit->document()->contentVersion());
     QCOMPARE(rangeSpy.count(), 0);
     drainLayoutJobs();
     QTRY_COMPARE(rangeSpy.count(), 1);
@@ -3403,7 +3407,8 @@ void TestQSyneditDisplay::test_max_width_notifications()
     mEdit->properSetLine(0, QString(10, 'a'), false);
     mEdit->properSetLine(1, QString(20, 'b'), true);
     mEdit->document()->endUpdate();
-    QCOMPARE(mEdit->mWrapJobState->jobsInFlight, 1);
+    QCOMPARE(mEdit->mWrapJobState->latestContentVersion,
+             mEdit->document()->contentVersion());
     QCOMPARE(rangeSpy.count(), 0);
     drainLayoutJobs();
     QTRY_COMPARE(rangeSpy.count(), 1);
