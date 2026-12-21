@@ -228,7 +228,7 @@ QString HTMLExporter::getLineNumberString(int line)
             .arg(replaceReservedChars(mFont.family()))
             .arg(colorToHTML(mLineNumberColor))
             .arg(line);
-    result += QString("<td style=\"font: %1pt '%2';\">")
+    result += QString("<td style=\"font: %1pt '%2'; white-space: pre;\">")
             .arg(fontPointSize())
             .arg(replaceReservedChars(mFont.family()));
     if (!mFirstAttribute)

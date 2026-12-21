@@ -188,6 +188,22 @@ void TestHTMLExporter::test_line_numbers()
     QCOMPARE(table.count("<tr>"), numbers.size());
 }
 
+void TestHTMLExporter::test_line_number_whitespace()
+{
+    auto exporter = makeHTMLExporter();
+    exporter->setExportLineNumber(true);
+    exporter->exportAll(makeDocument("    int value;\n\treturn value;"));
+
+    int tableStart = exporter->text().indexOf("<table");
+    int tableEnd = exporter->text().indexOf("</table>");
+    QVERIFY(tableStart >= 0);
+    QVERIFY(tableEnd > tableStart);
+    QString table = exporter->text().mid(tableStart, tableEnd + 8 - tableStart);
+    QCOMPARE(table.count("white-space: pre;"), 2);
+    QVERIFY(table.contains(">    int value;</span>"));
+    QVERIFY(table.contains(">    return value;</span>"));
+}
+
 void TestHTMLExporter::test_combined_text_decorations()
 {
     auto exporter = makeHTMLExporter();
