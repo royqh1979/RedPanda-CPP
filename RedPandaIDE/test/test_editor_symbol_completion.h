@@ -63,6 +63,8 @@ private slots:
     void test_input_asterisk_in_rawstring_end();
 
     void test_input_periods1();
+    void test_unknown_receiver_hides_existing_completion_data();
+    void test_unknown_receiver_hides_existing_completion();
     void test_input_periods_in_comments();
     void test_input_periods_in_string();
 

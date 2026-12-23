@@ -1,5 +1,6 @@
 Red Panda C++ Version 4.0
 
+  - fix: Do not reuse ordinary completion candidates when member resolution fails.
   - fix: Preserve boundary ancestors when returning from nested includes.
   - fix: Rebuild included replay records and statements together when invalidating a header hierarchy.
   - enhancement: Own statements through their scope tree and remove global statement-list scans from invalidation.
