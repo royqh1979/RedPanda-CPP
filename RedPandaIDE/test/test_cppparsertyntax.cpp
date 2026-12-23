@@ -248,7 +248,7 @@ void TestCppParserSyntax::test_gnu_declaration_extensions()
         init_parser();
         if (compilerType == CppCompilerType::Clang)
             mParser->addHardDefineByLine("#define __clang__ 1");
-        QCOMPARE(mParser->compilerType(), compilerType);
+        QCOMPARE(mParser->parsingOptions().compilerType, compilerType);
         QTemporaryDir tmp;
         QVERIFY(tmp.isValid());
         QString file = tmp.filePath("extension.cpp");

@@ -203,9 +203,9 @@ public:
     using PTemplateBindingFrame = ::PTemplateBindingFrame;
 
     explicit CppTypeResolver(const StatementModel &model, EvaluationContext *evaluation = nullptr,
-                             const CppEvaluationOptions &options = {});
+                             const CppParsingOptions &options = {});
     CppTypeResolver(const StatementModel &model, EvaluationContext *evaluation,
-                    const CppEvaluationOptions &options, const ParsedFileInfo *fileInfo);
+                    const CppParsingOptions &options, const ParsedFileInfo *fileInfo);
 
     TypeInfo resolve(const TypeInfo &type, const TemplateBindings &bindings = {},
                      const PStatement &context = {}, EvaluationContext *evaluation = nullptr) const;
@@ -444,7 +444,7 @@ private:
 
     const StatementModel &mModel;
     EvaluationContext *mEvaluation;
-    CppEvaluationOptions mOptions;
+    CppParsingOptions mOptions;
     const ParsedFileInfo *mFileInfo;
 };
 

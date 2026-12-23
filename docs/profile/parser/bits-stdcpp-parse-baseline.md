@@ -190,3 +190,18 @@ Statement 比第 2 节净增 15 项已逐项核对：`numeric_limits<unsigned __
 单位均为 ms。三次 Statement 数量均为 **61366**。第 9 节旧记录的完整解析中位数为 961 ms、Statement 为 61363；本次中位数高 38 ms（约 4.0%），Statement 多 3 项，但两个工作区之间包含其它主干变化，不是相邻提交 A/B，不能把耗时或数量差异直接归因于本次修复。
 
 本次专项 StatementBuilder、语法资源、补全/类浏览器和 Rename 测试均通过；Release 与 Debug 全量 CTest 均为 **7/7** 通过。完整标准库目标、根切换和重扫一致性检查随 Release 全量目标通过。
+
+## 11. 2026-12-23 CppParsingOptions 配置统一验收
+
+本次将解析语言、GCC/Clang 家族、C 标准和 C++ 标准统一为 Preprocessor 持有的 `CppParsingOptions`，并迁移既有标准查询。工具链、输入和运行方法与第 10 节相同；三个独立 Release 进程直接运行，设置 `LC_ALL=C`，无详细 profile 插桩和并发构建。
+
+| 次数 | Preprocess | Tokenize | Parse declarations | Build statements | Declaration 合计 | 完整解析 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 320 | 108 | 306 | 88 | 609 | 1038 |
+| 2 | 336 | 108 | 301 | 88 | 599 | 1044 |
+| 3 | 327 | 107 | 308 | 85 | 604 | 1040 |
+| **中位数** | **327** | **108** | **306** | **88** | **604** | **1040** |
+
+单位均为 ms。三次 Statement 数量均为 **61366**，与第 10 节一致，接口重构未改变本场景解析结果。完整解析中位数比第 10 节的 999 ms 高 41 ms（约 4.1%），预处理、tokenize、声明解析和 Statement 构建中位数分别变化 +14、+4、+15、+8 ms；两个工作区不是同进程严格 A/B，不能把这些波动全部归因于配置快照成本。
+
+配置专项覆盖默认 C++17、C/C++ 标准隔离、C 版本宏后缀、Clang 探测、reset 保留语言和 C++23 指令行为。Release 与 Debug 全量 CTest 均为 **7/7** 通过，完整标准库目标随 Release 通过。

@@ -31,15 +31,6 @@
 using GetFileStreamFunc = std::function<bool (const QString&, QStringList&, int &)>;
 using GetFileVersionFunc = std::function<int (const QString&)>;
 
-enum class ParserLanguage {
-    None,
-    C,
-    CPlusPlus,
-#ifdef ENABLE_SDCC
-    SDCC,
-#endif
-};
-
 inline uint qHash(const ParserLanguage& value, uint seed) {
     return qHash((int)value, seed);
 }

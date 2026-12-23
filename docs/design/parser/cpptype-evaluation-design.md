@@ -250,7 +250,7 @@ STL 依据：
 
 ## 有限约束的 lazy eval
 
-约束只在表达式求值需要筛选候选或展开受限别名时计算，不在声明解析阶段实例化或求值。`__cplusplus` 是唯一版本依据；未提供该宏时默认 C++17。版本号使用 `CppVersion::Cpp11/Cpp17/Cpp20/Cpp23` 常量。只有版本至少为 C++20 时才把模板声明前和函数 declarator 后的 requires 原文保存到 DeclarationInfo/Statement，旧版本仍只跳过。受限常量变量模板在同一版本条件下保存初始化式，供约束求值使用。Preprocessor 将实际编译器类型和版本通过 `CppEvaluationOptions` 传给 StatementBuilder 和 Resolver；StatementModel 不保存语言配置。即使存在约束文本，C++17 及更早版本仍忽略约束。
+约束只在表达式求值需要筛选候选或展开受限别名时计算，不在声明解析阶段实例化或求值。`__cplusplus` 是 C++ 标准值依据，未提供该宏时默认 C++17；`__STDC_VERSION__` 独立记录 C 标准，未知时不猜测。版本号使用 `CppVersion::Cpp11/Cpp17/Cpp20/Cpp23` 与 `CVersion::C99/C11/C17/C23` 等整数常量。`CppParsingOptions::supportsCppStandard()` 同时检查当前语言和最低版本，只有 C++20 及更高模式才把模板声明前和函数 declarator 后的 requires 原文保存到 DeclarationInfo/Statement，旧版本仍只跳过；C 模式不会因另一字段的数值误开启 C++ 约束。受限常量变量模板在同一条件下保存初始化式。Preprocessor 将唯一配置快照传给 StatementBuilder 和 Resolver；StatementModel 不保存语言配置。即使存在约束文本，C++17 及更早版本仍忽略约束。
 
 trait 与编译器内建分开组织。标准 trait 从 C++11 起启用，并按 GCC、Clang 各自的可用 trait 集合一次分派；Clang 集合额外包含当前支持的 triviality traits、copy/move/default constructible 和 libc++ 的 `__has_iterator_typedefs`。类型内建与常量内建也分别按 GCC、Clang 的实际支持集合选择，共有的 `__is_array` 在两个集合中分别登记，命中后不再重复判断编译器。
 

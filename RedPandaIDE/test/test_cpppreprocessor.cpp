@@ -324,10 +324,74 @@ void TestCppPreprocessor::test_cpp_version_value()
     CppPreprocessor preprocessor;
     for (int version : {199711, 201103, 201402, 201703, 202002, 202302, 202400}) {
         preprocessor.resetForReuse();
-        QCOMPARE(preprocessor.cppVersion(), CppVersion::Cpp17);
+        QCOMPARE(preprocessor.parsingOptions().cppVersion, CppVersion::Cpp17);
         preprocessor.addHardDefineByLine(QString("#define __cplusplus %1L").arg(version));
-        QCOMPARE(preprocessor.cppVersion(), version);
+        QCOMPARE(preprocessor.parsingOptions().cppVersion, version);
     }
+}
+
+void TestCppPreprocessor::test_c_version_value()
+{
+    CppPreprocessor preprocessor;
+    for (int version : {199901, 201112, 201710, 202311, 202400}) {
+        preprocessor.resetForReuse();
+        QCOMPARE(preprocessor.parsingOptions().cVersion, CVersion::Unknown);
+        preprocessor.addHardDefineByLine(QString("#define __STDC_VERSION__ %1L").arg(version));
+        QCOMPARE(preprocessor.parsingOptions().cVersion, version);
+    }
+}
+
+void TestCppPreprocessor::test_parsing_options()
+{
+    CppParsingOptions options;
+    QVERIFY(options.isCPlusPlus());
+    QVERIFY(!options.isC());
+    QVERIFY(options.supportsCppStandard(CppVersion::Cpp11));
+    QVERIFY(options.supportsCppStandard(CppVersion::Cpp17));
+    QVERIFY(!options.supportsCppStandard(CppVersion::Cpp20));
+    QVERIFY(!options.supportsCStandard(199901));
+    QCOMPARE(options.compilerType, CppCompilerType::GCC);
+
+    options.language = ParserLanguage::C;
+    options.cVersion = CVersion::C11;
+    options.cppVersion = CppVersion::Cpp23;
+    QVERIFY(options.isC());
+    QVERIFY(!options.isCPlusPlus());
+    QVERIFY(options.supportsCStandard(CVersion::C99));
+    QVERIFY(options.supportsCStandard(CVersion::C11));
+    QVERIFY(!options.supportsCStandard(CVersion::C17));
+    QVERIFY(!options.supportsCppStandard(CppVersion::Cpp11));
+
+    options.language = ParserLanguage::None;
+    QVERIFY(!options.isC());
+    QVERIFY(!options.isCPlusPlus());
+    QVERIFY(!options.supportsCStandard(CVersion::C99));
+    QVERIFY(!options.supportsCppStandard(CppVersion::Cpp11));
+#ifdef ENABLE_SDCC
+    options.language = ParserLanguage::SDCC;
+    QVERIFY(options.isC());
+    QVERIFY(options.supportsCStandard(CVersion::C11));
+#endif
+
+    CppPreprocessor preprocessor;
+    preprocessor.setLanguage(ParserLanguage::C);
+    preprocessor.addHardDefineByLine("#define __STDC_VERSION__ 201710L");
+    preprocessor.addHardDefineByLine("#define __cplusplus 202002L");
+    preprocessor.addHardDefineByLine("#define __clang__ 1");
+    options = preprocessor.parsingOptions();
+    QCOMPARE(options.language, ParserLanguage::C);
+    QCOMPARE(options.compilerType, CppCompilerType::Clang);
+    QCOMPARE(options.cVersion, CVersion::C17);
+    QCOMPARE(options.cppVersion, CppVersion::Cpp20);
+    QVERIFY(options.supportsCStandard(CVersion::C17));
+    QVERIFY(!options.supportsCppStandard(CppVersion::Cpp20));
+
+    preprocessor.resetForReuse();
+    options = preprocessor.parsingOptions();
+    QCOMPARE(options.language, ParserLanguage::C);
+    QCOMPARE(options.compilerType, CppCompilerType::GCC);
+    QCOMPARE(options.cVersion, CVersion::Unknown);
+    QCOMPARE(options.cppVersion, CppVersion::Cpp17);
 }
 
 QStringList TestCppPreprocessor::filterIncludes(const QStringList &text)

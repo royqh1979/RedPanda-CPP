@@ -227,7 +227,7 @@ void TestCppParserPublicApiBaseline::verifyAndProfile(const QString &stem)
     for (const ApiEntry &entry : entries) {
         if (statementExists(mParser, entry.name))
             continue;
-        if (isImplementationGap(entry.name, mParser->compilerType())) {
+        if (isImplementationGap(entry.name, mParser->parsingOptions().compilerType)) {
             implementationGaps.append(entry.kind + "\t" + entry.name);
         } else if (entry.kind == "constructor" || entry.kind == "destructor"
                    || isImplicitSpecialAssignment(entry.name)) {

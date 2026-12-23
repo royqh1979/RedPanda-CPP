@@ -721,13 +721,13 @@ CppTypeResolver::EvaluationContext::EvaluationContext()
 }
 
 CppTypeResolver::CppTypeResolver(const StatementModel &model, EvaluationContext *evaluation,
-                                 const CppEvaluationOptions &options)
+                                 const CppParsingOptions &options)
     : CppTypeResolver(model, evaluation, options, nullptr)
 {
 }
 
 CppTypeResolver::CppTypeResolver(const StatementModel &model, EvaluationContext *evaluation,
-                                 const CppEvaluationOptions &options,
+                                 const CppParsingOptions &options,
                                  const ParsedFileInfo *fileInfo)
     : mModel(model), mEvaluation(evaluation), mOptions(options), mFileInfo(fileInfo)
 {
@@ -735,13 +735,13 @@ CppTypeResolver::CppTypeResolver(const StatementModel &model, EvaluationContext 
 
 bool CppTypeResolver::supportsConstantTrait(const QString &traitName) const
 {
-    return mOptions.cppVersion >= CppVersion::Cpp11
+    return mOptions.supportsCppStandard(CppVersion::Cpp11)
             && constantTraitsForCompiler(mOptions.compilerType).contains(traitName);
 }
 
 bool CppTypeResolver::supportsTypeTrait(const QString &traitName) const
 {
-    return mOptions.cppVersion >= CppVersion::Cpp11
+    return mOptions.supportsCppStandard(CppVersion::Cpp11)
             && typeTraitsForCompiler(mOptions.compilerType).contains(traitName);
 }
 
@@ -4060,7 +4060,7 @@ ConstraintSatisfaction CppTypeResolver::constraintsSatisfied(
         const PStatement &statement, const PTemplateBindingFrame &bindings,
         const PStatement &context, EvaluationContext &evaluation) const
 {
-    if (mOptions.cppVersion < CppVersion::Cpp20)
+    if (!mOptions.supportsCppStandard(CppVersion::Cpp20))
         return ConstraintSatisfaction::Satisfied;
     if (!statement || statement->kind == StatementKind::Namespace
             || statement->kind == StatementKind::InlineAlias) {

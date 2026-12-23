@@ -18,7 +18,7 @@ REDPANDA_PARSER_EXTENSION_AUDIT=audit.tsv \
 
 ## 2. 当前已验证的形式与边界
 
-Preprocessor 根据 hard define `__clang__` 判定 Clang，否则保持 GCC。CppParser 以同一份 `CppEvaluationOptions` 构造 CppSyntaxParser/CppDeclarationParser，并通过既有 Builder 路径传给 Resolver；模板实参的临时解析器和函数体子解析器也继承该配置。声明说明符、类型限定符和指针修饰符分别使用静态标准、GCC、Clang `QSet<QString>`：先查标准集合，再按当前编译器查对应集合，不使用统一跳过或重复字符串链。
+Preprocessor 根据 hard define `__clang__` 判定 Clang，否则保持 GCC。CppParser 以同一份 `CppParsingOptions` 构造 CppSyntaxParser/CppDeclarationParser，并通过既有 Builder 路径传给 Resolver；模板实参的临时解析器和函数体子解析器也继承该配置。声明说明符、类型限定符和指针修饰符分别使用静态标准、GCC、Clang `QSet<QString>`：先查标准集合，再按当前编译器查对应集合，不使用统一跳过或重复字符串链。
 
 集合归属经过两套真实编译器的最小编译验证。下表未特别标注的 GNU 形式为两者共有；`__vectorcall` 仅 Clang 接受，`__forceinline`、`__ptr64`、`__unaligned` 属于 Clang 的 MS extensions 能力。当前配置只区分 GCC/Clang，不另建 MS extensions 开关或 MSVC 语义模型。
 

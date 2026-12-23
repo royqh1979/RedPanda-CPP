@@ -25,7 +25,7 @@ public:
     using AnonymousTypeNameGenerator = std::function<QString()>;
 
     explicit CppSyntaxParser(CppTokenCursor &cursor,
-                             const CppEvaluationOptions &options = {},
+                             const CppParsingOptions &options = {},
                              AnonymousTypeNameGenerator anonymousTypeNameGenerator = {});
     bool parseDeclaration(DeclarationInfo &result);
     bool parseBlock(DeclarationInfo &result);
