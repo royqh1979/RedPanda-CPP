@@ -66,3 +66,11 @@ struct MemberTemplates
         std::basic_string<CharT> s;
     };
 };
+
+struct ElaboratedNode
+{
+    int value;
+    struct ElaboratedNode *next;
+};
+
+struct ElaboratedNode elaboratedValue;

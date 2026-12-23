@@ -31,6 +31,7 @@ private slots:
     void test_rename_project_after_partial_occurrence_replay();
     void test_rename_project_after_include_order_replay_mismatch();
     void test_rename_class_constructor_destructor();
+    void test_rename_elaborated_struct_type();
     void test_rename_overload_subset();
     void test_rename_overload_name_conflict_uses_signature();
     void test_rename_name_conflict_checks_all_targets();

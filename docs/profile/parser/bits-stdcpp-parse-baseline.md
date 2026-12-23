@@ -173,3 +173,20 @@ Statement 比第 2 节净增 15 项已逐项核对：`numeric_limits<unsigned __
 | **中位数** | **310** | **89** | **81** | **103** | **394** | **795** |
 
 单位均为 ms。三次 Statement 数量均为 **57135**。完整解析中位数与第 8 节的 791 ms 接近；这不是相邻提交 A/B，不能将差异归因于本次结构化调整。
+
+## 10. 2026-12-23 elaborated type 声明修复验收
+
+本次修复 `struct Node value;` 和类体内 `struct Node *next;` 的声明分派，使它们进入普通声明产生式。GCC 15.3 + libstdc++，C++17，Qt 5 Release；三个独立进程各执行一次 `test_standard_library_parse_baseline`，直接运行并设置 `LC_ALL=C`，不使用详细 profile 插桩。
+
+首次冷运行为完整解析 3007 ms、预处理 2306 ms，属于明显离群值，不纳入下表稳定结果。
+
+| 次数 | Preprocess | Tokenize | Parse declarations | Build statements | Declaration 合计 | 完整解析 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 315 | 104 | 339 | 80 | 637 | 1057 |
+| 2 | 313 | 104 | 291 | 80 | 580 | 999 |
+| 3 | 308 | 101 | 289 | 80 | 572 | 983 |
+| **中位数** | **313** | **104** | **291** | **80** | **580** | **999** |
+
+单位均为 ms。三次 Statement 数量均为 **61366**。第 9 节旧记录的完整解析中位数为 961 ms、Statement 为 61363；本次中位数高 38 ms（约 4.0%），Statement 多 3 项，但两个工作区之间包含其它主干变化，不是相邻提交 A/B，不能把耗时或数量差异直接归因于本次修复。
+
+本次专项 StatementBuilder、语法资源、补全/类浏览器和 Rename 测试均通过；Release 与 Debug 全量 CTest 均为 **7/7** 通过。完整标准库目标、根切换和重扫一致性检查随 Release 全量目标通过。

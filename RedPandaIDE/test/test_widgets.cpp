@@ -2095,6 +2095,53 @@ void TestWidgets::test_anonymous_type_lookup_completion_and_eval()
              aliasTypeName);
 }
 
+void TestWidgets::test_elaborated_struct_member_completion()
+{
+    const QString fileName = "elaborated_struct.cpp";
+    mParser->setOnGetFileStream([](const QString &, QStringList &buffer, int &) {
+        buffer = QStringList{
+            "struct Node {",
+            "    int xxx;",
+            "    struct Node *next;",
+            "};",
+            "int main() {",
+            "    struct Node zzz;",
+            "    zzz.",
+            "}"
+        };
+        return true;
+    }, [](const QString &) { return 1; });
+    CppParser::parseFileBlocking(mParser, fileName, "");
+
+    PStatement node = mParser->findStatement("Node");
+    QVERIFY(node && node->kind == StatementKind::Class);
+    QVERIFY(mParser->findStatement("Node::xxx"));
+    QVERIFY(mParser->findStatement("Node::next"));
+    QVERIFY(mParser->findStatementOf(fileName, "zzz", 6));
+
+    CodeCompletionPopup popup(mColorManager.get(), nullptr);
+    popup.setParser(mParser);
+    QCOMPARE(completionNames(popup, "zzz", fileName, CodeCompletionType::Normal,
+                             {}, {}, {}, 6),
+             QSet<QString>({"xxx", "next"}));
+
+    PStatement scope = mParser->findScopeStatement(fileName, 6);
+    QStringList expression{"zzz", ".", "next"};
+    EvalResult evaluated = mParser->evalExpression(fileName, expression, scope);
+    QVERIFY(evaluated.isValid());
+    QCOMPARE(evaluated.type.declaration.lock(), node);
+    QCOMPARE(evaluated.type.derivations.count(), 1);
+    QCOMPARE(evaluated.type.derivations.first().kind, TypeDerivationKind::Pointer);
+
+    ClassBrowserModel model;
+    model.setParser(mParser);
+    model.setCurrentFile(fileName);
+    model.fillStatements();
+    QModelIndex nodeIndex = findNode(model, {}, "Node");
+    QVERIFY(nodeIndex.isValid());
+    QCOMPARE(childCommands(model, nodeIndex), QSet<QString>({"xxx", "next"}));
+}
+
 void TestWidgets::test_unscoped_enum_completion_and_class_browser()
 {
     const QString fileName = "enum_completion.cpp";
