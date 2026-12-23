@@ -44,6 +44,11 @@ bool isAtom(const Token &token)
     return primaryKeywords.contains(token.text);
 }
 
+bool isElaboratedKeyword(const QString &text)
+{
+    return text == "class" || text == "struct" || text == "union" || text == "enum";
+}
+
 bool isMemberOperator(const QString &text)
 {
     return text == "." || text == "->" || text == "::"
@@ -344,7 +349,16 @@ ExtractionResult extractTokens(const QSynedit::QSynEdit *editor,
                 continue;
             }
         }
-        if (token.text == "new" && memberChain) {
+        if (isElaboratedKeyword(token.text)) {
+            expression.append(token);
+            Token previous;
+            if ((token.text == "class" || token.text == "struct")
+                    && stream.peek(previous) && previous.text == "enum") {
+                stream.next(previous);
+                expression.append(previous);
+            }
+            nextIndex = stream.index();
+        } else if (token.text == "new" && memberChain) {
             expression.append(token);
         } else {
             nextIndex = stream.index() - 1;

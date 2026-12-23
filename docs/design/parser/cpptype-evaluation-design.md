@@ -320,6 +320,8 @@ Eval 创建 Lambda 的路径已删除。`allowModelChanges` 仅表示构建期�
 - 每一段自己的名字和模板实参；
 - 段间的 `::` 和可选 `template` 关键字。
 
+`TypeNameSegment::elaboratedKind` 保留 class/struct/union/enum 语境。普通名称查找与 elaborated 查找使用不同候选规则：`struct Other` 不得通过名为 Other 的 typedef/using 间接取得实际类型；C 的普通 `Node` 可取得 typedef，而 `struct Node` 必须取得 tag。class/struct 可引用非 union Class，union/enum 必须匹配实际类别。该类别进入声明查询缓存键，普通命中不能污染 elaborated 查询。表达式引用提取保留这些前缀，C Rename 禁止 tag 与 Alias 仅因声明范围相同而互相匹配。
+
 现有 `qualifiedName` 保留当前查找语义，现有 `templateArguments` 只用于当前单段实体化路径，
 不得把它当作完整多段限定名的实参集合。完整原文是后续模板求值的输入，统一通过轻量
 `splitQualifiedName()` 分段。该函数直接扫描原始字符串，只在非引号、非括号且非模板嵌套层的

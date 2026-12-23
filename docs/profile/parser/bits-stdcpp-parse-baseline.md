@@ -231,3 +231,39 @@ Statement 比第 2 节净增 15 项已逐项核对：`numeric_limits<unsigned __
 | 当前提交 | 311 | 100 | 282 | 79 | 570 | 984 |
 
 当前提交第 6 轮 tokenize 为 144 ms、完整解析为 1026 ms，是该轮离群值；中位数不受单轮离群值支配。当前与父提交完整解析中位数只差 **1 ms（约 0.1%）**，阶段差异也处于本轮波动范围内。第 11 节的 4.1% 差异在相邻提交交替测量中未复现，因此没有证据表明统一配置快照造成可辨识的 Parse 性能回退，不据此增加额外优化或缓存。
+
+## 13. 2026-12-23 C/C++ typedef 身份与 Rename 验收
+
+本次实现 C/C++ typedef 身份、多 declarator、匿名 derivations、elaborated 查找和 Rename。GCC 15.3 + libstdc++、C++17、Qt 5 Release，三个独立进程直接运行，设置 `LC_ALL=C`，无详细插桩和并发构建。
+
+首版实现为识别同名 using 重新声明，对每条 using alias 都执行完整目标类型解析，导致 Statement 构建达到 170–173 ms、完整 Parse 为 1122/1146/1136 ms。随后先使用声明文本排除目标名不同的 alias，只对可能同名的少数情况执行解析，不改变其它语义。
+
+| 次数 | Preprocess | Tokenize | Parse declarations | Build statements | Declaration 合计 | 完整解析 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 302 | 107 | 305 | 95 | 610 | 1020 |
+| 2 | 306 | 108 | 291 | 91 | 595 | 1011 |
+| 3 | 309 | 107 | 282 | 92 | 591 | 1008 |
+| **中位数** | **306** | **108** | **291** | **92** | **595** | **1011** |
+
+单位均为 ms。按目标名预筛后，Statement 构建中位数从首版约 172 ms 降至 92 ms，完整 Parse 从首版约 1136 ms 降至 1011 ms。与第 12 节配置统一后的 984 ms 相比高 27 ms（约 2.7%）；这不是同进程严格 A/B，且本次包含此前未解析的独立 typedef 和新的身份处理，不把全部差值解释为单一指令成本。
+
+三次 Statement 数量均为 **61356**，比第 12 节净少 10。该值是 C++ 同名冗余别名折叠与此前遗漏的独立 typedef 恢复解析共同形成的净变化，不声称恰好只删除 10 项。完整标准库公开接口、根切换和重扫一致性测试通过。
+
+专项覆盖 `Node, *PNode`、独立前置 typedef、C/C++ 普通与 elaborated 查找、const 前后位置、匿名 struct/union/enum 指针与数组、多 TU Rename、C tag/typedef 独立 Rename 和 Undo/Redo。Release 与 Debug 全量 CTest 均为 **7/7** 通过。
+
+## 14. using alias RHS 构建期解析移除
+
+第 13 节虽通过目标名预筛消除了普遍性能开销，但同名 elaborated using 仍调用完整 Resolver。该操作并非语义所需：`using Node = struct Node` 直接生成 declaration-only Class candidate 并复用 `mergeDeclaration()`；无前置 Class 时同样创建 incomplete Class。普通 typedef/using alias 只保存目标 TypeInfo，Builder 不查找或解析 RHS。
+
+新增测试覆盖无前置 `using Standalone = struct Standalone` 后与后续定义合并，以及 `using UnknownAlias = MissingType` 不依赖目标存在。语法资源同步覆盖无前置 elaborated using。
+
+最终三个独立 Release 进程结果如下，工具链和输入不变，设置 `LC_ALL=C`，无并发构建：
+
+| 次数 | Preprocess | Tokenize | Parse declarations | Build statements | Declaration 合计 | 完整解析 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 309 | 112 | 293 | 83 | 585 | 1009 |
+| 2 | 314 | 115 | 293 | 86 | 585 | 1016 |
+| 3 | 319 | 115 | 286 | 87 | 588 | 1024 |
+| **中位数** | **314** | **115** | **293** | **86** | **585** | **1016** |
+
+单位均为 ms，Statement 三次均为 **61356**。Statement 构建中位数由第 13 节的 92 ms 降至 86 ms；完整 Parse 与第 13 节的 1011 ms 相差 5 ms，属于本轮波动。首版约 172 ms 的构建成本已不再存在，且实现不依赖 RHS 查找或实例化。

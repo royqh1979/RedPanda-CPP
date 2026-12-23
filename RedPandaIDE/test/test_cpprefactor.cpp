@@ -868,6 +868,128 @@ void TestCppRefactor::test_rename_elaborated_struct_type()
              }));
 }
 
+void TestCppRefactor::test_rename_cpp_named_struct_typedef_project()
+{
+    QString header = QDir::current().absoluteFilePath("tmp/named_struct_typedef.h");
+    QString a = QDir::current().absoluteFilePath("tmp/named_struct_a.cpp");
+    QString b = QDir::current().absoluteFilePath("tmp/named_struct_b.cpp");
+    mFiles[header] = QStringList{
+        "typedef struct Node {",
+        "    int xxx;",
+        "    struct Node *next;",
+        "} Node, *PNode;",
+        "typedef struct Node Other;",
+        "using Alias = Node;",
+    };
+    mFiles[a] = QStringList{
+        "#include \"named_struct_typedef.h\"",
+        "void a(){Node yyy; struct Node zzz; PNode p=&yyy; Other other; Alias alias;}",
+    };
+    mFiles[b] = QStringList{
+        "#include \"named_struct_typedef.h\"",
+        "void b(){Node yyy; struct Node zzz; PNode p=&yyy; Other other; Alias alias;}",
+    };
+    setProjectFiles({header, a, b});
+    CppParser::parseFileBlocking(mParser, header, "");
+    auto editor = makeEditor(header);
+    CppRefactor refactor(mProject, [this](const QString &fileName, QStringList &buffer) {
+        if (!mFiles.contains(fileName))
+            return false;
+        buffer = mFiles.value(fileName);
+        return true;
+    });
+    const QStringList original = editor->content();
+    const QStringList renamed{
+        "typedef struct Entity {",
+        "    int xxx;",
+        "    struct Entity *next;",
+        "} Entity, *PNode;",
+        "typedef struct Entity Other;",
+        "using Alias = Entity;",
+    };
+    QCOMPARE(refactor.renameSymbol(editor.get(), {2, 3}, "Entity"), RenameResult::Success);
+    QCOMPARE(editor->content(), renamed);
+    for (const QString &path : {a, b}) {
+        QFile input(path);
+        QVERIFY(input.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(input.readAll()).replace("\r\n", "\n").trimmed().split('\n'),
+                 QStringList({"#include \"named_struct_typedef.h\"",
+                              path == a
+                              ? "void a(){Entity yyy; struct Entity zzz; PNode p=&yyy; Other other; Alias alias;}"
+                              : "void b(){Entity yyy; struct Entity zzz; PNode p=&yyy; Other other; Alias alias;}"}));
+    }
+    editor->undo();
+    QCOMPARE(editor->content(), original);
+    editor->redo();
+    QCOMPARE(editor->content(), renamed);
+}
+
+void TestCppRefactor::test_rename_c_struct_tag_preserves_typedef()
+{
+    mMainFile = QDir::current().absoluteFilePath("tmp/rename_c_tag.c");
+    mFiles[mMainFile] = QStringList{
+        "typedef struct Node { int xxx; } Node, *PNode;",
+        "Node value;",
+        "struct Node other;",
+        "PNode pointer;",
+    };
+    mParser->setLanguage(ParserLanguage::C);
+    mParser->addProjectFile(mMainFile);
+    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    auto editor = makeEditor(mMainFile);
+    CppRefactor refactor;
+    int tagPos = mFiles[mMainFile][0].indexOf("Node");
+    QCOMPARE(refactor.renameSymbol(editor.get(), {tagPos, 0}, "Entity"), RenameResult::Success);
+    QCOMPARE(editor->content(), QStringList({
+                 "typedef struct Entity { int xxx; } Node, *PNode;",
+                 "Node value;",
+                 "struct Entity other;",
+                 "PNode pointer;",
+             }));
+}
+
+void TestCppRefactor::test_rename_c_typedef_preserves_struct_tag()
+{
+    mMainFile = QDir::current().absoluteFilePath("tmp/rename_c_alias.c");
+    mFiles[mMainFile] = QStringList{
+        "typedef struct Node { int xxx; } Node, *PNode;",
+        "Node value;",
+        "struct Node other;",
+        "PNode pointer;",
+    };
+    mParser->setLanguage(ParserLanguage::C);
+    mParser->addProjectFile(mMainFile);
+    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    auto editor = makeEditor(mMainFile);
+    CppRefactor refactor;
+    int aliasPos = mFiles[mMainFile][0].indexOf("} Node") + 2;
+    QCOMPARE(refactor.renameSymbol(editor.get(), {aliasPos, 0}, "ValueNode"), RenameResult::Success);
+    QCOMPARE(editor->content(), QStringList({
+                 "typedef struct Node { int xxx; } ValueNode, *PNode;",
+                 "ValueNode value;",
+                 "struct Node other;",
+                 "PNode pointer;",
+             }));
+}
+
+void TestCppRefactor::test_rename_anonymous_typedef_pointer_alias()
+{
+    mFiles[mMainFile] = QStringList{
+        "typedef struct { int value; } *node;",
+        "node pointer;",
+    };
+    mParser->addProjectFile(mMainFile);
+    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    auto editor = makeEditor(mMainFile);
+    CppRefactor refactor;
+    int aliasPos = mFiles[mMainFile][0].lastIndexOf("node");
+    QCOMPARE(refactor.renameSymbol(editor.get(), {aliasPos, 0}, "NodePtr"), RenameResult::Success);
+    QCOMPARE(editor->content(), QStringList({
+                 "typedef struct { int value; } *NodePtr;",
+                 "NodePtr pointer;",
+             }));
+}
+
 void TestCppRefactor::test_rename_overload_subset()
 {
     mFiles[mMainFile] = QStringList{

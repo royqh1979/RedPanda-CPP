@@ -13,6 +13,9 @@ private slots:
     void test_declaration_source_ranges();
     void test_statement_builder_expands_declarators_and_types();
     void test_statement_builder_builds_elaborated_class_declarations();
+    void test_statement_builder_cpp_named_typedef_redeclarations();
+    void test_statement_builder_c_named_typedef_identities();
+    void test_statement_builder_anonymous_typedef_derivations();
     void test_statement_builder_names_anonymous_typedef_type();
     void test_statement_builder_distinguishes_anonymous_typedef_types();
     void test_statement_builder_names_anonymous_variable_type();
@@ -28,6 +31,7 @@ private slots:
     void test_statement_builder_distinguishes_class_body_from_variable();
     void test_function_scopes_auto_loops_catch_and_using();
     void test_lambda_inference_preserves_source_position();
+    void test_lambda_scope_registration_precedes_body();
     void test_normalized_template_function_signatures();
     void test_nested_namespace_declaration();
     void test_template_forward_declaration_with_default_arguments();

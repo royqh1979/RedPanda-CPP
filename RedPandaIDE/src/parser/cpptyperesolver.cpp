@@ -450,6 +450,25 @@ bool isTypeDeclaration(const PStatement &statement)
     }
 }
 
+PStatement matchElaboratedDeclaration(
+        const PStatement &statement, ElaboratedTypeKind kind)
+{
+    if (kind == ElaboratedTypeKind::None)
+        return statement;
+    if (!statement)
+        return {};
+    if (kind == ElaboratedTypeKind::Enum) {
+        return statement->kind == StatementKind::EnumType
+                || statement->kind == StatementKind::EnumClassType ? statement : PStatement();
+    }
+    if (statement->kind != StatementKind::Class)
+        return {};
+    ClassKey classKey = std::dynamic_pointer_cast<Statement>(statement)->classKey;
+    if (kind == ElaboratedTypeKind::Union)
+        return classKey == ClassKey::Union ? statement : PStatement();
+    return classKey != ClassKey::Union ? statement : PStatement();
+}
+
 bool isInvocable(const PStatement &statement)
 {
     if (!statement)
@@ -819,6 +838,13 @@ PStatement CppTypeResolver::findStatement(const QString &qualifiedName,
                                           const PStatement &context) const
 {
     return findDeclaration(qualifiedName, context);
+}
+
+PStatement CppTypeResolver::findElaboratedStatement(
+        const QString &qualifiedName, ElaboratedTypeKind kind,
+        const PStatement &context) const
+{
+    return findDeclaration(qualifiedName, context, true, kind);
 }
 
 PStatement CppTypeResolver::memberStatement(const TypeInfo &receiver,
@@ -2432,8 +2458,10 @@ CppTypeResolver::ClassInstance CppTypeResolver::resolveSegments(
                 && (declaration->fullName == reference.qualifiedName
                     || (segments.count() == 1 && declaration->command == segments.first().name));
         if (!declarationMatches) {
-            declaration = findDeclaration(segments.first().name,
-                                          globallyQualified ? PStatement() : context, true);
+            declaration = findDeclaration(
+                        segments.first().name,
+                        globallyQualified ? PStatement() : context, true,
+                        segments.first().elaboratedKind);
         } else if (declaration->fullName == reference.qualifiedName) {
             index = segments.count() - 1;
         }
@@ -2640,8 +2668,10 @@ CppTypeResolver::ClassInstance CppTypeResolver::resolveSegments(
                     }
                 }
             }
-            if (std::dynamic_pointer_cast<Statement>(declaration)->templateKind
-                    != TemplateDeclarationKind::Primary) {
+            TemplateDeclarationKind declarationTemplateKind =
+                    std::dynamic_pointer_cast<Statement>(declaration)->templateKind;
+            if (declarationTemplateKind == TemplateDeclarationKind::PartialSpecialization
+                    || declarationTemplateKind == TemplateDeclarationKind::ExplicitSpecialization) {
                 PStatement primary = findDeclaration(
                             declaration->command.section('<', 0, 0),
                             declaration->parentScope.lock(), true);
@@ -2758,11 +2788,22 @@ bool CppTypeResolver::parseTypeNameSegments(const QString &text,
     const CppTokenizer::TokenList &tokens = tokenizer.tokens();
     int index = 0;
     globallyQualified = false;
+    ElaboratedTypeKind elaboratedKind = ElaboratedTypeKind::None;
     while (index < tokens.count() && (tokens[index].text == "typename"
                                       || tokens[index].text == "class"
                                       || tokens[index].text == "struct"
                                       || tokens[index].text == "union"
                                       || tokens[index].text == "enum")) {
+        if (tokens[index].text == "enum")
+            elaboratedKind = ElaboratedTypeKind::Enum;
+        else if (elaboratedKind == ElaboratedTypeKind::None) {
+            if (tokens[index].text == "class")
+                elaboratedKind = ElaboratedTypeKind::Class;
+            else if (tokens[index].text == "struct")
+                elaboratedKind = ElaboratedTypeKind::Struct;
+            else if (tokens[index].text == "union")
+                elaboratedKind = ElaboratedTypeKind::Union;
+        }
         ++index;
     }
     if (index < tokens.count() && tokens[index].text == "::") {
@@ -2876,6 +2917,8 @@ bool CppTypeResolver::parseTypeNameSegments(const QString &text,
             if (!closed)
                 return false;
         }
+        if (segments.isEmpty())
+            segment.elaboratedKind = elaboratedKind;
         segments.append(segment);
         if (index == tokens.count())
             break;
@@ -3013,8 +3056,11 @@ CppTypeResolver::ClassInstance CppTypeResolver::classInstanceFromResolvedType(
                                 && result.declaration->kind != StatementKind::Lambda)) {
         return {};
     }
-    if (result.declaration->kind == StatementKind::Class
-            && std::dynamic_pointer_cast<Statement>(result.declaration)->templateKind != TemplateDeclarationKind::Primary) {
+    TemplateDeclarationKind resultTemplateKind = result.declaration->kind == StatementKind::Class
+            ? std::dynamic_pointer_cast<Statement>(result.declaration)->templateKind
+            : TemplateDeclarationKind::None;
+    if (resultTemplateKind == TemplateDeclarationKind::PartialSpecialization
+            || resultTemplateKind == TemplateDeclarationKind::ExplicitSpecialization) {
         QString primaryName = result.declaration->command.section('<', 0, 0);
         PStatement primary = findDeclaration(primaryName, result.declaration->parentScope.lock(),
                                              true);
@@ -3784,21 +3830,23 @@ void CppTypeResolver::applyReference(TypeInfo &target, const TypeInfo &reference
     target.derivations += additions;
 }
 
-PStatement CppTypeResolver::findDeclaration(const QString &qualifiedName,
-                                            const PStatement &context, bool typesOnly) const
+PStatement CppTypeResolver::findDeclaration(
+        const QString &qualifiedName, const PStatement &context, bool typesOnly,
+        ElaboratedTypeKind elaboratedKind) const
 {
-    return findDeclarationImpl(qualifiedName, context, typesOnly, true);
+    return findDeclarationImpl(qualifiedName, context, typesOnly, true, elaboratedKind);
 }
 
 PStatement CppTypeResolver::findDeclarationWithoutUsing(
         const QString &qualifiedName, const PStatement &context, bool typesOnly) const
 {
-    return findDeclarationImpl(qualifiedName, context, typesOnly, false);
+    return findDeclarationImpl(qualifiedName, context, typesOnly, false,
+                               ElaboratedTypeKind::None);
 }
 
 PStatement CppTypeResolver::findDeclarationImpl(
         const QString &qualifiedName, const PStatement &context, bool typesOnly,
-        bool includeUsingDirectives) const
+        bool includeUsingDirectives, ElaboratedTypeKind elaboratedKind) const
 {
     ResolverProfileScope profileScope(resolverProfile.declarationLookupNs,
                                       resolverProfile.declarationLookupCalls, "findDeclaration");
@@ -3816,7 +3864,7 @@ PStatement CppTypeResolver::findDeclarationImpl(
     bool cacheEnabled = includeUsingDirectives && mEvaluation
             && !mEvaluation->allowModelChanges
             && mEvaluation->caches.testFlag(CacheLevel::Declaration);
-    LookupKey cacheKey{initialContext.get(), name, typesOnly};
+    LookupKey cacheKey{initialContext.get(), name, typesOnly, elaboratedKind};
     if (cacheEnabled) {
         auto cached = mEvaluation->declarationResults->constFind(cacheKey);
         if (resolverProfile.traceEnabled)
@@ -3835,17 +3883,22 @@ PStatement CppTypeResolver::findDeclarationImpl(
     while (searchScope) {
         if (typesOnly && searchScope->kind == StatementKind::Class
                 && searchScope->command.section('<', 0, 0) == parts.first()) {
-            return finish(findDeclarationRemainder(searchScope, parts, typesOnly));
+            return finish(matchElaboratedDeclaration(
+                              findDeclarationRemainder(searchScope, parts, typesOnly),
+                              elaboratedKind));
         }
         if (searchScope->kind == StatementKind::Namespace) {
             bool firstPartFound = false;
-            PStatement result = findInNamespaceScope(searchScope, parts, firstPartFound, typesOnly);
+            PStatement result = findInNamespaceScope(
+                        searchScope, parts, firstPartFound, typesOnly, elaboratedKind);
             if (result || firstPartFound)
                 return finish(result);
         } else if (PStatement current = findMemberDeclaration(searchScope, parts.first(), typesOnly)) {
-            return finish(findDeclarationRemainder(current, parts, typesOnly));
+            return finish(matchElaboratedDeclaration(
+                              findDeclarationRemainder(current, parts, typesOnly),
+                              elaboratedKind));
         }
-        if (includeUsingDirectives) {
+        if (includeUsingDirectives && elaboratedKind == ElaboratedTypeKind::None) {
             const QSet<QString> &usingList = searchScope->kind == StatementKind::Namespace
                     ? std::dynamic_pointer_cast<NamespaceStatement>(searchScope)->usingList
                     : std::dynamic_pointer_cast<Statement>(searchScope)->usingList;
@@ -3857,9 +3910,12 @@ PStatement CppTypeResolver::findDeclarationImpl(
         searchScope = searchScope->parentScope.lock();
     }
     bool firstPartFound = false;
-    PStatement result = findInNamespaceScope({}, parts, firstPartFound, typesOnly);
-    if (result || firstPartFound || !includeUsingDirectives)
+    PStatement result = findInNamespaceScope(
+                {}, parts, firstPartFound, typesOnly, elaboratedKind);
+    if (result || firstPartFound || !includeUsingDirectives
+            || elaboratedKind != ElaboratedTypeKind::None) {
         return finish(result);
+    }
     if (mFileInfo)
         result = findInUsingDirectives(mFileInfo->usings(), {}, parts, typesOnly);
     return finish(result);
@@ -3883,9 +3939,9 @@ PStatement CppTypeResolver::findInUsingDirectives(
     return {};
 }
 
-PStatement CppTypeResolver::findInNamespaceScope(const PStatement &scope,
-                                                 const QStringList &parts,
-                                                 bool &firstPartFound, bool typesOnly) const
+PStatement CppTypeResolver::findInNamespaceScope(
+        const PStatement &scope, const QStringList &parts, bool &firstPartFound,
+        bool typesOnly, ElaboratedTypeKind elaboratedKind) const
 {
     ResolverProfileScope profileScope(resolverProfile.namespaceLookupNs,
                                       resolverProfile.namespaceLookupCalls, "findInNamespaceScope");
@@ -3897,12 +3953,22 @@ PStatement CppTypeResolver::findInNamespaceScope(const PStatement &scope,
         PStatement candidate = weak.lock();
         if (!candidate || (typesOnly && !isTypeDeclaration(candidate)))
             continue;
-        firstPartFound = true;
-        if (candidate && candidate->kind == StatementKind::InlineAlias) {
-                auto alias = std::dynamic_pointer_cast<InlineAliasStatement>(candidate);
+        if (candidate->kind == StatementKind::InlineAlias) {
+            auto alias = std::dynamic_pointer_cast<InlineAliasStatement>(candidate);
             candidate = alias->target.lock();
-            }
-        PStatement result = findDeclarationRemainder(candidate, parts, typesOnly);
+            if (!candidate)
+                continue;
+        }
+        if (mOptions.isC() && elaboratedKind == ElaboratedTypeKind::None
+                && parts.count() == 1
+                && (candidate->kind == StatementKind::Class
+                    || candidate->kind == StatementKind::EnumType
+                    || candidate->kind == StatementKind::EnumClassType)) {
+            continue;
+        }
+        firstPartFound = true;
+        PStatement result = matchElaboratedDeclaration(
+                    findDeclarationRemainder(candidate, parts, typesOnly), elaboratedKind);
         if (!result)
             continue;
         if (result->kind != StatementKind::Alias)

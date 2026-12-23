@@ -24,6 +24,7 @@ struct StatementBuildContext {
     QString boundaryAncestor;
     ParsedFileInfo *fileInfo = nullptr;
     PStatement parentScope;
+    int parentScopeIndex = -1;
     StatementScope scope = StatementScope::Global;
     StatementAccessibility accessibility = StatementAccessibility::None;
     bool inProject = false;
@@ -73,13 +74,14 @@ private:
                       const StatementBuildContext &context);
     void buildChildren(const DeclarationInfo &declaration,
                        const StatementBuildContext &context,
-                       const PStatement &parent);
+                       const PStatement &parent, int parentScopeIndex);
     void createInlineAliases(const PStatement &statement,
                              const StatementBuildContext &context);
     void createInlineAliasesForChildren(const PStatement &nameSpace,
                                         const StatementBuildContext &context);
 
     StatementModel &mModel;
+    CppParsingOptions mOptions;
     CppTypeResolver mTypeResolver;
     TypeOperationRegistry mTypeOperations;
     CppExpressionEvaluator mExpressionEvaluator;

@@ -32,6 +32,10 @@ private slots:
     void test_rename_project_after_include_order_replay_mismatch();
     void test_rename_class_constructor_destructor();
     void test_rename_elaborated_struct_type();
+    void test_rename_cpp_named_struct_typedef_project();
+    void test_rename_c_struct_tag_preserves_typedef();
+    void test_rename_c_typedef_preserves_struct_tag();
+    void test_rename_anonymous_typedef_pointer_alias();
     void test_rename_overload_subset();
     void test_rename_overload_name_conflict_uses_signature();
     void test_rename_name_conflict_checks_all_targets();

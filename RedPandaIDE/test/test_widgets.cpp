@@ -1329,7 +1329,8 @@ void TestWidgets::test_goto_class_declaration_and_definition()
     QVERIFY(classStatement);
     StatementOccurrence declaration = statementDeclarationForNavigation(classStatement, mMainFile);
     QSynedit::CharPos classPos{6, declaration.range.start.line};
-    QCOMPARE(CppExpressionExtractor::extract(&editor, editor.syntaxer(), classPos), QStringList{"Foo"});
+    QCOMPARE(CppExpressionExtractor::extract(&editor, editor.syntaxer(), classPos),
+             QStringList({"class", "Foo"}));
     QSynedit::CharPos target{-1, -1};
     connect(&editor, &Editor::openFileRequested,
             [&target](const QString &, FileType, const QString &,
@@ -2132,6 +2133,50 @@ void TestWidgets::test_elaborated_struct_member_completion()
     QCOMPARE(evaluated.type.declaration.lock(), node);
     QCOMPARE(evaluated.type.derivations.count(), 1);
     QCOMPARE(evaluated.type.derivations.first().kind, TypeDerivationKind::Pointer);
+
+    ClassBrowserModel model;
+    model.setParser(mParser);
+    model.setCurrentFile(fileName);
+    model.fillStatements();
+    QModelIndex nodeIndex = findNode(model, {}, "Node");
+    QVERIFY(nodeIndex.isValid());
+    QCOMPARE(childCommands(model, nodeIndex), QSet<QString>({"xxx", "next"}));
+}
+
+void TestWidgets::test_named_struct_typedef_lookup_completion_and_class_browser()
+{
+    const QString fileName = "named_struct_typedef.cpp";
+    mParser->setOnGetFileStream([](const QString &, QStringList &buffer, int &) {
+        buffer = QStringList{
+            "typedef struct Node {",
+            "    int xxx;",
+            "    struct Node *next;",
+            "} Node, *PNode;",
+            "int main() {",
+            "    Node yyy;",
+            "    struct Node zzz;",
+            "    PNode pointer = &yyy;",
+            "}"
+        };
+        return true;
+    }, [](const QString &) { return 1; });
+    CppParser::parseFileBlocking(mParser, fileName, "");
+
+    PStatement node = mParser->findStatement("Node");
+    QVERIFY(node && node->kind == StatementKind::Class);
+    QVERIFY(mParser->findStatement("Node::xxx"));
+    QVERIFY(mParser->findStatement("Node::next"));
+    QVERIFY(mParser->findStatement("PNode"));
+    CodeCompletionPopup popup(mColorManager.get(), nullptr);
+    popup.setParser(mParser);
+    for (const QString &receiver : {QString("yyy"), QString("zzz")}) {
+        QCOMPARE(completionNames(popup, receiver, fileName, CodeCompletionType::Normal,
+                                 {}, {}, {}, 7),
+                 QSet<QString>({"xxx", "next"}));
+    }
+    QCOMPARE(completionNames(popup, "pointer", fileName, CodeCompletionType::Normal,
+                             {}, {}, {}, 7, "->", {"a"}),
+             QSet<QString>({"xxx", "next"}));
 
     ClassBrowserModel model;
     model.setParser(mParser);

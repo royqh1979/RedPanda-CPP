@@ -330,6 +330,14 @@ enum class ClassKey {
     Union
 };
 
+enum class ElaboratedTypeKind {
+    None,
+    Class,
+    Struct,
+    Union,
+    Enum
+};
+
 enum class DeclarationAccessibility {
     Default,
     Public,

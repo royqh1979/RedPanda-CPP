@@ -34,6 +34,8 @@
 - `parser/declaration-pattern-baseline.md` — 声明期特化模式范围的 parse/eval 对照。
 - `parser/std-function-eval-baseline.md` — `std::function` 调用与赋值的求值基线、热点和复现方法。
 - `parser/bits-stdcpp-parse-baseline.md` — GCC 15.3 与 Clang 23.1.5 分开测量的 `bits/stdc++.h` 完整解析基线、阶段成本与头文件热点。
+- `parser/parse-hotspots-2026-12-23.md` — 当前完整 Parse 的声明 self-time、预处理器、Tokenizer、Statement/Resolver 热点及分步优化候选。
+- `parser/scope-build-stack-result.md` — Builder 构建栈传递 parentScopeIndex 的 9 轮交替 A/B、Lambda 顺序修复及 Release/Debug 验收。
 - `parser/parse-time-declaration-merge.md` — Parse 阶段声明/定义合并的 9 次对照、Statement 变化与测量脚本。
 - `parser/replay-undef-invalidation-result.md` — Replay undef 恢复、重复失效清理热点及真实 IDE 复测结果。
 - `parser/nonmember-operator-evaluation.md` — 非成员二元运算符求值的 Parse/Eval 对照和模板推导一致性修正。

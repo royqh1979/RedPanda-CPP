@@ -195,6 +195,171 @@ void TestCppStatementBuilder::test_statement_builder_builds_elaborated_class_dec
              node);
 }
 
+void TestCppStatementBuilder::test_statement_builder_cpp_named_typedef_redeclarations()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "typedef struct Node { int xxx; struct Node *next; } Node, *PNode;\n"
+                "struct Forward;\n"
+                "typedef struct Forward Forward;\n"
+                "typedef union U { int value; } U;\n"
+                "typedef enum E { A } E;\n"
+                "class UsingNode {};\n"
+                "using UsingNode = struct UsingNode;\n"
+                "using Standalone = struct Standalone;\n"
+                "Standalone *standalonePointer;\n"
+                "struct Standalone { int value; };\n"
+                "using UnknownAlias = MissingType;", declarations));
+    StatementModel model;
+    CppStatementBuilder builder(model);
+    StatementBuildContext context;
+    context.fileName = "/tmp/cpp_named_typedef.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+
+    const StatementMap &globals = model.childrenStatements();
+    QCOMPARE(globals.values("Node").count(), 1);
+    QCOMPARE(globals.values("Forward").count(), 1);
+    QCOMPARE(globals.values("U").count(), 1);
+    QCOMPARE(globals.values("E").count(), 1);
+    QCOMPARE(globals.values("UsingNode").count(), 1);
+    PStatement node = findStatement(globals, "Node");
+    PStatement forward = findStatement(globals, "Forward");
+    PStatement u = findStatement(globals, "U");
+    PStatement e = findStatement(globals, "E");
+    PStatement usingNode = findStatement(globals, "UsingNode");
+    QVERIFY(node && forward && u && e && usingNode);
+    QCOMPARE(node->kind, StatementKind::Class);
+    QCOMPARE(forward->kind, StatementKind::Class);
+    QCOMPARE(u->kind, StatementKind::Class);
+    QCOMPARE(e->kind, StatementKind::EnumType);
+    QCOMPARE(usingNode->kind, StatementKind::Class);
+    QVERIFY(findStatement(std::dynamic_pointer_cast<Statement>(node)->children, "xxx"));
+    QVERIFY(findStatement(std::dynamic_pointer_cast<Statement>(node)->children, "next"));
+
+    QCOMPARE(globals.values("Standalone").count(), 1);
+    PStatement standalone = findStatement(globals, "Standalone");
+    QVERIFY(standalone && standalone->kind == StatementKind::Class);
+    QVERIFY(statementHasDefinition(standalone));
+    QCOMPARE(standalone->declarations.count(), 1);
+    QVERIFY(findStatement(globals, "standalonePointer"));
+    PStatement unknownAlias = findStatement(globals, "UnknownAlias");
+    QVERIFY(unknownAlias && unknownAlias->kind == StatementKind::Alias);
+    QCOMPARE(std::dynamic_pointer_cast<Statement>(unknownAlias)->typeInfo.qualifiedName,
+             "MissingType");
+
+    PStatement pnode = findStatement(globals, "PNode");
+    QVERIFY(pnode && pnode->kind == StatementKind::Typedef);
+    auto pnodeType = std::dynamic_pointer_cast<Statement>(pnode)->typeInfo;
+    QCOMPARE(pnodeType.qualifiedName, "Node");
+    QCOMPARE(pnodeType.derivations.count(), 1);
+    QCOMPARE(pnodeType.derivations.first().kind, TypeDerivationKind::Pointer);
+    CppTypeResolver resolver(model);
+    QCOMPARE(resolver.resolve(pnodeType).declaration.lock(), node);
+}
+
+void TestCppStatementBuilder::test_statement_builder_c_named_typedef_identities()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "typedef struct Node { int xxx; } Node, *PNode;\n"
+                "typedef struct Link *Link;", declarations));
+    StatementModel model;
+    CppParsingOptions options;
+    options.language = ParserLanguage::C;
+    CppStatementBuilder builder(model, options);
+    StatementBuildContext context;
+    context.fileName = "/tmp/c_named_typedef.c";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+
+    const StatementMap &globals = model.childrenStatements();
+    QCOMPARE(globals.values("Node").count(), 2);
+    QCOMPARE(globals.values("Link").count(), 2);
+    PStatement nodeClass;
+    PStatement nodeAlias;
+    PStatement linkClass;
+    PStatement linkAlias;
+    for (const std::weak_ptr<AbstractStatement> &weak : globals.values("Node")) {
+        PStatement statement = weak.lock();
+        if (statement && statement->kind == StatementKind::Class)
+            nodeClass = statement;
+        else if (statement && statement->kind == StatementKind::Typedef)
+            nodeAlias = statement;
+    }
+    for (const std::weak_ptr<AbstractStatement> &weak : globals.values("Link")) {
+        PStatement statement = weak.lock();
+        if (statement && statement->kind == StatementKind::Class)
+            linkClass = statement;
+        else if (statement && statement->kind == StatementKind::Typedef)
+            linkAlias = statement;
+    }
+    QVERIFY(nodeClass && nodeAlias && linkClass && linkAlias);
+    PStatement pnode = findStatement(globals, "PNode");
+    QVERIFY(pnode && pnode->kind == StatementKind::Typedef);
+    CppTypeResolver resolver(model, nullptr, options);
+    QCOMPARE(std::dynamic_pointer_cast<Statement>(nodeAlias)->typeInfo.declaration.lock(), nodeClass);
+    QCOMPARE(std::dynamic_pointer_cast<Statement>(nodeAlias)->typeInfo.qualifiedName,
+             nodeClass->fullName);
+    QCOMPARE(resolver.findStatement("Node"), nodeAlias);
+    QCOMPARE(resolver.resolve(std::dynamic_pointer_cast<Statement>(nodeAlias)->typeInfo).declaration.lock(),
+             nodeClass);
+    TypeInfo linkType = resolver.resolve(std::dynamic_pointer_cast<Statement>(linkAlias)->typeInfo);
+    QCOMPARE(linkType.declaration.lock(), linkClass);
+    QCOMPARE(linkType.derivations.count(), 1);
+    QCOMPARE(linkType.derivations.first().kind, TypeDerivationKind::Pointer);
+}
+
+void TestCppStatementBuilder::test_statement_builder_anonymous_typedef_derivations()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "typedef struct { int value; } *node;\n"
+                "typedef struct { int other; } Value, *Ptr, Array[2];\n"
+                "typedef union { int unionValue; } *UnionPtr;\n"
+                "typedef enum { AnonymousEnumerator } *EnumPtr;", declarations));
+    StatementModel model;
+    CppStatementBuilder builder(model);
+    StatementBuildContext context;
+    context.fileName = "/tmp/anonymous_typedef_derivations.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+
+    const StatementMap &globals = model.childrenStatements();
+    PStatement node = findStatement(globals, "node");
+    PStatement value = findStatement(globals, "Value");
+    PStatement ptr = findStatement(globals, "Ptr");
+    PStatement array = findStatement(globals, "Array");
+    QVERIFY(node && value && ptr && array);
+    auto nodeType = std::dynamic_pointer_cast<Statement>(node)->typeInfo;
+    auto valueType = std::dynamic_pointer_cast<Statement>(value)->typeInfo;
+    auto ptrType = std::dynamic_pointer_cast<Statement>(ptr)->typeInfo;
+    auto arrayType = std::dynamic_pointer_cast<Statement>(array)->typeInfo;
+    QVERIFY(nodeType.qualifiedName.startsWith("__RED_PANDA_IDE__"));
+    QVERIFY(valueType.qualifiedName.startsWith("__RED_PANDA_IDE__"));
+    QCOMPARE(nodeType.derivations.first().kind, TypeDerivationKind::Pointer);
+    QVERIFY(valueType.derivations.isEmpty());
+    QCOMPARE(ptrType.derivations.first().kind, TypeDerivationKind::Pointer);
+    QCOMPARE(arrayType.derivations.first().kind, TypeDerivationKind::Array);
+    QCOMPARE(valueType.qualifiedName, ptrType.qualifiedName);
+    QCOMPARE(valueType.qualifiedName, arrayType.qualifiedName);
+    QVERIFY(nodeType.qualifiedName != valueType.qualifiedName);
+
+    PStatement unionPtr = findStatement(globals, "UnionPtr");
+    PStatement enumPtr = findStatement(globals, "EnumPtr");
+    QVERIFY(unionPtr && enumPtr);
+    auto unionType = std::dynamic_pointer_cast<Statement>(unionPtr)->typeInfo;
+    auto enumType = std::dynamic_pointer_cast<Statement>(enumPtr)->typeInfo;
+    QCOMPARE(unionType.derivations.first().kind, TypeDerivationKind::Pointer);
+    QCOMPARE(enumType.derivations.first().kind, TypeDerivationKind::Pointer);
+    PStatement unionDeclaration = unionType.declaration.lock();
+    PStatement enumDeclaration = enumType.declaration.lock();
+    QVERIFY(unionDeclaration && enumDeclaration);
+    QCOMPARE(unionDeclaration->kind, StatementKind::Class);
+    QCOMPARE(std::dynamic_pointer_cast<Statement>(unionDeclaration)->classKey, ClassKey::Union);
+    QCOMPARE(enumDeclaration->kind, StatementKind::EnumType);
+}
+
 void TestCppStatementBuilder::test_statement_builder_names_anonymous_typedef_type()
 {
     QVector<DeclarationInfo> declarations;
@@ -901,6 +1066,36 @@ void TestCppStatementBuilder::test_lambda_inference_preserves_source_position()
     QVERIFY(lambdaReference.expired());
 }
 
+
+void TestCppStatementBuilder::test_lambda_scope_registration_precedes_body()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "void run(){ auto callback=[](int value){ if(value){int local=value;} int after=value; }; }",
+                declarations));
+    StatementModel model;
+    CppStatementBuilder builder(model);
+    ParsedFileInfo fileInfo("/tmp/lambda_scope.cpp");
+    StatementBuildContext context;
+    context.fileName = fileInfo.fileName();
+    context.fileInfo = &fileInfo;
+    builder.build(declarations.first(), context);
+
+    PStatement run = findStatement(model.childrenStatements(), "run");
+    QVERIFY(run);
+    PStatement callback = findStatement(std::dynamic_pointer_cast<Statement>(run)->children,
+                                        "callback");
+    QVERIFY(callback);
+    PStatement lambda = std::dynamic_pointer_cast<Statement>(callback)->typeInfo.declaration.lock();
+    QVERIFY(lambda);
+    PStatement call = findStatement(std::dynamic_pointer_cast<Statement>(lambda)->children,
+                                    "operator()");
+    QVERIFY(call);
+    PStatement after = findStatement(std::dynamic_pointer_cast<Statement>(call)->children,
+                                     "after");
+    QVERIFY(after);
+    QCOMPARE(fileInfo.findScopeAt(after->definition.range.start), call);
+}
 
 void TestCppStatementBuilder::test_normalized_template_function_signatures()
 {
