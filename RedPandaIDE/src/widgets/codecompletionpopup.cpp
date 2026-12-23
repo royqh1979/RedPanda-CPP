@@ -102,6 +102,10 @@ void CodeCompletionPopup::prepareSearch(
     QMutexLocker locker(&mMutex);
     if (!isEnabled())
         return;
+    mCompletionStatementList.clear();
+    mFullCompletionStatementList.clear();
+    mUsings.clear();
+    mAddedStatements.clear();
     QCursor oldCursor = cursor();
     setCursor(Qt::CursorShape::WaitCursor);
 

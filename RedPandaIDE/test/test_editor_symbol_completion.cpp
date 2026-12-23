@@ -3,7 +3,9 @@
 #include "src/settings/dirsettings.h"
 #include "src/settings/editorsettings.h"
 #include "src/colorscheme.h"
+#include "src/codesnippetsmanager.h"
 #include "src/editor/editor.h"
+#include "src/widgets/codecompletionpopup.h"
 #include "src/parser/cppparser.h"
 #include "test_editor_symbol_completion.h"
 #include <qsynedit/syntaxer/cpp.h>
@@ -2279,6 +2281,71 @@ void TestEditorSymbolCompletion::test_input_asterisk_in_rawstring_end()
     QCOMPARE(mEditor->content(), text);
     QVERIFY(!mEditor->canUndo());
     QVERIFY(!mEditor->modified());
+}
+
+void TestEditorSymbolCompletion::test_unknown_receiver_hides_existing_completion_data()
+{
+    QTest::addColumn<QString>("suffix");
+    QTest::newRow("dot") << ".";
+    QTest::newRow("arrow") << "->";
+}
+
+void TestEditorSymbolCompletion::test_unknown_receiver_hides_existing_completion()
+{
+    QFETCH(QString, suffix);
+    initializeParserGlobals();
+    const QStringList lines{""};
+    PCppParser parser = std::make_shared<CppParser>();
+    parser->setLanguage(ParserLanguage::CPlusPlus);
+    parser->setOnGetFileStream([lines](const QString &, QStringList &buffer, int &) {
+        buffer = lines;
+        return true;
+    }, [](const QString &) { return 1; });
+    CppParser::parseFileBlocking(parser, "main.cpp", "");
+
+    CodeCompletionSettings completionSettings(mSettingsPersistor.get());
+    completionSettings.setEnabled(true);
+    completionSettings.setShowCompletionWhileInput(true);
+    completionSettings.setShowKeywords(true);
+    completionSettings.setShowCodeIns(true);
+    completionSettings.setMinCharRequired(1);
+    mEditor->setCodeCompletionSettings(&completionSettings);
+    mEditor->applySettings();
+    mEditor->setFilename("main.cpp");
+    mEditor->setFileType(FileType::CppSource, false);
+    mEditor->loadContent(lines);
+    mEditor->setCppParser(parser);
+    CodeCompletionPopup popup(mColorManager.get(), nullptr);
+    popup.setShowEditorCaretFunc([] {});
+    mEditor->setCompletionPopup(&popup);
+    CodeSnippetsManager snippetsManager(mDirSettings.get());
+    PCodeSnippet snippet = std::make_shared<CodeSnippet>();
+    snippet->caption = "class";
+    snippet->prefix = "class";
+    snippet->code = "class{;}";
+    snippetsManager.setSnippets({snippet});
+    mEditor->setCodeSnippetsManager(&snippetsManager);
+    auto cleanup = finally([this] {
+        mEditor->setCompletionPopup(nullptr);
+        mEditor->setCodeSnippetsManager(nullptr);
+        mEditor->setCodeCompletionSettings(nullptr);
+        mEditor->mCodeCompletionEnabled = false;
+    });
+    mEditor->setCaretPos(CharPos{0, 0});
+
+    auto input = [&](const QChar &ch) {
+        if (mEditor->completionPopupVisible()) {
+            QKeyEvent event(QEvent::KeyPress, ch.unicode(), Qt::NoModifier, QString(ch));
+            mEditor->onCompletionKeyPressed(&event);
+        } else {
+            QTest::keyPress(mEditor.get(), ch.toLatin1());
+        }
+    };
+    for (const QChar &ch : "zzz" + suffix)
+        input(ch);
+
+    QCOMPARE(mEditor->lineText(0), "zzz" + suffix);
+    QVERIFY(!mEditor->completionPopupVisible());
 }
 
 void TestEditorSymbolCompletion::test_input_periods1()
