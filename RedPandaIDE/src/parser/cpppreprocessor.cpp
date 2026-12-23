@@ -1377,6 +1377,7 @@ void CppPreprocessor::closeInclude(Session &session)
     session.result.append(
                 QString("#include %1:%2").arg(parsedFile->fileName)
                 .arg(parsedFile->index));
+    session.boundaryAncestors[parsedFile->fileName].append(parsedFile->boundaryAncestor);
 }
 
 CppPreprocessor::BranchResult CppPreprocessor::calcElseBranchResult(BranchResult oldResult)

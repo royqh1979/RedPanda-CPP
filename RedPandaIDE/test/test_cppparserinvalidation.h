@@ -10,6 +10,7 @@ private slots:
     void init() { init_parser(); }
     void test_shared_boundary_statement_invalidation();
     void test_shared_boundary_statement_invalidation_only();
+    void test_include_return_preserves_boundary_ancestor();
     void test_invalidation_preserves_earlier_boundary_record();
     void test_removed_boundary_include_invalidates_prefix_dependent_record();
     void test_repeated_template_include_preserves_each_context();

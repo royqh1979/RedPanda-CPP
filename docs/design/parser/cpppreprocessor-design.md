@@ -116,6 +116,8 @@ namespace 的每次出现都登记为 declaration occurrence，剩余 occurrence
 
 前缀必须包含 replay 生效的记录；否则首轮记录的前缀在第二轮永远无法匹配。保护 no-op 不能追加，否则“上轮被跳过、本轮首次真正生效”的场景会误命中。不再使用 `allBoundaryEntriesReplayed` 阻止后续 replay；每个旧 occurrence 独立校验，任何不一致统一由整体重启处理。
 
+FileBoundary 同时包含进入文件和子 include 结束后返回包含者两种标记。openInclude 记录进入标记的 boundaryAncestor；closeInclude 生成返回标记时，也必须为包含者追加同一 boundaryAncestor。Parser 按文件消费全部 FileBoundary 的序号读取归属，不能只记录 openInclude 后在越界时把空字符串当成合法边界外归属。
+
 完整 include guard 的宏与重复包含跳过在 Session 级生效，但 guard 闭合必须按当前文件判断。`ParsedFile::guardBranchDepth` 记录 guard 打开前的 Session 分支深度，`-1` 表示非 guard 候选；只有 `#endif` 后恢复到该深度且 guard 宏已定义，才把当前文件标记为 guard 闭合。外层文件尚未结束的条件分支不得阻止内层文件完成 guard 识别。
 
 ### 4.3 Replay 与重扫

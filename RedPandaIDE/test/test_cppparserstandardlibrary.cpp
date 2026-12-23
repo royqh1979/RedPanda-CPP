@@ -2084,6 +2084,45 @@ void TestCppParserStandardLibrary::test_standard_library_bits_invalidation_rebui
     QCOMPARE(variable->command, "lst");
 }
 
+void TestCppParserStandardLibrary::test_standard_library_windows_invalidation_rebuild()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QString main = tmp.filePath("main.cpp");
+    QVERIFY(writeLines(main, {
+        "#include <windows.h>",
+        "",
+        "int main() {",
+        "    HWND window = nullptr;",
+        "    return 0;",
+        "}"
+    }));
+    QString bitsStdcpp;
+    QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
+    QString windowsHeader = mParser->getHeaderFileName(main, "<windows.h>");
+    QVERIFY2(QFileInfo::exists(windowsHeader), qPrintable(windowsHeader));
+
+    QElapsedTimer timer;
+    timer.start();
+    CppParser::parseFileBlocking(mParser, main, "");
+    qWarning() << "STDLIB_TEST_TIMING windowsInitialParseMs" << timer.elapsed();
+    int statementCount = mParser->statementList().count();
+    qWarning() << "STDLIB_TEST_STATEMENTS" << statementCount;
+    QVERIFY(statementCount > 0);
+
+    timer.start();
+    mParser->invalidateFileAndDependents(windowsHeader);
+    qWarning() << "STDLIB_TEST_TIMING invalidateWindowsMs" << timer.elapsed();
+    timer.start();
+    CppParser::parseFileBlocking(mParser, main, "");
+    qWarning() << "STDLIB_TEST_TIMING reparseAfterWindowsInvalidationMs" << timer.elapsed();
+
+    QCOMPARE(mParser->statementList().count(), statementCount);
+    PStatement variable = mParser->findStatementOf(main, "window", 3);
+    QVERIFY(variable);
+    QCOMPARE(variable->command, "window");
+}
+
 void TestCppParserStandardLibrary::test_standard_library_public_api_complete()
 {
     QTemporaryDir tmp;

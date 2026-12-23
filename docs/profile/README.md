@@ -38,6 +38,7 @@
 - `parser/scope-build-stack-result.md` — Builder 构建栈传递 parentScopeIndex 的 9 轮交替 A/B、Lambda 顺序修复及 Release/Debug 验收。
 - `parser/resolver-evaluation-cache-result.md` — 空绑定缓存身份与 auto 只读求值缓存的 Parse/Eval 对照、调用次数变化及“性能基本持平”的限制。
 - `parser/statement-ownership-tree-result.md` — 删除全局 Statement 列表的作用域树所有权、两阶段失效、bits 重建正确性与 Parse/Eval 对照。
+- `parser/windows-invalidation-result.md` — windows.h 失效/重扫对照、FileBoundary 返回标记归属修正及 bits Parse 验收。
 - `parser/parse-time-declaration-merge.md` — Parse 阶段声明/定义合并的 9 次对照、Statement 变化与测量脚本。
 - `parser/replay-undef-invalidation-result.md` — Replay undef 恢复、重复失效清理热点及真实 IDE 复测结果。
 - `parser/nonmember-operator-evaluation.md` — 非成员二元运算符求值的 Parse/Eval 对照和模板推导一致性修正。

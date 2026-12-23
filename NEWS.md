@@ -1,5 +1,6 @@
 Red Panda C++ Version 4.0
 
+  - fix: Preserve boundary ancestors when returning from nested includes.
   - fix: Rebuild included replay records and statements together when invalidating a header hierarchy.
   - enhancement: Own statements through their scope tree and remove global statement-list scans from invalidation.
   - enhancement: Reuse resolver caches for empty bindings and read-only auto initializer evaluation.
