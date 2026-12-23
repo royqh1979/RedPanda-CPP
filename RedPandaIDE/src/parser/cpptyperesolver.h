@@ -40,6 +40,7 @@ struct TypeNameSegment {
     QString name;
     QVector<TemplateArgument> arguments;
     TypeQualifiers qualifiers = TypeQualifier::None;
+    ElaboratedTypeKind elaboratedKind = ElaboratedTypeKind::None;
     bool hasTemplateArguments = false;
     bool templateKeyword = false;
 };
@@ -53,17 +54,19 @@ struct LookupKey {
     const AbstractStatement *scope = nullptr;
     QString name;
     bool typesOnly = false;
+    ElaboratedTypeKind elaboratedKind = ElaboratedTypeKind::None;
 
     bool operator==(const LookupKey &other) const
     {
-        return scope == other.scope && name == other.name && typesOnly == other.typesOnly;
+        return scope == other.scope && name == other.name && typesOnly == other.typesOnly
+                && elaboratedKind == other.elaboratedKind;
     }
 };
 
 inline uint qHash(const LookupKey &key, uint seed = 0) noexcept
 {
     return qHash(key.name, seed) ^ qHash(reinterpret_cast<quintptr>(key.scope), seed)
-            ^ (key.typesOnly ? 1 : 0);
+            ^ (key.typesOnly ? 1 : 0) ^ static_cast<int>(key.elaboratedKind);
 }
 
 struct TemplateBindingFrame {
@@ -216,6 +219,9 @@ public:
                                    const PStatement &context,
                                    EvaluationContext *evaluation = nullptr) const;
     PStatement findStatement(const QString &qualifiedName, const PStatement &context = {}) const;
+    PStatement findElaboratedStatement(
+            const QString &qualifiedName, ElaboratedTypeKind kind,
+            const PStatement &context = {}) const;
     PStatement memberStatement(const TypeInfo &receiver, const QString &memberName,
                                EvaluationContext *evaluation = nullptr) const;
     PStatement memberStatement(const ClassInstance &receiver, const QString &memberName,
@@ -420,16 +426,19 @@ private:
                                              EvaluationContext &evaluation) const;
     void applyReference(TypeInfo &target, const TypeInfo &reference) const;
     PStatement findDeclaration(const QString &qualifiedName, const PStatement &context,
-                               bool typesOnly = false) const;
+                               bool typesOnly = false,
+                               ElaboratedTypeKind elaboratedKind = ElaboratedTypeKind::None) const;
     PStatement findDeclarationWithoutUsing(const QString &qualifiedName,
                                            const PStatement &context, bool typesOnly) const;
     PStatement findDeclarationImpl(const QString &qualifiedName, const PStatement &context,
-                                   bool typesOnly, bool includeUsingDirectives) const;
+                                   bool typesOnly, bool includeUsingDirectives,
+                                   ElaboratedTypeKind elaboratedKind) const;
     PStatement findInUsingDirectives(const QSet<QString> &usingList,
                                      const PStatement &context, const QStringList &parts,
                                      bool typesOnly) const;
-    PStatement findInNamespaceScope(const PStatement &scope, const QStringList &parts,
-                                    bool &firstPartFound, bool typesOnly) const;
+    PStatement findInNamespaceScope(
+            const PStatement &scope, const QStringList &parts, bool &firstPartFound,
+            bool typesOnly, ElaboratedTypeKind elaboratedKind = ElaboratedTypeKind::None) const;
     PStatement findDeclarationRemainder(const PStatement &statement,
                                         const QStringList &parts, bool typesOnly) const;
     PStatement findMemberDeclaration(const PStatement &scope, const QString &name,

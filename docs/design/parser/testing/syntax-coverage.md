@@ -40,7 +40,7 @@
 
 | 语法形式 | 状态 | 覆盖与边界 | 主要证据 |
 | --- | --- | --- | --- |
-| class/struct、嵌套类型和成员声明 | 支持 | 包括声明中同时定义嵌套类型和变量，以及 `struct Node value`、类体内 `struct Node *next` 等 elaborated type 声明 | `classes.cpp`、`test_statement_builder_builds_elaborated_class_declarations`、`test_elaborated_struct_member_completion` |
+| class/struct、嵌套类型和成员声明 | 支持 | 包括嵌套类型变量、elaborated type、自引用成员，以及 C/C++ 同名 typedef、独立前置 typedef 和 `Node, *PNode` 多 declarator | `classes.cpp`、StatementBuilder typedef 场景、补全与 Rename 测试 |
 | 构造函数、析构函数和成员运算符 | 支持 | 包括类内外定义、构造初始化和 `operator()` | `test_parse_operator_declaration`、类语法及导航测试 |
 | public/protected/private 和虚函数 | 支持 | 访问控制、override 和继承可见性分别验证 | `TestWidgets`、Resolver 成员测试 |
 | 单级/多级继承和 using 引入基类成员 | 支持 | 按需查找，不复制基类 children | `classes.cpp`、继承成员测试 |

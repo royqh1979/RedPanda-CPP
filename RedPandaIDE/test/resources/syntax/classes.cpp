@@ -74,3 +74,22 @@ struct ElaboratedNode
 };
 
 struct ElaboratedNode elaboratedValue;
+
+typedef struct TypedefNode
+{
+    int value;
+    struct TypedefNode *next;
+} TypedefNode, *PTypedefNode;
+
+struct ForwardTypedef;
+typedef struct ForwardTypedef ForwardTypedef;
+
+typedef union TypedefUnion
+{
+    int value;
+} TypedefUnion;
+
+typedef enum TypedefEnum
+{
+    TypedefEnumerator
+} TypedefEnum;

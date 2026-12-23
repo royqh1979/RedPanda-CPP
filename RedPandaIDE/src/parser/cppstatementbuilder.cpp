@@ -379,7 +379,8 @@ qlonglong evaluateIntegerConstant(const QString &text, const QHash<QString, qlon
 }
 
 CppStatementBuilder::CppStatementBuilder(StatementModel &model, const CppParsingOptions &options)
-    : mModel(model), mTypeResolver(model, nullptr, options), mTypeOperations(mTypeResolver),
+    : mModel(model), mOptions(options),
+      mTypeResolver(model, nullptr, options), mTypeOperations(mTypeResolver),
       mExpressionEvaluator(model, mTypeResolver, mTypeOperations)
 {
 }
@@ -621,6 +622,39 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::build(
         return result;
     }
 
+    if (declaration.kind == DeclarationKind::Alias && mOptions.isCPlusPlus()
+            && declaration.declarators.count() == 1
+            && declaration.specifiers.type.derivations.isEmpty()
+            && declaration.specifiers.type.qualifiers == TypeQualifiers()) {
+        const DeclaratorInfo &declarator = declaration.declarators.first();
+        QString targetName = declaration.specifiers.type.qualifiedName;
+        for (const QString &prefix : {QString("struct "), QString("class "),
+                                      QString("union "), QString("enum ")}) {
+            if (targetName.startsWith(prefix)) {
+                targetName.remove(0, prefix.size());
+                break;
+            }
+        }
+        if (targetName.startsWith("class ") || targetName.startsWith("struct "))
+            targetName = targetName.mid(targetName.indexOf(' ') + 1);
+        if (targetName.section("::", -1) == declarator.name) {
+            PStatement target = mTypeResolver.resolve(
+                        declaration.specifiers.type, {}, context.parentScope).declaration.lock();
+            if (target && (target->kind == StatementKind::Class
+                           || target->kind == StatementKind::EnumType
+                           || target->kind == StatementKind::EnumClassType)
+                    && target->command == declarator.name
+                    && target->fullName == fullName(declarator, context)) {
+                mModel.addDeclaration(target, context.fileName, declaration.range,
+                                      context.boundaryAncestor, declaration.specifiers.properties);
+                if (context.fileInfo)
+                    context.fileInfo->addStatement(target);
+                result.append(target);
+                return result;
+            }
+        }
+    }
+
     int firstVariable = 0;
     if (declaration.kind == DeclarationKind::Class
             || declaration.kind == DeclarationKind::Enum
@@ -633,6 +667,14 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::build(
         const DeclaratorInfo &declarator = declaration.declarators[i];
         if (isDeductionGuide(declaration, declarator))
             continue;
+        if (i >= firstVariable && firstVariable > 0 && mOptions.isCPlusPlus()
+                && (declaration.kind == DeclarationKind::Class
+                    || declaration.kind == DeclarationKind::Enum)
+                && !declaration.declarators.first().name.isEmpty()
+                && declarator.name == declaration.declarators.first().name
+                && declarator.derivations.isEmpty()) {
+            continue;
+        }
         StatementKind kind;
         if (i < firstVariable) {
             switch (declaration.kind) {
@@ -697,7 +739,11 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::build(
         if (i >= firstVariable && firstVariable > 0
                 && (declaration.kind == DeclarationKind::Class
                     || declaration.kind == DeclarationKind::Enum)) {
-            std::dynamic_pointer_cast<Statement>(statement)->typeInfo.qualifiedName = declaration.declarators.first().name;
+            PStatement actualType = result.isEmpty() ? PStatement() : result.first().lock();
+            auto normal = std::dynamic_pointer_cast<Statement>(statement);
+            normal->typeInfo.qualifiedName = actualType
+                    ? actualType->fullName : declaration.declarators.first().name;
+            normal->typeInfo.declaration = actualType;
         }
         PStatement merged = mergeDeclaration(
                     statement, externalLocalDeclaration ? declarationContext : context);

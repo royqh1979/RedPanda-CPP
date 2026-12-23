@@ -80,6 +80,7 @@ private:
                                         const StatementBuildContext &context);
 
     StatementModel &mModel;
+    CppParsingOptions mOptions;
     CppTypeResolver mTypeResolver;
     TypeOperationRegistry mTypeOperations;
     CppExpressionEvaluator mExpressionEvaluator;

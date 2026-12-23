@@ -1,10 +1,10 @@
-# Elaborated type 与 typedef/using 重新声明规则
+# Elaborated type 与 typedef/using 规则实施记录
+
+> 完成日期：2026-12-23。现状规则已合并到 `cppparser-design.md`、`cpptype-evaluation-design.md`、`statement-design.md` 和语法覆盖表；本文保留分阶段范围及验收矩阵。
 
 ## 状态与范围
 
-本文记录已经讨论确认的目标规则，不代表这些规则均已实现。实施应分阶段完成，每个阶段只修改对应解析、Statement 或查询路径，并保留完整测试。
-
-第一阶段只修复具名类型的 elaborated type 引用，例如 `struct Node value; value.`。同名 typedef 折叠、不同名别名和匿名类型的完整建模按本文后续规则分别验收，不在第一阶段顺带改写。
+第一阶段修复具名类型的 elaborated type 引用，例如 `struct Node value; value.`。第二阶段实现本文的 C/C++ typedef 身份、多 declarator、匿名类型、补全和 Rename 规则；每阶段均保留分层测试。
 
 ## C 与 C++ 的名称规则
 
@@ -52,7 +52,11 @@ struct Node c;
 3. declarator 的指针、引用、数组等有序 derivations；
 4. 别名目标是否就是同一作用域中的实际类型。
 
-### 具名类型的同名直接重新声明
+### C 的 tag 与 typedef 始终保留不同身份
+
+C 中 `typedef struct Node { ... } Node, *PNode;` 同时声明 tag `struct Node`、普通 typedef 名 `Node` 和指针别名 `PNode`。即使同名且目标相同，tag 与 typedef 也不折叠，因为二者可分别查找和 Rename。`typedef struct Node *Node;` 在 C 中同样合法，普通 `Node` 表示指针别名，`struct Node` 仍表示实际结构体。
+
+### C++ 具名类型的同名直接重新声明
 
 以下形式在 C++ 中属于同名、同目标重新声明：
 
@@ -161,7 +165,7 @@ Elaborated type 查找必须定位实际 Class/Enum：
 
 ## Rename 规则
 
-具名同名直接 typedef/using 折叠后，从任一名称位置发起 Rename，都修改同一个实际类型的全部相关出现：
+C++ 具名同名直接 typedef/using 折叠后，从任一名称位置发起 Rename，都修改同一个实际类型的全部相关出现：
 
 ```cpp
 typedef struct Node {
@@ -176,6 +180,8 @@ struct Node b;
 
 不同名别名保持独立。重命名 `Node` 时更新 `Other`/`Alias` 的目标表达式，但不修改别名自身；重命名 `Other` 时不修改 `Node`。匿名类型的直接、指针或数组别名也只修改别名声明和使用处，不暴露或修改内部生成名。
 
+C 的 tag 与 typedef 分别 Rename。重命名 tag `Node` 时修改 `struct Node`、elaborated 引用和别名的目标表达式，但同名 typedef 的声明名及普通 `Node` 使用处不变；重命名 typedef `Node` 时只修改普通别名声明及引用，tag 与 `struct Node` 不变。`PNode` 等其它 declarator 始终保持独立。
+
 项目 Rename 必须覆盖至少两个 TU 和共享头文件，并验证 Undo/Redo、非法目标保护和无关同名符号不受影响。
 
 ## C 中同拼写但不同类型的边界
@@ -184,9 +190,7 @@ struct Node b;
 typedef struct Node *Node;
 ```
 
-该声明在 C 中合法：tag `Node` 与 typedef 名 `Node` 是不同名字，后者表示 `struct Node *`。同一写法在 C++ 中非法。
-
-因此它绝不满足同名直接重新声明的折叠条件。C 中这种 tag 与 typedef 还可以分别重命名；完整支持需要普通/elaborated 双查找身份及保留 `struct` 语境的表达式提取。该独立 Rename 能力不作为第一阶段或同名直接 typedef 修复的隐含承诺，但实现不得错误折叠、丢失指针或把两种形式误判为同一语义。
+该声明在 C 中合法：tag `Node` 与 typedef 名 `Node` 是不同名字，后者表示 `struct Node *`。同一写法在 C++ 中非法。它不满足同名直接重新声明的折叠条件，必须保留普通/elaborated 双查找身份、完整指针 derivation 和独立 Rename。表达式提取及引用匹配必须保留 `struct` 语境，不能仅因声明范围相同或标识符相同而合并目标。
 
 ## 验收矩阵
 

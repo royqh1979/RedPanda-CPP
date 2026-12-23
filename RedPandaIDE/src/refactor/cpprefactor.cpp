@@ -216,10 +216,25 @@ static bool matchesTarget(
         const PStatement &target,
         const QString &fileName,
         const SourcePosition &pos,
-        const QString &token)
+        const QString &token,
+        ParserLanguage language)
 {
     if (tokenStatement == target)
         return true;
+    auto isTag = [](const PStatement &statement) {
+        return statement && (statement->kind == StatementKind::Class
+                             || statement->kind == StatementKind::EnumType
+                             || statement->kind == StatementKind::EnumClassType);
+    };
+    auto isAlias = [](const PStatement &statement) {
+        return statement && (statement->kind == StatementKind::Typedef
+                             || statement->kind == StatementKind::Alias);
+    };
+    if (language == ParserLanguage::C
+            && ((isTag(target) && isAlias(tokenStatement))
+                || (isAlias(target) && isTag(tokenStatement)))) {
+        return false;
+    }
     if (tokenStatement && sharesOccurrence(tokenStatement, target))
         return true;
     if (baseCommand(target->command) != token)
@@ -361,7 +376,7 @@ SymbolReferenceFile CppRefactor::findOccurrencesInFile(
                     tokenStatement = parser->findStatement(expression.constFirst());
                 for (const PStatement &target : targets) {
                     if (!matchesTarget(tokenStatement, target, fileName,
-                                       {line, start}, token))
+                                       {line, start}, token, parser->language()))
                         continue;
                     result.references.append(
                                 {fileName, line, start, token.length(), lineText,

@@ -54,6 +54,8 @@ CppStatementBuilder 是两者之间唯一的创建层。Parser 每得到一个�
 
 转换不是一对一复制。例如 `int a, *p, f(double value), (*pf)(char);` 只产生一个 DeclarationInfo，但会创建 a、p、f、pf 四个 Statement，并为 f 的参数 value 另建 Parameter Statement。class/namespace 的 children 递归转换为 Statement 作用域树，枚举值也分别创建 Statement。Statement 额外记录 parentScope、fullName、声明与定义文件、跨边界祖先及各类 weak 索引关系。
 
+typedef class/struct/union/enum 的 trailing declarators 逐项处理。C++ 中，具名实际类型、同名、无 derivations 的直接 typedef/using 是同一类型的重新声明，不另建独立 Alias Statement，但保留源码 occurrence；`typedef struct Node { ... } Node, *PNode;` 因而只折叠 Node，保留 `PNode -> Node *`。C 中 tag 与普通 typedef 名始终保留不同 Statement，即使同名同目标也可分别查找和 Rename；`typedef struct Node *Node` 是指针别名而不是同名重新声明。匿名类型始终保留内部生成的实际 Class/Enum Statement，每个 typedef 保留自己的指针、数组等 derivations，内部名不成为用户可见 tag。独立 `typedef struct Node Node;` 与带定义形式共用这些规则。
+
 普通变量、typedef/using 别名、枚举值、参数和标签的声明位置同时就是定义位置，必须填写 definition occurrence 并设置 HasDefinition。extern 变量、无函数体函数以及类/枚举前置声明保持 declaration-only；有函数体或 `=default` 的函数具有 definition。`=delete` 声明保留为 declaration-only Statement，用于名称查找和展示，但不作为可用重载候选，也不提供 definition 跳转。没有有效源码位置的 hard define 不参与跳转。
 
 Label 和 Preprocessor 在表达式名称解析中使用各自独立的结果类别，只提供 Statement 供 goto 等声明导航，不伪装成变量、函数或类型，也不提供表达式类型。gotoDefinition 只接受 HasDefinition 且定义位置有效的 Statement，不得回退到 declaration。gotoDeclaration 优先使用当前文件中的 declaration，其次使用其它 declaration；没有 declaration 时才回退到 definition。
@@ -68,7 +70,7 @@ internalParse 在声明分析前统一收集预处理输出中的 `#define`，�
 
 ### 声明产生式与错误恢复
 
-`parseScope()` 分别分发 namespace、class、enum、using/alias、template 和普通声明。普通声明由 `parseDeclSpecifierSeq()`、`parseDeclarator()` 和声明后缀组成；一条声明共享 DeclSpecifierInfo，每个 declarator 分别生成 TypeInfo 和 Statement。namespace/class/enum 保留各自产生式，不强行套入普通 declarator。非 typedef 的 class/struct/union 开头声明先前瞻限定类型名之后的位置：类定义需要 `{` 或 `:`，前置声明使用 `;`，`final` 只有后随 `{` 或 `:` 时才属于类头；后随变量名、指针、引用或函数 declarator 等内容时回到普通声明产生式。因此 `struct Node value;` 和类体内的 `struct Node *next;` 都生成变量 Statement，而 `struct Node {};`、`struct Node;` 仍由 class 产生式处理。typedef 的同名重新声明和匿名类型完整规则见 `proposals/elaborated-type-and-typedef-design.md`，未实施部分不视为现状能力。构造函数识别只收集限定名各段的标识符文本，并跳过配对模板参数；只有这些文本用于判断类内名称是否等于当前类名、类外是否符合 `A::A`。模板参数不参与构造函数识别，避免在每次说明符循环中重复进行类型语义解析。识别路径只配平并推进游标，不生成模板原文；只有真正的类型解析需要保存类型信息时才读取原文。配对括号优先使用 matchIndex 识别；需要比较尖括号等运算符文本时，先判断 TokenKind::Operator，再在同一个分支中比较具体文本，避免对标识符和字面量做无意义比较。
+`parseScope()` 分别分发 namespace、class、enum、using/alias、template 和普通声明。普通声明由 `parseDeclSpecifierSeq()`、`parseDeclarator()` 和声明后缀组成；一条声明共享 DeclSpecifierInfo，每个 declarator 分别生成 TypeInfo 和 Statement。namespace/class/enum 保留各自产生式，不强行套入普通 declarator。非 typedef 的 class/struct/union 开头声明先前瞻限定类型名之后的位置：类定义需要 `{` 或 `:`，前置声明使用 `;`，`final` 只有后随 `{` 或 `:` 时才属于类头；后随变量名、指针、引用或函数 declarator 等内容时回到普通声明产生式。因此 `struct Node value;` 和类体内的 `struct Node *next;` 都生成变量 Statement，而 `struct Node {};`、`struct Node;` 仍由 class 产生式处理。typedef 的同名重新声明和匿名类型完整规则见 `history/elaborated-type-and-typedef-2026-12-23.md` 及本文 Statement 建模段。构造函数识别只收集限定名各段的标识符文本，并跳过配对模板参数；只有这些文本用于判断类内名称是否等于当前类名、类外是否符合 `A::A`。模板参数不参与构造函数识别，避免在每次说明符循环中重复进行类型语义解析。识别路径只配平并推进游标，不生成模板原文；只有真正的类型解析需要保存类型信息时才读取原文。配对括号优先使用 matchIndex 识别；需要比较尖括号等运算符文本时，先判断 TokenKind::Operator，再在同一个分支中比较具体文本，避免对标识符和字面量做无意义比较。
 
 声明入口按关键字角色分类，不能把任意保留字当作用户类型名。语句、控制流、字面量和表达式专用关键字不能开始声明，普通声明解析直接失败并由外层语句扫描跳过，因此 `return value;` 不会生成局部变量 Statement。`alignas`、`_Pragma`、两种 GNU `__attribute` 拼写和 `__extension__` 在 Tokenizer 中跳过其标记及配对区域，保留后续声明；`export` 在 template/声明前缀中消费。当前不生成 concept Statement，concept 定义按不支持语法跳过。`final`、`override` 等上下文标识符只在对应 declarator 后缀处理，不进入全局拒绝集合。
 

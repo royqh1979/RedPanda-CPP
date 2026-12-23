@@ -2079,6 +2079,57 @@ void TestCppTypeResolver::test_type_resolver_ranks_partial_function_candidates()
                  memberVariadic, {type("int"), type("double")}).qualifiedName, "void");
 }
 
+void TestCppTypeResolver::test_c_and_cpp_elaborated_type_lookup()
+{
+    for (ParserLanguage language : {ParserLanguage::C, ParserLanguage::CPlusPlus}) {
+        QVector<DeclarationInfo> declarations;
+        QVERIFY(parseSyntaxText(
+                    "typedef struct Node { int value; } Node, *PNode;\n"
+                    "typedef struct Node Other;", declarations));
+        StatementModel model;
+        CppParsingOptions options;
+        options.language = language;
+        CppStatementBuilder builder(model, options);
+        StatementBuildContext context;
+        context.fileName = language == ParserLanguage::C ? "/tmp/lookup.c" : "/tmp/lookup.cpp";
+        for (const DeclarationInfo &declaration : declarations)
+            builder.build(declaration, context);
+        CppTypeResolver resolver(model, nullptr, options);
+
+        PStatement nodeClass;
+        for (const std::weak_ptr<AbstractStatement> &weak : model.childrenStatements().values("Node")) {
+            PStatement statement = weak.lock();
+            if (statement && statement->kind == StatementKind::Class)
+                nodeClass = statement;
+        }
+        QVERIFY(nodeClass);
+        PStatement ordinaryNode = resolver.findStatement("Node");
+        QVERIFY(ordinaryNode);
+        QCOMPARE(ordinaryNode->kind, language == ParserLanguage::C
+                 ? StatementKind::Typedef : StatementKind::Class);
+
+        DeclarationInfo elaborated;
+        QVERIFY(parseDeclarationText("struct Node value;", elaborated));
+        QCOMPARE(resolver.resolve(elaborated.specifiers.type).declaration.lock(), nodeClass);
+        DeclarationInfo ordinary;
+        QVERIFY(parseDeclarationText("Node value;", ordinary));
+        QCOMPARE(resolver.resolve(ordinary.specifiers.type).declaration.lock(), nodeClass);
+        for (const char *declarationText : {
+                 "const struct Node constValue;",
+                 "struct Node const constValue;",
+                 "const struct Node *constPointer;"}) {
+            DeclarationInfo constElaborated;
+            QVERIFY(parseDeclarationText(declarationText, constElaborated));
+            TypeInfo resolved = resolver.resolve(constElaborated.specifiers.type);
+            QCOMPARE(resolved.declaration.lock(), nodeClass);
+            QVERIFY(resolved.qualifiers.testFlag(TypeQualifier::Const));
+        }
+        DeclarationInfo invalidElaborated;
+        QVERIFY(parseDeclarationText("struct Other value;", invalidElaborated));
+        QVERIFY(!resolver.resolve(invalidElaborated.specifiers.type).declaration.lock());
+    }
+}
+
 void TestCppTypeResolver::test_type_resolver_internal_type_and_lookup_interfaces()
 {
     QVector<DeclarationInfo> declarations;

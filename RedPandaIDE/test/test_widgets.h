@@ -73,6 +73,7 @@ private slots:
     void test_class_browser_macros_sort_first();
     void test_anonymous_type_lookup_completion_and_eval();
     void test_elaborated_struct_member_completion();
+    void test_named_struct_typedef_lookup_completion_and_class_browser();
     void test_unscoped_enum_completion_and_class_browser();
     void test_goto_class_declaration_and_definition();
     void test_goto_constructor_declaration_and_definition();

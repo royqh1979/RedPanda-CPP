@@ -638,6 +638,31 @@ PStatement CppParser::findStatementOf(const QString &fileName, const QStringList
 PStatement CppParser::doFindStatementOf(const QString &fileName, const QStringList &expression,
                                         const PStatement &currentScope) const
 {
+    if (!expression.isEmpty()
+            && (expression.first() == "class" || expression.first() == "struct"
+                || expression.first() == "union" || expression.first() == "enum")) {
+        ElaboratedTypeKind kind = ElaboratedTypeKind::None;
+        if (expression.first() == "class")
+            kind = ElaboratedTypeKind::Class;
+        else if (expression.first() == "struct")
+            kind = ElaboratedTypeKind::Struct;
+        else if (expression.first() == "union")
+            kind = ElaboratedTypeKind::Union;
+        else
+            kind = ElaboratedTypeKind::Enum;
+        int prefixSize = 1;
+        if (kind == ElaboratedTypeKind::Enum && expression.size() > 1
+                && (expression[1] == "class" || expression[1] == "struct")) {
+            prefixSize = 2;
+        }
+        QString qualifiedName;
+        for (int i = prefixSize; i < expression.size(); ++i)
+            qualifiedName += expression[i];
+        CppTypeResolver resolver(*mStatementList, nullptr, doParsingOptions());
+        PStatement declaration = resolver.findElaboratedStatement(
+                    qualifiedName, kind, currentScope);
+        return visibleStatement(fileName, declaration);
+    }
     QStringList copy = expression;
     EvalResult result = doEvalExpression(fileName, copy, currentScope);
     PStatement statement = result.invocation.statement
