@@ -166,6 +166,30 @@ void TestCppTypeResolver::test_type_resolution_cache_respects_bindings_and_switc
 }
 
 
+void TestCppTypeResolver::test_type_resolution_cache_reuses_empty_bindings()
+{
+    StatementModel model;
+    PStatement value = StatementFactory::createClass(PStatement(), "Value", "Value");
+    model.add(value);
+    TypeInfo type;
+    type.qualifiedName = "Value";
+    type.qualifiedNameText = "Value";
+    CppTypeResolver resolver(model);
+    CppTypeResolver::EvaluationContext evaluation;
+
+    ClassInstance first = resolver.resolveInstance(type, {}, {}, &evaluation);
+    QCOMPARE(first.declaration, value);
+    int cacheCount = evaluation.resolvedTypes->count();
+    QVERIFY(cacheCount > 0);
+
+    ClassInstance second = resolver.resolveInstance(type, {}, {}, &evaluation);
+    QCOMPARE(second.declaration, value);
+    QCOMPARE(evaluation.resolvedTypes->count(), cacheCount);
+    QCOMPARE(resolver.resolve(type, {}, {}, &evaluation).declaration.lock(), value);
+    QCOMPARE(evaluation.resolvedTypes->count(), cacheCount);
+}
+
+
 void TestCppTypeResolver::test_type_resolver_resolves_multisegment_aliases()
 {
     QVector<DeclarationInfo> declarations;

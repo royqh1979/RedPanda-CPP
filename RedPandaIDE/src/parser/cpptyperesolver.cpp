@@ -768,8 +768,11 @@ TypeInfo CppTypeResolver::resolve(const TypeInfo &type, const TemplateBindings &
                                   const PStatement &context,
                                   EvaluationContext *evaluationContext) const
 {
-    auto frame = std::make_shared<TemplateBindingFrame>();
-    frame->values = bindings;
+    PTemplateBindingFrame frame;
+    if (!bindings.isEmpty()) {
+        frame = std::make_shared<TemplateBindingFrame>();
+        frame->values = bindings;
+    }
     EvaluationContext localEvaluation;
     EvaluationContext &evaluation = evaluationContext ? *evaluationContext : localEvaluation;
     TypeInfo result = resolveType(type, frame, context, evaluation);
@@ -780,8 +783,11 @@ ClassInstance CppTypeResolver::resolveInstance(
         const TypeInfo &type, const TemplateBindings &bindings, const PStatement &context,
         EvaluationContext *evaluationContext) const
 {
-    auto frame = std::make_shared<TemplateBindingFrame>();
-    frame->values = bindings;
+    PTemplateBindingFrame frame;
+    if (!bindings.isEmpty()) {
+        frame = std::make_shared<TemplateBindingFrame>();
+        frame->values = bindings;
+    }
     EvaluationContext localEvaluation;
     EvaluationContext &evaluation = evaluationContext ? *evaluationContext : localEvaluation;
     ClassInstance result = resolveTypeInstance(type, frame, context, evaluation);
