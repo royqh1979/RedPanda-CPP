@@ -1067,6 +1067,36 @@ void TestCppStatementBuilder::test_lambda_inference_preserves_source_position()
 }
 
 
+void TestCppStatementBuilder::test_lambda_scope_registration_precedes_body()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "void run(){ auto callback=[](int value){ if(value){int local=value;} int after=value; }; }",
+                declarations));
+    StatementModel model;
+    CppStatementBuilder builder(model);
+    ParsedFileInfo fileInfo("/tmp/lambda_scope.cpp");
+    StatementBuildContext context;
+    context.fileName = fileInfo.fileName();
+    context.fileInfo = &fileInfo;
+    builder.build(declarations.first(), context);
+
+    PStatement run = findStatement(model.childrenStatements(), "run");
+    QVERIFY(run);
+    PStatement callback = findStatement(std::dynamic_pointer_cast<Statement>(run)->children,
+                                        "callback");
+    QVERIFY(callback);
+    PStatement lambda = std::dynamic_pointer_cast<Statement>(callback)->typeInfo.declaration.lock();
+    QVERIFY(lambda);
+    PStatement call = findStatement(std::dynamic_pointer_cast<Statement>(lambda)->children,
+                                    "operator()");
+    QVERIFY(call);
+    PStatement after = findStatement(std::dynamic_pointer_cast<Statement>(call)->children,
+                                     "after");
+    QVERIFY(after);
+    QCOMPARE(fileInfo.findScopeAt(after->definition.range.start), call);
+}
+
 void TestCppStatementBuilder::test_normalized_template_function_signatures()
 {
     QVector<DeclarationInfo> declarations;

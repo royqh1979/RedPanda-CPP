@@ -548,11 +548,8 @@ public:
         }
     }
     void clearStatements() { mStatements.clear(); }
-    void addScope(const SourceRange &range, const PStatement &scope, int parentIndex = -1) {
-        mScopes.addScope(range, scope, parentIndex);
-    }
-    void addScope(const SourceRange &range, const PStatement &scope, const PStatement &parentScope) {
-        mScopes.addScope(range, scope, parentScope);
+    int addScope(const SourceRange &range, const PStatement &scope, int parentIndex = -1) {
+        return mScopes.addScope(range, scope, parentIndex);
     }
     void removeLastScope() { mScopes.removeLastScope(); }
     PStatement lastScope() const { return mScopes.lastScope(); }

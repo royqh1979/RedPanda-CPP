@@ -166,6 +166,8 @@ SourcePosition 由 0 基 line/ch 组成，SourceRange 使用包含端点的起�
 
 CppScope 保存完整 SourceRange 和父索引。查询先按起点二分找到最后一个起点不大于目标位置的 scope；若目标超出其结束位置，则沿父索引向外层回退，直到找到包含目标的范围或到达全局。复杂度为 O(log 节点数 + 嵌套深度)，不需要通用 interval tree。
 
+构建期不再按 parent Statement 全表搜索。`StatementBuildContext::parentScopeIndex` 随递归构建栈传递，`addScope()` 返回新节点索引并写入 childContext；文件切换时索引随 fileInfo 清空。Class/Function/Block/Namespace/Lambda 都先登记祖先 scope 再构建后代，祖先起点不晚于后代，活动祖先索引不会被有序插入移动。Lambda 先登记 operator() body scope，再构建 children，返回类型等派生信息最后补。`mScopes` 的排序与 parentIndex 只服务位置查询，不使用 `lastScope()` 表示构建父节点。
+
 测试必须同时校验声明/定义位置、body 范围、嵌套和兄弟范围、范围外的全局位置，以及同一行内按 ch 区分的作用域。文件结束和 include 返回路径也纳入范围测试。
 
 ### 局部作用域、using 与 auto

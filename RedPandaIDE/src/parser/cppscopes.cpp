@@ -23,14 +23,12 @@ namespace {
 struct ScopesProfile {
     bool enabled = qEnvironmentVariableIsSet("REDPANDA_PARSER_PROFILE");
     qint64 insertNs = 0;
-    qint64 parentLookupNs = 0;
     int insertCount = 0;
     ~ScopesProfile()
     {
         if (!enabled)
             return;
         qWarning() << "SCOPES_PROFILE insertMs" << insertNs / 1000000.0
-                   << "parentLookupMs" << parentLookupNs / 1000000.0
                    << "count" << insertCount;
     }
 };
@@ -99,14 +97,20 @@ std::shared_ptr<AbstractStatement> CppScopes::findScopeAtLine(int line) const
     return nullptr;
 }
 
-void CppScopes::addScope(const SourceRange &range,
-                         const std::shared_ptr<AbstractStatement> &statement, int parentIndex)
+int CppScopes::addScope(const SourceRange &range,
+                        const std::shared_ptr<AbstractStatement> &statement, int parentIndex)
 {
     ScopesProfileScope profileScope(scopesProfile.insertNs);
     ++scopesProfile.insertCount;
+    Q_ASSERT(parentIndex >= -1 && parentIndex < mScopes.count());
+    if (parentIndex >= 0) {
+        Q_ASSERT(mScopes[parentIndex].range.contains(range.start));
+        Q_ASSERT(mScopes[parentIndex].range.start <= range.start);
+    }
     int index = 0;
     while (index < mScopes.count() && mScopes[index].range.start <= range.start)
         ++index;
+    Q_ASSERT(parentIndex < index);
 
     mScopes.insert(index, CppScope{range, statement, parentIndex});
     for (int i = 0; i < mScopes.count(); ++i) {
@@ -115,22 +119,7 @@ void CppScopes::addScope(const SourceRange &range,
     }
     if (mScopes[index].parentIndex >= index)
         ++mScopes[index].parentIndex;
-}
-
-void CppScopes::addScope(const SourceRange &range,
-                         const std::shared_ptr<AbstractStatement> &statement,
-                         const std::shared_ptr<AbstractStatement> &parentScope)
-{
-    int parentIndex = -1;
-    if (parentScope) {
-        ScopesProfileScope profileScope(scopesProfile.parentLookupNs);
-        for (int i = 0; i < mScopes.count(); ++i) {
-            if (mScopes[i].statement.lock() == parentScope
-                    && mScopes[i].range.contains(range.start))
-                parentIndex = i;
-        }
-    }
-    addScope(range, statement, parentIndex);
+    return index;
 }
 
 std::shared_ptr<AbstractStatement> CppScopes::lastScope() const

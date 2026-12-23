@@ -30,10 +30,8 @@ class CppScopes
 public:
     std::shared_ptr<AbstractStatement> findScopeAt(const SourcePosition &position) const;
     std::shared_ptr<AbstractStatement> findScopeAtLine(int line) const;
-    void addScope(const SourceRange &range, const std::shared_ptr<AbstractStatement> &statement,
-                  int parentIndex = -1);
-    void addScope(const SourceRange &range, const std::shared_ptr<AbstractStatement> &statement,
-                  const std::shared_ptr<AbstractStatement> &parentScope);
+    int addScope(const SourceRange &range, const std::shared_ptr<AbstractStatement> &statement,
+                 int parentIndex = -1);
     std::shared_ptr<AbstractStatement> lastScope() const;
     void removeLastScope();
     void clear() { mScopes.clear(); }

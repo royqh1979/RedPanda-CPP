@@ -599,12 +599,13 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::build(
     if (declaration.kind == DeclarationKind::Block) {
         PStatement block = createBlock(declaration, context);
         mModel.add(block);
-        if (context.fileInfo) {
-            context.fileInfo->addStatement(block);
-            context.fileInfo->addScope(declaration.range, block, context.parentScope);
-        }
         result.append(block);
         StatementBuildContext childContext = context;
+        if (context.fileInfo) {
+            context.fileInfo->addStatement(block);
+            childContext.parentScopeIndex = context.fileInfo->addScope(
+                        declaration.range, block, context.parentScopeIndex);
+        }
         childContext.parentScope = block;
         childContext.scope = StatementScope::Local;
         childContext.accessibility = StatementAccessibility::None;
@@ -766,18 +767,20 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::build(
             mModel.add(statement);
             createInlineAliases(statement, declarationContext);
         }
+        int bodyScopeIndex = -1;
         if (context.fileInfo) {
             context.fileInfo->addStatement(statement);
             if (declaration.bodyRange.isValid()
                     && (kind == StatementKind::Class || kind == StatementKind::Namespace
                         || isFunction(declarator))) {
-                context.fileInfo->addScope(declaration.bodyRange, statement, context.parentScope);
+                bodyScopeIndex = context.fileInfo->addScope(
+                            declaration.bodyRange, statement, context.parentScopeIndex);
             }
         }
         result.append(statement);
 
         if (i == 0 && (kind == StatementKind::Class || kind == StatementKind::Namespace))
-            buildChildren(declaration, context, statement);
+            buildChildren(declaration, context, statement, bodyScopeIndex);
         if (i == 0 && (kind == StatementKind::EnumType || kind == StatementKind::EnumClassType)) {
             QHash<QString, qlonglong> enumeratorValues;
             qlonglong nextEnumeratorValue = 0;
@@ -860,7 +863,7 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::build(
                     if (context.fileInfo)
                         context.fileInfo->addStatement(funcVariable);
                 }
-                buildChildren(declaration, context, statement);
+                buildChildren(declaration, context, statement, bodyScopeIndex);
             }
         }
     }
@@ -1178,10 +1181,11 @@ void CppStatementBuilder::createInlineAliasesForChildren(
 
 void CppStatementBuilder::buildChildren(const DeclarationInfo &declaration,
                                         const StatementBuildContext &context,
-                                        const PStatement &parent)
+                                        const PStatement &parent, int parentScopeIndex)
 {
     StatementBuildContext childContext = context;
     childContext.parentScope = parent;
+    childContext.parentScopeIndex = parentScopeIndex;
     if (parent->kind == StatementKind::Class)
         childContext.scope = StatementScope::ClassLocal;
     else if (parent->kind == StatementKind::Namespace)
@@ -1194,8 +1198,10 @@ void CppStatementBuilder::buildChildren(const DeclarationInfo &declaration,
         StatementBuildContext actualContext = childContext;
         if (!child.fileName.isEmpty())
             actualContext.fileName = child.fileName;
-        if (actualContext.fileName != context.fileName)
+        if (actualContext.fileName != context.fileName) {
             actualContext.fileInfo = nullptr;
+            actualContext.parentScopeIndex = -1;
+        }
         build(child, actualContext);
     }
 }
@@ -1253,9 +1259,11 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::buildNamespace(
     }
     if (!result.empty()) {
         PStatement statement = result.first().lock();
+        int scopeIndex = -1;
         if (context.fileInfo && declaration.bodyRange.isValid())
-            context.fileInfo->addScope(declaration.bodyRange, statement, statement->parentScope.lock());
-        buildChildren(declaration, current, statement);
+            scopeIndex = context.fileInfo->addScope(
+                        declaration.bodyRange, statement, context.parentScopeIndex);
+        buildChildren(declaration, current, statement, scopeIndex);
     }
     return result;
 }
@@ -1381,9 +1389,11 @@ void CppStatementBuilder::buildLambdas(const QVector<std::shared_ptr<LambdaInfo>
             if (context.fileInfo)
                 context.fileInfo->addStatement(parameterStatement);
         }
-        buildChildren(*info->body, context, call);
+        int scopeIndex = -1;
         if (context.fileInfo)
-            context.fileInfo->addScope(info->body->bodyRange, call, context.parentScope);
+            scopeIndex = context.fileInfo->addScope(
+                        info->body->bodyRange, call, context.parentScopeIndex);
+        buildChildren(*info->body, context, call, scopeIndex);
 
         if (!info->hasTrailingReturnType) {
             if (info->returnExpression.isEmpty()) {
