@@ -56,7 +56,8 @@ void TestCppParserSyntax::test_cppreference_class_syntax()
              "S::NORTH", "S::NestedS", "S::NestedS::s", "S::d5", "S::d6",
              "S::value_type", "S::pointer_type", "M::M", "M::operator()",
              "Base::d", "Derived::d", "MemberTemplates::f",
-             "MemberTemplates::NestedS", "MemberTemplates::NestedS::s"}) {
+             "MemberTemplates::NestedS", "MemberTemplates::NestedS::s",
+             "ElaboratedNode::value", "ElaboratedNode::next", "elaboratedValue"}) {
         QVERIFY2(mParser->findStatement(QString::fromLatin1(name)), name);
     }
 }

@@ -1,5 +1,6 @@
 Red Panda C++ Version 4.0
 
+  - fix: Parse elaborated struct variable declarations and self-referential members, restoring member completion and class-browser entries.
   - fix: Preserve line breaks and line-number alignment when copying syntax-highlighted HTML into Microsoft Word.
   - enhancement: auto detect encoding of gdb output.
   - enhancement: Avoid unnecessary terminal member return-type evaluation during semantic highlighting.

@@ -154,6 +154,47 @@ void TestCppStatementBuilder::test_statement_builder_expands_declarators_and_typ
     QCOMPARE(parameter->fullName, "f::value");
 }
 
+void TestCppStatementBuilder::test_statement_builder_builds_elaborated_class_declarations()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "struct Node {\n"
+                "  int xxx;\n"
+                "  struct Node *next;\n"
+                "};\n"
+                "struct Node value;\n"
+                "struct Node *pointer;", declarations));
+    QCOMPARE(declarations.count(), 3);
+
+    StatementModel model;
+    CppStatementBuilder builder(model);
+    StatementBuildContext context;
+    context.fileName = "/tmp/elaborated_class.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+
+    const StatementMap &globals = model.childrenStatements();
+    PStatement node = findStatement(globals, "Node");
+    PStatement value = findStatement(globals, "value");
+    PStatement pointer = findStatement(globals, "pointer");
+    QVERIFY(node && value && pointer);
+    QCOMPARE(node->kind, StatementKind::Class);
+    auto nodeStatement = std::dynamic_pointer_cast<Statement>(node);
+    QVERIFY(findStatement(nodeStatement->children, "xxx"));
+    PStatement next = findStatement(nodeStatement->children, "next");
+    QVERIFY(next);
+    QCOMPARE(statementType(next), "struct Node *");
+    QCOMPARE(value->kind, StatementKind::Variable);
+    QCOMPARE(statementType(value), "struct Node");
+    QCOMPARE(statementType(pointer), "struct Node *");
+
+    CppTypeResolver resolver(model);
+    QCOMPARE(resolver.resolve(std::dynamic_pointer_cast<Statement>(value)->typeInfo).declaration.lock(),
+             node);
+    QCOMPARE(resolver.resolve(std::dynamic_pointer_cast<Statement>(pointer)->typeInfo).declaration.lock(),
+             node);
+}
+
 void TestCppStatementBuilder::test_statement_builder_names_anonymous_typedef_type()
 {
     QVector<DeclarationInfo> declarations;

@@ -838,6 +838,36 @@ void TestCppRefactor::test_rename_class_constructor_destructor()
                  "Bar value;"}));
 }
 
+void TestCppRefactor::test_rename_elaborated_struct_type()
+{
+    mFiles[mMainFile] = QStringList{
+        "struct Node {",
+        "    int xxx;",
+        "    struct Node *next;",
+        "};",
+        "int main() {",
+        "    struct Node zzz;",
+        "    return zzz.xxx;",
+        "}",
+    };
+    mParser->addProjectFile(mMainFile);
+    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    auto editor = makeEditor(mMainFile);
+    CppRefactor refactor;
+
+    QCOMPARE(refactor.renameSymbol(editor.get(), {7, 0}, "Entity"), RenameResult::Success);
+    QCOMPARE(editor->content(), QStringList({
+                 "struct Entity {",
+                 "    int xxx;",
+                 "    struct Entity *next;",
+                 "};",
+                 "int main() {",
+                 "    struct Entity zzz;",
+                 "    return zzz.xxx;",
+                 "}",
+             }));
+}
+
 void TestCppRefactor::test_rename_overload_subset()
 {
     mFiles[mMainFile] = QStringList{

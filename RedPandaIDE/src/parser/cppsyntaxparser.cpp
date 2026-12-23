@@ -131,11 +131,24 @@ bool CppSyntaxParser::parseDeclaration(DeclarationInfo &result)
         result.specifiers.properties.setFlag(DeclSpecifierProperty::Typedef);
         mCursor.advance();
     }
+    bool classKey = mCursor.currentText() == "class" || mCursor.currentText() == "struct"
+            || mCursor.currentText() == "union";
+    bool classDefinitionOrForwardDeclaration = result.specifiers.properties.testFlag(
+                DeclSpecifierProperty::Typedef);
+    if (classKey && !classDefinitionOrForwardDeclaration) {
+        CppTokenCursor::Checkpoint classStart = mCursor.checkpoint();
+        mCursor.advance();
+        mDeclarationParser.parseQualifiedNameText();
+        bool finalSpecifier = mCursor.consume("final");
+        classDefinitionOrForwardDeclaration = mCursor.currentText() == "{"
+                || mCursor.currentText() == ":"
+                || (!finalSpecifier && mCursor.currentText() == ";");
+        mCursor.restore(classStart);
+    }
     bool success = false;
     if (mCursor.currentText() == "namespace")
         success = parseNamespace(result);
-    else if (mCursor.currentText() == "class" || mCursor.currentText() == "struct"
-            || mCursor.currentText() == "union")
+    else if (classKey && classDefinitionOrForwardDeclaration)
         success = parseClass(result);
     else if (mCursor.currentText() == "enum")
         success = parseEnum(result);
