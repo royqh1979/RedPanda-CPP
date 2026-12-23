@@ -272,7 +272,7 @@ void TestCppParserStandardLibrary::test_standard_library_string()
     QVERIFY(writeLines(main, {"#include <string>"}));
     QString bitsStdcpp;
     QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
-    if (mParser->compilerType() == CppCompilerType::Clang)
+    if (mParser->parsingOptions().compilerType == CppCompilerType::Clang)
         QSKIP("This test requires the libstdc++ basic_string implementation");
 
     CppParser::parseFileBlocking(mParser, main, "");
@@ -660,7 +660,7 @@ void TestCppParserStandardLibrary::test_standard_library_make_shared_default()
              basicString);
     PStatement sharedPtr = mParser->findStatement("std::shared_ptr");
     QVERIFY(sharedPtr);
-    if (mParser->cppVersion() >= CppVersion::Cpp20) {
+    if (mParser->parsingOptions().supportsCppStandard(CppVersion::Cpp20)) {
         QVERIFY(mParser->findStatement("std::is_array_v"));
         QVERIFY(mParser->findStatement("std::_NonArray"));
         QCOMPARE(mParser->findTypeDefinitionOf(main, "std::_NonArray<std::string>", {}), basicString);
@@ -1592,7 +1592,7 @@ void TestCppParserStandardLibrary::test_standard_library_algorithm_eval_profile(
         qint64 started = timer.nsecsElapsed();
         CppTypeResolver::EvaluationContext evaluation;
         CppTypeResolver resolver(mParser->statementList(), &evaluation,
-                                 {mParser->compilerType(), mParser->cppVersion()});
+                                 mParser->parsingOptions());
         TypeOperationRegistry operations(resolver);
         CppExpressionEvaluator evaluator(const_cast<StatementModel &>(mParser->statementList()),
                                          resolver, operations);
@@ -1756,7 +1756,7 @@ void TestCppParserStandardLibrary::test_standard_library_conversion_declarations
     QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
     CppParser::parseFileBlocking(mParser, main, "");
 
-    if (mParser->compilerType() == CppCompilerType::Clang) {
+    if (mParser->parsingOptions().compilerType == CppCompilerType::Clang) {
         QVERIFY(mParser->findStatement("std::__1::reference_wrapper::operator type&"));
         QVERIFY(mParser->findStatement("std::__1::basic_string::operator __self_view"));
     } else {
@@ -1820,7 +1820,7 @@ void TestCppParserStandardLibrary::test_standard_library_inherited_members()
         {"std::owner_less", {"operator()"}},
         {"std::allocator", {"allocate", "max_size"}}
     };
-    if (mParser->compilerType() != CppCompilerType::Clang) {
+    if (mParser->parsingOptions().compilerType != CppCompilerType::Clang) {
         expectedMembers.insert("std::__new_allocator", {"allocate", "max_size"});
         expectedMembers.insert("std::__allocator_base", {"allocate", "max_size"});
     }
@@ -1866,7 +1866,7 @@ void TestCppParserStandardLibrary::test_standard_library_libcxx_hash_requirement
     }));
     QString bitsStdcpp;
     QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
-    if (mParser->compilerType() != CppCompilerType::Clang)
+    if (mParser->parsingOptions().compilerType != CppCompilerType::Clang)
         QSKIP("This test uses libc++ internal traits");
     CppParser::parseFileBlocking(mParser, main, "");
     PStatement string = mParser->findStatement("std::basic_string");
@@ -1904,7 +1904,7 @@ void TestCppParserStandardLibrary::test_standard_library_libcxx_copy_constructib
     }));
     QString bitsStdcpp;
     QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
-    if (mParser->compilerType() != CppCompilerType::Clang)
+    if (mParser->parsingOptions().compilerType != CppCompilerType::Clang)
         QSKIP("This test uses libc++ internal traits");
     CppParser::parseFileBlocking(mParser, main, "");
     PStatement string = mParser->findStatement("std::basic_string");
@@ -1930,13 +1930,13 @@ void TestCppParserStandardLibrary::test_standard_library_libcxx_invocable()
     }));
     QString bitsStdcpp;
     QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
-    if (mParser->compilerType() != CppCompilerType::Clang)
+    if (mParser->parsingOptions().compilerType != CppCompilerType::Clang)
         QSKIP("This test uses libc++ internal traits");
     CppParser::parseFileBlocking(mParser, main, "");
 
     CppTypeResolver::EvaluationContext evaluation;
     CppTypeResolver resolver(mParser->statementList(), &evaluation,
-                             {mParser->compilerType(), mParser->cppVersion()});
+                             mParser->parsingOptions());
     TypeOperationRegistry operations(resolver);
     CppExpressionEvaluator evaluator(const_cast<StatementModel &>(mParser->statementList()),
                                      resolver, operations);
@@ -1991,7 +1991,7 @@ void TestCppParserStandardLibrary::test_standard_library_nothrow_invocable()
     }));
     QString bitsStdcpp;
     QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
-    if (mParser->compilerType() == CppCompilerType::Clang)
+    if (mParser->parsingOptions().compilerType == CppCompilerType::Clang)
         QSKIP("This test uses libstdc++ internal traits");
     CppParser::parseFileBlocking(mParser, main, "");
     QVERIFY(mParser->findStatement("std::__is_nothrow_invocable"));

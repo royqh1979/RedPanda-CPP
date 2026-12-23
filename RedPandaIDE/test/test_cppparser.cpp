@@ -132,7 +132,7 @@ void TestCppParser::test_include_inline_function_call()
              "void");
     QVERIFY(!mParser->findStatement("f::inlineFunction"));
     QVERIFY(mParser->findStatementOf(main, QStringList{"inlineFunction"}, 1));
-    CppTypeResolver resolver(mParser->statementList(), nullptr, CppEvaluationOptions{});
+    CppTypeResolver resolver(mParser->statementList(), nullptr, CppParsingOptions{});
     CallResolution invocation;
     CppTypeResolver::EvaluationContext evaluation;
     TypeInfo returnType = resolver.invokeFunction(

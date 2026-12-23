@@ -72,7 +72,7 @@ internalParse 在声明分析前统一收集预处理输出中的 `#define`，�
 
 声明入口按关键字角色分类，不能把任意保留字当作用户类型名。语句、控制流、字面量和表达式专用关键字不能开始声明，普通声明解析直接失败并由外层语句扫描跳过，因此 `return value;` 不会生成局部变量 Statement。`alignas`、`_Pragma`、两种 GNU `__attribute` 拼写和 `__extension__` 在 Tokenizer 中跳过其标记及配对区域，保留后续声明；`export` 在 template/声明前缀中消费。当前不生成 concept Statement，concept 定义按不支持语法跳过。`final`、`override` 等上下文标识符只在对应 declarator 后缀处理，不进入全局拒绝集合。
 
-Preprocessor 从 hard define `__clang__` 得出编译器类型。CppParser 使用同一份 CppEvaluationOptions 构造 CppSyntaxParser/CppDeclarationParser，并通过既有 StatementBuilder 路径提供给 Resolver；模板实参的临时 DeclarationParser 和函数体子解析器也继承该配置。扩展说明符先查标准集合，再按 GCC 或 Clang 查对应静态 QSet。两者共有的 GNU 扩展分别列入两套能力集合，不能误称为标准语法；Clang 的 MS extensions 也不得在 GCC 配置下生效。
+Preprocessor 的 Configuration 以唯一 `CppParsingOptions` 保存当前 `ParserLanguage`、GCC/Clang 类型、C 标准和 C++ 标准。Editor 通过 `CppParser::setLanguage()` 设置语言；hard define `__cplusplus`、`__STDC_VERSION__` 和 `__clang__` 分别更新对应版本或编译器家族，不覆盖语言选择。CppParser 使用同一份配置快照构造 CppSyntaxParser/CppDeclarationParser，并通过既有 StatementBuilder 路径提供给 Resolver；模板实参的临时 DeclarationParser 和函数体子解析器也继承该配置。扩展说明符先查标准集合，再按 GCC 或 Clang 查对应静态 QSet。两者共有的 GNU 扩展分别列入两套能力集合，不能误称为标准语法；Clang 的 MS extensions 也不得在 GCC 配置下生效。
 
 成员函数模板的类外定义可以包含多层连续 `template<...>` 前缀；声明解析逐层消费并按外层到内层顺序累计模板形参，不能把剩余前缀交给普通 declarator。`extern template` 是显式实例化声明而不是模板声明前缀：保留 `extern` 属性并消费这两个 token 后，按后续 class 或函数声明正常分派。
 
@@ -80,7 +80,7 @@ Preprocessor 从 hard define `__clang__` 得出编译器类型。CppParser 使�
 
 模板参数试探不得越过当前表达式或语句。分号和 include 文件边界直接使试探失败；非负且小于当前索引的 matchIndex 表示遇到 `)`、`]`、`}` 等闭合符，也立即失败。`(`、`[`、`{` 等开括号则由 matchIndex 大于当前索引的配对分支跳过。这样，`if (value < limit)` 中的比较运算符不会导致 `<...>` 试探扫到后续无关声明。
 
-CppPreprocessor 从 hard define `__cplusplus` 保存去除整数后缀后的版本值，并通过 `cppVersion()` 提供查询；CppParser 的同名公共接口在锁内读取该值。测试依据 Parser 实际取得的版本选择对应标准库场景，不根据请求使用的 `-std=` 参数猜测实际预处理结果。
+CppPreprocessor 从 hard define `__cplusplus` 和 `__STDC_VERSION__` 保存去除整数后缀后的版本值。`CppParser::parsingOptions()` 在锁内返回包含语言、编译器家族和两种标准值的配置快照；内部已持锁路径使用 `doParsingOptions()`。测试依据 Parser 实际取得的配置选择对应标准库场景，不根据请求使用的 `-std=` 参数猜测实际预处理结果。
 
 前瞻和试探只移动 TokenCursor 并创建临时结构。Statement、作用域、namespace occurrences 和继承状态只在声明结构确定后提交；class/function 可在头部确定后创建自身 Statement，再进入正文。模板形参查找层使用作用域保护，失败和提前返回都必须弹出。
 

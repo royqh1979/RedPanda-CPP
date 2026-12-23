@@ -471,8 +471,9 @@ void CppPreprocessor::resetForReuse()
     mHardDefines.clear();
     mIncludePathList.clear();
     mIncludePaths.clear();
-    mCppVersion = CppVersion::Cpp17;
-    mCompilerType = CppCompilerType::GCC;
+    mParsingOptions.cppVersion = CppVersion::Cpp17;
+    mParsingOptions.cVersion = CVersion::Unknown;
+    mParsingOptions.compilerType = CppCompilerType::GCC;
 }
 
 void CppPreprocessor::clearAnalysisResults()
@@ -653,17 +654,18 @@ void CppPreprocessor::addDefineByParts(Session *session, const QString &fileName
         mHardDefines.insert(name,define);
         if (session)
             session->defines.insert(name,define);
-        if (name == "__cplusplus") {
-            // strip integer suffixes (U, L, UL, LL, ULL) before converting
+        if (name == "__cplusplus" || name == "__STDC_VERSION__") {
             QString v = value.trimmed();
             while (v.endsWith('U') || v.endsWith('u')
                    || v.endsWith('L') || v.endsWith('l'))
                 v.chop(1);
             bool ok;
             long version = v.toLong(&ok);
-            mCppVersion = ok ? static_cast<int>(version) : 0;
+            int &target = name == "__cplusplus"
+                    ? mParsingOptions.cppVersion : mParsingOptions.cVersion;
+            target = ok ? static_cast<int>(version) : 0;
         } else if (name == "__clang__") {
-            mCompilerType = CppCompilerType::Clang;
+            mParsingOptions.compilerType = CppCompilerType::Clang;
         }
     } else {
         PReplayOccurrence occurrence = replayOccurrenceForFile(*session);
@@ -835,7 +837,7 @@ QString CppPreprocessor::expandMacros(const Session &session, QString text) cons
     PpExpander expander([this, &session](const QString& name) {
         return getDefine(session, name);
     });
-    expander.setCompilerType(mCompilerType);
+    expander.setCompilerType(mParsingOptions.compilerType);
     QString out;
     expander.expandLine(tokenizer, out);
     return out;
@@ -964,7 +966,7 @@ void CppPreprocessor::handleIfdef(Session &session, const QString &tokens)
         } else {
             QString name = tokens.trimmed();
             bool defined = getDefine(session, name)
-                    || PpExpander::supportsConditionBuiltin(mCompilerType, name);
+                    || PpExpander::supportsConditionBuiltin(mParsingOptions.compilerType, name);
             setCurrentBranch(session,  defined?(BranchResult::isTrue):(BranchResult::isFalse) );
         }
 }
@@ -981,7 +983,7 @@ void CppPreprocessor::handleIfndef(Session &session, const QString &tokens)
             session.includeStack.back()->includeGuardToken = name;
         }
         bool defined = getDefine(session, name)
-                || PpExpander::supportsConditionBuiltin(mCompilerType, name);
+                || PpExpander::supportsConditionBuiltin(mParsingOptions.compilerType, name);
         setCurrentBranch(session,  !defined?(BranchResult::isTrue):(BranchResult::isFalse) );
     }
 }
@@ -1001,7 +1003,7 @@ void CppPreprocessor::handleElif(Session &session, const QString &tokens)
 
 void CppPreprocessor::handleElifdef(Session &session, const QString &tokens)
 {
-    if (supportCPP23()) {
+    if (mParsingOptions.supportsCppStandard(CppVersion::Cpp23)) {
         BranchResult oldResult = getCurrentBranch(session); // take either if or else
         removeCurrentBranch(session);
         BranchResult elseResult = calcElseBranchResult(oldResult);
@@ -1017,7 +1019,7 @@ void CppPreprocessor::handleElifdef(Session &session, const QString &tokens)
 
 void CppPreprocessor::handleElifndef(Session &session, const QString &tokens)
 {
-    if (supportCPP23()) {
+    if (mParsingOptions.supportsCppStandard(CppVersion::Cpp23)) {
         BranchResult oldResult = getCurrentBranch(session); // take either if or else
         removeCurrentBranch(session);
         BranchResult elseResult = calcElseBranchResult(oldResult);
@@ -1553,11 +1555,6 @@ void CppPreprocessor::replaceCommentsBySpaceChar(QStringList &text)
     }
 }
 
-bool CppPreprocessor::supportCPP23() const
-{
-    return mCppVersion >= CppVersion::Cpp23;
-}
-
 // Whitespace before '#' is allowed: a line whose first non-blank
 // character is '#' is a preprocessor directive line.
 static bool isDirectiveLine(const QString& line)
@@ -1641,7 +1638,7 @@ int CppPreprocessor::expandLineWithEngine(Session &session, const QStringList &b
     PpExpander expander([this, &session](const QString& name) {
         return getDefine(session, name);
     });
-    expander.setCompilerType(mCompilerType);
+    expander.setCompilerType(mParsingOptions.compilerType);
     return expander.expandLine(tokenizer, out);
 }
 
@@ -1684,7 +1681,7 @@ QVector<PpToken> CppPreprocessor::expandConditionTokens(const Session &session, 
     PpExpander expander([this, &session](const QString& name) {
         return getDefine(session, name);
     });
-    expander.setCompilerType(mCompilerType);
+    expander.setCompilerType(mParsingOptions.compilerType);
     expander.setHasIncludeNext([this, &session](const QString &args) {
         QString header = args;
         if (!header.startsWith('<') && !header.startsWith('\"')) {
@@ -1693,7 +1690,7 @@ QVector<PpToken> CppPreprocessor::expandConditionTokens(const Session &session, 
             PpExpander argExpander([this, &session](const QString& name) {
                 return getDefine(session, name);
             });
-            argExpander.setCompilerType(mCompilerType);
+            argExpander.setCompilerType(mParsingOptions.compilerType);
             argExpander.expandLine(argTokenizer, header);
         }
         if (!session.currentFileInfo)
@@ -1716,7 +1713,7 @@ QVector<PpToken> CppPreprocessor::expandConditionTokens(const Session &session, 
                 PpExpander argExpander([this, &session](const QString& name) {
                     return getDefine(session, name);
                 });
-                argExpander.setCompilerType(mCompilerType);
+                argExpander.setCompilerType(mParsingOptions.compilerType);
                 argExpander.expandLine(argTokenizer, header);
             }
             if (!session.currentFileInfo)

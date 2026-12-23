@@ -34,7 +34,7 @@ class CppStatementBuilder
 {
 public:
     explicit CppStatementBuilder(StatementModel &model,
-                                 const CppEvaluationOptions &options = {});
+                                 const CppParsingOptions &options = {});
 
     QList<std::weak_ptr<AbstractStatement>> build(const DeclarationInfo &declaration,
                                           const StatementBuildContext &context);

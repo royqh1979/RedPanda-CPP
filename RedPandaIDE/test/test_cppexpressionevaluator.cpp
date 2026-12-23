@@ -46,7 +46,7 @@ void TestCppExpressionEvaluator::test_function_template_explicit_arguments()
                 "auto shared = std::make_shared<std::string>();\n"
                 "auto unique = std::make_unique<std::string>();\n", declarations, CppVersion::Cpp20));
     StatementModel model;
-    const CppEvaluationOptions options{CppCompilerType::GCC, CppVersion::Cpp20};
+    const CppParsingOptions options{CppCompilerType::GCC, CppVersion::Cpp20};
     CppStatementBuilder builder(model, options);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";

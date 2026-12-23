@@ -40,9 +40,52 @@ inline constexpr int Cpp20 = 202002;
 inline constexpr int Cpp23 = 202302;
 }
 
-struct CppEvaluationOptions {
+namespace CVersion {
+inline constexpr int Unknown = 0;
+inline constexpr int C99 = 199901;
+inline constexpr int C11 = 201112;
+inline constexpr int C17 = 201710;
+inline constexpr int C23 = 202311;
+}
+
+enum class ParserLanguage {
+    None,
+    C,
+    CPlusPlus,
+#ifdef ENABLE_SDCC
+    SDCC,
+#endif
+};
+
+struct CppParsingOptions {
     CppCompilerType compilerType = CppCompilerType::GCC;
     int cppVersion = CppVersion::Cpp17;
+    ParserLanguage language = ParserLanguage::CPlusPlus;
+    int cVersion = CVersion::Unknown;
+
+    bool isC() const
+    {
+        return language == ParserLanguage::C
+#ifdef ENABLE_SDCC
+                || language == ParserLanguage::SDCC
+#endif
+                ;
+    }
+
+    bool isCPlusPlus() const
+    {
+        return language == ParserLanguage::CPlusPlus;
+    }
+
+    bool supportsCStandard(int minimum) const
+    {
+        return isC() && cVersion >= minimum;
+    }
+
+    bool supportsCppStandard(int minimum) const
+    {
+        return isCPlusPlus() && cppVersion >= minimum;
+    }
 };
 
 enum class ExpressionEvaluationMode {

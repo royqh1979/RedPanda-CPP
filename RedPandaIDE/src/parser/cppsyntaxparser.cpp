@@ -92,7 +92,7 @@ private:
 }
 
 CppSyntaxParser::CppSyntaxParser(
-        CppTokenCursor &cursor, const CppEvaluationOptions &options,
+        CppTokenCursor &cursor, const CppParsingOptions &options,
         AnonymousTypeNameGenerator anonymousTypeNameGenerator)
     : mCursor(cursor), mDeclarationParser(cursor, options, anonymousTypeNameGenerator),
       mRootFileName(cursor.current().fileName),

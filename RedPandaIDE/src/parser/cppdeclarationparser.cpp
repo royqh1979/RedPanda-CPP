@@ -213,7 +213,7 @@ bool isNormalizedSourceText(const QString &text)
 }
 
 CppDeclarationParser::CppDeclarationParser(
-        CppTokenCursor &cursor, const CppEvaluationOptions &options,
+        CppTokenCursor &cursor, const CppParsingOptions &options,
         SyntheticNameGenerator syntheticNameGenerator)
     : mCursor(cursor), mSyntheticNameGenerator(std::move(syntheticNameGenerator)), mOptions(options)
 {
@@ -510,7 +510,7 @@ bool CppDeclarationParser::parseTemplatePrefix(DeclarationInfo &result)
         if (mCursor.consume("requires")) {
             CppTokenCursor::Checkpoint requiresStart = mCursor.checkpoint();
             skipTemplateRequiresClause();
-            if (mOptions.cppVersion >= CppVersion::Cpp20)
+            if (mOptions.supportsCppStandard(CppVersion::Cpp20))
                 result.templateRequiresClause = readConsumedText(requiresStart);
         }
     }
@@ -896,7 +896,7 @@ bool CppDeclarationParser::parseFunctionSuffix(TypeDerivation &function)
     if (mCursor.consume("requires")) {
         CppTokenCursor::Checkpoint requiresStart = mCursor.checkpoint();
         skipRequiresClause();
-        if (mOptions.cppVersion >= CppVersion::Cpp20)
+        if (mOptions.supportsCppStandard(CppVersion::Cpp20))
             function.requiresClause = readConsumedText(requiresStart);
     }
     QStringList parameters;

@@ -25,6 +25,8 @@ private slots:
     void test_evaluate_constant_expression_2();
     void test_compare_cpp_version();
     void test_cpp_version_value();
+    void test_c_version_value();
+    void test_parsing_options();
     // group A: line continuation
     void test_combine_backslash_trailing_space();
     void test_combine_backslash_multiple();

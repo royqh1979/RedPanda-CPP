@@ -41,7 +41,7 @@ class CppDeclarationParser
 {
 public:
     explicit CppDeclarationParser(CppTokenCursor &cursor,
-                                  const CppEvaluationOptions &options = {},
+                                  const CppParsingOptions &options = {},
                                   SyntheticNameGenerator syntheticNameGenerator = {});
 
     bool parseDeclaration(DeclarationInfo &result);
@@ -102,7 +102,7 @@ private:
     QVector<TemplateParameterEntry> mTemplateParameters;
     SyntheticNameGenerator mSyntheticNameGenerator;
     int mSyntheticId = 0;
-    CppEvaluationOptions mOptions;
+    CppParsingOptions mOptions;
 };
 
 #endif // CPPDECLARATIONPARSER_H

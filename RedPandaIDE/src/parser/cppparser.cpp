@@ -32,7 +32,7 @@ static QAtomicInt cppParserCount(0);
 std::atomic_bool CppParser::sApplicationExiting{false};
 
 CppParser::CppParser()
-    : mParserId(cppParserCount.fetchAndAddRelaxed(1)), mLanguage(ParserLanguage::CPlusPlus),
+    : mParserId(cppParserCount.fetchAndAddRelaxed(1)),
       mSerialCount(0), mUniqId(0), mEnabled(true), mSharedByFiles(false),
       mIsSystemHeader(false),
       mStatementList(std::make_unique<StatementModel>()),
@@ -133,7 +133,7 @@ void CppParser::internalParse(const QString &fileName)
 #endif
     CppTokenCursor cursor(tokenizer);
     CppStatementBuilder builder(*mStatementList,
-                                evaluationOptions());
+                                doParsingOptions());
     const QHash<QString, QStringList> &ancestors = session.boundaryAncestors;
     collectPreprocessorStatements(tokenizer, ancestors);
     qint64 parseDeclarationsMs = 0;
@@ -163,7 +163,7 @@ void CppParser::internalParse(const QString &fileName)
             continue;
         }
         DeclarationInfo declaration;
-        CppSyntaxParser parser(cursor, evaluationOptions(), [this] {
+        CppSyntaxParser parser(cursor, doParsingOptions(), [this] {
             return QString("__RED_PANDA_IDE__%1").arg(++mUniqId);
         });
         stepTimer.start();
@@ -491,7 +491,7 @@ QList<RankedFunctionCandidate> CppParser::matchFunctionOverloads(
     QMutexLocker locker(&mMutex);
     if (mParsing)
         return {};
-    CppTypeResolver resolver(*mStatementList, nullptr, evaluationOptions());
+    CppTypeResolver resolver(*mStatementList, nullptr, doParsingOptions());
     return resolver.rankFunctionCandidates(candidates, arguments, minimumArgumentCount,
                                            nullptr, outerBindings);
 }
@@ -563,7 +563,7 @@ PStatementList CppParser::doFindNamespace(const QString &name, bool includeInlin
     Q_UNUSED(includeInline);
     auto result = std::make_shared<StatementList>();
     PStatement statement = CppTypeResolver(*mStatementList, nullptr,
-                        evaluationOptions()).findStatement(name);
+                        doParsingOptions()).findStatement(name);
     if (statement && statement->kind == StatementKind::Namespace)
         result->append(statement);
     return result;
@@ -575,7 +575,7 @@ PStatement CppParser::findStatement(const QString &fullname) const
     if (mParsing)
         return nullptr;
     CppTypeResolver resolver(*mStatementList, nullptr,
-                             evaluationOptions());
+                             doParsingOptions());
     return resolver.findStatement(fullname);
 }
 
@@ -676,7 +676,7 @@ PStatement CppParser::findAliasedStatement(const PStatement &statement) const
     if (statement->kind != StatementKind::Alias && statement->kind != StatementKind::Typedef)
         return statement;
     CppTypeResolver resolver(*mStatementList, nullptr,
-                             evaluationOptions());
+                             doParsingOptions());
     if (!std::dynamic_pointer_cast<Statement>(statement)->value.isEmpty()) {
         PStatement target = resolver.findStatement(std::dynamic_pointer_cast<Statement>(statement)->value, statement->parentScope.lock());
         if (target)
@@ -786,7 +786,7 @@ bool CppParser::evalArgumentList(
     tokenizer.tokenize(argumentListText.split('\n'));
     CppTypeResolver::EvaluationContext evaluation;
     PParsedFileInfo info = mPreprocessor->findFileInfo(fileName);
-    CppTypeResolver resolver(*mStatementList, &evaluation, evaluationOptions(), info.get());
+    CppTypeResolver resolver(*mStatementList, &evaluation, doParsingOptions(), info.get());
     TypeOperationRegistry operations(resolver);
     CppExpressionEvaluator evaluator(*mStatementList, resolver, operations);
     return evaluator.evaluateArgumentList(tokenizer, currentScope, arguments, &evaluation);
@@ -819,7 +819,7 @@ EvalResult CppParser::doEvalExpression(const QString &fileName, const CppTokeniz
     evaluation.allowModelChanges = mParsing;
     evaluation.expressionMode = mode;
     PParsedFileInfo info = mPreprocessor->findFileInfo(fileName);
-    CppTypeResolver resolver(*mStatementList, &evaluation, evaluationOptions(), info.get());
+    CppTypeResolver resolver(*mStatementList, &evaluation, doParsingOptions(), info.get());
     TypeOperationRegistry operations(resolver);
     CppExpressionEvaluator evaluator(*mStatementList, resolver, operations);
     EvalResult result = evaluator.evaluate(tokenizer, currentScope, &evaluation, trace);
@@ -835,7 +835,7 @@ PStatement CppParser::findTypeDefinitionOf(const QString &fileName, const QStrin
     if (mParsing)
         return nullptr;
     PParsedFileInfo info = mPreprocessor->findFileInfo(fileName);
-    CppTypeResolver resolver(*mStatementList, nullptr, evaluationOptions(), info.get());
+    CppTypeResolver resolver(*mStatementList, nullptr, doParsingOptions(), info.get());
     return resolver.resolve(parseTypeInfo(typeName), {}, currentClass).declaration.lock();
 }
 
@@ -847,7 +847,7 @@ PStatement CppParser::findTypeDef(const PStatement &statement, const QString &fi
     if (!statement)
         return {};
     PParsedFileInfo info = mPreprocessor->findFileInfo(fileName);
-    CppTypeResolver resolver(*mStatementList, nullptr, evaluationOptions(), info.get());
+    CppTypeResolver resolver(*mStatementList, nullptr, doParsingOptions(), info.get());
     return resolver.resolve(std::dynamic_pointer_cast<Statement>(statement)->typeInfo, {}, statement->parentScope.lock()).declaration.lock();
 }
 
@@ -955,26 +955,21 @@ void CppParser::internalParseHardDefines()
     }
 }
 
-CppCompilerType CppParser::compilerType() const
+CppParsingOptions CppParser::parsingOptions() const
 {
-    return mPreprocessor->compilerType();
+    QMutexLocker locker(&mMutex);
+    return doParsingOptions();
 }
 
-CppEvaluationOptions CppParser::evaluationOptions() const
+CppParsingOptions CppParser::doParsingOptions() const
 {
-    return {mPreprocessor->compilerType(), mPreprocessor->cppVersion()};
+    return mPreprocessor->parsingOptions();
 }
 
 bool CppParser::parsing() const
 {
     QMutexLocker locker(&mMutex);
     return mParsing;
-}
-
-int CppParser::cppVersion() const
-{
-    QMutexLocker locker(&mMutex);
-    return mPreprocessor->cppVersion();
 }
 
 void CppParser::resetForReuse()
@@ -1290,7 +1285,7 @@ QVector<CppParser::FunctionCallDisplay> CppParser::functionCallDisplays(
     QVector<FunctionCallDisplay> displays(results.size());
     if (mParsing)
         return displays;
-    CppTypeResolver resolver(*mStatementList, nullptr, evaluationOptions());
+    CppTypeResolver resolver(*mStatementList, nullptr, doParsingOptions());
     CppTypeResolver::EvaluationContext evaluation;
     for (int i = 0; i < results.size(); ++i)
         displays[i] = doFunctionCallDisplay(results[i], resolver, evaluation);
@@ -1405,7 +1400,7 @@ PStatement CppParser::findStatementStartingFrom(const QString &fileName, const Q
 {
     Q_UNUSED(fileName);
     CppTypeResolver resolver(*mStatementList, nullptr,
-                             evaluationOptions());
+                             doParsingOptions());
     return resolver.findStatement(phrase, startScope);
 }
 
@@ -1427,7 +1422,7 @@ QList<PStatement> CppParser::doMembersOfStatement(const PStatement &scopeStateme
     if (scopeStatement && scopeStatement->kind == StatementKind::InlineAlias)
         return {};
     CppTypeResolver resolver(*mStatementList, nullptr,
-                             evaluationOptions());
+                             doParsingOptions());
     return resolver.membersOf(scopeStatement);
 }
 
@@ -1438,7 +1433,7 @@ QList<PStatement> CppParser::resolveMembersOfClass(const PStatement &classStatem
     if (mParsing)
         return {};
     CppTypeResolver resolver(*mStatementList, nullptr,
-                             evaluationOptions());
+                             doParsingOptions());
     return resolver.resolveMembersOfClass(classStatement, accessScope);
 }
 
@@ -1579,12 +1574,12 @@ const StatementModel &CppParser::statementList() const
 
 ParserLanguage CppParser::language() const
 {
-    return mLanguage;
+    return mPreprocessor->parsingOptions().language;
 }
 
 void CppParser::setLanguage(ParserLanguage newLanguage)
 {
-    mLanguage = newLanguage;
+    mPreprocessor->setLanguage(newLanguage);
 }
 
 bool CppParser::sharedByFiles() const
