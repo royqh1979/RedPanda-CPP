@@ -145,9 +145,9 @@ bool CppRefactor::findOccurrences(
                 return false;
             statement = scopeStatement->kind == StatementKind::Namespace
                     ? std::dynamic_pointer_cast<NamespaceStatement>(scopeStatement)
-                        ->children.value(keyword).lock()
+                        ->children.value(keyword)
                     : std::dynamic_pointer_cast<Statement>(scopeStatement)
-                        ->children.value(keyword).lock();
+                        ->children.value(keyword);
         } else {
             statement = editor->parser()->findStatement(keyword);
         }
@@ -419,8 +419,7 @@ QVector<PStatement> CppRefactor::overloadsOf(
         return result;
     PStatement parent = statement->parentScope.lock();
     const StatementMap &siblings = parser->statementList().childrenStatements(parent);
-    for (const std::weak_ptr<AbstractStatement> &weak : siblings.values(statement->command)) {
-        PStatement sibling = weak.lock();
+    for (const PStatement &sibling : siblings.values(statement->command)) {
         if (sibling && (sibling->kind == StatementKind::Function
                         || sibling->kind == StatementKind::OverloadedOperator
                         || sibling->kind == StatementKind::LiteralOperator))
@@ -573,7 +572,7 @@ static QVector<PStatement> equivalentTargetsInCurrentParse(
         const QString &translationUnit)
 {
     QVector<PStatement> result;
-    for (const PStatement &candidate : parser->statementList().statements()) {
+    parser->statementList().forEachStatement([&](const PStatement &candidate) {
         for (const SymbolIdentity &identity : identities) {
             if (matchesSymbolIdentity(candidate, identity, translationUnit,
                                       parser->language())) {
@@ -581,7 +580,7 @@ static QVector<PStatement> equivalentTargetsInCurrentParse(
                 break;
             }
         }
-    }
+    });
     return result;
 }
 
@@ -692,8 +691,7 @@ static bool hasRenameNameConflict(
             scopes.append(target);
         for (const PStatement &scope : scopes) {
             const StatementMap &siblings = parser->statementList().childrenStatements(scope);
-            for (const std::weak_ptr<AbstractStatement> &weak : siblings.values(newWord)) {
-                PStatement candidate = weak.lock();
+            for (const PStatement &candidate : siblings.values(newWord)) {
                 if (!candidate || targetSet.contains(candidate))
                     continue;
                 if (isFunction(target) && isFunction(candidate)
@@ -728,12 +726,14 @@ static PStatement findClass(
 {
     if (!classStatement)
         return nullptr;
-    for (const PStatement &candidate : parser->statementList().statements()) {
-        if (candidate->kind == StatementKind::Class
-                && (candidate->fullName == name || candidate->command == name))
-            return candidate;
-    }
-    return nullptr;
+    PStatement result;
+    parser->statementList().forEachStatement([&](const PStatement &candidate) {
+        if (!result && candidate->kind == StatementKind::Class
+                && (candidate->fullName == name || candidate->command == name)) {
+            result = candidate;
+        }
+    });
+    return result;
 }
 
 void CppRefactor::collectOverrides(
@@ -755,17 +755,16 @@ void CppRefactor::collectOverrides(
         PStatement base = findClass(parser, parent, normalizedBaseName(baseName));
         if (!base)
             continue;
-        for (const std::weak_ptr<AbstractStatement> &weak : std::dynamic_pointer_cast<Statement>(base)
+        for (const PStatement &candidate : std::dynamic_pointer_cast<Statement>(base)
                  ->children.values(statement->command)) {
-            PStatement candidate = weak.lock();
             if (sameSignature(statement, candidate))
                 collectOverrides(parser, candidate, targets, visited);
         }
     }
 
-    for (const PStatement &derived : parser->statementList().statements()) {
+    parser->statementList().forEachStatement([&](const PStatement &derived) {
         if (derived->kind != StatementKind::Class)
-            continue;
+            return;
         auto normalDerived = std::dynamic_pointer_cast<Statement>(derived);
         bool inherits = false;
         for (const QString &baseName : normalDerived->baseClasses) {
@@ -776,14 +775,12 @@ void CppRefactor::collectOverrides(
             }
         }
         if (!inherits)
-            continue;
-        for (const std::weak_ptr<AbstractStatement> &weak
-             : normalDerived->children.values(statement->command)) {
-            PStatement candidate = weak.lock();
+            return;
+        for (const PStatement &candidate : normalDerived->children.values(statement->command)) {
             if (sameSignature(statement, candidate))
                 collectOverrides(parser, candidate, targets, visited);
         }
-    }
+    });
 }
 
 QVector<PStatement> CppRefactor::collectClassTargets(
@@ -793,18 +790,20 @@ QVector<PStatement> CppRefactor::collectClassTargets(
     QSet<PStatement> targets;
     if (!classStatement)
         return {};
-    for (const PStatement &candidate : parser->statementList().statements()) {
+    parser->statementList().forEachStatement([&](const PStatement &candidate) {
         if (candidate->kind == StatementKind::Class
                 && baseCommand(candidate->command) == classStatement->command
-                && parentName(candidate) == parentName(classStatement))
+                && parentName(candidate) == parentName(classStatement)) {
             targets.insert(candidate);
-    }
-    for (const PStatement &candidate : parser->statementList().statements()) {
+        }
+    });
+    parser->statementList().forEachStatement([&](const PStatement &candidate) {
         if ((candidate->kind == StatementKind::Constructor
              || candidate->kind == StatementKind::Destructor)
-                && targets.contains(candidate->parentScope.lock()))
+                && targets.contains(candidate->parentScope.lock())) {
             targets.insert(candidate);
-    }
+        }
+    });
     return QVector<PStatement>::fromList(targets.values());
 }
 

@@ -171,7 +171,9 @@ private:
     void clearAnalysisResults();
     CppParsingOptions doParsingOptions() const;
     void invalidateSingleFile(const QString& fileName);
-    void removeStatementsInFile(const QString &fileName);
+    void removeStatementsInFile(
+            const QString &fileName,
+            const QHash<QString, PParsedFileInfo> &previousFileInfos = {});
     void invalidateOutsideBoundaryFiles(const QString &fileName);
     QSet<QString> outsideBoundaryFiles(const QString &fileName) const;
     void internalInvalidateFiles(const QSet<QString>& files);

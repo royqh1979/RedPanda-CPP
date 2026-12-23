@@ -22,9 +22,9 @@ namespace {
 PStatement findInMap(const StatementMap &statements, const QString &name)
 {
     const auto values = statements.values(name);
-    for (const std::weak_ptr<AbstractStatement> &statement : values) {
-        if (PStatement result = statement.lock())
-            return result;
+    for (const PStatement &statement : values) {
+        if (statement)
+            return statement;
     }
     return nullptr;
 }
@@ -46,8 +46,7 @@ bool isFunction(const PStatement &statement)
 PStatement findFunctionInMap(const StatementMap &statements, const QString &name)
 {
     const auto values = statements.values(name);
-    for (const std::weak_ptr<AbstractStatement> &weak : values) {
-        PStatement statement = weak.lock();
+    for (const PStatement &statement : values) {
         PStatement target = statement;
         if (statement && statement->kind == StatementKind::InlineAlias)
             target = std::dynamic_pointer_cast<InlineAliasStatement>(statement)->target.lock();
@@ -513,10 +512,9 @@ EvalResult CppExpressionEvaluator::evaluatePostfixTail(
                 PStatement classStatement = result.type.declaration.lock();
                 PStatement constructor;
                 if (classStatement && classStatement->kind == StatementKind::Class) {
-                    for (const std::weak_ptr<AbstractStatement> &weak
+                    for (const PStatement &candidate
                          : std::dynamic_pointer_cast<Statement>(classStatement)->children.values(
                              classStatement->command)) {
-                        PStatement candidate = weak.lock();
                         if (candidate && candidate->kind == StatementKind::Constructor) {
                             constructor = candidate;
                             break;
@@ -687,8 +685,7 @@ EvalResult CppExpressionEvaluator::evaluateLambda(
     if (fileName.isEmpty() && context)
         fileName = statementDeclarationForNavigation(context, QString()).fileName;
     PStatement existing;
-    for (const std::weak_ptr<AbstractStatement> &weak : mModel.childrenStatements(context)) {
-        PStatement statement = weak.lock();
+    for (const PStatement &statement : mModel.childrenStatements(context)) {
         if (statement && statement->kind == StatementKind::Lambda
                 && statementHasDefinition(statement)
                 && statement->definition.fileName == fileName

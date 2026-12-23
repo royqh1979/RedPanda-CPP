@@ -41,7 +41,7 @@ StatementFactory 负责实际 C++ 类型与 StatementKind 一致，以及 parent
 - 普通源码 Alias 创建 Statement；
 - createInlineAlias() 创建 InlineAliasStatement，并保存目标 weak_ptr。
 
-工厂不使用默认参数，不承担失效和可见性逻辑。StatementModel 是唯一所有权中心，children 和其它索引使用 weak_ptr。
+工厂不使用默认参数，不承担失效和可见性逻辑。StatementModel 是唯一所有权中心，但不保存全局扁平 Statement 容器。根 StatementMap 和各实体的 children 保存强引用，形成唯一 owning scope tree；parentScope 继续保存弱引用以避免循环。ParsedFileInfo 使用独立 WeakStatementMap，只承担实际文件索引。StatementModel::count 是计数器，不提供全量 StatementList；确需全模型语义匹配的调用方使用 forEachStatement 递归 visitor，不物化全量列表。
 
 ## 3. StatementOccurrence 与失效归属
 
@@ -61,13 +61,12 @@ boundaryAncestor 非空：boundaryAncestor
 
 declarations 按失效归属建立 QMultiHash，value 保留实际文件、范围和声明属性。
 
-文件失效时：
+文件失效分两个阶段：
 
-1. 删除该文件贡献的普通 Statement 和 InlineAlias；
-2. 从 NamespaceStatement 删除对应 occurrences；
-3. 仍有 occurrences 时保留实体，并重算导航位置和 inline 属性；
-4. occurrences 为空时才删除 namespace 壳；
-5. 不使用 shared_ptr::use_count() 判断是否仍有来源。
+1. 由 FileInfo/include 闭包及本轮旧 FileInfo 快照取得候选，只移除匹配文件的 declarations/definition 和对应弱索引；仍有来源的 Statement 必须保留。
+2. 将受影响节点按作用域深度从子到父处理。普通 Statement 只有在 declarations 为空且无 definition 时才删除；namespace 只有在剩余 declarations 为空时才删除壳，并重算导航位置和 inline 属性。
+
+不得先删除父节点再处理后代，否则 owning scope tree 会提前释放仍有其它 occurrence 的 children。显式强制删除整个子树时，count 同时扣除整棵子树。任何路径都不得使用 shared_ptr::use_count() 判断来源，也不得回退为全局 Statement 列表或全模型扫描。
 
 同一头文件被多个边界根包含时，各 occurrence 按归属分别保存；失效一个根不得删除其它根的合法贡献。
 

@@ -25,6 +25,7 @@ private slots:
     void test_statement_builder_assigns_out_of_line_special_members_to_class();
     void test_statement_builder_merges_forward_class_with_definition();
     void test_statement_model_owns_statements_and_weak_indexes();
+    void test_statement_model_deletes_owned_subtree();
     void test_statement_builder_preserves_array_suffixes();
     void test_statement_builder_registers_nested_body_scopes();
     void test_statement_builder_scope_uses_recovered_file_end();

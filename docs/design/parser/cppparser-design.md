@@ -48,7 +48,7 @@ trailing return type 保存在其左侧最近的 Function derivation 中，以�
 
 ### DeclarationInfo 与 Statement 的边界
 
-DeclarationInfo 是声明产生式的临时值对象，通常保存在栈上，declarators、children 和枚举值等成员也按值保存。它不是长期语义索引，不需要 shared_ptr。Statement 是进入名称查找、代码补全、类型推导和失效清理流程的单个命名实体，由 StatementModel 通过 shared_ptr 唯一持有；StatementMap 是 `command -> weak_ptr<Statement>` 的多重索引，不承担所有权。
+DeclarationInfo 是声明产生式的临时值对象，通常保存在栈上，declarators、children 和枚举值等成员也按值保存。它不是长期语义索引，不需要 shared_ptr。Statement 是进入名称查找、代码补全、类型推导和失效清理流程的单个命名实体，由 StatementModel 的 owning scope tree 通过 shared_ptr 唯一持有；StatementMap 是 `command -> shared_ptr<Statement>` 的多重 owning map，FileInfo 等其它索引使用 weak_ptr。
 
 CppStatementBuilder 是两者之间唯一的创建层。Parser 每得到一个可提交的 DeclarationInfo，就在继续后续声明前调用创建层，不积累整文件的 DeclarationInfo，也不延迟到代码补全时转换。转换后 DeclarationInfo 随作用域结束释放。解析失败的声明不提交；未闭合但已按文件尾恢复的有效声明仍可提交。
 
@@ -134,7 +134,7 @@ class/namespace/function 以 bodyRange 建立作用域；for/if/catch 等 Block 
 
 ### Statement 所有权
 
-StatementModel 是 Statement 的唯一所有权中心，在生产配置中保存全量 Statement 列表。全局索引、children、作用域索引和 ParsedFileInfo::statements 都只保存 weak_ptr；TypeInfo 的声明引用也遵守同一规则。namespace A::B::C 按真实嵌套关系建立。命名 namespace 按实际 fullName 全局合并，inline/匿名可见性通过 InlineAliasStatement 表达，不另维护 namespace 专用 fullName 索引。
+StatementModel 是 Statement 的唯一所有权中心，所有权由根 StatementMap 和 children 组成的 scope tree 承担，不保存全量 StatementList。全局索引和 FileInfo 分别使用强 owning map 与 WeakStatementMap；parentScope、InlineAlias target、TypeInfo 声明引用和位置索引仍为 weak_ptr。不得另建全局扁平 Statement 容器或返回全量列表。namespace A::B::C 按真实嵌套关系建立；命名 namespace 按实际 fullName 全局合并，inline/匿名可见性通过 InlineAliasStatement 表达，不另维护 namespace 专用 fullName 索引。
 
 查询时将 weak 引用临时 lock 为 PStatement，保证本次操作期间对象存活。新增、声明属性合并、失效删除和 clear 都必须同步维护 children、occurrences 和 InlineAlias。weak_ptr 只避免所有权环，不能代替索引清理。Statement 的释放不再取决于哪个文件记录最后引用它。
 

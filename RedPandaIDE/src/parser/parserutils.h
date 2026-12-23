@@ -191,7 +191,8 @@ struct AbstractStatement;
 using PStatement = std::shared_ptr<AbstractStatement>;
 using StatementList = QList<PStatement>;
 using PStatementList = std::shared_ptr<StatementList>;
-using StatementMap = QMultiMap<QString, std::weak_ptr<AbstractStatement>>;
+using StatementMap = QMultiMap<QString, PStatement>;
+using WeakStatementMap = QMultiMap<QString, std::weak_ptr<AbstractStatement>>;
 
 inline uint qHash(const PStatement& statement, uint seed) {
     return qHash(statement.get(),seed);
@@ -556,7 +557,7 @@ public:
     void addUsing(const QString &usingSymbol) { mUsings.insert(usingSymbol); }
 
     QString fileName() const { return mFileName; }
-    const StatementMap& statements() const { return mStatements; }
+    const WeakStatementMap& statements() const { return mStatements; }
     const QSet<QString>& usings() const { return mUsings; }
     const QStringList& directIncludes() const { return mDirectIncludes; }
     const QSet<QString>& includes() const { return mIncludes; }
@@ -577,7 +578,7 @@ private:
     QSet<QString> mIncludes;
     QStringList mDirectIncludes; //We need order here.
     QSet<QString> mUsings; // namespaces it usings
-    StatementMap mStatements; // but we don't save temporary statements (full name as key)
+    WeakStatementMap mStatements; // but we don't save temporary statements (full name as key)
     CppScopes mScopes; // int is start line of the statement scope
     QMap<int,bool> mBranches;
     QDateTime mLastModified;

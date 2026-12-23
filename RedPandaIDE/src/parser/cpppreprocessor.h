@@ -146,6 +146,7 @@ private:
         QStringList boundaryPrefix;
         QHash<QString, QStringList> boundaryAncestors;
         QHash<QString, PReplayRecord> previousReplayRecords;
+        QHash<QString, PParsedFileInfo> previousFileInfos;
         QSet<QString> previousRootRecords;
         QHash<QString, int> occurrenceCounts;
         bool restartRequested = false;

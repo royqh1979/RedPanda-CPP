@@ -26,6 +26,13 @@
 - 判定依据：内部包含不是独立跨界进入，内部 Statement 的生命周期随当前跨边界祖先。
 - 测试：`test_system_subtree_belongs_to_boundary_ancestor`。
 
+### B3a 子 include 后返回跨边界头
+
+- 操作：跨边界头 A 在声明之间包含系统头 B，返回 A 后继续声明。
+- 预期：进入 A、进入 B、返回 A 的 FileBoundary 都具有 A 的 boundaryAncestor；返回点后的声明不得被记为空祖先。
+- 判定依据：closeInclude 的返回标记也消费一个按文件递增的 occurrence 序号，必须同步追加 ancestor。
+- 测试：`test_include_return_preserves_boundary_ancestor`。
+
 ### B4 非项目 include 路径文件
 
 - 操作：包含一个位于项目 include 路径、但不在项目文件列表中的头。

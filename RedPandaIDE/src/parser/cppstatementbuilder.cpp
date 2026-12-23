@@ -397,10 +397,10 @@ QList<PStatement> CppStatementBuilder::doFindDeclarationRemainder(
     if (parts.count() == 1) {
         const auto candidates = mModel.childrenStatements(statement->parentScope).values(
                     statement->command);
-        for (const std::weak_ptr<AbstractStatement> &weak : candidates) {
-            PStatement candidate = resolveInlineAlias(weak.lock());
-            if (candidate)
-                result.append(candidate);
+        for (const PStatement &candidate : candidates) {
+            PStatement resolved = resolveInlineAlias(candidate);
+            if (resolved)
+                result.append(resolved);
         }
         return result;
     }
@@ -416,10 +416,10 @@ QList<PStatement> CppStatementBuilder::doFindDeclarationRemainder(
         QList<PStatement> next;
         for (const PStatement &scope : current) {
             const auto candidates = mModel.childrenStatements(scope).values(parts[i]);
-            for (const std::weak_ptr<AbstractStatement> &weak : candidates) {
-                PStatement candidate = resolveInlineAlias(weak.lock());
-                if (candidate)
-                    next.append(candidate);
+            for (const PStatement &candidate : candidates) {
+                PStatement resolved = resolveInlineAlias(candidate);
+                if (resolved)
+                    next.append(resolved);
             }
         }
         current = next;
@@ -438,8 +438,8 @@ QList<PStatement> CppStatementBuilder::doFindStatements(const QString &qualified
 
     QList<PStatement> result;
     const auto candidates = mModel.childrenStatements().values(parts.first());
-    for (const std::weak_ptr<AbstractStatement> &weak : candidates) {
-        if (PStatement candidate = weak.lock())
+    for (const PStatement &candidate : candidates) {
+        if (candidate)
             result += doFindDeclarationRemainder(candidate, parts);
     }
     return result;
@@ -452,8 +452,8 @@ PStatement CppStatementBuilder::doFindDeclarationToMerge(
     if (context.scope == StatementScope::Local) {
         const auto directCandidates = mModel.childrenStatements(context.parentScope).values(
                     candidate->command);
-        for (const std::weak_ptr<AbstractStatement> &weak : directCandidates) {
-            if (PStatement existing = weak.lock())
+        for (const PStatement &existing : directCandidates) {
+            if (existing)
                 candidates.append(existing);
         }
     } else {
@@ -1172,8 +1172,8 @@ void CppStatementBuilder::createInlineAliasesForChildren(
     StatementBuildContext childContext = context;
     childContext.parentScope = nameSpace;
     const auto children = mModel.childrenStatements(nameSpace).values();
-    for (const std::weak_ptr<AbstractStatement> &weak : children) {
-        if (PStatement child = weak.lock())
+    for (const PStatement &child : children) {
+        if (child)
             createInlineAliases(child, childContext);
     }
 }
@@ -1225,8 +1225,7 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::buildNamespace(
         PStatement statement;
         if (!part.isEmpty()) {
             const auto candidates = mModel.childrenStatements(current.parentScope).values(part);
-            for (const std::weak_ptr<AbstractStatement> &weak : candidates) {
-                PStatement candidate = weak.lock();
+            for (const PStatement &candidate : candidates) {
                 if (candidate && candidate->kind == StatementKind::Namespace) {
                     statement = candidate;
                     break;

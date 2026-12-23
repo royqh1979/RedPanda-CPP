@@ -761,7 +761,9 @@ void CppPreprocessor::preprocess(Session &session, const QString &fileName)
     }
 
     while (true) {
+        QHash<QString, PParsedFileInfo> previousFileInfos = std::move(session.previousFileInfos);
         session = Session{};
+        session.previousFileInfos = std::move(previousFileInfos);
         session.previousReplayRecords = previousRecords;
         session.previousRootRecords = previousRootRecords;
         mStopPreprocessing = false;
@@ -1234,6 +1236,8 @@ void CppPreprocessor::openInclude(Session &session, QString fileName)
     if (!inStack) {
         QDateTime lastModified = fileInfo->lastModified();
         qint64 fileSize = fileInfo->fileSize();
+        if (!session.previousFileInfos.contains(fileName))
+            session.previousFileInfos.insert(fileName, fileInfo);
         fileInfo = std::make_shared<ParsedFileInfo>(fileName);
         fileInfo->setFileMetadata(lastModified, fileSize);
         fileInfo->setIncludeProtected(includeProtected);
@@ -1373,6 +1377,7 @@ void CppPreprocessor::closeInclude(Session &session)
     session.result.append(
                 QString("#include %1:%2").arg(parsedFile->fileName)
                 .arg(parsedFile->index));
+    session.boundaryAncestors[parsedFile->fileName].append(parsedFile->boundaryAncestor);
 }
 
 CppPreprocessor::BranchResult CppPreprocessor::calcElseBranchResult(BranchResult oldResult)

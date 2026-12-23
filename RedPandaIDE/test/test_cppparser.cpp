@@ -429,11 +429,11 @@ void TestCppParser::test_extern_template_class_declaration()
     QVERIFY(specialization);
     QCOMPARE(specialization->kind, StatementKind::Class);
     QVERIFY(mParser->findStatement("after"));
-    for (const PStatement &statement : mParser->statementList().statements()) {
+    mParser->statementList().forEachStatement([&](const PStatement &statement) {
         QVERIFY2(!statement->command.isEmpty() || statement->kind != StatementKind::Variable,
                  QString("empty variable at line %1")
                  .arg(statement->definition.range.start.line).toUtf8().constData());
-    }
+    });
 }
 
 void TestCppParser::test_forward_declaration_prefers_definition_for_eval()
@@ -1228,19 +1228,19 @@ void TestCppParser::test_struct()
     QCOMPARE(statement->command, "TTT");
     QCOMPARE(statement->kind, StatementKind::Class);
     PStatement child;
-    child = std::dynamic_pointer_cast<Statement>(statement)->children.value("xxx").lock();
+    child = std::dynamic_pointer_cast<Statement>(statement)->children.value("xxx");
     QCOMPARE(child->command,"xxx");
     QCOMPARE(child->kind,StatementKind::Variable);
     QCOMPARE(child->fullName,"TTT::xxx");
     QCOMPARE(statementType(child), "int");
     QCOMPARE(child->accessibility, StatementAccessibility::Public);
-    child = std::dynamic_pointer_cast<Statement>(statement)->children.value("yyy").lock();
+    child = std::dynamic_pointer_cast<Statement>(statement)->children.value("yyy");
     QCOMPARE(child->command,"yyy");
     QCOMPARE(child->kind,StatementKind::Variable);
     QCOMPARE(child->fullName,"TTT::yyy");
     QCOMPARE(statementType(child), "short");
     QCOMPARE(child->accessibility, StatementAccessibility::Public);
-    child = std::dynamic_pointer_cast<Statement>(statement)->children.value("zzz").lock();
+    child = std::dynamic_pointer_cast<Statement>(statement)->children.value("zzz");
     QCOMPARE(child->command,"zzz");
     QCOMPARE(child->kind,StatementKind::Variable);
     QCOMPARE(child->fullName,"TTT::zzz");
@@ -1248,7 +1248,7 @@ void TestCppParser::test_struct()
     QCOMPARE(child->accessibility, StatementAccessibility::Public);
 
     QCOMPARE(std::dynamic_pointer_cast<Statement>(statement)->children.count(),4);
-    child = std::dynamic_pointer_cast<Statement>(statement)->children.value("ppp").lock();
+    child = std::dynamic_pointer_cast<Statement>(statement)->children.value("ppp");
     QCOMPARE(child->command,"ppp");
     QCOMPARE(child->kind,StatementKind::Variable);
     QCOMPARE(child->fullName,"TTT::ppp");
@@ -1318,7 +1318,7 @@ void TestCppParser::test_deleted_function_statements()
     PStatement atomicFlag = mParser->findStatement("atomic_flag");
     QVERIFY(atomicFlag);
     PStatement assignment = std::dynamic_pointer_cast<Statement>(atomicFlag)->children.value(
-                "operator=").lock();
+                "operator=");
     QVERIFY(assignment);
     QCOMPARE(assignment->kind, StatementKind::OverloadedOperator);
     QCOMPARE(std::dynamic_pointer_cast<Statement>(assignment)->definitionKind,
@@ -1431,7 +1431,7 @@ void TestCppParser::test_label_statements()
 
     PStatement function = mParser->findStatement("f");
     QVERIFY(function);
-    PStatement label = std::dynamic_pointer_cast<Statement>(function)->children.value("retry").lock();
+    PStatement label = std::dynamic_pointer_cast<Statement>(function)->children.value("retry");
     QVERIFY(label);
     QCOMPARE(label->kind, StatementKind::Label);
     QCOMPARE(label->fullName, "f::retry");
@@ -1621,10 +1621,10 @@ void TestCppParser::test_variable_template_specialization_name()
     }, [](const QString &) { return 1; });
     CppParser::parseFileBlocking(mParser, "text.cpp", "");
     PStatement specialization;
-    for (const PStatement &statement : mParser->statementList().statements()) {
+    mParser->statementList().forEachStatement([&](const PStatement &statement) {
         if (statement->fullName == "HashTable::is_key<Arg,key_type,Detail::Identity>")
             specialization = statement;
-    }
+    });
 
     PStatement keyType = mParser->findStatement("HashTable::key_type");
     QVERIFY(keyType);
@@ -2620,10 +2620,10 @@ void TestCppParser::test_lambda_evaluation_reuses_parse_statement()
     CppParser::parseFileBlocking(mParser, "main.cpp", "");
 
     QVector<PStatement> lambdas;
-    for (const PStatement &statement : mParser->statementList().statements()) {
+    mParser->statementList().forEachStatement([&](const PStatement &statement) {
         if (statement->kind == StatementKind::Lambda)
             lambdas.append(statement);
-    }
+    });
     QCOMPARE(lambdas.count(), 2);
     QVERIFY(lambdas.first()->command != lambdas.last()->command);
     PStatement result = mParser->findStatementOf("main.cpp", "result", 2);
@@ -2660,10 +2660,10 @@ void TestCppParser::test_parallel_lambda_arguments()
     CppParser::parseFileBlocking(mParser, "main.cpp", "");
 
     QVector<PStatement> lambdas;
-    for (const PStatement &statement : mParser->statementList().statements()) {
+    mParser->statementList().forEachStatement([&](const PStatement &statement) {
         if (statement->kind == StatementKind::Lambda)
             lambdas.append(statement);
-    }
+    });
     QCOMPARE(lambdas.count(), 2);
     QVERIFY(lambdas.first()->command != lambdas.last()->command);
     QCOMPARE(lambdas.first()->definition.range.start.line, 4);

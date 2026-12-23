@@ -70,6 +70,30 @@ void TestCppParserInvalidation::test_shared_boundary_statement_invalidation_only
     QVERIFY(mParser->findStatement("shared_value") != nullptr);
 }
 
+void TestCppParserInvalidation::test_include_return_preserves_boundary_ancestor()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QString includeDir = tmp.filePath("include");
+    QVERIFY(QDir().mkpath(includeDir));
+    QString main = tmp.filePath("main.cpp");
+    QString a = includeDir + "/a.h";
+    QString b = includeDir + "/b.h";
+    QVERIFY(writeLines(main, {"#include <a.h>"}));
+    QVERIFY(writeLines(a, {"int before_include;", "#include <b.h>", "int after_include;"}));
+    QVERIFY(writeLines(b, {"int nested_value;"}));
+    mParser->addIncludePath(includeDir);
+
+    CppParser::parseFileBlocking(mParser, main, "");
+    PStatement before = mParser->findStatement("before_include");
+    PStatement nested = mParser->findStatement("nested_value");
+    PStatement after = mParser->findStatement("after_include");
+    QVERIFY(before && nested && after);
+    QCOMPARE(before->definition.boundaryAncestor, a);
+    QCOMPARE(nested->definition.boundaryAncestor, a);
+    QCOMPARE(after->definition.boundaryAncestor, a);
+}
+
 void TestCppParserInvalidation::test_invalidation_preserves_earlier_boundary_record()
 {
     QString dir = QFileInfo("resources/preprocessor/boundary_replay").absoluteFilePath();
@@ -962,10 +986,10 @@ void TestCppParserInvalidation::test_project_header_switch_does_not_duplicate_st
 
     auto enumeratorCount = [this] {
         int count = 0;
-        for (const PStatement &statement : mParser->statementList().statements()) {
+        mParser->statementList().forEachStatement([&](const PStatement &statement) {
             if (statement->fullName == "Kind::first")
                 ++count;
-        }
+        });
         return count;
     };
 
