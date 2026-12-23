@@ -1005,7 +1005,6 @@ PStatement CppStatementBuilder::createStatement(const DeclarationInfo &declarati
             if (!declaration.rangeExpression.isEmpty() && evaluationContext)
                 evaluationContext = evaluationContext->parentScope.lock();
             CppTypeResolver::EvaluationContext evaluation;
-            evaluation.allowModelChanges = true;
             EvalResult evaluated = mExpressionEvaluator.evaluate(tokenizer, evaluationContext,
                                                                  &evaluation);
             if (evaluated.isValid()) {

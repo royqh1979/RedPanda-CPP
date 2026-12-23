@@ -303,7 +303,7 @@ trait 与编译器内建分开组织。标准 trait 从 C++11 起启用，并按
 
 `TypeInfo::declaration` 始终表示展开后的实际声明；`aliasDeclaration` 仅以弱引用保留求值经过的别名，供 parser tip 选择显示名称。该元数据不改变默认 `toString()`、类型身份、绑定或候选匹配，也不作为不同语义类型的区分依据。alias 目标重建时递归继承对应模板实参的显示元数据；别名直接映射模板形参时优先采用绑定实参中的别名，只有不存在时才回退到当前 alias，避免把 `value_type` 覆盖到实际 `std::string` 上。
 
-Eval 创建 Lambda 的路径已删除。`allowModelChanges` 仅表示构建期间模型仍在变化，用于禁用相关查询缓存，不授权 Eval 增删 Statement 或修改既有声明。Lambda 的位置映射缺陷及验证见 `history/implementation-review-2026-11-25.md` 的 D10。
+Eval 创建 Lambda 的路径已删除。`allowModelChanges` 仅表示同一 EvaluationContext 生命周期内模型仍会增删，用于禁用相关查询缓存，不授权 Eval 增删 Statement 或修改既有声明。Builder 的 auto 初始化求值使用独立上下文且求值期间模型只读，因此不设置该标志。Lambda 的位置映射缺陷及验证见 `history/implementation-review-2026-11-25.md` 的 D10。
 
 代码分析阶段应当填写的声明事实由 Statement 保存，包括模板形参、默认实参原文、原始类型、
 基类，以及外层特化语法模式 `templatePattern`。模式直接由声明阶段已有 token 构造，不绑定实际实参、
@@ -666,9 +666,11 @@ alias 目标、函数返回类型和成员类型不得先退回 `TypeInfo` 再�
 - StatementBuilder 的 auto 初始化及随后的 range 类型操作，它们属于同一次初始化求值。
 
 `EvaluationContext` 是可供上述调用方传入的求值输入类型；具体临时结果仍由 resolver 和绑定帧内部持有，
-不要求 IDE 消费端接触。`allowModelChanges` 由 `mParsing` 决定；StatementBuilder 直接构建声明时显式允许，
-普通 IDE 查询禁止修改模型。`evaluateLambda()` 可以复用 parse 阶段已登记的 Lambda Statement，查询期如果
-对应 Statement 不存在则求值失败，不得为了补全临时结果而新建 Statement。模型不需要为此增加 revision。
+不要求 IDE 消费端接触。`allowModelChanges` 只由“该上下文生命周期内模型是否还会增删”决定，而不是由是否处于
+整个 Parse 阶段决定。StatementBuilder 的每次 auto 初始化使用独立上下文，求值期间模型只读，因此保持 false；
+确实会在上下文生命周期内修改模型的路径才设置为 true。`evaluateLambda()` 可以复用 parse 阶段已登记的 Lambda
+Statement，查询期如果对应 Statement 不存在则求值失败，不得为了补全临时结果而新建 Statement。模型不需要为此
+增加 revision。
 
 现有 public 单方法查询保留包装：调用方没有提供上下文时创建局部上下文；表达式求值路径必须传入顶层
 上下文，不能在 `resolveMember()`、`invokeFunctionCandidate()` 等每层重新创建。上下文随顶层求值结束销毁，
@@ -678,9 +680,10 @@ alias 目标、函数返回类型和成员类型不得先退回 `TypeInfo` 再�
 `selectedSpecializations`，以及声明和成员查询结果 `declarationResults/memberResults`。前四类依附于既有声明、
 不可变实参和词法父帧；后两类以作用域身份、完整名称和 `typesOnly` 组成的结构化 `LookupKey` 为键，
 命中和 miss 都保存，生产路径不拼接 cache key 字符串，只有 trace 才生成文本键。
-声明/成员 memo 只在 `allowModelChanges=false` 的查询期启用，构建期禁用，因此不需要引入 StatementModel
-修改代次。若后续把 memo 扩大到允许模型修改的构建期，才需要增加单调代次并在模型修改后废弃旧结果，
-不能提前为未实现的缓存扩大模型接口。
+声明/成员及 ResolvedType memo 只在 `allowModelChanges=false` 的只读期间启用；Builder 单次 auto 求值也满足这一
+条件。其它会在上下文生命周期内修改模型的构建路径仍禁用缓存，因此不需要引入 StatementModel 修改代次。若后续
+把 memo 扩大到允许模型修改的构建期，才需要增加单调代次并在模型修改后废弃旧结果，不能提前为未实现的缓存扩大
+模型接口。
 
 上下文包含当前活动递归栈、操作预算和上述局部临时结果。活动递归栈用于检测循环，已完成的复用结果
 不得与活动栈混用。所有语法和语义 memo 都必须保留 attempt/hit 与来源统计；cache 只复用已证明必要且
@@ -699,7 +702,8 @@ alias 目标、函数返回类型和成员类型不得先退回 `TypeInfo` 再�
 
 第一版可以使用规范化结构文本生成键，先保证正确性；若键生成本身成为热点，再替换为结构化 hash，
 不得退回只按 `TypeInfo::toString()` 或 Statement 指针缓存。相同文本在不同绑定环境中可以是不同类型，
-相同声明在不同实参下也必须产生不同条目。
+相同声明在不同实参下也必须产生不同条目。`resolve()`/`resolveInstance()` 对空 TemplateBindings 直接传递空帧，
+使同一上下文中的无绑定解析具有稳定缓存身份；非空绑定仍创建带 revision 的显式帧，不把不同帧仅按文本相同合并。
 
 memo 值使用本次求值内的临时对象：`TypeInfo`、`ClassInstance`、`MemberResolution`、不可变绑定帧、
 Statement 引用和常量表达式结果。StatementModel 在求值期间由现有锁保护，因此其中的 weak 引用有效；
