@@ -766,6 +766,24 @@ void TestCppStatementBuilder::test_statement_model_owns_statements_and_weak_inde
 }
 
 
+void TestCppStatementBuilder::test_statement_model_deletes_owned_subtree()
+{
+    StatementModel model;
+    PStatement owner = StatementFactory::createClass(PStatement(), "Owner", "Owner");
+    PStatement member = StatementFactory::createLocalVariable(owner, "member", "Owner::member");
+    model.add(owner);
+    model.add(member);
+    std::weak_ptr<AbstractStatement> weakMember = member;
+    QCOMPARE(model.count(), 2);
+
+    model.deleteStatement(owner);
+    QCOMPARE(model.count(), 0);
+    owner.reset();
+    member.reset();
+    QVERIFY(weakMember.expired());
+}
+
+
 void TestCppStatementBuilder::test_statement_builder_preserves_array_suffixes()
 {
     QVector<DeclarationInfo> declarations;
@@ -1238,14 +1256,13 @@ void TestCppStatementBuilder::test_template_forward_declaration_with_default_arg
         QCOMPARE(std::dynamic_pointer_cast<Statement>(callDefault)->templateParameters[0].defaultArgumentText, "foo(1, 2)");
 
         inlineNamespace.reset();
-        for (const PStatement &statement : model.statements()) {
-            if (statement->kind == StatementKind::Namespace
+        model.forEachStatement([&](const PStatement &statement) {
+            if (!inlineNamespace && statement->kind == StatementKind::Namespace
                     && statement->fullName == "std::__cxx11"
                     && std::dynamic_pointer_cast<NamespaceStatement>(statement)->declSpecifierProperties.testFlag(DeclSpecifierProperty::Inline)) {
                 inlineNamespace = statement;
-                break;
             }
-        }
+        });
         QVERIFY(inlineNamespace);
         model.removeNamespaceDeclarations(inlineNamespace, "/tmp/c++config.h");
         QCOMPARE(std::dynamic_pointer_cast<NamespaceStatement>(inlineNamespace)->declarations.count(), 1);
@@ -1336,12 +1353,12 @@ void TestCppStatementBuilder::test_deduction_guides_are_consumed_without_stateme
     QVERIFY(resolver.findStatement("std::basic_string::size"));
     QVERIFY(resolver.findStatement("make_value"));
     int entries = 0;
-    for (const PStatement &statement : model.statements()) {
+    model.forEachStatement([&](const PStatement &statement) {
         if (statement->fullName == "std::__cxx11::basic_string") {
             ++entries;
             QCOMPARE(statement->kind, StatementKind::Class);
         }
-    }
+    });
     QCOMPARE(entries, 1);
 }
 

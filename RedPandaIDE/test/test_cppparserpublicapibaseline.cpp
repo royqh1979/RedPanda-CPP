@@ -44,27 +44,31 @@ bool findNormalizedStatement(const PCppParser &parser, const QString &name)
     if (parser->findStatement(name))
         return true;
     const QString normalized = normalizedStatementName(name);
-    const StatementList statements = parser->statementList().statements();
-    for (const PStatement &statement : statements) {
-        if (normalizedStatementName(statement->fullName) == normalized)
-            return true;
+    bool found = false;
+    parser->statementList().forEachStatement([&](const PStatement &statement) {
+        if (found)
+            return;
+        if (normalizedStatementName(statement->fullName) == normalized) {
+            found = true;
+            return;
+        }
         auto normal = std::dynamic_pointer_cast<Statement>(statement);
         if (!normal || !normal->declSpecifierProperties.testFlag(DeclSpecifierProperty::Friend))
-            continue;
+            return;
         int expectedScopeEnd = name.lastIndexOf("::");
         int statementScopeEnd = statement->fullName.lastIndexOf("::");
         if (expectedScopeEnd < 0 || statementScopeEnd < 0
                 || name.mid(expectedScopeEnd) != statement->fullName.mid(statementScopeEnd)) {
-            continue;
+            return;
         }
         PStatement parent = statement->parentScope.lock();
         PStatement nameSpace = parent ? parent->parentScope.lock() : PStatement();
         if (nameSpace && normalizedStatementName(nameSpace->fullName)
                 == normalizedStatementName(name.left(expectedScopeEnd))) {
-            return true;
+            found = true;
         }
-    }
-    return false;
+    });
+    return found;
 }
 
 PStatement findScopeStatement(const PCppParser &parser, const QString &name)
@@ -72,12 +76,12 @@ PStatement findScopeStatement(const PCppParser &parser, const QString &name)
     if (PStatement result = parser->findStatement(name))
         return result;
     const QString normalized = normalizedStatementName(name);
-    const StatementList statements = parser->statementList().statements();
-    for (const PStatement &statement : statements) {
-        if (normalizedStatementName(statement->fullName) == normalized)
-            return statement;
-    }
-    return {};
+    PStatement result;
+    parser->statementList().forEachStatement([&](const PStatement &statement) {
+        if (!result && normalizedStatementName(statement->fullName) == normalized)
+            result = statement;
+    });
+    return result;
 }
 
 bool statementExists(const PCppParser &parser, const QString &name)
@@ -123,7 +127,7 @@ bool statementExists(const PCppParser &parser, const QString &name)
         return false;
     }
     const QString memberName = name.mid(scopeEnd + 2);
-    if (std::dynamic_pointer_cast<Statement>(scope)->children.value(memberName).lock())
+    if (std::dynamic_pointer_cast<Statement>(scope)->children.value(memberName))
         return true;
     const QList<PStatement> members = parser->resolveMembersOfClass(scope, {});
     for (const PStatement &member : members) {

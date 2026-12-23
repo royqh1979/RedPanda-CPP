@@ -160,6 +160,30 @@ void StatementModel::removeNamespaceDeclarations(const PStatement &statement,
     updateNamespaceSource(statement);
 }
 
+void StatementModel::clear()
+{
+    mCount = 0;
+    for (const PStatement &statement : mGlobalStatements)
+        clearStatementTree(statement);
+    mGlobalStatements.clear();
+}
+
+void StatementModel::clearStatementTree(const PStatement &statement)
+{
+    if (!statement)
+        return;
+    if (statement->kind != StatementKind::InlineAlias) {
+        const StatementMap &children = childrenStatements(statement);
+        for (const PStatement &child : children)
+            clearStatementTree(child);
+    }
+    statement->declarations.clear();
+    if (statement->kind == StatementKind::Namespace)
+        std::dynamic_pointer_cast<NamespaceStatement>(statement)->children.clear();
+    else if (statement->kind != StatementKind::InlineAlias)
+        std::dynamic_pointer_cast<Statement>(statement)->children.clear();
+}
+
 void StatementModel::add(const PStatement& statement)
 {
     StatementModelProfileScope profileScope;
@@ -175,7 +199,6 @@ void StatementModel::add(const PStatement& statement)
     } else {
         addMember(mGlobalStatements, statement);
     }
-    mStatements.append(statement);
     ++mCount;
 }
 
@@ -183,17 +206,28 @@ void StatementModel::deleteStatement(const PStatement& statement)
 {
     if (!statement)
         return;
+    bool removed;
     PStatement parent = statement->parentScope.lock();
     if (parent) {
         if (parent->kind == StatementKind::Namespace)
-            deleteMember(std::dynamic_pointer_cast<NamespaceStatement>(parent)->children, statement);
+            removed = deleteMember(std::dynamic_pointer_cast<NamespaceStatement>(parent)->children, statement);
         else
-            deleteMember(std::dynamic_pointer_cast<Statement>(parent)->children, statement);
+            removed = deleteMember(std::dynamic_pointer_cast<Statement>(parent)->children, statement);
     } else {
-        deleteMember(mGlobalStatements, statement);
+        removed = deleteMember(mGlobalStatements, statement);
     }
-    if (mStatements.removeOne(statement))
-        --mCount;
+    if (removed)
+        mCount -= subtreeCount(statement);
+}
+
+int StatementModel::subtreeCount(const PStatement &statement) const
+{
+    int result = 1;
+    if (statement->kind != StatementKind::InlineAlias) {
+        for (const PStatement &child : childrenStatements(statement))
+            result += subtreeCount(child);
+    }
+    return result;
 }
 
 #ifdef QT_DEBUG
@@ -205,36 +239,6 @@ void StatementModel::dump(const QString &logFile) const
         dumpStatementMap(mGlobalStatements, out, 0);
     }
 }
-
-void StatementModel::dumpAll(const QString &logFile) const
-{
-    QFile file(logFile);
-    if (file.open(QFile::WriteOnly | QFile::Truncate)) {
-        QTextStream out(&file);
-        StatementList statements = mStatements;
-        std::sort(statements.begin(), statements.end(),
-                  [](const PStatement &a, const PStatement &b) {
-            StatementOccurrence aDeclaration = statementDeclarationForNavigation(a, QString());
-            StatementOccurrence bDeclaration = statementDeclarationForNavigation(b, QString());
-            if (aDeclaration.fileName != bDeclaration.fileName)
-                return aDeclaration.fileName < bDeclaration.fileName;
-            return aDeclaration.range.start < bDeclaration.range.start;
-        });
-        for (const PStatement &statement : statements) {
-            StatementOccurrence declaration = statementDeclarationForNavigation(statement, QString());
-            StatementOccurrence definition = statementDefinitionForNavigation(statement);
-            out << QString("%1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12")
-                   .arg(statement->command).arg(int(statement->kind))
-                   .arg(statementType(statement)).arg(statement->fullName)
-                   .arg((size_t)(statement->parentScope.lock().get()))
-                   .arg((int)statement->accessibility)
-                   .arg(declaration.fileName)
-                   .arg(declaration.range.start.line)
-                   .arg(definition.fileName)
-                   .arg(definition.range.start.line) << Qt::endl;
-        }
-    }
-}
 #endif
 
 void StatementModel::addMember(StatementMap &map, const PStatement& statement)
@@ -243,27 +247,27 @@ void StatementModel::addMember(StatementMap &map, const PStatement& statement)
         map.insert(statement->command, statement);
 }
 
-void StatementModel::deleteMember(StatementMap &map, const PStatement& statement)
+bool StatementModel::deleteMember(StatementMap &map, const PStatement& statement)
 {
     if (!statement)
-        return;
+        return false;
+    bool removed = false;
     for (auto it = map.find(statement->command);
             it != map.end() && it.key() == statement->command;) {
-        PStatement indexed = it.value().lock();
-        if (!indexed || indexed == statement)
+        if (it.value() == statement) {
             it = map.erase(it);
-        else
+            removed = true;
+        } else {
             ++it;
+        }
     }
+    return removed;
 }
 
 void StatementModel::dumpStatementMap(const StatementMap &map, QTextStream &out, int level) const
 {
     QString indent(level, '\t');
-    for (const std::weak_ptr<AbstractStatement> &weakStatement : map) {
-        PStatement statement = weakStatement.lock();
-        if (!statement)
-            continue;
+    for (const PStatement &statement : map) {
         QString normalizedArgs;
         QString args;
         if (statement->kind != StatementKind::Namespace) {
@@ -283,6 +287,8 @@ void StatementModel::dumpStatementMap(const StatementMap &map, QTextStream &out,
                .arg(definition.fileName)
                .arg(definition.range.start.line);
         out << Qt::endl;
+        if (statement->kind == StatementKind::InlineAlias)
+            continue;
         const StatementMap &children = childrenStatements(statement);
         if (children.isEmpty())
             continue;

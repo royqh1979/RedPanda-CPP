@@ -1604,8 +1604,11 @@ void TestCppParserStandardLibrary::test_standard_library_algorithm_eval_profile(
             expressionStart = sourceLine.indexOf("std::");
         QString expressionText = sourceLine.mid(expressionStart).trimmed();
         expressionText.chop(1);
-        for (const PStatement &statement : mParser->statementList().statements()) {
-            if (statement->kind == StatementKind::Lambda
+        PParsedFileInfo mainInfo = mParser->findFileInfo(main);
+        QVERIFY(mainInfo);
+        for (const std::weak_ptr<AbstractStatement> &weak : mainInfo->statements()) {
+            PStatement statement = weak.lock();
+            if (statement && statement->kind == StatementKind::Lambda
                     && statement->definition.range.start.line == line) {
                 expressionStart = statement->definition.range.start.ch - expressionText.indexOf('[');
                 break;
@@ -2042,6 +2045,40 @@ void TestCppParserStandardLibrary::test_standard_library_parse_baseline()
     qWarning() << "STDLIB_TEST_STATEMENTS" << mParser->statementList().count();
     QVERIFY(mParser->findStatement("std::vector"));
     QVERIFY(mParser->findStatement("std::basic_string::append"));
+    PStatement variable = mParser->findStatementOf(main, "lst", 4);
+    QVERIFY(variable);
+    QCOMPARE(variable->command, "lst");
+}
+
+void TestCppParserStandardLibrary::test_standard_library_bits_invalidation_rebuild()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QString main = tmp.filePath("main.cpp");
+    QVERIFY(writeLines(main, {
+        "#include <bits/stdc++.h>",
+        "",
+        "int main() {",
+        "    std::vector<std::string> lst;",
+        "    return 0;",
+        "}"
+    }));
+    QString bitsStdcpp;
+    QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
+    CppParser::parseFileBlocking(mParser, main, "");
+    int statementCount = mParser->statementList().count();
+    QVERIFY(mParser->findStatement("std::vector"));
+
+    QElapsedTimer timer;
+    timer.start();
+    mParser->invalidateFileAndDependents(bitsStdcpp);
+    qWarning() << "STDLIB_TEST_TIMING invalidateBitsMs" << timer.elapsed();
+    timer.start();
+    CppParser::parseFileBlocking(mParser, main, "");
+    qWarning() << "STDLIB_TEST_TIMING reparseAfterBitsInvalidationMs" << timer.elapsed();
+
+    QCOMPARE(mParser->statementList().count(), statementCount);
+    QVERIFY(mParser->findStatement("std::vector"));
     PStatement variable = mParser->findStatementOf(main, "lst", 4);
     QVERIFY(variable);
     QCOMPARE(variable->command, "lst");

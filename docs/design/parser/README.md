@@ -77,6 +77,7 @@
 
 - `history/nonmember-operator-evaluation-2026-12-09.md`：非成员二元运算符查找、统一候选评分和模板推导一致性的已实施方案。
 - `proposals/cpp17-support-plan.md`：按能力分层扩展 C++17 的后续计划，不代表所有列举能力已经实现。
+- `history/statement-ownership-tree-2026-12-23.md`：删除全局扁平 Statement 容器，由作用域树持有实体，并按 FileInfo 快照执行两阶段 occurrence 失效；含 bits 重建验收。
 - `history/resolver-evaluation-cache-2026-12-23.md`：统一空绑定的 ResolvedType 缓存身份，并在 Builder 单次 auto 只读求值期间启用局部缓存；含实测限制。
 - `history/scope-build-stack-2026-12-23.md`：使用 Builder 递归构建栈直接传递 parentScopeIndex，移除父 Statement 全表查找，并统一 Lambda 先登记祖先再构建后代的顺序；含实施验收入口。
 - `history/elaborated-type-and-typedef-2026-12-23.md`：elaborated type、C/C++ typedef 身份、多 declarator、匿名类型内部名称及 Rename 的已实施规则与验收矩阵。

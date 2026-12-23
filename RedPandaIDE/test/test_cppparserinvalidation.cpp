@@ -962,10 +962,10 @@ void TestCppParserInvalidation::test_project_header_switch_does_not_duplicate_st
 
     auto enumeratorCount = [this] {
         int count = 0;
-        for (const PStatement &statement : mParser->statementList().statements()) {
+        mParser->statementList().forEachStatement([&](const PStatement &statement) {
             if (statement->fullName == "Kind::first")
                 ++count;
-        }
+        });
         return count;
     };
 

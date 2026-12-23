@@ -1802,7 +1802,7 @@ void TestWidgets::test_rename_from_constructor()
     editor.setCppParser(mParser);
     PStatement classStatement = mParser->findStatementOf(mMainFile, QStringList{"Foo"}, 0);
     QVERIFY(classStatement);
-    PStatement constructorStatement = std::dynamic_pointer_cast<Statement>(classStatement)->children.value("Foo").lock();
+    PStatement constructorStatement = std::dynamic_pointer_cast<Statement>(classStatement)->children.value("Foo");
     QVERIFY(constructorStatement);
     QSynedit::CharPos constructorPos{2, statementDeclarationForNavigation(constructorStatement, mMainFile).range.start.line};
     QStringList expectedContent = mMainContent;

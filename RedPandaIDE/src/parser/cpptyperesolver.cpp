@@ -1309,9 +1309,8 @@ ConstraintSatisfaction CppTypeResolver::evaluateConstructible(
         return ConstraintSatisfaction::Unknown;
 
     QVector<PStatement> constructors;
-    for (const std::weak_ptr<AbstractStatement> &weak
+    for (const PStatement &candidate
          : std::dynamic_pointer_cast<Statement>(declaration)->children) {
-        PStatement candidate = weak.lock();
         if (candidate && candidate->kind == StatementKind::Constructor)
             constructors.append(candidate);
     }
@@ -1610,15 +1609,15 @@ void CppTypeResolver::appendFunctionCandidates(
         QSet<const AbstractStatement *> &seen, QList<PStatement> &result) const
 {
     const auto candidates = mModel.childrenStatements(scope).values(name);
-    for (const std::weak_ptr<AbstractStatement> &weak : candidates) {
-        PStatement candidate = weak.lock();
-        if (candidate && candidate->kind == StatementKind::InlineAlias) {
-            auto alias = std::dynamic_pointer_cast<InlineAliasStatement>(candidate);
-            candidate = alias->target.lock();
+    for (const PStatement &candidate : candidates) {
+        PStatement target = candidate;
+        if (target && target->kind == StatementKind::InlineAlias) {
+            auto alias = std::dynamic_pointer_cast<InlineAliasStatement>(target);
+            target = alias->target.lock();
         }
-        if (isInvocable(candidate) && !seen.contains(candidate.get())) {
-            seen.insert(candidate.get());
-            result.append(candidate);
+        if (isInvocable(target) && !seen.contains(target.get())) {
+            seen.insert(target.get());
+            result.append(target);
         }
     }
 }
@@ -1907,10 +1906,9 @@ CppTypeResolver::ArgumentConversion CppTypeResolver::classifyArgumentConversion(
 
     if (!formalPointer && formalInstance.declaration
             && formalInstance.declaration->kind == StatementKind::Class) {
-        for (const std::weak_ptr<AbstractStatement> &weak
+        for (const PStatement &constructor
              : std::dynamic_pointer_cast<Statement>(formalInstance.declaration)->children.values(
                  formalInstance.declaration->command)) {
-            PStatement constructor = weak.lock();
             if (!constructor || constructor->kind != StatementKind::Constructor
                     || std::dynamic_pointer_cast<Statement>(constructor)->declSpecifierProperties.testFlag(
                         DeclSpecifierProperty::Explicit)) {
@@ -1952,8 +1950,8 @@ QList<PStatement> CppTypeResolver::membersOf(const PStatement &scope) const
 {
     QList<PStatement> result;
     if (!scope) {
-        for (const std::weak_ptr<AbstractStatement> &weak : mModel.childrenStatements()) {
-            if (PStatement statement = weak.lock())
+        for (const PStatement &statement : mModel.childrenStatements()) {
+            if (statement)
                 result.append(statement);
         }
         return result;
@@ -2093,8 +2091,8 @@ void CppTypeResolver::appendMembers(const PStatement &scope, bool inherited,
     for (const MemberEntry &entry : result)
         signatures.insert(signature(entry.statement));
 
-    for (const std::weak_ptr<AbstractStatement> &weak : mModel.childrenStatements(scope)) {
-        PStatement statement = weak.lock();
+    for (const PStatement &candidate : mModel.childrenStatements(scope)) {
+        PStatement statement = candidate;
         if (statement && statement->kind == StatementKind::InlineAlias)
             statement = std::dynamic_pointer_cast<InlineAliasStatement>(statement)->target.lock();
         if (!statement || (inherited && (statement->kind == StatementKind::Constructor
@@ -2126,7 +2124,7 @@ void CppTypeResolver::appendMembers(const PStatement &scope, bool inherited,
         const StatementMap &siblings = mModel.childrenStatements(scope->parentScope.lock());
         for (auto it = siblings.lowerBound(baseName + "<");
              it != siblings.end() && it.key().startsWith(baseName + "<"); ++it) {
-            PStatement candidate = it.value().lock();
+            PStatement candidate = it.value();
             if (candidate && candidate->kind == StatementKind::InlineAlias)
                 candidate = std::dynamic_pointer_cast<InlineAliasStatement>(candidate)->target.lock();
             if (candidate && candidate->kind == StatementKind::Class
@@ -2150,7 +2148,7 @@ void CppTypeResolver::appendMembers(const PStatement &scope, bool inherited,
         const StatementMap &siblings = mModel.childrenStatements(scope->parentScope.lock());
         for (auto it = siblings.lowerBound(scope->command + "<");
              it != siblings.end() && it.key().startsWith(scope->command + "<"); ++it) {
-            PStatement candidate = it.value().lock();
+            PStatement candidate = it.value();
             if (candidate && candidate->kind == StatementKind::InlineAlias)
                 candidate = std::dynamic_pointer_cast<InlineAliasStatement>(candidate)->target.lock();
             if (candidate && candidate->kind == StatementKind::Class && candidate != scope)
@@ -3141,7 +3139,7 @@ CppTypeResolver::ClassInstance CppTypeResolver::selectSpecialization(
         const StatementMap &children = mModel.childrenStatements(scope);
         for (auto it = children.lowerBound(prefix);
              it != children.end() && it.key().startsWith(prefix); ++it) {
-            PStatement candidate = it.value().lock();
+            PStatement candidate = it.value();
             if (candidate && candidate->kind == StatementKind::InlineAlias) {
                 auto alias = std::dynamic_pointer_cast<InlineAliasStatement>(candidate);
                 candidate = alias->target.lock();
@@ -3730,8 +3728,7 @@ QList<CppTypeResolver::MemberResolution> CppTypeResolver::memberCandidates(
     };
     QList<MemberResolution> constFallback;
     bool hasNonConstMember = false;
-    for (const std::weak_ptr<AbstractStatement> &weak : candidates) {
-        PStatement candidate = weak.lock();
+    for (const PStatement &candidate : candidates) {
         if (!candidate)
             continue;
         if (forInvocation && candidate->kind == StatementKind::Alias) {
@@ -3955,8 +3952,7 @@ PStatement CppTypeResolver::findInNamespaceScope(
         return nullptr;
     const auto candidates = mModel.childrenStatements(scope).values(parts.first());
     PStatement aliasResult;
-    for (const std::weak_ptr<AbstractStatement> &weak : candidates) {
-        PStatement candidate = weak.lock();
+    for (PStatement candidate : candidates) {
         if (!candidate || (typesOnly && !isTypeDeclaration(candidate)))
             continue;
         if (candidate->kind == StatementKind::InlineAlias) {
@@ -4011,8 +4007,7 @@ PStatement CppTypeResolver::findDeclarationRemainder(const PStatement &statement
         QSet<const AbstractStatement *> seen;
         for (const PStatement &scope : current) {
             const auto candidates = mModel.childrenStatements(scope).values(parts[i]);
-            for (const std::weak_ptr<AbstractStatement> &weak : candidates) {
-                PStatement candidate = weak.lock();
+            for (PStatement candidate : candidates) {
                 if (candidate && candidate->kind == StatementKind::InlineAlias)
                     candidate = std::dynamic_pointer_cast<InlineAliasStatement>(candidate)->target.lock();
                 if (!candidate || seen.contains(candidate.get())
@@ -4075,7 +4070,7 @@ PStatement CppTypeResolver::findMemberDeclaration(const PStatement &scope, const
                                           resolverProfile.memberDfsCalls, "memberDfs");
         const auto directCandidates = mModel.childrenStatements(current).values(name);
         for (int i = directCandidates.count() - 1; i >= 0; --i) {
-            PStatement candidate = directCandidates[i].lock();
+            PStatement candidate = directCandidates[i];
             if (candidate && candidate->kind == StatementKind::InlineAlias) {
                 auto alias = std::dynamic_pointer_cast<InlineAliasStatement>(candidate);
                 candidate = alias->target.lock();
@@ -4373,9 +4368,8 @@ QString CppTypeResolver::evaluateConstantValue(
         if (!declaration)
             declaration = findDeclaration(firstArgument.qualifiedName, context, true);
         if (declaration && declaration->kind == StatementKind::Class) {
-            for (const std::weak_ptr<AbstractStatement> &weak
+            for (const PStatement &member
                  : std::dynamic_pointer_cast<Statement>(declaration)->children) {
-                PStatement member = weak.lock();
                 if (!member || member->kind != StatementKind::Destructor)
                     continue;
                 if (std::dynamic_pointer_cast<Statement>(member)->definitionKind
@@ -4470,7 +4464,7 @@ QString CppTypeResolver::evaluateConstantValue(
     const StatementMap &siblings = mModel.childrenStatements(parent);
     for (auto it = siblings.lowerBound(variable->command);
          it != siblings.end() && it.key().startsWith(variable->command); ++it) {
-        PStatement candidate = it.value().lock();
+        PStatement candidate = it.value();
         if (!isVariable(candidate) || candidate == variable)
             continue;
         TemplateDeclarationKind candidateKind =

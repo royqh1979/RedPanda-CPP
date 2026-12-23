@@ -43,25 +43,20 @@ public:
     const StatementMap& childrenStatements(std::weak_ptr<AbstractStatement> statement) const {
         return childrenStatements(statement.lock());
     }
-    void clear() {
-        mCount=0;
-        for (const PStatement &statement : mStatements) {
-            statement->declarations.clear();
-            if (statement->kind == StatementKind::Namespace)
-                std::dynamic_pointer_cast<NamespaceStatement>(statement)->children.clear();
-            else if (statement->kind != StatementKind::InlineAlias)
-                std::dynamic_pointer_cast<Statement>(statement)->children.clear();
-        }
-        mStatements.clear();
-        mGlobalStatements.clear();
+    template<typename Func>
+    void forEachStatement(Func &&func) const {
+        for (const PStatement &statement : mGlobalStatements)
+            forEachStatementTree(statement, func);
     }
+    void clear();
     int count() const { return mCount; }
-    const StatementList &statements() const { return mStatements; }
     void addDeclaration(const PStatement &statement, const QString &fileName,
                         const SourceRange &range, const QString &boundaryAncestor,
                         const DeclSpecifierProperties &properties);
-    void addNamespaceDeclaration(const PStatement &statement, const QString &fileName,
-                                 const SourceRange &range, const QString &boundaryAncestor,
+    void addNamespaceDeclaration(const PStatement &statement,
+                                 const QString &fileName,
+                                 const SourceRange &range,
+                                 const QString &boundaryAncestor,
                                  bool isInline);
     bool hasDeclarationInFile(const PStatement &statement, const QString &fileName) const;
     bool isInFile(const PStatement &statement, const QString &fileName) const;
@@ -69,15 +64,23 @@ public:
     void removeNamespaceDeclarations(const PStatement &statement, const QString &fileName);
 #ifdef QT_DEBUG
     void dump(const QString& logFile) const;
-    void dumpAll(const QString& logFile) const;
 #endif
 private:
+    template<typename Func>
+    void forEachStatementTree(const PStatement &statement, Func &func) const {
+        func(statement);
+        if (statement->kind == StatementKind::InlineAlias)
+            return;
+        for (const PStatement &child : childrenStatements(statement))
+            forEachStatementTree(child, func);
+    }
+    void clearStatementTree(const PStatement &statement);
+    int subtreeCount(const PStatement &statement) const;
     void addMember(StatementMap& map, const PStatement& statement);
-    void deleteMember(StatementMap& map, const PStatement& statement);
+    bool deleteMember(StatementMap& map, const PStatement& statement);
     void dumpStatementMap(const StatementMap& map, QTextStream& out, int level) const;
 private:
     int mCount;
-    StatementList mStatements;
     StatementMap mGlobalStatements;  //may have overloaded functions, so use QMultiMap
 };
 

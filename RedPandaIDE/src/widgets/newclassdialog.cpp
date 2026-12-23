@@ -133,8 +133,7 @@ void NewClassCandidatesModel::fillClasses()
         return;
     if (!mParser->freeze())
         return;
-    foreach( const std::weak_ptr<AbstractStatement>& weakStatement, mParser->statementList().childrenStatements()) {
-        PStatement s = weakStatement.lock();
+    foreach( const PStatement &s, mParser->statementList().childrenStatements()) {
         if (!s)
             continue;
         if (s->kind==StatementKind::Class
@@ -162,8 +161,7 @@ void NewClassCandidatesModel::fillClasses()
 
 void NewClassCandidatesModel::fillClassesInNamespace(PStatement ns)
 {
-    foreach( const std::weak_ptr<AbstractStatement>& weakStatement, mParser->statementList().childrenStatements(ns)) {
-        PStatement s = weakStatement.lock();
+    foreach( const PStatement &s, mParser->statementList().childrenStatements(ns)) {
         if (!s)
             continue;
         if (s->kind==StatementKind::Class

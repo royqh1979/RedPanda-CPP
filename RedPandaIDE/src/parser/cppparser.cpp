@@ -125,7 +125,7 @@ void CppParser::internalParse(const QString &fileName)
         return;
 
     for (const QString &file : outsideBoundaryFiles(fileName))
-        removeStatementsInFile(file);
+        removeStatementsInFile(file, session.previousFileInfos);
 
 #ifdef REDPANDA_PARSER_TEST
     mPreprocessedForTest = session.result;
@@ -262,44 +262,81 @@ void CppParser::clearAnalysisResults()
 #endif
 }
 
-void CppParser::removeStatementsInFile(const QString &fileName)
+void CppParser::removeStatementsInFile(
+        const QString &fileName,
+        const QHash<QString, PParsedFileInfo> &previousFileInfos)
 {
     if (fileName.isEmpty())
         return;
-    StatementList statements = mStatementList->statements();
-    for (const PStatement &statement : statements) {
-        if (!mStatementList->isInFile(statement, fileName))
+    QSet<QString> candidateFiles{fileName};
+    PParsedFileInfo rootInfo = previousFileInfos.value(fileName);
+    if (!rootInfo)
+        rootInfo = mPreprocessor->findFileInfo(fileName);
+    if (rootInfo)
+        candidateFiles += rootInfo->includes();
+    QSet<const AbstractStatement *> processed;
+    QVector<PStatement> affected;
+    for (const QString &candidateFile : candidateFiles) {
+        PParsedFileInfo candidateInfo = previousFileInfos.value(candidateFile);
+        if (!candidateInfo)
+            candidateInfo = mPreprocessor->findFileInfo(candidateFile);
+        if (!candidateInfo)
             continue;
-        bool definitionMatches = statementHasDefinition(statement)
-                && (statement->definition.fileName == fileName
-                    || statement->definition.boundaryAncestor == fileName);
-        for (const StatementOccurrence &occurrence : statement->declarations) {
-            QString owner = occurrence.boundaryAncestor.isEmpty()
-                    ? occurrence.fileName : occurrence.boundaryAncestor;
-            if (occurrence.fileName != fileName && owner != fileName)
+        const WeakStatementMap statements = candidateInfo->statements();
+        for (const std::weak_ptr<AbstractStatement> &weak : statements) {
+            PStatement statement = weak.lock();
+            if (!statement || !mStatementList->isInFile(statement, fileName))
                 continue;
-            PParsedFileInfo fileInfo = mPreprocessor->findFileInfo(occurrence.fileName);
-            if (fileInfo)
-                fileInfo->removeStatement(statement);
+            if (processed.contains(statement.get()))
+                continue;
+            processed.insert(statement.get());
+            affected.append(statement);
+            bool definitionMatches = statementHasDefinition(statement)
+                    && (statement->definition.fileName == fileName
+                        || statement->definition.boundaryAncestor == fileName);
+            for (const StatementOccurrence &occurrence : statement->declarations) {
+                QString owner = occurrence.boundaryAncestor.isEmpty()
+                        ? occurrence.fileName : occurrence.boundaryAncestor;
+                if (occurrence.fileName != fileName && owner != fileName)
+                    continue;
+                PParsedFileInfo fileInfo = mPreprocessor->findFileInfo(occurrence.fileName);
+                if (fileInfo)
+                    fileInfo->removeStatement(statement);
+            }
+            if (statement->kind == StatementKind::Namespace) {
+                mStatementList->removeNamespaceDeclarations(statement, fileName);
+                continue;
+            }
+
+            if (definitionMatches) {
+                PParsedFileInfo definitionInfo = mPreprocessor->findFileInfo(
+                            statement->definition.fileName);
+                if (definitionInfo)
+                    definitionInfo->removeStatement(statement);
+                statement->definition = StatementOccurrence{};
+                setStatementHasDefinition(statement, false);
+            }
+            mStatementList->removeDeclarations(statement, fileName);
         }
+    }
+    auto depth = [](PStatement statement) {
+        int result = 0;
+        for (PStatement parent = statement->parentScope.lock(); parent;
+             parent = parent->parentScope.lock()) {
+            ++result;
+        }
+        return result;
+    };
+    std::sort(affected.begin(), affected.end(), [&](const PStatement &left, const PStatement &right) {
+        return depth(left) > depth(right);
+    });
+    for (const PStatement &statement : affected) {
         if (statement->kind == StatementKind::Namespace) {
-            mStatementList->removeNamespaceDeclarations(statement, fileName);
             if (statement->declarations.isEmpty())
                 mStatementList->deleteStatement(statement);
-            continue;
-        }
-
-        if (definitionMatches) {
-            PParsedFileInfo definitionInfo = mPreprocessor->findFileInfo(
-                        statement->definition.fileName);
-            if (definitionInfo)
-                definitionInfo->removeStatement(statement);
-            statement->definition = StatementOccurrence{};
-            setStatementHasDefinition(statement, false);
-        }
-        mStatementList->removeDeclarations(statement, fileName);
-        if (statement->declarations.isEmpty() && !statementHasDefinition(statement))
+        } else if (statement->declarations.isEmpty() && !statementHasDefinition(statement)) {
             mStatementList->deleteStatement(statement);
+        }
     }
 }
 
@@ -348,7 +385,11 @@ void CppParser::invalidateFileAndDependents(const QString &fileName)
         updateSerialId();
         mParsing = true;
     }
-    internalInvalidateFiles(mPreprocessor->calculateAffectedFiles(fileName));
+    QSet<QString> affected = mPreprocessor->calculateAffectedFiles(fileName);
+    PParsedFileInfo fileInfo = mPreprocessor->findFileInfo(fileName);
+    if (fileInfo)
+        affected += fileInfo->includes();
+    internalInvalidateFiles(affected);
     {
         QMutexLocker locker(&mMutex);
         mParsing = false;
@@ -462,23 +503,23 @@ QList<PStatement> CppParser::getListOfFunctions(const QString &fileName,
     QSet<const AbstractStatement *> seen;
     for (const PStatement &scope : scopes) {
         const auto candidates = mStatementList->childrenStatements(scope).values(function->command);
-        for (const std::weak_ptr<AbstractStatement> &weak : candidates) {
-            PStatement candidate = weak.lock();
-            if (candidate && candidate->kind == StatementKind::InlineAlias)
-                candidate = std::dynamic_pointer_cast<InlineAliasStatement>(candidate)->target.lock();
-            if (!candidate || seen.contains(candidate.get()))
+        for (const PStatement &candidate : candidates) {
+            PStatement target = candidate;
+            if (target && target->kind == StatementKind::InlineAlias)
+                target = std::dynamic_pointer_cast<InlineAliasStatement>(target)->target.lock();
+            if (!target || seen.contains(target.get()))
                 continue;
-            if (candidate->kind != StatementKind::Function
-                    && candidate->kind != StatementKind::Constructor
-                    && candidate->kind != StatementKind::Destructor
-                    && candidate->kind != StatementKind::OverloadedOperator
-                    && candidate->kind != StatementKind::LiteralOperator) {
+            if (target->kind != StatementKind::Function
+                    && target->kind != StatementKind::Constructor
+                    && target->kind != StatementKind::Destructor
+                    && target->kind != StatementKind::OverloadedOperator
+                    && target->kind != StatementKind::LiteralOperator) {
                 continue;
             }
-            if (!visibleStatement(fileName, candidate))
+            if (!visibleStatement(fileName, target))
                 continue;
-            seen.insert(candidate.get());
-            result.append(candidate);
+            seen.insert(target.get());
+            result.append(target);
         }
     }
     return result;
@@ -1435,8 +1476,8 @@ QList<PStatement> CppParser::membersOfStatement(const PStatement &scopeStatement
     QList<PStatement> result;
     if (mParsing || (scopeStatement && scopeStatement->kind == StatementKind::InlineAlias))
         return result;
-    for (const std::weak_ptr<AbstractStatement> &weak : mStatementList->childrenStatements(scopeStatement)) {
-        if (PStatement statement = weak.lock())
+    for (const PStatement &statement : mStatementList->childrenStatements(scopeStatement)) {
+        if (statement)
             result.append(statement);
     }
     return result;
@@ -1492,8 +1533,8 @@ PStatement CppParser::findStatementInScope(const QString &name, const PStatement
         current = current->parentScope.lock();
     }
     const auto values = mStatementList->childrenStatements().values(name);
-    for (const std::weak_ptr<AbstractStatement> &weak : values) {
-        if (PStatement result = weak.lock())
+    for (const PStatement &result : values) {
+        if (result)
             return result;
     }
     return {};
@@ -1560,8 +1601,7 @@ PStatement CppParser::findMacro(const QString &phrase, const QString &fileName) 
 {
     Q_UNUSED(fileName);
     const auto values = mStatementList->childrenStatements().values(phrase);
-    for (const std::weak_ptr<AbstractStatement> &weak : values) {
-        PStatement statement = weak.lock();
+    for (const PStatement &statement : values) {
         if (statement && statement->kind == StatementKind::Preprocessor)
             return statement;
     }
