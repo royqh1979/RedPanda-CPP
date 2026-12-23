@@ -54,7 +54,7 @@ CppStatementBuilder 是两者之间唯一的创建层。Parser 每得到一个�
 
 转换不是一对一复制。例如 `int a, *p, f(double value), (*pf)(char);` 只产生一个 DeclarationInfo，但会创建 a、p、f、pf 四个 Statement，并为 f 的参数 value 另建 Parameter Statement。class/namespace 的 children 递归转换为 Statement 作用域树，枚举值也分别创建 Statement。Statement 额外记录 parentScope、fullName、声明与定义文件、跨边界祖先及各类 weak 索引关系。
 
-typedef class/struct/union/enum 的 trailing declarators 逐项处理。C++ 中，具名实际类型、同名、无 derivations 的直接 typedef/using 是同一类型的重新声明，不另建独立 Alias Statement，但保留源码 occurrence；`typedef struct Node { ... } Node, *PNode;` 因而只折叠 Node，保留 `PNode -> Node *`。C 中 tag 与普通 typedef 名始终保留不同 Statement，即使同名同目标也可分别查找和 Rename；`typedef struct Node *Node` 是指针别名而不是同名重新声明。匿名类型始终保留内部生成的实际 Class/Enum Statement，每个 typedef 保留自己的指针、数组等 derivations，内部名不成为用户可见 tag。独立 `typedef struct Node Node;` 与带定义形式共用这些规则。
+typedef class/struct/union/enum 的 trailing declarators 逐项处理。C++ 中，具名实际类型、同名、无 derivations 的直接 typedef/using 是同一类型的重新声明，不另建独立 Alias Statement，但保留源码 occurrence；`typedef struct Node { ... } Node, *PNode;` 因而只折叠 Node，保留 `PNode -> Node *`。C 中 tag 与普通 typedef 名始终保留不同 Statement，即使同名同目标也可分别查找和 Rename；`typedef struct Node *Node` 是指针别名而不是同名重新声明。匿名类型始终保留内部生成的实际 Class/Enum Statement，每个 typedef 保留自己的指针、数组等 derivations，内部名不成为用户可见 tag。独立 `typedef struct Node Node;` 与带定义形式共用这些规则。Builder 不查找或解析 typedef/using alias 的目标；`using Node = struct Node` 直接由语法生成 declaration-only Class candidate 并复用 mergeDeclaration，无前置 Class 时也能创建 incomplete Class。普通 Alias 只保存目标 TypeInfo，待使用处解析。
 
 普通变量、typedef/using 别名、枚举值、参数和标签的声明位置同时就是定义位置，必须填写 definition occurrence 并设置 HasDefinition。extern 变量、无函数体函数以及类/枚举前置声明保持 declaration-only；有函数体或 `=default` 的函数具有 definition。`=delete` 声明保留为 declaration-only Statement，用于名称查找和展示，但不作为可用重载候选，也不提供 definition 跳转。没有有效源码位置的 hard define 不参与跳转。
 

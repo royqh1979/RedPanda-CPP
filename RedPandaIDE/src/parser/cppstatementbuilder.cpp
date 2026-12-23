@@ -627,31 +627,44 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::build(
             && declaration.specifiers.type.derivations.isEmpty()
             && declaration.specifiers.type.qualifiers == TypeQualifiers()) {
         const DeclaratorInfo &declarator = declaration.declarators.first();
-        QString targetName = declaration.specifiers.type.qualifiedName;
-        for (const QString &prefix : {QString("struct "), QString("class "),
-                                      QString("union "), QString("enum ")}) {
-            if (targetName.startsWith(prefix)) {
-                targetName.remove(0, prefix.size());
-                break;
-            }
+        DeclarationInfo redeclaration;
+        redeclaration.fileName = declaration.fileName;
+        redeclaration.range = declaration.range;
+        redeclaration.accessibility = declaration.accessibility;
+        redeclaration.specifiers.properties = declaration.specifiers.properties;
+        QString targetName;
+        const QString &typeName = declaration.specifiers.type.qualifiedName;
+        if (typeName.startsWith("struct ")) {
+            redeclaration.kind = DeclarationKind::Class;
+            redeclaration.classKey = ClassKey::Struct;
+            targetName = typeName.mid(7);
+        } else if (typeName.startsWith("class ")) {
+            redeclaration.kind = DeclarationKind::Class;
+            redeclaration.classKey = ClassKey::Class;
+            targetName = typeName.mid(6);
+        } else if (typeName.startsWith("union ")) {
+            redeclaration.kind = DeclarationKind::Class;
+            redeclaration.classKey = ClassKey::Union;
+            targetName = typeName.mid(6);
+        } else if (typeName.startsWith("enum class ")) {
+            redeclaration.kind = DeclarationKind::Enum;
+            redeclaration.enumScoped = true;
+            targetName = typeName.mid(11);
+        } else if (typeName.startsWith("enum struct ")) {
+            redeclaration.kind = DeclarationKind::Enum;
+            redeclaration.enumScoped = true;
+            targetName = typeName.mid(12);
+        } else if (typeName.startsWith("enum ")) {
+            redeclaration.kind = DeclarationKind::Enum;
+            targetName = typeName.mid(5);
         }
-        if (targetName.startsWith("class ") || targetName.startsWith("struct "))
-            targetName = targetName.mid(targetName.indexOf(' ') + 1);
-        if (targetName.section("::", -1) == declarator.name) {
-            PStatement target = mTypeResolver.resolve(
-                        declaration.specifiers.type, {}, context.parentScope).declaration.lock();
-            if (target && (target->kind == StatementKind::Class
-                           || target->kind == StatementKind::EnumType
-                           || target->kind == StatementKind::EnumClassType)
-                    && target->command == declarator.name
-                    && target->fullName == fullName(declarator, context)) {
-                mModel.addDeclaration(target, context.fileName, declaration.range,
-                                      context.boundaryAncestor, declaration.specifiers.properties);
-                if (context.fileInfo)
-                    context.fileInfo->addStatement(target);
-                result.append(target);
-                return result;
-            }
+        if (!targetName.isEmpty() && targetName == declarator.name) {
+            DeclaratorInfo targetDeclarator;
+            targetDeclarator.name = targetName;
+            targetDeclarator.position = declarator.position;
+            targetDeclarator.namePosition = declarator.namePosition;
+            redeclaration.declarators.append(targetDeclarator);
+            return build(redeclaration, context);
         }
     }
 

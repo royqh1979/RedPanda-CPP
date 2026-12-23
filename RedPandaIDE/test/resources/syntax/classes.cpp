@@ -93,3 +93,9 @@ typedef enum TypedefEnum
 {
     TypedefEnumerator
 } TypedefEnum;
+
+using UsingElaboratedNode = struct UsingElaboratedNode;
+struct UsingElaboratedNode
+{
+    int value;
+};

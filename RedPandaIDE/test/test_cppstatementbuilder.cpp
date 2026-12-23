@@ -205,7 +205,11 @@ void TestCppStatementBuilder::test_statement_builder_cpp_named_typedef_redeclara
                 "typedef union U { int value; } U;\n"
                 "typedef enum E { A } E;\n"
                 "class UsingNode {};\n"
-                "using UsingNode = struct UsingNode;", declarations));
+                "using UsingNode = struct UsingNode;\n"
+                "using Standalone = struct Standalone;\n"
+                "Standalone *standalonePointer;\n"
+                "struct Standalone { int value; };\n"
+                "using UnknownAlias = MissingType;", declarations));
     StatementModel model;
     CppStatementBuilder builder(model);
     StatementBuildContext context;
@@ -232,6 +236,17 @@ void TestCppStatementBuilder::test_statement_builder_cpp_named_typedef_redeclara
     QCOMPARE(usingNode->kind, StatementKind::Class);
     QVERIFY(findStatement(std::dynamic_pointer_cast<Statement>(node)->children, "xxx"));
     QVERIFY(findStatement(std::dynamic_pointer_cast<Statement>(node)->children, "next"));
+
+    QCOMPARE(globals.values("Standalone").count(), 1);
+    PStatement standalone = findStatement(globals, "Standalone");
+    QVERIFY(standalone && standalone->kind == StatementKind::Class);
+    QVERIFY(statementHasDefinition(standalone));
+    QCOMPARE(standalone->declarations.count(), 1);
+    QVERIFY(findStatement(globals, "standalonePointer"));
+    PStatement unknownAlias = findStatement(globals, "UnknownAlias");
+    QVERIFY(unknownAlias && unknownAlias->kind == StatementKind::Alias);
+    QCOMPARE(std::dynamic_pointer_cast<Statement>(unknownAlias)->typeInfo.qualifiedName,
+             "MissingType");
 
     PStatement pnode = findStatement(globals, "PNode");
     QVERIFY(pnode && pnode->kind == StatementKind::Typedef);

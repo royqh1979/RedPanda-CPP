@@ -60,7 +60,8 @@ void TestCppParserSyntax::test_cppreference_class_syntax()
              "ElaboratedNode::value", "ElaboratedNode::next", "elaboratedValue",
              "TypedefNode", "TypedefNode::value", "TypedefNode::next", "PTypedefNode",
              "ForwardTypedef", "TypedefUnion", "TypedefUnion::value",
-             "TypedefEnum", "TypedefEnumerator"}) {
+             "TypedefEnum", "TypedefEnumerator", "UsingElaboratedNode",
+             "UsingElaboratedNode::value"}) {
         QVERIFY2(mParser->findStatement(QString::fromLatin1(name)), name);
     }
 }
