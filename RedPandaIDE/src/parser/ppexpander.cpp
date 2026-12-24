@@ -433,7 +433,7 @@ QVector<PpToken> PpExpander::substitute(const PDefine &define,
                 token.whitespaceBefore = entry.whitespaceBefore;
                 piece.append(token);
             } else {
-                if (!entry.pasteBefore) {
+                if (!entry.pasteBefore && !entry.pasteAfter) {
                     // arguments not adjacent to ## are expanded before
                     // substitution (ISO 6.10.3.1)
                     bool previousArgumentExpansion = mConditionArgumentExpansion;
