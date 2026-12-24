@@ -653,7 +653,7 @@ void CodeCompletionPopup::getCompletionFor(
         if (mShowCodeSnippets) {
             //add custom code templates
             foreach (const PCodeSnippet& codeIn,mCodeSnippets) {
-                if (!codeIn->code.isEmpty()) {
+                if (!codeIn->code.isEmpty() && !codeIn->prefix.isEmpty()) {
                     PStatement statement = StatementFactory::createUserCodeSnippet(
                                 PStatement(), codeIn->prefix, codeIn->prefix);
                     std::dynamic_pointer_cast<Statement>(statement)->value = codeIn->code;

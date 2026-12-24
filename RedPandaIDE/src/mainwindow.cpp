@@ -1971,8 +1971,11 @@ Editor* MainWindow::openFile(QString filename, bool activate, FileType fileType,
         if (fileType != FileType::None)
             editor->setFileType(fileType);
         if (activate) {
+            Editor *currentEditor = mEditorManager->getEditor();
+            bool currentFileChanged = !currentEditor
+                    || currentEditor->filename().compare(editor->filename(), PATH_SENSITIVITY) != 0;
             mEditorManager->activeEditor(editor,true);
-            if (!openingFiles() && !openingProject())
+            if (currentFileChanged && !openingFiles() && !openingProject())
                 editor->reparse();
         }
         return editor;

@@ -1015,6 +1015,29 @@ void TestWidgets::test_code_completion_keywords_only()
              QSet<QString>{"custom_keyword"});
 }
 
+void TestWidgets::test_code_completion_skips_snippets_without_prefix()
+{
+    PCodeSnippet valid = std::make_shared<CodeSnippet>();
+    valid->prefix = "loop";
+    valid->code = "for(;;){}";
+    PCodeSnippet menuOnly = std::make_shared<CodeSnippet>();
+    menuOnly->code = "<DATETIME>";
+    PCodeSnippet empty = std::make_shared<CodeSnippet>();
+    empty->prefix = "empty";
+
+    CodeCompletionPopup popup(mColorManager.get(), nullptr);
+    popup.setParser(mParser);
+    popup.setShowEditorCaretFunc([] {});
+    popup.setKeypressedCallback([](QKeyEvent *) { return false; });
+    popup.setShowKeywords(false);
+    popup.setCodeSnippets({valid, menuOnly, empty});
+    popup.prepareSearch("", {}, "", {QString()}, "snippets.cpp", 0,
+                        CodeCompletionType::Normal, {});
+
+    QCOMPARE(popup.mFullCompletionStatementList.count(), 1);
+    QCOMPARE(popup.mFullCompletionStatementList.first()->command, QString("loop"));
+}
+
 void TestWidgets::test_code_completion_operator_overloads_are_excluded()
 {
     CodeCompletionPopup popup(mColorManager.get(), nullptr);
