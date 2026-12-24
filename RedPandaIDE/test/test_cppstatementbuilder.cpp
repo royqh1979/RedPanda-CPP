@@ -974,6 +974,36 @@ void TestCppStatementBuilder::test_statement_builder_distinguishes_class_body_fr
 }
 
 
+void TestCppStatementBuilder::test_statement_builder_class_trailing_initializer_preserves_body_scope()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "void f() {\n"
+                "    struct Restore {\n"
+                "        int target;\n"
+                "        ~Restore() { target = 0; }\n"
+                "    } restore{42};\n"
+                "}", declarations));
+    QCOMPARE(declarations.count(), 1);
+
+    StatementModel model;
+    CppStatementBuilder builder(model);
+    ParsedFileInfo fileInfo("/tmp/class_trailing_initializer.cpp");
+    StatementBuildContext context;
+    context.fileName = fileInfo.fileName();
+    context.fileInfo = &fileInfo;
+    builder.build(declarations.first(), context);
+
+    PStatement function = findStatement(model.childrenStatements(), "f");
+    QVERIFY(function);
+    PStatement restore = findStatement(model.childrenStatements(function), "Restore");
+    QVERIFY(restore && restore->kind == StatementKind::Class);
+    PStatement destructor = findStatement(model.childrenStatements(restore), "~Restore");
+    QVERIFY(destructor);
+    QCOMPARE(fileInfo.findScopeAt({2, 8}), restore);
+    QCOMPARE(fileInfo.findScopeAt({3, 25}), destructor);
+}
+
 void TestCppStatementBuilder::test_function_scopes_auto_loops_catch_and_using()
 {
     QVector<DeclarationInfo> declarations;
