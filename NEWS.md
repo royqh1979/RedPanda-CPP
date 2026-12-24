@@ -1,5 +1,7 @@
 Red Panda C++ Version 4.0
 
+  - fix: Exclude insertion-only snippets without prefixes from completion candidates.
+  - fix: Avoid reparsing and rebuilding the class browser during same-file navigation.
   - fix: Make class-browser sorting deterministic, prioritize anonymous types in alphabetical mode, and compare source positions only within the current file.
   - fix: Parse class and enum trailing variable initializers without overwriting type body scopes.
   - fix: Preserve distinct source positions for typedef aliases and tagged class, struct, union, and enum declarations.

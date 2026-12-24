@@ -130,6 +130,8 @@ CppParser 有两个独立原子标志：
 
 Editor 隐藏时调用实例级停止接口，不等待后台线程结束；显示后调用 `reparse()`，由 Parser 判断是否能跳过。若隐藏后很快重新显示，沿用 pending command 处理显示请求。
 
+`MainWindow::openFile()` 激活已打开 Editor 时按文件名判断当前文件是否变化。Goto、ClassBrowser、搜索、书签、断点和调试堆栈等同文件导航只切换视图、焦点和 caret，不显式发起 reparse，因而不触发 ClassBrowser 重建或重排；跨文件和新文件激活保留解析流程。同一文件在 split view 间切换也按同文件处理。fileType/contextFile 的实际变化仍由各 setter 的既有解析逻辑处理，外部文件变更继续使用独立 loadFile 流程。
+
 批量打开和关闭复用 EditorManager 的嵌套 `beginUpdate()` / `endUpdate()`：
 
 - 批量打开期间，中间 Editor 的 show 不发起解析，结束时只解析最终 active Editor；

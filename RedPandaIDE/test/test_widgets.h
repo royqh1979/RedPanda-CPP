@@ -58,6 +58,7 @@ private slots:
     void test_code_completion_macros();
     void test_code_completion_normal_includes_macros();
     void test_code_completion_keywords_only();
+    void test_code_completion_skips_snippets_without_prefix();
     void test_code_completion_operator_overloads_are_excluded();
     void test_class_browser_reopened_namespace_single_node();
     void test_class_browser_current_file_limits_reopened_namespace();

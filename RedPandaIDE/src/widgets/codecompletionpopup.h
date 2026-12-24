@@ -147,6 +147,7 @@ public:
     const QList<PCodeSnippet> &codeSnippets() const;
     void setCodeSnippets(const QList<PCodeSnippet> &newCodeSnippets);
 private:
+    friend class TestWidgets;
     void addChildren(const PStatement& scopeStatement, const QString& fileName,
                      int line, bool onlyTypes=false);
     void addFunctionWithoutDefinitionChildren(const PStatement& scopeStatement, const QString& fileName,
