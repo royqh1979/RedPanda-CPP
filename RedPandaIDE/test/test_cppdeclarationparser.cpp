@@ -443,7 +443,7 @@ void TestCppDeclarationParser::test_parse_template_type_arguments()
              "typename A<B<int>>::template C<D<E<int>>>::type");
 
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/templates.cpp";
     builder.build(declaration, context);
@@ -475,7 +475,7 @@ void TestCppDeclarationParser::test_parse_function_type_template_arguments()
         DeclarationInfo declaration;
         QVERIFY2(parseDeclarationText(test.first, declaration), qPrintable(test.first));
         StatementModel model;
-        CppStatementBuilder builder(model);
+        CppStatementBuilder builder(model, mTokenizer);
         StatementBuildContext context;
         context.fileName = "/tmp/function-types.cpp";
         builder.build(declaration, context);
@@ -517,7 +517,7 @@ void TestCppDeclarationParser::test_parse_c_complex_declarations()
         QCOMPARE(function.parameters.first().type->qualifiedName, test.second);
 
         StatementModel model;
-        CppStatementBuilder builder(model);
+        CppStatementBuilder builder(model, mTokenizer);
         StatementBuildContext context;
         context.fileName = "/tmp/complex.c";
         builder.build(declaration, context);
@@ -980,7 +980,7 @@ void TestCppDeclarationParser::test_explicit_bool_declarations()
     QVERIFY(declarations.first().children.first().specifiers.properties.testFlag(
                 DeclSpecifierProperty::Explicit));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/explicit_bool.cpp";
     builder.build(declarations.first(), context);
@@ -1007,7 +1007,7 @@ void TestCppDeclarationParser::test_requires_before_member_declaration()
                 "};\n", declarations));
     QCOMPARE(declarations.count(), 1);
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/requires_member.cpp";
     builder.build(declarations.first(), context);
@@ -1028,7 +1028,7 @@ void TestCppDeclarationParser::test_function_try_block_recovery()
                 "};\n", declarations));
     QCOMPARE(declarations.count(), 1);
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/function_try_block.cpp";
     builder.build(declarations.first(), context);
@@ -1050,7 +1050,7 @@ void TestCppDeclarationParser::test_constructor_declarations_with_specifiers()
                 "template<typename T> class Box { public: constexpr Box(); };\n",
                 declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/constructors.cpp";
     for (const DeclarationInfo &declaration : declarations)

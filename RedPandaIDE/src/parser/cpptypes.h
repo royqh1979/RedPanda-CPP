@@ -240,6 +240,13 @@ enum class DeclaratorDefinitionKind {
     Deleted
 };
 
+struct TokenRange {
+    int start = -1;
+    int end = -1;
+
+    bool isValid() const { return start >= 0 && end >= start; }
+};
+
 struct DeclaratorInfo {
     QString name;
     QString qualifier;
@@ -249,7 +256,7 @@ struct DeclaratorInfo {
     SourcePosition namePosition;
     QVector<TypeDerivation> derivations;
     QString initializerText;
-    QString initializerEvaluationText;
+    TokenRange initializerTokens;
     SourcePosition initializerPosition;
     QVector<std::shared_ptr<LambdaInfo>> lambdas;
     DeclaratorDefinitionKind definitionKind = DeclaratorDefinitionKind::None;
@@ -368,6 +375,7 @@ struct DeclarationInfo {
     bool structuredBinding = false;
     bool enumScoped = false;
     QString rangeExpression;
+    TokenRange rangeExpressionTokens;
     SourcePosition rangeExpressionPosition;
     QStringList baseClasses;
     QVector<EnumeratorInfo> enumerators;

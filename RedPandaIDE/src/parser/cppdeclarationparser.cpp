@@ -322,7 +322,7 @@ bool CppDeclarationParser::parseSimpleDeclaration(DeclarationInfo &result)
                      && mCursor.currentText() == currentClassName()
                         .section('<', 0, 0).section("::", -1, -1))
                     || outOfClassConstructor()));
-    if (!withoutSpecifiers && !parseDeclSpecifierSeq(result.specifiers)) {
+    if (!withoutSpecifiers && !parseDeclSpecifierSeq(result.specifiers, true)) {
 #ifdef REDPANDA_PARSER_DECLARATION_PROFILE
         ++declarationProfile.simpleFailures;
         declarationProfile.failedTemplateTextTokens +=
@@ -386,7 +386,7 @@ bool CppDeclarationParser::parseInitDeclaratorList(DeclarationInfo &result)
                     result.declarators.last().initializerText = readUntilDelimiter(
                                 {",", ";"}, &result.declarators.last());
                 } else {
-                    skipExpression({",", ";"}, &result.declarators.last(), false);
+                    skipExpression({",", ";"}, &result.declarators.last());
                 }
             }
         }
@@ -403,7 +403,7 @@ bool CppDeclarationParser::parseInitDeclaratorList(DeclarationInfo &result)
         if (mCursor.consume(":")) {
             bool function = !declarator.derivations.isEmpty()
                     && declarator.derivations.first().kind == TypeDerivationKind::Function;
-            skipExpression(function ? QSet<QString>{"{"} : QSet<QString>{",", ";"}, nullptr, false);
+            skipExpression(function ? QSet<QString>{"{"} : QSet<QString>{",", ";"}, nullptr);
         }
         if (mCursor.consume(","))
             continue;
@@ -441,9 +441,12 @@ bool CppDeclarationParser::parseStructuredBinding(DeclarationInfo &result)
     }
     if (mCursor.consume("=")) {
         SourcePosition initializerPosition = mCursor.current().position;
+        CppTokenCursor::Checkpoint initializerStart = mCursor.checkpoint();
         QString initializer = readUntilDelimiter({";"}, nullptr);
+        TokenRange initializerTokens{initializerStart.index, mCursor.index()};
         for (DeclaratorInfo &declarator : result.declarators) {
             declarator.initializerText = initializer;
+            declarator.initializerTokens = initializerTokens;
             declarator.initializerPosition = initializerPosition;
         }
     }
@@ -620,7 +623,7 @@ bool CppDeclarationParser::isConstructorDeclaration()
     return partCount >= 2 && lastPart == previousPart;
 }
 
-bool CppDeclarationParser::parseDeclSpecifierSeq(DeclSpecifierInfo &result)
+bool CppDeclarationParser::parseDeclSpecifierSeq(DeclSpecifierInfo &result, bool allowConstructor)
 {
     DeclarationProfileScope profileScope(declarationProfile.specifiersMs,
                                          declarationProfile.specifiersSelfNs);
@@ -647,7 +650,9 @@ bool CppDeclarationParser::parseDeclSpecifierSeq(DeclSpecifierInfo &result)
     static const QSet<QString> gccTypeSpecifiers{"__typeof", "__typeof__"};
     static const QSet<QString> clangTypeSpecifiers{"__typeof", "__typeof__"};
     while (!mCursor.atEnd()) {
-        constructor = isConstructorDeclaration();
+        constructor = allowConstructor && !hasType
+                && !result.properties.testFlag(DeclSpecifierProperty::Typedef)
+                && isConstructorDeclaration();
         if (constructor)
             break;
         const QString &text = mCursor.currentText();
@@ -866,7 +871,7 @@ bool CppDeclarationParser::parseFunctionSuffix(TypeDerivation &function)
             }
             if (mCursor.consume("=")) {
                 CppTokenCursor::Checkpoint defaultStart = mCursor.checkpoint();
-                skipExpression({",", ")"}, nullptr, false);
+                skipExpression({",", ")"}, nullptr);
                 function.parameters.last().defaultArgumentText = readConsumedText(defaultStart);
             }
             if (mCursor.consume(")"))
@@ -1418,16 +1423,16 @@ QString CppDeclarationParser::readUntilDelimiter(const QSet<QString> &delimiters
                                                   DeclaratorInfo *declarator)
 {
     CppTokenCursor::Checkpoint start = mCursor.checkpoint();
+    skipExpression(delimiters, declarator);
     if (declarator)
-        declarator->initializerEvaluationText.clear();
-    skipExpression(delimiters, declarator, true);
+        declarator->initializerTokens = {start.index, mCursor.index()};
     return readConsumedText(start);
 }
 
 void CppDeclarationParser::parseExpression(DeclarationInfo &result, const QSet<QString> &delimiters)
 {
     DeclaratorInfo expression;
-    skipExpression(delimiters, &expression, false);
+    skipExpression(delimiters, &expression);
     result.expressionLambdas = expression.lambdas;
 }
 
@@ -1501,7 +1506,7 @@ bool CppDeclarationParser::parseLambda(LambdaInfo &result)
                 }
                 result.parameters.append(parameter);
                 if (mCursor.consume("="))
-                    skipExpression({",", ")"}, nullptr, false);
+                    skipExpression({",", ")"}, nullptr);
                 if (mCursor.consume(")"))
                     break;
                 if (!mCursor.consume(",")) {
@@ -1559,52 +1564,34 @@ bool CppDeclarationParser::parseLambda(LambdaInfo &result)
 }
 
 void CppDeclarationParser::skipExpression(const QSet<QString> &delimiters,
-                                          DeclaratorInfo *declarator,
-                                          bool collectEvaluationText)
+                                          DeclaratorInfo *declarator)
 {
-    auto appendConsumed = [&](CppTokenCursor::Checkpoint start) {
-        if (declarator && collectEvaluationText)
-            appendToken(declarator->initializerEvaluationText, readConsumedText(start));
-    };
     while (!mCursor.atEnd() && !delimiters.contains(mCursor.currentText())) {
         if (declarator && mCursor.currentText() == "[") {
             auto lambda = std::make_shared<LambdaInfo>();
             if (parseLambda(*lambda)) {
                 declarator->lambdas.append(lambda);
-                if (collectEvaluationText)
-                    appendToken(declarator->initializerEvaluationText, lambda->command);
                 continue;
             }
         }
         if (mCursor.currentText() == "(" && mCursor.current().matchIndex > mCursor.index()) {
-            if (declarator && collectEvaluationText)
-                appendToken(declarator->initializerEvaluationText, "(");
             mCursor.advance();
-            skipExpression({")"}, declarator, collectEvaluationText);
-            if (mCursor.currentText() == ")") {
-                if (declarator && collectEvaluationText)
-                    appendToken(declarator->initializerEvaluationText, ")");
+            skipExpression({")"}, declarator);
+            if (mCursor.currentText() == ")")
                 mCursor.advance();
-            }
             continue;
         }
         if (mCursor.current().matchIndex > mCursor.index()) {
-            CppTokenCursor::Checkpoint start = mCursor.checkpoint();
             skipBalancedToken();
-            appendConsumed(start);
             continue;
         }
         if (mCursor.currentText() == "<"
                 && mCursor.peek(-1).kind == CppTokenizer::TokenKind::Identifier) {
             CppTokenCursor::Checkpoint templateStart = mCursor.checkpoint();
-            if (skipTemplateArguments()) {
-                appendConsumed(templateStart);
+            if (skipTemplateArguments())
                 continue;
-            }
             mCursor.restore(templateStart);
         }
-        if (declarator && collectEvaluationText)
-            appendToken(declarator->initializerEvaluationText, mCursor.currentText());
         mCursor.advance();
     }
 }

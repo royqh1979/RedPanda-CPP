@@ -48,7 +48,7 @@ public:
     bool parseSimpleDeclaration(DeclarationInfo &result);
     void parseExpression(DeclarationInfo &result, const QSet<QString> &delimiters);
     bool parseTemplatePrefix(DeclarationInfo &result);
-    bool parseDeclSpecifierSeq(DeclSpecifierInfo &result);
+    bool parseDeclSpecifierSeq(DeclSpecifierInfo &result, bool allowConstructor = false);
     bool parseDeclarator(DeclaratorInfo &result);
     bool parseInitDeclaratorList(DeclarationInfo &result);
     bool parseFunctionSuffix(TypeDerivation &function);
@@ -82,8 +82,7 @@ private:
     void skipBalancedToken();
     bool parseLambda(LambdaInfo &result);
     QString readUntilDelimiter(const QSet<QString> &delimiters, DeclaratorInfo *declarator);
-    void skipExpression(const QSet<QString> &delimiters, DeclaratorInfo *declarator,
-                        bool collectEvaluationText);
+    void skipExpression(const QSet<QString> &delimiters, DeclaratorInfo *declarator);
     void skipTemplateRequiresClause();
     void skipRequiresClause();
     void skipTemplateDefaultArgument(bool nonType = false);

@@ -30,6 +30,10 @@ public:
     EvalResult evaluate(const CppTokenizer &tokenizer, const PStatement &context = {},
                         CppTypeResolver::EvaluationContext *evaluation = nullptr,
                         ExpressionEvalTrace *trace = nullptr) const;
+    EvalResult evaluate(const CppTokenizer &tokenizer, const TokenRange &range,
+                        const PStatement &context = {},
+                        CppTypeResolver::EvaluationContext *evaluation = nullptr,
+                        ExpressionEvalTrace *trace = nullptr) const;
     bool evaluateArgumentList(const CppTokenizer &tokenizer, const PStatement &context,
                               QVector<TypeInfo> &arguments,
                               CppTypeResolver::EvaluationContext *evaluation = nullptr) const;
@@ -39,27 +43,31 @@ private:
 
     using TokenList = QVector<CppTokenizer::Token>;
 
-    EvalResult evaluateBinary(const TokenList &tokens, int &index, const PStatement &context,
-                              int minimumPrecedence,
+    EvalResult evaluateBinary(const TokenList &tokens, int &index, int end,
+                              const PStatement &context, int minimumPrecedence,
                               CppTypeResolver::EvaluationContext *evaluation) const;
-    EvalResult evaluateUnary(const TokenList &tokens, int &index, const PStatement &context,
+    EvalResult evaluateUnary(const TokenList &tokens, int &index, int end,
+                             const PStatement &context,
                              CppTypeResolver::EvaluationContext *evaluation) const;
-    EvalResult evaluatePostfix(const TokenList &tokens, int &index, const PStatement &context,
+    EvalResult evaluatePostfix(const TokenList &tokens, int &index, int end,
+                               const PStatement &context,
                                CppTypeResolver::EvaluationContext *evaluation) const;
-    EvalResult evaluatePostfixTail(EvalResult result, const TokenList &tokens, int &index,
+    EvalResult evaluatePostfixTail(EvalResult result, const TokenList &tokens, int &index, int end,
                                    const PStatement &context,
                                    CppTypeResolver::EvaluationContext *evaluation) const;
-    EvalResult evaluatePrimary(const TokenList &tokens, int &index, const PStatement &context,
+    EvalResult evaluatePrimary(const TokenList &tokens, int &index, int end,
+                               const PStatement &context,
                                CppTypeResolver::EvaluationContext *evaluation) const;
-    EvalResult evaluateLambda(const TokenList &tokens, int &index, const PStatement &context,
+    EvalResult evaluateLambda(const TokenList &tokens, int &index, int end,
+                              const PStatement &context,
                               CppTypeResolver::EvaluationContext *evaluation) const;
     TypeInfo parseTypeText(const QString &text) const;
     EvalResult createResult(const PStatement &statement,
                             CppTypeResolver::EvaluationContext *evaluation) const;
-    bool evaluateArguments(const TokenList &tokens, int &index, const PStatement &context,
-                           QVector<TypeInfo> &arguments,
+    bool evaluateArguments(const TokenList &tokens, int &index, int end,
+                           const PStatement &context, QVector<TypeInfo> &arguments,
                            CppTypeResolver::EvaluationContext *evaluation) const;
-    bool readTemplateArguments(const TokenList &tokens, int &index,
+    bool readTemplateArguments(const TokenList &tokens, int &index, int end,
                                QVector<TemplateArgument> &arguments) const;
     EvalResult applyBinary(const EvalResult &left, const EvalResult &right,
                            const QString &operatorName, const PStatement &context,
@@ -77,7 +85,7 @@ private:
     TypeInfo removeReferences(TypeInfo type) const;
     int binaryPrecedence(const QString &operatorName) const;
     bool isRightAssociative(const QString &operatorName) const;
-    int skipBalanced(const TokenList &tokens, int index) const;
+    int skipBalanced(const TokenList &tokens, int index, int end) const;
 
     StatementModel &mModel;
     const CppTypeResolver &mResolver;

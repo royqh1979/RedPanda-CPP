@@ -132,12 +132,12 @@ void CppParser::internalParse(const QString &fileName)
     mTokenizerTokensForTest = tokenizer.tokens();
 #endif
     CppTokenCursor cursor(tokenizer);
-    CppStatementBuilder builder(*mStatementList,
+    CppStatementBuilder builder(*mStatementList, tokenizer,
                                 doParsingOptions());
     const QHash<QString, QStringList> &ancestors = session.boundaryAncestors;
     collectPreprocessorStatements(tokenizer, ancestors);
-    qint64 parseDeclarationsMs = 0;
-    qint64 buildStatementsMs = 0;
+    qint64 parseDeclarationsNs = 0;
+    qint64 buildStatementsNs = 0;
     QElapsedTimer stepTimer;
     QHash<QString, qint64> declarationFileTimes;
     QElapsedTimer declarationFileTimer;
@@ -168,7 +168,7 @@ void CppParser::internalParse(const QString &fileName)
         });
         stepTimer.start();
         if (parser.parseDeclaration(declaration)) {
-            parseDeclarationsMs += stepTimer.restart();
+            parseDeclarationsNs += stepTimer.nsecsElapsed();
             if (shouldStopParsing())
                 return;
             StatementBuildContext context;
@@ -180,7 +180,7 @@ void CppParser::internalParse(const QString &fileName)
                     || ::isSystemHeaderFile(context.fileName, mPreprocessor->includePaths());
             stepTimer.start();
             builder.build(declaration, context);
-            buildStatementsMs += stepTimer.restart();
+            buildStatementsNs += stepTimer.nsecsElapsed();
             continue;
         }
         cursor.advance();
@@ -197,8 +197,8 @@ void CppParser::internalParse(const QString &fileName)
     qWarning() << "PARSE_TIMING" << fileName
                << "preprocess" << preprocessMs
                << "tokenize" << tokenizeMs
-               << "parseDeclarations" << parseDeclarationsMs
-               << "buildStatements" << buildStatementsMs
+               << "parseDeclarations" << parseDeclarationsNs / 1000000.0
+               << "buildStatements" << buildStatementsNs / 1000000.0
                << "declarations" << timer.restart();
 }
 

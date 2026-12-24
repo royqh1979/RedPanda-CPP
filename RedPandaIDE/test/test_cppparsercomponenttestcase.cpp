@@ -34,9 +34,8 @@ PStatement CppParserComponentTestCase::findStatement(const StatementMap &stateme
 bool CppParserComponentTestCase::parseDeclarationText(const QString &text, DeclarationInfo &result,
                                             int cppVersion)
 {
-    CppTokenizer tokenizer;
-    tokenizer.tokenize(text.split('\n'));
-    CppTokenCursor cursor(tokenizer);
+    mTokenizer.tokenize(text.split('\n'));
+    CppTokenCursor cursor(mTokenizer);
     CppDeclarationParser parser(cursor, {CppCompilerType::GCC, cppVersion});
     return parser.parseDeclaration(result);
 }
@@ -44,9 +43,8 @@ bool CppParserComponentTestCase::parseDeclarationText(const QString &text, Decla
 bool CppParserComponentTestCase::parseSyntaxText(const QString &text, QVector<DeclarationInfo> &result,
                                        int cppVersion)
 {
-    CppTokenizer tokenizer;
-    tokenizer.tokenize(text.split('\n'));
-    CppTokenCursor cursor(tokenizer);
+    mTokenizer.tokenize(text.split('\n'));
+    CppTokenCursor cursor(mTokenizer);
     CppSyntaxParser parser(cursor, {CppCompilerType::GCC, cppVersion});
     while (!cursor.atEnd()) {
         if (cursor.current().kind == CppTokenizer::TokenKind::Preprocessor
