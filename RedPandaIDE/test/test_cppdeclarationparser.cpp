@@ -721,6 +721,71 @@ void TestCppDeclarationParser::test_class_base_list_nested_commas()
     }));
 }
 
+void TestCppDeclarationParser::test_syntax_trailing_declarator_initializers()
+{
+    const struct {
+        const char *text;
+        const char *name;
+        int declaratorCount;
+        QStringList initializedDeclarators;
+    } cases[] = {
+        {"struct S { S(int); } first{1, 2}, second = {2}, third(3), *pointer = nullptr;",
+         "S", 5, {"first", "second", "pointer"}},
+        {"class C { public: int value; } c{1};", "C", 2, {"c"}},
+        {"union U { int value; } u{1};", "U", 2, {"u"}},
+        {"enum E { A } e{A};", "E", 2, {"e"}},
+        {"enum class EC { A } ec{EC::A};", "EC", 2, {"ec"}},
+        {"enum struct ES { A } es{ES::A};", "ES", 2, {"es"}},
+        {"struct N { int value; };", "N", 1, {}},
+        {"enum NE { A };", "NE", 1, {}},
+        {"typedef struct TS { int value; } TS, *PTS;", "TS", 3, {}},
+        {"typedef union TU { int value; } TU, *PTU;", "TU", 3, {}},
+        {"typedef enum TE { A } TE, *PTE;", "TE", 3, {}},
+        {"typedef enum class TEC { A } TEC, *PTEC;", "TEC", 3, {}},
+    };
+    for (const auto &testCase : cases) {
+        QVector<DeclarationInfo> declarations;
+        QVERIFY2(parseSyntaxText(QString::fromLatin1(testCase.text) + "\nint after;", declarations),
+                 testCase.text);
+        QCOMPARE(declarations.count(), 2);
+        const DeclarationInfo *declaration = findTopLevelDeclaration(declarations, testCase.name);
+        QVERIFY2(declaration, testCase.name);
+        QCOMPARE(declaration->declarators.count(), testCase.declaratorCount);
+        QVERIFY(declaration->bodyRange.isValid());
+        if (testCase.declaratorCount > 1) {
+            QVERIFY(declaration->bodyRange.end < declaration->declarators[1].position);
+        }
+        for (const QString &name : testCase.initializedDeclarators) {
+            bool found = false;
+            for (int i = 1; i < declaration->declarators.count(); ++i) {
+                if (declaration->declarators[i].name != name)
+                    continue;
+                QVERIFY(declaration->declarators[i].initializerPosition.isValid());
+                found = true;
+                break;
+            }
+            QVERIFY2(found, qPrintable(name));
+        }
+        QVERIFY(findTopLevelDeclaration(declarations, "after"));
+    }
+
+    const DeclarationInfo *declaration = nullptr;
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText("struct S { S(int); } third(3);", declarations));
+    declaration = findTopLevelDeclaration(declarations, "S");
+    QVERIFY(declaration);
+    QCOMPARE(declaration->declarators.count(), 2);
+    QVERIFY(declaration->declarators[1].derivations.isEmpty());
+
+    for (const char *text : {"struct MissingSemicolon { int value; }",
+                            "enum MissingEnumSemicolon { A }"}) {
+        declarations.clear();
+        QVERIFY2(parseSyntaxText(text, declarations), text);
+        QCOMPARE(declarations.count(), 1);
+        QVERIFY(declarations.first().bodyRange.isValid());
+    }
+}
+
 void TestCppDeclarationParser::test_syntax_template_declarations()
 {
     QVector<DeclarationInfo> declarations;

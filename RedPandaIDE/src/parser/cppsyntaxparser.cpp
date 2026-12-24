@@ -281,16 +281,9 @@ bool CppSyntaxParser::parseClass(DeclarationInfo &result)
 
 bool CppSyntaxParser::parseTrailingDeclarators(DeclarationInfo &result)
 {
-    while (!mCursor.atEnd() && mCursor.currentText() != ";"
-           && mCursor.currentText() != "}") {
-        DeclaratorInfo trailing;
-        if (!mDeclarationParser.parseDeclarator(trailing))
-            return false;
-        result.declarators.append(trailing);
-        if (!mCursor.consume(","))
-            break;
-    }
-    return true;
+    if (mCursor.atEnd() || mCursor.currentText() == ";" || mCursor.currentText() == "}")
+        return true;
+    return mDeclarationParser.parseInitDeclaratorList(result);
 }
 
 void CppSyntaxParser::nameAnonymousType(DeclarationInfo &declaration)

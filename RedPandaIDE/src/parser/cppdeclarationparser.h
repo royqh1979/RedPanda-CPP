@@ -50,6 +50,7 @@ public:
     bool parseTemplatePrefix(DeclarationInfo &result);
     bool parseDeclSpecifierSeq(DeclSpecifierInfo &result);
     bool parseDeclarator(DeclaratorInfo &result);
+    bool parseInitDeclaratorList(DeclarationInfo &result);
     bool parseFunctionSuffix(TypeDerivation &function);
     bool parseParameter(ParameterInfo &result);
     bool parseTemplateArguments(TypeInfo &result);

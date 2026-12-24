@@ -333,18 +333,35 @@ bool CppDeclarationParser::parseSimpleDeclaration(DeclarationInfo &result)
     if (mCursor.currentText() == "[")
         return parseStructuredBinding(result);
 
+    if (!parseInitDeclaratorList(result)) {
+#ifdef REDPANDA_PARSER_DECLARATION_PROFILE
+        ++declarationProfile.simpleFailures;
+        declarationProfile.failedTemplateTextTokens +=
+                declarationProfile.templateTextTokens - templateTextTokensAtStart;
+#endif
+        mCursor.restore(start);
+        result = DeclarationInfo();
+        return false;
+    }
+    mCursor.consume(";");
+    if (result.templateKind == TemplateDeclarationKind::Primary) {
+        for (const DeclaratorInfo &declarator : result.declarators) {
+            if (declarator.name.contains('<') && declarator.name.endsWith('>')) {
+                result.templateKind = TemplateDeclarationKind::PartialSpecialization;
+                break;
+            }
+        }
+    }
+    return true;
+}
+
+bool CppDeclarationParser::parseInitDeclaratorList(DeclarationInfo &result)
+{
+    int initialDeclaratorCount = result.declarators.count();
     while (!mCursor.atEnd()) {
         DeclaratorInfo declarator;
-        if (!parseDeclarator(declarator)) {
-#ifdef REDPANDA_PARSER_DECLARATION_PROFILE
-            ++declarationProfile.simpleFailures;
-            declarationProfile.failedTemplateTextTokens +=
-                    declarationProfile.templateTextTokens - templateTextTokensAtStart;
-#endif
-            mCursor.restore(start);
-            result = DeclarationInfo();
+        if (!parseDeclarator(declarator))
             return false;
-        }
         result.declarators.append(declarator);
 
         if (mCursor.consume("=")) {
@@ -389,18 +406,9 @@ bool CppDeclarationParser::parseSimpleDeclaration(DeclarationInfo &result)
         }
         if (mCursor.consume(","))
             continue;
-        mCursor.consume(";");
         break;
     }
-    if (result.templateKind == TemplateDeclarationKind::Primary) {
-        for (const DeclaratorInfo &declarator : result.declarators) {
-            if (declarator.name.contains('<') && declarator.name.endsWith('>')) {
-                result.templateKind = TemplateDeclarationKind::PartialSpecialization;
-                break;
-            }
-        }
-    }
-    return !result.declarators.isEmpty();
+    return result.declarators.count() > initialDeclaratorCount;
 }
 
 bool CppDeclarationParser::parseStructuredBinding(DeclarationInfo &result)

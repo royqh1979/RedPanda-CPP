@@ -1,5 +1,6 @@
 Red Panda C++ Version 4.0
 
+  - fix: Parse class and enum trailing variable initializers without overwriting type body scopes.
   - fix: Preserve distinct source positions for typedef aliases and tagged class, struct, union, and enum declarations.
   - fix: Do not reuse ordinary completion candidates when member resolution fails.
   - fix: Preserve boundary ancestors when returning from nested includes.
