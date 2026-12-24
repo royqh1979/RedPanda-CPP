@@ -1,5 +1,6 @@
 #include <QTest>
 #include <qt_utils/utils.h>
+#include <qsynedit/cppidentifier.h>
 #include "test_cppsyntaxer.h"
 #include "test_utils.h"
 
@@ -7,6 +8,46 @@ using QSynedit::CppSyntaxer;
 TestCppSyntaxer::TestCppSyntaxer(QObject *parent) : QObject(parent)
 {
 
+}
+
+void TestCppSyntaxer::test_identifier_code_point_lengths()
+{
+    QString text = "int $na变量me+next";
+    int startCh = 4;
+    const QChar *start = text.constData() + startCh;
+    QCOMPARE(cppIdStartCodePointLen(start), 1);
+    QCOMPARE(cppIdStartCodePointLen(text, startCh), 1);
+    int plusCh = text.indexOf('+');
+    QCOMPARE(cppIdStartCodePointLen(text.constData() + plusCh), 0);
+    QCOMPARE(cppIdStartCodePointLen(text, plusCh), 0);
+
+    QChar digit = '1';
+    QCOMPARE(cppIdStartCodePointLen(&digit), 0);
+    QCOMPARE(cppIdPartCodePointLen(&digit), 1);
+    QChar combining = QChar(0x0301);
+    QCOMPARE(cppIdStartCodePointLen(&combining), 0);
+    QCOMPARE(cppIdPartCodePointLen(&combining), 1);
+    QChar otherIdStart = QChar(0x2118);
+    QCOMPARE(cppIdStartCodePointLen(&otherIdStart), 1);
+
+    QString supplementary = QString::fromUcs4(U"\U00010400");
+    QCOMPARE(cppIdStartCodePointLen(supplementary.constData()), 2);
+    QCOMPARE(cppIdStartCodePointLen(supplementary, 0), 2);
+    QCOMPARE(cppIdPartCodePointLen(supplementary.constData()), 2);
+    QCOMPARE(cppIdPartCodePointLen(supplementary, 0), 2);
+    QCOMPARE(cppIdStartCodePointLen(supplementary.constData() + 1), 0);
+    QCOMPARE(cppIdPartCodePointLen(supplementary.constData() + 1), 0);
+    QCOMPARE(cppIdStartCodePointLen(text, text.size()), 0);
+    QCOMPARE(cppIdPartCodePointLen(text, text.size()), 0);
+
+    QVERIFY(isValidCppIdentifier("$na变量me"));
+    QVERIFY(isValidCppIdentifier("$" + supplementary + "value"));
+    QVERIFY(!isValidCppIdentifier(QString()));
+    QVERIFY(!isValidCppIdentifier("1name"));
+    QVERIFY(!isValidCppIdentifier(combining + QString("name")));
+    QVERIFY(!isValidCppIdentifier("bad©"));
+    QVERIFY(!isValidCppIdentifier(QString(1, QChar(0xD800))));
+    QVERIFY(!isValidCppIdentifier(QString(1, QChar(0xDC00))));
 }
 
 void TestCppSyntaxer::test_integer_literal1()
@@ -570,7 +611,8 @@ void TestCppSyntaxer::test_directives_and_identifier_classification()
         "#else",
         "#endif",
         "int value = 0x2AU;",
-        "Widget widget;"
+        "Widget widget;",
+        "$value 变量 á 𐐀value;"
     });
 
     QCOMPARE(filterTokens(lines, mSyntaxer.preprocessorAttribute()).join("|"),
@@ -587,6 +629,8 @@ void TestCppSyntaxer::test_directives_and_identifier_classification()
     QCOMPARE(lines[4][2]->attribute, mSyntaxer.identifierAttribute());
     QCOMPARE(lines[5][2]->token, "widget");
     QCOMPARE(lines[5][2]->attribute, mSyntaxer.identifierAttribute());
+    QCOMPARE(filterTokens({lines[6]}, mSyntaxer.identifierAttribute()),
+             QStringList({"$value", "变量", "á", QString::fromUcs4(U"\U00010400") + "value"}));
 }
 
 #ifdef QSYNEDIT_PROFILE_TESTS

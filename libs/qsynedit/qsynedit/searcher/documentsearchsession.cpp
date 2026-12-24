@@ -17,6 +17,7 @@
 #include "documentsearchsession.h"
 #include "basicsearcher.h"
 #include "regexsearcher.h"
+#include "../unicodelexicalproperties.h"
 
 namespace QSynedit {
 
@@ -28,24 +29,7 @@ bool SearchRange::contains(const CharPos &pos, int length) const
 
 static bool isWordCodePoint(uint codePoint)
 {
-    QChar::Category category = QChar::category(codePoint);
-    switch (category) {
-    case QChar::Letter_Uppercase:
-    case QChar::Letter_Lowercase:
-    case QChar::Letter_Titlecase:
-    case QChar::Letter_Modifier:
-    case QChar::Letter_Other:
-    case QChar::Number_DecimalDigit:
-    case QChar::Number_Letter:
-    case QChar::Number_Other:
-    case QChar::Mark_NonSpacing:
-    case QChar::Mark_SpacingCombining:
-    case QChar::Mark_Enclosing:
-    case QChar::Punctuation_Connector:
-        return true;
-    default:
-        return false;
-    }
+    return UnicodeLexicalProperties::isSearchWordCodePoint(codePoint);
 }
 
 static uint codePointBefore(const QString &text, int pos)

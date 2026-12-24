@@ -21,7 +21,9 @@
 #include <QObject>
 #include <QPixmap>
 #include <memory>
-#include "parser/parserutils.h"
+
+struct AbstractStatement;
+using PStatement = std::shared_ptr<AbstractStatement>;
 
 struct IconSet {
     QString name;

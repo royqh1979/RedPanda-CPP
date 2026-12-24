@@ -18,6 +18,7 @@
 #define CPPPREPROCESSOR_H
 
 #include <QObject>
+#include <qsynedit/cppidentifier.h>
 #include "parserutils.h"
 
 struct ParsedFile {
@@ -262,13 +263,8 @@ private:
     PReplayOccurrence replayOccurrenceForFile(const Session &session) const;
 
 
-    /*
-     * '_','a'..'z','A'..'Z','0'..'9'
-     */
     static  bool isWordChar(const QChar& ch) {
-        return (ch=='_'
-                || ch.isLetter()
-                || (ch>='0' && ch<='9'));
+        return isCppIdPartChar(ch);
     }
 
     /*

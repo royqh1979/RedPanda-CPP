@@ -13,6 +13,7 @@ target("qsynedit")
         "qsynedit/glyphcalculator.cpp",
         "qsynedit/keystrokes.cpp",
         "qsynedit/miscprocs.cpp",
+        "qsynedit/unicodelexicalproperties.cpp",
         "qsynedit/painter.cpp",
         "qsynedit/rowindex.cpp",
         "qsynedit/types.cpp",

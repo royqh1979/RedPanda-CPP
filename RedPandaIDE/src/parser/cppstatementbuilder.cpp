@@ -19,6 +19,7 @@
 #include <limits>
 #include <QDebug>
 #include <QElapsedTimer>
+#include <qsynedit/cppidentifier.h>
 #include "cppdeclarationparser.h"
 
 namespace {
@@ -138,7 +139,7 @@ QString replaceIdentifiers(const QString &text, const QHash<QString, QString> &r
     tokenizer.tokenize({text});
     QString result;
     auto identifierPart = [](QChar ch) {
-        return ch.isLetterOrNumber() || ch == '_' || ch == '@';
+        return isCppIdPartChar(ch) || ch == '@';
     };
     for (const CppTokenizer::Token &token : tokenizer.tokens()) {
         QString tokenText = token.text;

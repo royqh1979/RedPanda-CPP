@@ -20,6 +20,7 @@
 #include <QString>
 #include <QStringList>
 #include <QVector>
+#include <qsynedit/cppidentifier.h>
 
 /*
  * Light-weight preprocessing-token tokenizer and token structures for
@@ -67,9 +68,11 @@ public:
     QString prefixBefore(const PpToken &token) const;
     QString lineText(int line) const;
 
-    static bool isIdentStartChar(const QChar& ch) { return ch.isLetter() || ch == '_'; }
+    static bool isIdentStartChar(const QChar& ch) {
+        return isCppIdStartChar(ch);
+    }
     static bool isWordChar(const QChar& ch) {
-        return ch == '_' || ch.isLetterOrNumber();
+        return isCppIdPartChar(ch);
     }
 
 private:

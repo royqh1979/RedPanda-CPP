@@ -11,6 +11,7 @@ public:
     explicit TestCppSyntaxer(QObject *parent = nullptr);
 private slots:
     void test_integer_literal1();
+    void test_identifier_code_point_lengths();
     void test_integer_literal2();
     void test_integer_literal3();
 

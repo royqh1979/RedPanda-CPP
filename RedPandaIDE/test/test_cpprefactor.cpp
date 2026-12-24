@@ -1376,6 +1376,20 @@ void TestCppRefactor::test_rename_prepare_apply_and_stale_content()
     QCOMPARE(editor->content(), QStringList({"int changed;", "int use(){return value;}"}));
 }
 
+void TestCppRefactor::test_rename_dollar_and_unicode_identifier()
+{
+    const QString oldName = "$" + QString::fromUcs4(U"\U00010400") + "value";
+    mFiles[mMainFile] = QStringList{"int " + oldName + ";", "int use(){return " + oldName + ";}"};
+    mParser->addProjectFile(mMainFile);
+    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    auto editor = makeEditor(mMainFile);
+    CppRefactor refactor;
+    const QString newName = "$" + QString::fromUcs4(U"\U00010401") + "新值";
+    QCOMPARE(refactor.renameSymbol(editor.get(), {4, 0}, "bad©"), RenameResult::InvalidInput);
+    QCOMPARE(refactor.renameSymbol(editor.get(), {4, 0}, newName), RenameResult::Success);
+    QCOMPARE(editor->content(), QStringList({"int " + newName + ";", "int use(){return " + newName + ";}"}));
+}
+
 void TestCppRefactor::test_rename_undo_redo()
 {
     mFiles[mMainFile] = QStringList{"int value;", "int use(){return value;}"};

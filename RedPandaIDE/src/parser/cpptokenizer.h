@@ -23,6 +23,7 @@
 #include <functional>
 #include <memory>
 #include "cpptypes.h"
+#include <qsynedit/cppidentifier.h>
 
 class CppTokenizer
 {
@@ -95,8 +96,6 @@ private:
     bool startsWith(const char *text) const;
     bool startsWith(const QString &text) const;
     void advance();
-    static bool isIdentifierStart(QChar ch) { return ch == '_' || ch.isLetter(); }
-    static bool isIdentifierPart(QChar ch) { return ch == '_' || ch.isLetterOrNumber(); }
 
 private:
     QStringList mBufferLines;

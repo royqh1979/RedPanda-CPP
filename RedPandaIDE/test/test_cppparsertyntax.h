@@ -9,6 +9,7 @@ class TestCppParserSyntax : public CppParserTestCase
 private slots:
     void init() { init_parser(); }
     void test_cppreference_declarator_syntax();
+    void test_identifier_syntax();
     void test_cppreference_function_syntax();
     void test_cppreference_class_syntax();
     void test_cppreference_template_syntax();

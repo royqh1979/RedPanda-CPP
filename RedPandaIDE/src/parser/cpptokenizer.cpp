@@ -197,7 +197,7 @@ void CppTokenizer::tokenize(const QStringList &buffer)
             TokenKind kind = TokenKind::StringLiteral;
             QString text = readLiteral(kind);
             addToken(std::move(text), kind, position);
-        } else if (isIdentifierStart(*mCurrent)) {
+        } else if (cppIdStartCodePointLen(mCurrent) > 0) {
             QString identifier = readIdentifier();
             if (identifier == "__extension__")
                 continue;
@@ -383,8 +383,12 @@ QString CppTokenizer::readIdentifier()
                                        tokenizerProfile.identifierCalls);
     int start = mCurrent - mBuffer.constData();
     const QChar *identifierStart = mCurrent;
-    while (isIdentifierPart(*mCurrent))
-        ++mCurrent;
+    while (true) {
+        int length = cppIdPartCodePointLen(mCurrent);
+        if (length == 0)
+            break;
+        mCurrent += length;
+    }
     mCurrentPosition.ch += mCurrent - identifierStart;
     return mBuffer.mid(start, mCurrent - mBuffer.constData() - start);
 }
@@ -399,12 +403,18 @@ QString CppTokenizer::readNumber(TokenKind &kind)
     QChar previous;
     while (!atEnd()) {
         QChar ch = *mCurrent;
-        if (ch.isLetterOrNumber() || ch == '_' || ch == '\'') {
+        int identifierLength = cppIdPartCodePointLen(mCurrent);
+        if (identifierLength > 0 || ch == '\'') {
             if ((!hexadecimal && (ch == 'e' || ch == 'E' || ch == 'f' || ch == 'F'))
                     || (hexadecimal && (ch == 'p' || ch == 'P')))
                 floating = true;
             previous = ch;
-            advance();
+            if (identifierLength > 0) {
+                mCurrent += identifierLength;
+                mCurrentPosition.ch += identifierLength;
+            } else {
+                advance();
+            }
         } else if (ch == '.') {
             floating = true;
             previous = ch;
@@ -447,8 +457,13 @@ QString CppTokenizer::readLiteral(TokenKind &kind)
             skipQuoted(quote);
     }
 
-    while (isIdentifierPart(*mCurrent))
-        advance();
+    while (true) {
+        int length = cppIdPartCodePointLen(mCurrent);
+        if (length == 0)
+            break;
+        mCurrent += length;
+        mCurrentPosition.ch += length;
+    }
     return mBuffer.mid(start, mCurrent - mBuffer.constData() - start);
 }
 

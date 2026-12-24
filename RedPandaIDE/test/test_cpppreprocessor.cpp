@@ -1152,6 +1152,28 @@ void TestCppPreprocessor::test_leading_space_directive()
     QVERIFY(p.getDefine(pSession, "X"));
 }
 
+void TestCppPreprocessor::test_unicode_and_dollar_macros()
+{
+    CppPreprocessor p;
+    p.addHardDefineByLine("#define $VALUE 7");
+    p.addHardDefineByLine("#define 中文(参数) 参数 + $VALUE");
+    QCOMPARE(p.expandMacros("中文(1)"), "1 + 7");
+    const QString deseret = QString::fromUcs4(U"\U00010400");
+    p.addHardDefineByLine("#define " + deseret + "(参数) 参数 + $VALUE");
+    QCOMPARE(p.expandMacros(deseret + "(2)"), "2 + 7");
+
+    CppPreprocessor::Session pSession;
+    QCOMPARE(preprocessContent(p, pSession, {
+                 "#if $VALUE",
+                 "int $ok;",
+                 "#endif"}),
+             QStringList({
+                 "#include /virtual/main.cpp:-1",
+                 "",
+                 "int $ok;",
+                 ""}));
+}
+
 void TestCppPreprocessor::test_conditional1_resource()
 {
     // The resource file documents the expected #elifdef/#elifndef

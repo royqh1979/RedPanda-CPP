@@ -20,6 +20,7 @@
 #include <QDebug>
 #include <QElapsedTimer>
 #include <QVarLengthArray>
+#include <qsynedit/cppidentifier.h>
 #include "cppsyntaxparser.h"
 
 #ifdef REDPANDA_PARSER_DECLARATION_PROFILE
@@ -148,8 +149,8 @@ struct DeclarationProfileScope {
 void appendToken(QString &target, const QString &text)
 {
     if (!target.isEmpty() && !text.isEmpty()
-            && (target.back().isLetterOrNumber() || target.back() == '_')
-            && (text.front().isLetterOrNumber() || text.front() == '_'))
+            && isCppIdPartChar(target.back())
+            && isCppIdPartChar(text.front()))
         target += ' ';
     target += text;
 }
@@ -197,7 +198,7 @@ bool isNonDeclarationStartKeyword(const QString &text)
 
 bool isNormalizedSourceText(const QString &text)
 {
-    auto isWord = [](QChar ch) { return ch.isLetterOrNumber() || ch == '_'; };
+    auto isWord = [](QChar ch) { return isCppIdPartChar(ch); };
     for (int i = 0; i < text.length(); ++i) {
         if (text[i] == '/')
             return false;

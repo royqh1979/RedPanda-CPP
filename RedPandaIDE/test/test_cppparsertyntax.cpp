@@ -2,6 +2,27 @@
 #include <QTemporaryDir>
 #include "test_cppparsertyntax.h"
 
+void TestCppParserSyntax::test_identifier_syntax()
+{
+    parseSyntaxResource(mParser, "identifiers.cpp");
+    auto check = [&](const QString &name, StatementKind kind) {
+        PStatement statement = mParser->findStatement(name);
+        QVERIFY2(statement, qPrintable(name));
+        QCOMPARE(statement->kind, kind);
+    };
+    check("$tagState", StatementKind::EnumType);
+    check("$State", StatementKind::Typedef);
+    check("$idle", StatementKind::Enum);
+    check("变量", StatementKind::Enum);
+    check("$value", StatementKind::Variable);
+    check("变量值", StatementKind::Variable);
+    check("$get$value", StatementKind::Function);
+    check(QString::fromUcs4(U"\U00010400") + "value", StatementKind::Variable);
+    QVERIFY(mParser->findStatement(QString::fromUtf8("a\xCC\x81")));
+    QVERIFY(mParser->findStatement(QString(QChar(0x2118)) + "value"));
+    QVERIFY(mParser->findStatement(QString::fromUtf8("a\xC2\xB7value")));
+}
+
 void TestCppParserSyntax::test_cppreference_declarator_syntax()
 {
     parseSyntaxResource(mParser, "declarators.cpp");

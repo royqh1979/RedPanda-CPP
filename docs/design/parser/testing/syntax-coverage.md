@@ -23,6 +23,7 @@
 | 语法形式 | 状态 | 覆盖与边界 | 主要证据 |
 | --- | --- | --- | --- |
 | 普通变量、函数声明和定义 | 支持 | 全局、namespace、类成员和局部声明 | `test_cppreference_function_syntax`、`test_cppreference_class_syntax` |
+| `$`、Unicode XID 标识符 | 支持 | 首字符接受 `_`、`$`、`XID_Start`，后续字符接受 `$`、`XID_Continue`；覆盖 BMP、组合字符、非 BMP 代理项对、宏、Statement、Syntaxer、字面量后缀和 Rename 完整校验 | `identifiers.cpp`、`test_unicode_and_dollar_identifiers`、`test_unicode_and_dollar_macros`、`test_identifier_code_point_lengths`、`test_rename_dollar_and_unicode_identifier` |
 | 同一声明的多个 declarator | 支持 | 包括成员函数及各自函数后缀 | `test_parse_member_function_declarators`、`declarators.cpp` |
 | class/struct/union/enum 定义后的 trailing init-declarator-list | 支持 | 复用普通声明的初始化器与多 declarator 解析；覆盖花括号、括号、等号、指针、嵌套逗号、typedef 及后续声明边界，保持类型 bodyRange 和成员 scope | `test_syntax_trailing_declarator_initializers`、`test_statement_builder_class_trailing_initializer_preserves_body_scope` |
 | 指针、左值/右值引用 | 支持 | 保留有序 derivation 和 cv/ref | Declarator 组件测试 |

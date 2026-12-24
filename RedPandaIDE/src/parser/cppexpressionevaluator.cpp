@@ -17,6 +17,7 @@
 #include "cppexpressionevaluator.h"
 
 #include "cppdeclarationparser.h"
+#include <qsynedit/cppidentifier.h>
 
 namespace {
 PStatement findInMap(const StatementMap &statements, const QString &name)
@@ -66,8 +67,8 @@ TypeInfo primitiveType(const QString &name)
 void appendExpressionToken(QString &target, const QString &text)
 {
     if (!target.isEmpty() && !text.isEmpty()
-            && (target.back().isLetterOrNumber() || target.back() == '_')
-            && (text.front().isLetterOrNumber() || text.front() == '_'))
+            && isCppIdPartChar(target.back())
+            && isCppIdPartChar(text.front()))
         target += ' ';
     target += text;
 }

@@ -15,6 +15,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "iconsmanager.h"
+#include "parser/parserutils.h"
 
 #include <QPainter>
 #include <QSvgRenderer>

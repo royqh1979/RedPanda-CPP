@@ -21,6 +21,7 @@
 #include "../systemconsts.h"
 #include "../settings.h"
 #include <qt_utils/utils.h>
+#include <qsynedit/cppidentifier.h>
 
 #include <QFileInfo>
 
@@ -348,19 +349,17 @@ QStringList GDBMIDebuggerClient::tokenize(const QString &s) const
             }
             tEnd = std::min(i,s.length());
             result.append(s.mid(tStart,tEnd-tStart));
-        } else if (ch == '_' ||
+        } else if (isCppIdPartChar(ch) ||
                    ch == '.' ||
                    ch == '+' ||
-                   ch == '-' ||
-                   ch.isLetterOrNumber() ) {
+                   ch == '-') {
             tStart = i;
             while (i<s.length()) {
                 ch = s[i];
-                if (!(ch == '_' ||
+                if (!(isCppIdPartChar(ch) ||
                      ch == '.' ||
                      ch == '+' ||
-                     ch == '-' ||
-                     ch.isLetterOrNumber() ))
+                     ch == '-'))
                     break;
                 i++;
             }

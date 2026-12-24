@@ -17,6 +17,7 @@
 #include "cppsyntaxparser.h"
 
 #include <QStringList>
+#include <qsynedit/cppidentifier.h>
 #ifdef PARSER_DEBUG_LOG
 #include <QDebug>
 #endif
@@ -41,8 +42,8 @@ QString readBalanced(CppTokenCursor &cursor)
 void appendToken(QString &target, const QString &text)
 {
     if (!target.isEmpty() && !text.isEmpty()
-            && (target.back().isLetterOrNumber() || target.back() == '_')
-            && (text.front().isLetterOrNumber() || text.front() == '_'))
+            && isCppIdPartChar(target.back())
+            && isCppIdPartChar(text.front()))
         target += ' ';
     target += text;
 }
