@@ -200,16 +200,22 @@ QModelIndex findNode(QAbstractItemModel &model, const QModelIndex &parent,
     return {};
 }
 
-QSet<QString> childCommands(QAbstractItemModel &model, const QModelIndex &parent)
+QStringList childCommandList(QAbstractItemModel &model, const QModelIndex &parent)
 {
-    QSet<QString> result;
+    QStringList result;
     for (int i = 0; i < model.rowCount(parent); ++i) {
         ClassBrowserNode *node = static_cast<ClassBrowserNode *>(
                     model.index(i, 0, parent).internalPointer());
         if (node && node->statement)
-            result.insert(node->statement->command);
+            result.append(node->statement->command);
     }
     return result;
+}
+
+QSet<QString> childCommands(QAbstractItemModel &model, const QModelIndex &parent)
+{
+    const QStringList commands = childCommandList(model, parent);
+    return QSet<QString>(commands.begin(), commands.end());
 }
 }
 
@@ -1953,7 +1959,8 @@ void TestWidgets::test_class_browser_anonymous_type_sorting()
             "enum { fourth } fourthValue;",
             "enum NamedEnum { enumValue };",
             "enum class { fifth } fifthValue;",
-            "enum class NamedScopedEnum { scopedValue };"
+            "enum class NamedScopedEnum { scopedValue };",
+            "struct { int sixth; } sixthValue; struct { int seventh; } seventhValue;"
         };
         return true;
     }, [](const QString &) { return 1; });
@@ -1988,25 +1995,186 @@ void TestWidgets::test_class_browser_anonymous_type_sorting()
             }
         }
 
-        const QVector<QPair<StatementKind, QList<int>>> expectedGroups{
-            {StatementKind::Class, {1, 2, 3}},
-            {StatementKind::EnumType, {5}},
-            {StatementKind::EnumClassType, {7}}
+        struct ExpectedGroup {
+            StatementKind kind;
+            QList<int> lines;
+            int anonymousCount;
         };
+        QVector<ExpectedGroup> expectedGroups;
+        if (sortAlpha) {
+            expectedGroups = {
+                {StatementKind::Class, {1, 2, 3, 9, 9, 4, 0}, 5},
+                {StatementKind::EnumType, {5, 6}, 1},
+                {StatementKind::EnumClassType, {7, 8}, 1}
+            };
+        } else {
+            expectedGroups = {
+                {StatementKind::Class, {0, 1, 2, 3, 4, 9, 9}, 0},
+                {StatementKind::EnumType, {5, 6}, 0},
+                {StatementKind::EnumClassType, {7, 8}, 0}
+            };
+        }
         for (const auto &expected : expectedGroups) {
-            const QList<PStatement> statements = groups.value(expected.first);
-            int namedCount = expected.first == StatementKind::Class ? 2 : 1;
-            QCOMPARE(statements.count(), expected.second.count() + namedCount);
-            for (int i = 0; i < expected.second.count(); ++i) {
-                const PStatement &statement = statements[i];
-                QVERIFY(statement->command.startsWith("__RED_PANDA_IDE__"));
-                QCOMPARE(statementDefinitionForNavigation(statement).range.start.line,
-                         expected.second[i]);
+            const QList<PStatement> statements = groups.value(expected.kind);
+            QCOMPARE(statements.count(), expected.lines.count());
+            for (int i = 0; i < expected.lines.count(); ++i) {
+                SourcePosition position = statementDefinitionForNavigation(
+                            statements[i]).range.start;
+                QCOMPARE(position.line, expected.lines[i]);
+                if (sortAlpha) {
+                    QCOMPARE(statements[i]->command.startsWith("__RED_PANDA_IDE__"),
+                             i < expected.anonymousCount);
+                }
+                if (i > 0 && (!sortAlpha || i < expected.anonymousCount)) {
+                    SourcePosition previous = statementDefinitionForNavigation(
+                                statements[i - 1]).range.start;
+                    QVERIFY(previous == position || previous < position);
+                }
             }
-            for (int i = expected.second.count(); i < statements.count(); ++i)
-                QVERIFY(!statements[i]->command.startsWith("__RED_PANDA_IDE__"));
         }
     }
+
+    pSettings->ui().setClassBrowserSortType(false);
+    pSettings->ui().setClassBrowserSortAlpha(true);
+    model.fillStatements();
+    int anonymousCount = 0;
+    bool namedSeen = false;
+    for (int row = 0; row < model.rowCount({}); ++row) {
+        auto node = static_cast<ClassBrowserNode *>(
+                    model.index(row, 0, {}).internalPointer());
+        QVERIFY(node && node->statement);
+        if (node->statement->command.startsWith("__RED_PANDA_IDE__")) {
+            QVERIFY(!namedSeen);
+            ++anonymousCount;
+        } else {
+            namedSeen = true;
+        }
+    }
+    QCOMPARE(anonymousCount, 7);
+}
+
+void TestWidgets::test_class_browser_sort_key_priority()
+{
+    const QString fileName = "sort_key_priority.cpp";
+    mParser->setOnGetFileStream([](const QString &, QStringList &buffer, int &) {
+        buffer = QStringList{
+            "struct Zebra {};",
+            "struct Alpha {};",
+            "void Beta() {}",
+            "struct Beta {};",
+            "void Beta(int value) {}",
+            "struct SameLine {}; struct Aardvark {};",
+            "typedef enum tagDeviceState { dsIdle } DeviceState;"
+        };
+        return true;
+    }, [](const QString &) { return 1; });
+    CppParser::parseFileBlocking(mParser, fileName, "");
+
+    bool oldSortAlpha = pSettings->ui().classBrowserSortAlpha();
+    bool oldSortType = pSettings->ui().classBrowserSortType();
+    auto restoreSettings = finally([oldSortAlpha, oldSortType] {
+        pSettings->ui().setClassBrowserSortAlpha(oldSortAlpha);
+        pSettings->ui().setClassBrowserSortType(oldSortType);
+    });
+    ClassBrowserModel model;
+    model.setParser(mParser);
+    model.setCurrentFile(fileName);
+
+    auto key = [](const char *name, StatementKind kind, int line, int ch = 0) {
+        return QString("%1#%2@%3:%4").arg(name).arg(static_cast<int>(kind))
+                .arg(line).arg(ch);
+    };
+    const QString zebra = key("Zebra", StatementKind::Class, 0);
+    const QString alpha = key("Alpha", StatementKind::Class, 1);
+    const QString betaFunction = key("Beta", StatementKind::Function, 2);
+    const QString betaClass = key("Beta", StatementKind::Class, 3);
+    const QString betaFunctionInt = key("Beta", StatementKind::Function, 4);
+    const QString sameLine = key("SameLine", StatementKind::Class, 5);
+    const QString aardvark = key("Aardvark", StatementKind::Class, 5, 20);
+    const QString deviceState = key("DeviceState", StatementKind::Typedef, 6);
+    const QString tagDeviceState = key("tagDeviceState", StatementKind::EnumType, 6, 8);
+
+    auto actualKeys = [&] {
+        QStringList result;
+        for (int row = 0; row < model.rowCount({}); ++row) {
+            auto node = static_cast<ClassBrowserNode *>(
+                        model.index(row, 0, {}).internalPointer());
+            Q_ASSERT(node && node->statement);
+            SourcePosition position = statementDeclarationForNavigation(
+                        node->statement, fileName).range.start;
+            result.append(key(node->statement->command.toUtf8().constData(),
+                              node->statement->kind, position.line, position.ch));
+        }
+        return result;
+    };
+    const struct {
+        bool sortAlpha;
+        bool sortType;
+        QStringList expected;
+    } cases[] = {
+        {false, false, {zebra, alpha, betaFunction, betaClass, betaFunctionInt,
+                        sameLine, aardvark, deviceState, tagDeviceState}},
+        {true, false, {aardvark, alpha, betaFunction, betaClass, betaFunctionInt,
+                       deviceState, sameLine, tagDeviceState, zebra}},
+        {false, true, {zebra, alpha, betaClass, sameLine, aardvark,
+                       tagDeviceState, deviceState, betaFunction, betaFunctionInt}},
+        {true, true, {aardvark, alpha, betaClass, sameLine, zebra,
+                      tagDeviceState, deviceState, betaFunction, betaFunctionInt}},
+    };
+    for (const auto &testCase : cases) {
+        pSettings->ui().setClassBrowserSortAlpha(testCase.sortAlpha);
+        pSettings->ui().setClassBrowserSortType(testCase.sortType);
+        model.fillStatements();
+        QStringList actual = actualKeys();
+        QCOMPARE(actual, testCase.expected);
+        model.fillStatements();
+        QCOMPARE(actualKeys(), actual);
+    }
+}
+
+void TestWidgets::test_class_browser_sort_uses_current_file_positions()
+{
+    const QString contextFile = "sort_context.h";
+    const QString currentFile = "sort_current.cpp";
+    mParser->setOnGetFileStream([contextFile](const QString &fileName, QStringList &buffer, int &) {
+        if (fileName == contextFile) {
+            buffer = QStringList{
+                "class B { public: void b(); };",
+                "class A {",
+                "public:",
+                "    void a();",
+                "",
+                "    void z();",
+                "};"
+            };
+        } else {
+            buffer = QStringList{
+                "void A::z() {}",
+                "void A::a() {}",
+                "void B::b() {}",
+                "struct Local {};"
+            };
+        }
+        return true;
+    }, [](const QString &) { return 1; });
+    CppParser::parseFileBlocking(mParser, currentFile, contextFile);
+
+    bool oldSortAlpha = pSettings->ui().classBrowserSortAlpha();
+    bool oldSortType = pSettings->ui().classBrowserSortType();
+    auto restoreSettings = finally([oldSortAlpha, oldSortType] {
+        pSettings->ui().setClassBrowserSortAlpha(oldSortAlpha);
+        pSettings->ui().setClassBrowserSortType(oldSortType);
+    });
+    pSettings->ui().setClassBrowserSortAlpha(false);
+    pSettings->ui().setClassBrowserSortType(false);
+    ClassBrowserModel model;
+    model.setParser(mParser);
+    model.setCurrentFile(currentFile);
+    model.fillStatements();
+
+    QCOMPARE(childCommandList(model, {}), (QStringList{"A", "B", "Local"}));
+    QCOMPARE(childCommandList(model, findNode(model, {}, "A")), (QStringList{"z", "a"}));
+    QCOMPARE(childCommandList(model, findNode(model, {}, "B")), (QStringList{"b"}));
 }
 
 void TestWidgets::test_class_browser_macros_sort_first()

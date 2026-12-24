@@ -16,7 +16,6 @@
  */
 #include "classbrowser.h"
 #include "../utils.h"
-#include <QDebug>
 #include <QColor>
 #include <QPalette>
 #include "../mainwindow.h"
@@ -32,6 +31,19 @@ static bool isAnonymousType(const PStatement &statement)
             && (statement->kind == StatementKind::Class
                 || statement->kind == StatementKind::EnumType
                 || statement->kind == StatementKind::EnumClassType);
+}
+
+static StatementOccurrence statementOccurrenceInFile(const PStatement &statement,
+                                                     const QString &fileName)
+{
+    for (const StatementOccurrence &occurrence : statement->declarations) {
+        if (occurrence.fileName == fileName)
+            return occurrence;
+    }
+    StatementOccurrence definition = statementDefinitionForNavigation(statement);
+    if (definition.fileName == fileName)
+        return definition;
+    return {};
 }
 
 ClassBrowserModel::ClassBrowserModel(QObject *parent):QAbstractItemModel(parent),
@@ -335,26 +347,35 @@ void ClassBrowserModel::sortNode(ClassBrowserNode *node)
               [this, sortAlpha, sortType](ClassBrowserNode* node1,ClassBrowserNode* node2) {
         if (sortType && node1->statement->kind != node2->statement->kind)
             return node1->statement->kind < node2->statement->kind;
-        if (sortType) {
+        if (sortAlpha) {
             bool firstAnonymous = isAnonymousType(node1->statement);
             bool secondAnonymous = isAnonymousType(node2->statement);
             if (firstAnonymous != secondAnonymous)
                 return firstAnonymous;
-            if (firstAnonymous) {
-                StatementOccurrence first = statementDefinitionForNavigation(node1->statement);
-                StatementOccurrence second = statementDefinitionForNavigation(node2->statement);
-                return first.range.start.line < second.range.start.line;
+            if (!firstAnonymous) {
+                int nameOrder = QString::compare(node1->statement->command,
+                                                 node2->statement->command,
+                                                 Qt::CaseInsensitive);
+                if (nameOrder != 0)
+                    return nameOrder < 0;
             }
         }
-        if (sortAlpha)
-            return node1->statement->command.toLower() < node2->statement->command.toLower();
-        if (sortType)
-            return false;
-        StatementOccurrence first = statementDeclarationForNavigation(
-                    node1->statement, mCurrentFile);
-        StatementOccurrence second = statementDeclarationForNavigation(
-                    node2->statement, mCurrentFile);
-        return first.range.start.line < second.range.start.line;
+        StatementOccurrence first = statementOccurrenceInFile(node1->statement, mCurrentFile);
+        StatementOccurrence second = statementOccurrenceInFile(node2->statement, mCurrentFile);
+        bool firstHasPosition = first.range.start.isValid();
+        bool secondHasPosition = second.range.start.isValid();
+        if (firstHasPosition != secondHasPosition)
+            return !firstHasPosition;
+        if (firstHasPosition && !(first.range.start == second.range.start))
+            return first.range.start < second.range.start;
+        if (!firstHasPosition) {
+            int nameOrder = QString::compare(node1->statement->command,
+                                             node2->statement->command,
+                                             Qt::CaseInsensitive);
+            if (nameOrder != 0)
+                return nameOrder < 0;
+        }
+        return generateStatementKey(node1->statement) < generateStatementKey(node2->statement);
     });
     foreach(ClassBrowserNode* child,node->children) {
         sortNode(child);
