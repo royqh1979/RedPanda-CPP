@@ -399,6 +399,8 @@ ReplTokenList compileReplacementList(const QString &value, const QStringList &ar
             continue;
         }
         if (token.kind == PpTokenKind::Punct && token.text == "##") {
+            if (!result.isEmpty() && result.last().kind == ReplToken::Kind::Argument)
+                result.last().pasteAfter = true;
             pendingPaste = true;
             pendingStringize = false;
             continue;

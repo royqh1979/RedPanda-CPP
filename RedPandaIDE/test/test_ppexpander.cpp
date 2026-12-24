@@ -141,6 +141,26 @@ void TestPpExpander::test_paste()
     QCOMPARE(expand(defs, "F(abcd, 12)"), "int fun_abcd() { return 12; }");
 }
 
+void TestPpExpander::test_paste_does_not_preexpand_arguments()
+{
+    QHash<QString, PDefine> defs{
+        {"A", makeDefine("A", "", "X")},
+        {"P", makeDefine("P", "(a,b)", "a##b")},
+        {"C", makeDefine("C", "(a,b,c)", "a##b##c")},
+        {"CAT", makeDefine("CAT", "(a,b)", "CAT_IMPL(a,b)")},
+        {"CAT_IMPL", makeDefine("CAT_IMPL", "(a,b)", "a##b")}};
+    QCOMPARE(expand(defs, "P(A,y)"), "Ay");
+    QCOMPARE(expand(defs, "P(x,A)"), "xA");
+    QCOMPARE(expand(defs, "C(A,b,A)"), "AbA");
+    QCOMPARE(expand(defs, "CAT(A,y)"), "Xy");
+
+    QHash<QString, PDefine> rescanDefs{
+        {"A", makeDefine("A", "", "X")},
+        {"Ay", makeDefine("Ay", "", "joined")},
+        {"P", makeDefine("P", "(a,b)", "a##b")}};
+    QCOMPARE(expand(rescanDefs, "P(A,y)"), "joined");
+}
+
 void TestPpExpander::test_paste_chain()
 {
     QHash<QString, PDefine> defs{

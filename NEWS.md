@@ -1,5 +1,6 @@
 Red Panda C++ Version 4.0
 
+  - fix: Preserve macro arguments adjacent to either side of ## before token pasting.
   - enhancement: Reduce preprocessing overhead by deferring token materialization until the first macro in ordinary source lines.
   - fix: Support dollar and Unicode XID characters in C/C++ identifiers across parsing, highlighting, and symbol renaming.
   - fix: Exclude insertion-only snippets without prefixes from completion candidates.

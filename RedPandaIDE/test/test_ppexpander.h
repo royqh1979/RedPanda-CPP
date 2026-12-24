@@ -20,6 +20,7 @@ private slots:
     void test_stringize();
     void test_stringize_escaping();
     void test_paste();
+    void test_paste_does_not_preexpand_arguments();
     void test_paste_chain();
     void test_varargs();
     void test_gnu_comma_paste_idiom();

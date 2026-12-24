@@ -120,6 +120,7 @@ struct ReplToken {
     int argIndex = -1;    // Kind::Argument - index into the parameter list
     bool stringize = false;   // preceded by '#'
     bool pasteBefore = false; // preceded by '##'
+    bool pasteAfter = false;  // followed by '##'
     QString whitespaceBefore;   // Kind::Argument - whitespace before the
                                 // parameter (or before '#' when stringized)
 };
