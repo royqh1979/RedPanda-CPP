@@ -1,7 +1,15 @@
 #include "test_cpppreprocessor.h"
+#include "preprocessor_snapshot.h"
 #include "src/parser/cpppreprocessor.h"
 #include "qt_utils/utils.h"
 #include <QTest>
+
+namespace {
+void expectResultSnapshot(const QStringList &actualLines, const QStringList &expectedLines)
+{
+    PreprocessorTest::expectPreprocessLines(actualLines, expectedLines);
+}
+}
 
 TestCppPreprocessor::TestCppPreprocessor(QObject *parent):
     QObject{parent}
@@ -40,7 +48,7 @@ void TestCppPreprocessor::test_macro_replace_1()
     QStringList text2 = readFileToLines("resources/preprocessor-macros-1-result.cpp");
     QVERIFY(!text1.isEmpty());
     QVERIFY(!text2.isEmpty());
-    QCOMPARE(text1,text2);
+    expectResultSnapshot(text1, text2);
 }
 
 void TestCppPreprocessor::test_macro_replace_2()
@@ -94,7 +102,7 @@ void TestCppPreprocessor::test_macro_replace_6()
     QStringList text2 = readFileToLines("resources/preprocessor-macros-2-result.cpp");
     QVERIFY(!text1.isEmpty());
     QVERIFY(!text2.isEmpty());
-    QCOMPARE(text1,text2);
+    expectResultSnapshot(text1, text2);
 }
 
 void TestCppPreprocessor::test_macro_replace_7()
@@ -107,7 +115,7 @@ void TestCppPreprocessor::test_macro_replace_7()
     QStringList text2 = readFileToLines("resources/preprocessor-macros-3-result.cpp");
     QVERIFY(!text1.isEmpty());
     QVERIFY(!text2.isEmpty());
-    QCOMPARE(text1,text2);
+    expectResultSnapshot(text1, text2);
 }
 
 void TestCppPreprocessor::test_macro_replace_8()
@@ -120,7 +128,7 @@ void TestCppPreprocessor::test_macro_replace_8()
     QStringList text2 = readFileToLines("resources/preprocessor-macros-4-result.cpp");
     QVERIFY(!text1.isEmpty());
     QVERIFY(!text2.isEmpty());
-    QCOMPARE(text1,text2);
+    expectResultSnapshot(text1, text2);
 }
 
 void TestCppPreprocessor::test_replace_macros_in_constant_expression_1()
@@ -455,7 +463,7 @@ void TestCppPreprocessor::test_backslash_in_directive_name()
     // name may be split across lines.
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(preprocessContent(p, pSession, {"#def\\", "ine X 1", "X"}),
+    expectResultSnapshot(preprocessContent(p, pSession, {"#def\\", "ine X 1", "X"}),
              QStringList({
                  "#include /virtual/main.cpp:-1",
                  "#define X 1",
@@ -468,7 +476,7 @@ void TestCppPreprocessor::test_backslash_in_string()
 {
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(preprocessContent(p, pSession, {"const char* s = \"ab\\", "c\";"}),
+    expectResultSnapshot(preprocessContent(p, pSession, {"const char* s = \"ab\\", "c\";"}),
              QStringList({
                  "#include /virtual/main.cpp:-1",
                  "const char* s = \"abc\";",
@@ -483,7 +491,7 @@ void TestCppPreprocessor::test_backslash_result_line_alignment()
     CppPreprocessor::Session pSession;
     QStringList src{"int a;\\", "int b;", "int c;"};
     QStringList result = preprocessContent(p, pSession, src);
-    QCOMPARE(result, QStringList({
+    expectResultSnapshot(result, QStringList({
                  "#include /virtual/main.cpp:-1",
                  "int a;int b;",
                  "",
@@ -627,7 +635,7 @@ void TestCppPreprocessor::test_raw_string_pipeline_canary()
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
     p.addHardDefineByLine("#define X 1");
-    QCOMPARE(preprocessContent(p, pSession, {
+    expectResultSnapshot(preprocessContent(p, pSession, {
                  "const char* s = R\"(raw)\"; // X",
                  "int a = X;"}),
              QStringList({
@@ -644,7 +652,7 @@ void TestCppPreprocessor::test_raw_string_macro_not_expanded()
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
     p.addHardDefineByLine("#define X 1");
-    QCOMPARE(preprocessContent(p, pSession, {
+    expectResultSnapshot(preprocessContent(p, pSession, {
                  "const char* s = R\"delim(a \"X\" b)delim\";"}),
              QStringList({
                  "#include /virtual/main.cpp:-1",
@@ -841,7 +849,7 @@ void TestCppPreprocessor::test_nested_branches()
         "int l13;",           // 13
         "#endif",             // 14
         "int l15;"});         // 15
-    QCOMPARE(result, QStringList({
+    expectResultSnapshot(result, QStringList({
                  "#include /virtual/main.cpp:-1",
                  "#define A 1",
                  "",
@@ -885,7 +893,7 @@ void TestCppPreprocessor::test_define_in_false_branch()
         "#else",
         "int no;",
         "#endif"});
-    QCOMPARE(result, QStringList({
+    expectResultSnapshot(result, QStringList({
                  "#include /virtual/main.cpp:-1",
                  "",
                  "",
@@ -928,7 +936,7 @@ void TestCppPreprocessor::test_multiline_macro_call_in_true_branch()
     // the line alignment.
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(preprocessContent(p, pSession, {
+    expectResultSnapshot(preprocessContent(p, pSession, {
                  "#define F(x) x+1",
                  "int a = F(",
                  "2);",
@@ -947,7 +955,7 @@ void TestCppPreprocessor::test_multiline_macro_call_in_false_branch()
     // call does not disturb anything either.
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(preprocessContent(p, pSession, {
+    expectResultSnapshot(preprocessContent(p, pSession, {
                  "#if 0",
                  "int a = F(",
                  "2);",
@@ -969,7 +977,7 @@ void TestCppPreprocessor::test_unbalanced_directives()
     // the following lines invisible.
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(preprocessContent(p, pSession, {
+    expectResultSnapshot(preprocessContent(p, pSession, {
                  "int a;",
                  "#endif",
                  "int b;",
@@ -1021,7 +1029,7 @@ void TestCppPreprocessor::test_elifdef_elifndef_supported()
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
     p.addHardDefineByLine("#define __cplusplus 202302");
-    QCOMPARE(preprocessContent(p, pSession, {
+    expectResultSnapshot(preprocessContent(p, pSession, {
                  "#ifdef CPU",
                  "int a;",
                  "#elifdef GPU",
@@ -1055,7 +1063,7 @@ void TestCppPreprocessor::test_elifdef_cpp23_detection()
     CppPreprocessor::Session pSession;
     p.addHardDefineByLine("#define __cplusplus 202302L");
     QCOMPARE(p.evaluateIf("__cplusplus >= 202302L"), true);
-    QCOMPARE(preprocessContent(p, pSession, {
+    expectResultSnapshot(preprocessContent(p, pSession, {
                  "#ifdef CPU",
                  "int a;",
                  "#elifdef GPU",
@@ -1089,7 +1097,7 @@ void TestCppPreprocessor::test_elifdef_elifndef_unsupported()
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
     p.addHardDefineByLine("#define __cplusplus 202002L");
-    QCOMPARE(preprocessContent(p, pSession, {
+    expectResultSnapshot(preprocessContent(p, pSession, {
                  "#ifdef CPU",
                  "int a;",
                  "#elifdef GPU",
@@ -1117,7 +1125,7 @@ void TestCppPreprocessor::test_undef_local()
 {
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(preprocessContent(p, pSession, {
+    expectResultSnapshot(preprocessContent(p, pSession, {
                  "#define X 1",
                  "#undef X",
                  "int after;"}),
@@ -1136,7 +1144,7 @@ void TestCppPreprocessor::test_leading_space_directive()
     // macro expansion as plain text and the directive never happened.
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(preprocessContent(p, pSession, {
+    expectResultSnapshot(preprocessContent(p, pSession, {
                  "  #define X 1",
                  "\t#if X",
                  "int a;",
@@ -1163,7 +1171,7 @@ void TestCppPreprocessor::test_unicode_and_dollar_macros()
     QCOMPARE(p.expandMacros(deseret + "(2)"), "2 + 7");
 
     CppPreprocessor::Session pSession;
-    QCOMPARE(preprocessContent(p, pSession, {
+    expectResultSnapshot(preprocessContent(p, pSession, {
                  "#if $VALUE",
                  "int $ok;",
                  "#endif"}),
@@ -1192,8 +1200,250 @@ void TestCppPreprocessor::test_conditional1_resource()
         QStringList result = pSession.result;
         for (QString& line : result)
             line.replace(absPath, "<PATH>");
-        QCOMPARE(result, readFileToLines(goldenName));
+        expectResultSnapshot(result, readFileToLines(goldenName));
     };
     run("#define __cplusplus 202302", "resources/conditional1-result-cpp23.cpp");
     run("#define __cplusplus 202002L", "resources/conditional1-result-legacy.cpp");
+}
+
+PreprocessorTest::PreprocessSnapshot TestCppPreprocessor::runMacroPipeline(
+        const QStringList &defineLines, const QStringList &codeLines)
+{
+    CppPreprocessor p;
+    for (const QString &line : defineLines)
+        p.addHardDefineByLine(line);
+    CppPreprocessor::Session session;
+    const QStringList result = preprocessContent(p, session, codeLines);
+    return PreprocessorTest::fromLegacyResult(result);
+}
+
+void TestCppPreprocessor::expectMacroCodeTokens(const QStringList &defineLines,
+                                                const QString &codeLine,
+                                                const QStringList &expectedTokens)
+{
+    const auto snapshot = runMacroPipeline(defineLines, {codeLine});
+    QCOMPARE(PreprocessorTest::codeTokenTexts(snapshot.tokens), expectedTokens);
+    QCOMPARE(snapshot.layout.lines.size(), 2);
+}
+
+void TestCppPreprocessor::test_token_comment_markers_in_literals()
+{
+    CppPreprocessor p;
+    CppPreprocessor::Session pSession;
+    const QStringList result = preprocessContent(p, pSession, {
+        "const char* a = \"http://example\";",
+        "const char* b = \"x/*y\";",
+        "const char* c = \"a\\\"b\"; // c",
+        "char d = '\\'';",
+        "char e = '\\\\';",
+        "char f = '\\n';",
+        "/* quote \" inside */ int x;"
+    });
+    const QStringList tokens = PreprocessorTest::codeTokenTexts(
+                PreprocessorTest::fromLegacyResult(result).tokens);
+    QVERIFY(tokens.contains(QStringLiteral("\"http://example\"")));
+    QVERIFY(tokens.contains(QStringLiteral("\"x/*y\"")));
+    QVERIFY(tokens.contains(QStringLiteral("\"a\\\"b\"")));
+    QVERIFY(tokens.contains(QStringLiteral("'\\''")));
+    QVERIFY(tokens.contains(QStringLiteral("'\\\\'")));
+    QVERIFY(tokens.contains(QStringLiteral("'\\n'")));
+    QVERIFY(tokens.contains(QStringLiteral("int")));
+    QVERIFY(tokens.contains(QStringLiteral("x")));
+}
+
+void TestCppPreprocessor::test_token_raw_strings_single_token()
+{
+    CppPreprocessor p;
+    CppPreprocessor::Session pSession;
+    const QStringList result = preprocessContent(p, pSession, {
+        "const char* a = R\"(x)\";",
+        "const char* b = R\"delim(a ) still)delim\";",
+        "const char* c = LR\"(u)\" + uR\"(v)\" + UR\"(w)\" + u8R\"(z)\";",
+        "const char* d = R\"(multi",
+        "line)\";"
+    });
+    const PreprocessorTest::TokenSnapshot allTokens =
+            PreprocessorTest::fromLegacyResult(result).tokens;
+    const QStringList tokens = PreprocessorTest::codeTokenTexts(allTokens);
+    QVERIFY(tokens.contains(QStringLiteral("R\"(x)\"")));
+    QVERIFY(tokens.contains(QStringLiteral("R\"delim(a ) still)delim\"")));
+    QVERIFY(tokens.contains(QStringLiteral("LR\"(u)\"")));
+    QVERIFY(tokens.contains(QStringLiteral("uR\"(v)\"")));
+    QVERIFY(tokens.contains(QStringLiteral("UR\"(w)\"")));
+    QVERIFY(tokens.contains(QStringLiteral("u8R\"(z)\"")));
+    QVERIFY(tokens.contains(QStringLiteral("R\"(multi\nline)\"")));
+
+    for (const auto &t : allTokens) {
+        if (t.text == QLatin1String("R\"(x)\""))
+            QCOMPARE(t.kind, CppTokenizer::TokenKind::StringLiteral);
+    }
+}
+
+void TestCppPreprocessor::test_token_line_splicing()
+{
+    CppPreprocessor p;
+    CppPreprocessor::Session s1;
+    expectResultSnapshot(preprocessContent(p, s1, {"int abc\\  ", "def;"}),
+                         QStringList({
+                             "#include /virtual/main.cpp:-1",
+                             "int abcdef;",
+                             ""}));
+    CppPreprocessor p2;
+    CppPreprocessor::Session s2;
+    expectResultSnapshot(preprocessContent(p2, s2, {"int a\\", "b\\", "c;"}),
+                         QStringList({
+                             "#include /virtual/main.cpp:-1",
+                             "int abc;",
+                             "",
+                             ""}));
+
+    CppPreprocessor p3;
+    CppPreprocessor::Session s3;
+    expectResultSnapshot(preprocessContent(p3, s3, {"/* com\\", "ment */ int x;"}),
+                         QStringList({
+                             "#include /virtual/main.cpp:-1",
+                             "  int x;",
+                             ""}));
+}
+
+void TestCppPreprocessor::test_macro_engine_contract_basics()
+{
+    expectMacroCodeTokens({"#define N 12"}, "x N y", {"x", "12", "y"});
+    expectMacroCodeTokens({"#define N 12"}, "NxN N12", {"NxN", "N12"});
+    expectMacroCodeTokens({"#define E"}, "a E b", {"a", "b"});
+    expectMacroCodeTokens({"#define F(x) x+1"}, "int a = F(2);", {"int", "a", "=", "2", "+", "1", ";"});
+    expectMacroCodeTokens({"#define X 1", "#define X 2"}, "X", {"2"});
+
+    const auto macroInString = runMacroPipeline({"#define X 1"},
+        {"const char* s = \"X\"; char c = 'X'; int a = X;"});
+    const QStringList msTokens = PreprocessorTest::codeTokenTexts(macroInString.tokens);
+    QVERIFY(msTokens.contains(QStringLiteral("\"X\"")));
+    QVERIFY(msTokens.contains(QStringLiteral("'X'")));
+    QVERIFY(msTokens.contains("a"));
+    QCOMPARE(msTokens.count("X"), 0);
+
+    const auto layoutSnap = runMacroPipeline({"#define N 12"},
+                                             {"  int\t x  =  N + 1;  "});
+    QCOMPARE(layoutSnap.layout.lines.value(1), QStringLiteral("  int\t x  =  12 + 1;  "));
+
+    const auto multi = runMacroPipeline({"#define F(x) x+1"},
+                                        {"int a = F(", "2);", "int b;"});
+    QCOMPARE(multi.layout.lines, QStringList({
+        "#include /virtual/main.cpp:-1", "int a = 2+1;", "", "int b;"}));
+    QCOMPARE(PreprocessorTest::codeTokenTexts(multi.tokens),
+             QStringList({"int", "a", "=", "2", "+", "1", ";", "int", "b", ";"}));
+}
+
+void TestCppPreprocessor::test_macro_engine_contract_rescan_and_recursion()
+{
+    expectMacroCodeTokens({"#define A B", "#define B(x) x+1"}, "A(5)", {"5", "+", "1"});
+    expectMacroCodeTokens({"#define F(x) G(x)", "#define G(x) F(x)"}, "F(1)", {"F", "(", "1", ")"});
+    expectMacroCodeTokens({"#define N TEST", "#define TEST N"}, "ttt TEST TEST", {"ttt", "TEST", "TEST"});
+    expectMacroCodeTokens({"#define N TEST", "#define TEST N"}, "ttt N N", {"ttt", "N", "N"});
+    expectMacroCodeTokens({"#define NNN 123", "#define TEST NNN"}, "ttt TEST TEST", {"ttt", "123", "123"});
+    expectMacroCodeTokens({"#define F(x) x+1", "#define G(x) x*2"}, "F(G(2))", {"2", "*", "2", "+", "1"});
+    expectMacroCodeTokens({"#define F(x) x+x", "#define G(x) x*2"},
+                          "F(G(2))", {"2", "*", "2", "+", "2", "*", "2"});
+    expectMacroCodeTokens({"#define E(x) x+x"}, "E()", {"+"});
+    expectMacroCodeTokens({"#define M(...) f(__VA_ARGS__, __VA_ARGS__)", "#define G(x) x*2"},
+                          "M(G(1),2)", {"f", "(", "1", "*", "2", ",", "2", ",", "1", "*", "2", ",", "2", ")"});
+
+    expectMacroCodeTokens({"#define A X", "#define G(x) x*2", "#define S(x) #x + x"},
+                          "S(G(2))", {"\"G(2)\"", "+", "2", "*", "2"});
+    expectMacroCodeTokens({"#define A X", "#define P(a,b) a##b"}, "P(A,y)", {"Ay"});
+    expectMacroCodeTokens({"#define A X", "#define P(a,b) a##b"}, "P(x,A)", {"xA"});
+    expectMacroCodeTokens({"#define A X", "#define C(a,b,c) a##b##c"}, "C(A,b,A)", {"AbA"});
+    expectMacroCodeTokens({"#define A X", "#define CAT(a,b) CAT_IMPL(a,b)", "#define CAT_IMPL(a,b) a##b"},
+                          "CAT(A,y)", {"Xy"});
+    expectMacroCodeTokens({"#define A X", "#define Ay joined", "#define P(a,b) a##b"},
+                          "P(A,y)", {"joined"});
+
+    const auto example = runMacroPipeline(
+        {"#define EMPTY", "#define SCAN(x) x", "#define EXAMPLE_() EXAMPLE",
+         "#define EXAMPLE(n) EXAMPLE_ EMPTY()(n-1) (n)"},
+        {"EXAMPLE(5)", "SCAN(EXAMPLE(5))"});
+    QCOMPARE(PreprocessorTest::codeTokenTexts(example.tokens), QStringList({
+        "EXAMPLE_", "(", ")", "(", "5", "-", "1", ")", "(", "5", ")",
+        "EXAMPLE_", "(", ")", "(", "5", "-", "1", "-", "1", ")", "(", "5", "-", "1", ")", "(", "5", ")"
+    }));
+}
+
+void TestCppPreprocessor::test_macro_engine_contract_stringize_paste()
+{
+    expectMacroCodeTokens({"#define S(x) #x"}, "S(abc)", {"\"abc\""});
+    expectMacroCodeTokens({"#define S(x) #x"}, "S(a  b)", {"\"a  b\""});
+    expectMacroCodeTokens({"#define S(x) #x"}, "S(a\\b)", {"\"a\\\\b\""});
+    expectMacroCodeTokens({"#define S(x) #x"}, "S(\"q\")", {"\"\\\"q\\\"\""});
+    expectMacroCodeTokens({"#define S(x) #x"}, "S(a\"b)", {"S", "(", "a", "\"b)"});
+
+    expectMacroCodeTokens({"#define P(a,b) a##b"}, "P(x,y)", {"xy"});
+    expectMacroCodeTokens({"#define F(name,a) int fun_##name() { return a; }"},
+                          "F(abcd, 12)",
+                          {"int", "fun_abcd", "(", ")", "{", "return", "12", ";", "}"});
+    expectMacroCodeTokens({"#define C(a,b,c) a##b##c"}, "C(x,y,z)", {"xyz"});
+    expectMacroCodeTokens({"#define P(a) ##a", "#define Q(a) a##"}, "P(x) Q(x)", {"x", "x"});
+
+    expectMacroCodeTokens({"#define MOD(a,b) a%b"}, "MOD(7,3)", {"7", "%", "3"});
+    expectMacroCodeTokens(
+        {"#define M11(p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10) p10"},
+        "M11(0,1,2,3,4,5,6,7,8,9,ten)", {"ten"});
+    expectMacroCodeTokens({"#define F( a , b ) a-b"}, "F(3,2)", {"3", "-", "2"});
+}
+
+void TestCppPreprocessor::test_macro_engine_contract_varargs_and_args()
+{
+    expectMacroCodeTokens({"#define M(...) f(__VA_ARGS__)", "#define L(fmt, ...) printf(fmt, __VA_ARGS__)"},
+                          "M(1,2,3) L(\"%d\", 1)",
+                          {"f", "(", "1", ",", "2", ",", "3", ")",
+                           "printf", "(", "\"%d\"", ",", "1", ")"});
+    expectMacroCodeTokens({"#define LOG(fmt, ...) printf(fmt, ##__VA_ARGS__)"},
+                          "LOG(\"x\") LOG(\"x\", 1, 2)",
+                          {"printf", "(", "\"x\"", ")",
+                           "printf", "(", "\"x\"", ",", "1", ",", "2", ")"});
+    expectMacroCodeTokens({"#define M(fmt, ...) printf(fmt __VA_OPT__(, __VA_ARGS__))"},
+                          "M(\"x\") M(\"x\", 7)",
+                          {"printf", "(", "\"x\"", ")",
+                           "printf", "(", "\"x\"", ",", "7", ")"});
+    expectMacroCodeTokens({"#define V(...) __VA_OPT__(call(__VA_ARGS__))"},
+                          "V() V(1, 2)",
+                          {"call", "(", "1", ",", "2", ")"});
+    expectMacroCodeTokens({"#define F(a,b) a+b"}, "F((1,2),3)", {"(", "1", ",", "2", ")", "+", "3"});
+    expectMacroCodeTokens({"#define SECOND(a,b) b"}, "SECOND({1,2})", {"2", "}"});
+    expectMacroCodeTokens({"#define SECOND(a,b) b"}, "SECOND([1,2])", {"2", "]"});
+    expectMacroCodeTokens({"#define LOG(fmt, ...) printf(fmt, __VA_ARGS__)"},
+                          "LOG(\"%d\", 1)", {"printf", "(", "\"%d\"", ",", "1", ")"});
+    expectMacroCodeTokens({"#define F(a,b) a+b"},
+                          "F(std::pair<int,int>, 3)",
+                          {"F", "(", "std", "::", "pair", "<", "int", ",", "int", ">", ",", "3", ")"});
+    expectMacroCodeTokens({"#define F(a,b) a+b"}, "F(1) F(1,2)", {"F", "(", "1", ")", "1", "+", "2"});
+    expectMacroCodeTokens({"#define Z() 42"}, "Z() Z(1)", {"42", "Z", "(", "1", ")"});
+    expectMacroCodeTokens({"#define F(x) x"}, "F(", {"F", "("});
+    expectMacroCodeTokens({"#define F(x) x+1"}, "F F + 1", {"F", "F", "+", "1"});
+    expectMacroCodeTokens({"#define F(a,b) a+b"}, "F(,)", {"+"});
+    expectMacroCodeTokens({"#define OUTER(...) WORD #__VA_ARGS__"},
+                          "OUTER() OUTER(x)",
+                          {"WORD", "\"\"", "WORD", "\"x\""});
+}
+
+void TestCppPreprocessor::test_macro_engine_condition_contract()
+{
+    CppPreprocessor p;
+    p.addHardDefineByLine("#define X 1");
+    p.addHardDefineByLine("#define MIN(a,b) ((a)<(b)?(a):(b))");
+    QVERIFY(p.evaluateIf("defined(X)"));
+    QVERIFY(!p.evaluateIf("defined(Y)"));
+    QVERIFY(p.evaluateIf("defined X"));
+    QVERIFY(!p.evaluateIf("UNDEFINED"));
+    QVERIFY(p.evaluateIf("UNDEFINED == 0"));
+    QVERIFY(p.evaluateIf("true"));
+    QVERIFY(!p.evaluateIf("false"));
+    QVERIFY(p.evaluateIf("X && MIN(1,2)"));
+    QVERIFY(p.evaluateIf("1 and 1"));
+    QVERIFY(!p.evaluateIf("1 and 0"));
+}
+
+void TestCppPreprocessor::test_stringize_comment_separator()
+{
+    expectMacroCodeTokens({"#define S(x) #x"}, "S(a/* c */b)", {"\"a b\""});
+    expectMacroCodeTokens({"#define S(x) #x"}, "S(a /* c */ b)", {"\"a   b\""});
 }

@@ -73,6 +73,7 @@ private slots:
     void test_user_function_macro_signature_forces_rescan();
     void test_hard_define_change_resets_parser();
     void test_header_internal_define_undef_replays();
+    void test_replay_into_fresh_session();
     void test_indirect_user_header_macro_change_forces_rescan();
     void test_system_internal_include_does_not_extend_prefix();
     void test_system_to_user_include_is_diagnosed();

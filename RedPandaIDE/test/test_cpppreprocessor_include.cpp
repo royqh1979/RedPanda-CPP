@@ -1,4 +1,5 @@
 #include "test_cpppreprocessor_include.h"
+#include "preprocessor_snapshot.h"
 #include "src/parser/cpppreprocessor.h"
 #include "qt_utils/utils.h"
 #include <QFile>
@@ -16,6 +17,28 @@ bool writeScenarioFile(const QString &path, const QStringList &lines)
     file.write(lines.join('\n').toUtf8());
     file.close();
     return true;
+}
+
+void expectLines(const QStringList &actual, const QStringList &expected)
+{
+    PreprocessorTest::expectPreprocessLines(actual, expected);
+}
+
+int countTokens(const QStringList &resultLines, const QStringList &tokenTexts)
+{
+    return PreprocessorTest::countCodeTokenSequence(
+                PreprocessorTest::fromLegacyResult(resultLines).tokens, tokenTexts);
+}
+
+bool hasTokens(const QStringList &resultLines, const QStringList &tokenTexts)
+{
+    return countTokens(resultLines, tokenTexts) > 0;
+}
+
+bool hasCodeTokens(const QStringList &resultLines)
+{
+    return !PreprocessorTest::codeTokenTexts(
+                PreprocessorTest::fromLegacyResult(resultLines).tokens).isEmpty();
 }
 
 void writeRepeatedHeader(const QString &path)
@@ -65,7 +88,7 @@ void TestCppPreprocessorInclude::test_basic_include()
     CppPreprocessor preprocessor;
     CppPreprocessor::Session preprocessorSession;
     preprocessor.preprocess(preprocessorSession, dir + "/main.cpp");
-    QCOMPARE(normalizedResult(preprocessorSession, dir),
+    expectLines(normalizedResult(preprocessorSession, dir),
              readGolden(dir + "/main-result.cpp"));
 }
 
@@ -82,7 +105,7 @@ void TestCppPreprocessorInclude::test_nested_include()
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
     QStringList result = runScenario(p, pSession, dir, "main.cpp");
-    QCOMPARE(result, QStringList({
+    expectLines(result, QStringList({
                  "#include <DIR>/main.cpp:-1",
                  "int before;",
                  "#include <DIR>/a.h:-1",
@@ -124,7 +147,7 @@ void TestCppPreprocessorInclude::test_include_guard()
         "int after;"};
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(runScenario(p, pSession, dir, "main.cpp"), expected);
+    expectLines(runScenario(p, pSession, dir, "main.cpp"), expected);
     QVERIFY(p.getDefine(pSession, "GUARD_H"));
     PParsedFileInfo mainInfo = p.findFileInfo(dir + "/main.cpp");
     QVERIFY(mainInfo);
@@ -194,8 +217,8 @@ void TestCppPreprocessorInclude::test_nested_false_guard_does_not_block_outer_gu
     CppPreprocessor::Session pSession;
     p.preprocess(pSession, main);
 
-    QCOMPARE(pSession.result.count("int outer;"), 1);
-    QCOMPARE(pSession.result.count("int inner;"), 0);
+    QCOMPARE(countTokens(pSession.result, {"int", "outer", ";"}), 1);
+    QCOMPARE(countTokens(pSession.result, {"int", "inner", ";"}), 0);
     PParsedFileInfo outerInfo = p.findFileInfo(outer);
     QVERIFY(outerInfo);
     QVERIFY(outerInfo->includeProtected());
@@ -216,7 +239,7 @@ void TestCppPreprocessorInclude::test_pragma_once()
         "int after;"};
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(runScenario(p, pSession, dir, "main.cpp"), expected);
+    expectLines(runScenario(p, pSession, dir, "main.cpp"), expected);
 }
 
 void TestCppPreprocessorInclude::test_no_guard()
@@ -226,7 +249,7 @@ void TestCppPreprocessorInclude::test_no_guard()
     QString dir = scenarioPath("no_guard");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(runScenario(p, pSession, dir, "main.cpp"), QStringList({
+    expectLines(runScenario(p, pSession, dir, "main.cpp"), QStringList({
                  "#include <DIR>/main.cpp:-1",
                  "#include <DIR>/noguard.h:-1",
                  "int unguarded;",
@@ -257,7 +280,7 @@ void TestCppPreprocessorInclude::test_guard_after_comment()
         "int after;"};
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(runScenario(p, pSession, dir, "main.cpp"), expected);
+    expectLines(runScenario(p, pSession, dir, "main.cpp"), expected);
 }
 
 void TestCppPreprocessorInclude::test_guard_after_define()
@@ -272,7 +295,7 @@ void TestCppPreprocessorInclude::test_guard_after_define()
     QString dir = scenarioPath("guard_after_define");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(runScenario(p, pSession, dir, "main.cpp"), QStringList({
+    expectLines(runScenario(p, pSession, dir, "main.cpp"), QStringList({
                  "#include <DIR>/main.cpp:-1",
                  "#include <DIR>/guard.h:-1",
                  "#define SOMETHING 1",
@@ -311,7 +334,7 @@ void TestCppPreprocessorInclude::test_guard_after_include()
         "int after;"};
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(runScenario(p, pSession, dir, "main.cpp"), expected);
+    expectLines(runScenario(p, pSession, dir, "main.cpp"), expected);
 }
 
 void TestCppPreprocessorInclude::test_include_via_macro()
@@ -320,7 +343,7 @@ void TestCppPreprocessorInclude::test_include_via_macro()
     QString dir = scenarioPath("include_via_macro");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(runScenario(p, pSession, dir, "main.cpp"), QStringList({
+    expectLines(runScenario(p, pSession, dir, "main.cpp"), QStringList({
                  "#include <DIR>/main.cpp:-1",
                  "#define HEADER \"dep.h\"",
                  "#include <DIR>/dep.h:-1",
@@ -339,16 +362,9 @@ void TestCppPreprocessorInclude::test_recursive_include()
     CppPreprocessor::Session pSession;
     p.setMaxIncludeNestingDepth(5);
     QStringList result = runScenario(p, pSession, dir, "main.cpp");
-    int inA = 0, inB = 0;
-    bool sawAfter = false;
-    for (const QString& line : result) {
-        if (line == "int in_a;")
-            inA++;
-        if (line == "int in_b;")
-            inB++;
-        if (line == "int after;")
-            sawAfter = true;
-    }
+    const int inA = countTokens(result, {"int", "in_a", ";"});
+    const int inB = countTokens(result, {"int", "in_b", ";"});
+    const bool sawAfter = hasTokens(result, {"int", "after", ";"});
     // main(1) -> a.h(2) -> b.h(3) -> a.h(4) -> b.h(5): each file is
     // scanned twice before the cap stops the cycle.
     QCOMPARE(inA, 2);
@@ -383,8 +399,8 @@ void TestCppPreprocessorInclude::test_unguarded_recursive_include_visibility()
     p.setMaxIncludeNestingDepth(3);
     p.preprocess(pSession, main);
 
-    QCOMPARE(pSession.result.count("int outer;"), 1);
-    QCOMPARE(pSession.result.count("int inner;"), 1);
+    QCOMPARE(countTokens(pSession.result, {"int", "outer", ";"}), 1);
+    QCOMPARE(countTokens(pSession.result, {"int", "inner", ";"}), 1);
     PParsedFileInfo info = p.findFileInfo(header);
     QVERIFY(info);
     QVERIFY(info->isLineVisible(2));
@@ -398,7 +414,7 @@ void TestCppPreprocessorInclude::test_include_nonexistent()
     QString dir = scenarioPath("include_nonexistent");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(runScenario(p, pSession, dir, "main.cpp"), QStringList({
+    expectLines(runScenario(p, pSession, dir, "main.cpp"), QStringList({
                  "#include <DIR>/main.cpp:-1",
                  "",
                  "int after;"}));
@@ -414,7 +430,7 @@ void TestCppPreprocessorInclude::test_include_next()
     p.addIncludePath(dir + "/dirA");
     p.addIncludePath(dir + "/dirB");
     const QStringList actual = runScenario(p, pSession, dir, "main.cpp");
-    QCOMPARE(actual, QStringList({
+    expectLines(actual, QStringList({
                  "#include <DIR>/main.cpp:-1",
                  "#include <DIR>/dirA/x.h:-1",
                  "",
@@ -434,7 +450,7 @@ void TestCppPreprocessorInclude::test_undef_external()
     QString dir = scenarioPath("undef_external");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(runScenario(p, pSession, dir, "main.cpp"), QStringList({
+    expectLines(runScenario(p, pSession, dir, "main.cpp"), QStringList({
                  "#include <DIR>/main.cpp:-1",
                  "#include <DIR>/def.h:-1",
                  "#define X 1",
@@ -451,7 +467,7 @@ void TestCppPreprocessorInclude::test_ignored_directives()
     QString dir = scenarioPath("ignored_directives");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(runScenario(p, pSession, dir, "main.cpp"), QStringList({
+    expectLines(runScenario(p, pSession, dir, "main.cpp"), QStringList({
                  "#include <DIR>/main.cpp:-1",
                  "",
                  "",
@@ -470,7 +486,7 @@ void TestCppPreprocessorInclude::test_include_order_quote()
     CppPreprocessor::Session pSession;
     p.addIncludePath(dir + "/proj");
     p.addIncludePath(dir + "/sys");
-    QCOMPARE(runScenario(p, pSession, dir, "main_quote.cpp"), QStringList({
+    expectLines(runScenario(p, pSession, dir, "main_quote.cpp"), QStringList({
                  "#include <DIR>/main_quote.cpp:-1",
                  "#include <DIR>/shared.h:-1",
                  "int from_local;",
@@ -487,7 +503,7 @@ void TestCppPreprocessorInclude::test_include_order_angle()
     CppPreprocessor::Session pSession;
     p.addIncludePath(dir + "/proj");
     p.addIncludePath(dir + "/sys");
-    QCOMPARE(runScenario(p, pSession, dir, "main_angle.cpp"), QStringList({
+    expectLines(runScenario(p, pSession, dir, "main_angle.cpp"), QStringList({
                  "#include <DIR>/main_angle.cpp:-1",
                  "#include <DIR>/proj/shared.h:-1",
                  "int from_project;",
@@ -502,7 +518,7 @@ void TestCppPreprocessorInclude::test_include_in_false_branch()
     QString dir = scenarioPath("include_in_false_branch");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(runScenario(p, pSession, dir, "main.cpp"), QStringList({
+    expectLines(runScenario(p, pSession, dir, "main.cpp"), QStringList({
                  "#include <DIR>/main.cpp:-1",
                  "",
                  "",
@@ -523,13 +539,8 @@ void TestCppPreprocessorInclude::test_recursive_include_env_sensitive()
     CppPreprocessor::Session pSession;
     p.setMaxIncludeNestingDepth(5);
     QStringList result = runScenario(p, pSession, dir, "main.cpp");
-    int inX = 0, inY = 0;
-    for (const QString& line : result) {
-        if (line == "int in_x;")
-            inX++;
-        if (line == "int in_y;")
-            inY++;
-    }
+    const int inX = countTokens(result, {"int", "in_x", ";"});
+    const int inY = countTokens(result, {"int", "in_y", ";"});
     // main(1) -> x.h(2) -> y.h(3) -> x.h(4) -> y.h(5): each scanned twice
     QCOMPARE(inX, 2);
     QCOMPARE(inY, 2);
@@ -549,7 +560,7 @@ void TestCppPreprocessorInclude::test_env_sensitive_included_twice()
     QString dir = scenarioPath("env_twice");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(runScenario(p, pSession, dir, "main.cpp"), QStringList({
+    expectLines(runScenario(p, pSession, dir, "main.cpp"), QStringList({
                  "#include <DIR>/main.cpp:-1",
                  "#include <DIR>/a.h:-1",
                  "#include <DIR>/x.h:-1",
@@ -583,11 +594,7 @@ void TestCppPreprocessorInclude::test_depth_bounded_iteration()
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
     QStringList result = runScenario(p, pSession, dir, "main.cpp");
-    int markerCount = 0;
-    for (const QString& line : result) {
-        if (line == "int iter_marker;")
-            markerCount++;
-    }
+    const int markerCount = countTokens(result, {"int", "iter_marker", ";"});
     QCOMPARE(markerCount, 4);
     QVERIFY(p.getDefine(pSession, "ITER_DONE"));
     QVERIFY(p.getDefine(pSession, "ITER_1"));
@@ -605,14 +612,8 @@ void TestCppPreprocessorInclude::test_cycle_depth_cap()
     CppPreprocessor::Session pSession;
     p.setMaxIncludeNestingDepth(3);
     QStringList result = runScenario(p, pSession, dir, "main.cpp");
-    int sCount = 0;
-    bool sawAfter = false;
-    for (const QString& line : result) {
-        if (line == "int s;")
-            sCount++;
-        if (line == "int after;")
-            sawAfter = true;
-    }
+    const int sCount = countTokens(result, {"int", "s", ";"});
+    const bool sawAfter = hasTokens(result, {"int", "after", ";"});
     // main(1) -> self(2) -> self(3): the cap allows two scans of self.h
     QCOMPARE(sCount, 2);
     QVERIFY(sawAfter);
@@ -627,7 +628,7 @@ void TestCppPreprocessorInclude::test_has_include()
         // the file exists -> 1 -> the #if branch is taken
         CppPreprocessor p;
         CppPreprocessor::Session pSession;
-        QCOMPARE(runScenario(p, pSession, dir, "main1.cpp"), QStringList({
+        expectLines(runScenario(p, pSession, dir, "main1.cpp"), QStringList({
                      "#include <DIR>/main1.cpp:-1",
                      "",
                      "int yes;",
@@ -640,7 +641,7 @@ void TestCppPreprocessorInclude::test_has_include()
         // (even though another file was already included)
         CppPreprocessor p;
         CppPreprocessor::Session pSession;
-        QCOMPARE(runScenario(p, pSession, dir, "main2.cpp"), QStringList({
+        expectLines(runScenario(p, pSession, dir, "main2.cpp"), QStringList({
                      "#include <DIR>/main2.cpp:-1",
                      "#include <DIR>/a.h:-1",
                      "int ah;",
@@ -661,7 +662,7 @@ void TestCppPreprocessorInclude::test_reprocess_same_instance()
     QStringList first = runScenario(p, pSession, dir, "main.cpp");
     QVERIFY(!first.isEmpty());
     QStringList second = runScenario(p, pSession, dir, "main.cpp");
-    QCOMPARE(second, first);
+    expectLines(second, first);
     QVERIFY(p.getDefine(pSession, "foo") == nullptr); // foo is a function, no defines here
 }
 
@@ -686,7 +687,7 @@ void TestCppPreprocessorInclude::test_clear_registry()
     p.clearEventCounts();
     p.preprocess(pSession, dir + "/macro_one.cpp");
     QVERIFY(p.getDefine(pSession, "MACRO_RESULT"));
-    QVERIFY(!pSession.result.isEmpty());
+    QVERIFY(hasCodeTokens(pSession.result));
     QCOMPARE(p.eventCounts(header).scan, 1);
     QCOMPARE(p.eventCounts(header).replay, 0);
 }
@@ -703,7 +704,7 @@ void TestCppPreprocessorInclude::test_reprocess_after_remove_replay_record()
     p.addProjectFile(dir + "/main.cpp");
     QStringList first = runScenario(p, pSession, dir, "main.cpp");
     p.removeReplayRecord(dir + "/main.cpp");
-    QCOMPARE(runScenario(p, pSession, dir, "main.cpp"), QStringList({
+    expectLines(runScenario(p, pSession, dir, "main.cpp"), QStringList({
                  "#include <DIR>/main.cpp:-1",
                  "",
                  "int main() { return foo(); }"}));
@@ -711,7 +712,7 @@ void TestCppPreprocessorInclude::test_reprocess_after_remove_replay_record()
     // and reproduces the original result.
     p.removeReplayRecord(dir + "/main.cpp");
     p.removeReplayRecord(dir + "/a.h");
-    QCOMPARE(runScenario(p, pSession, dir, "main.cpp"), first);
+    expectLines(runScenario(p, pSession, dir, "main.cpp"), first);
 }
 
 void TestCppPreprocessorInclude::test_hard_define_invalidation_rescans()
@@ -753,7 +754,7 @@ void TestCppPreprocessorInclude::test_on_get_file_stream()
         return false;
     }, [](const QString &) { return 1; });
     p.preprocess(pSession, dir + "/main.cpp");
-    QCOMPARE(normalizedResult(pSession, dir), QStringList({
+    expectLines(normalizedResult(pSession, dir), QStringList({
                  "#include <DIR>/main.cpp:-1",
                  "int custom;"}));
     // a.h was never read: the callback content has no #include
@@ -815,11 +816,11 @@ void TestCppPreprocessorInclude::test_session_file_cache_reuse_and_clear()
     }, [](const QString &) { return 1; });
     p.preprocess(pSession, main);
     QCOMPARE(headerReads, 1);
-    QCOMPARE(pSession.result.count("int cached_value;"), 2);
+    QCOMPARE(countTokens(pSession.result, {"int", "cached_value", ";"}), 2);
 
     p.preprocess(pSession, main);
     QCOMPARE(headerReads, 2);
-    QCOMPARE(pSession.result.count("int cached_value;"), 2);
+    QCOMPARE(countTokens(pSession.result, {"int", "cached_value", ";"}), 2);
 }
 
 void TestCppPreprocessorInclude::test_replay_env_dependent()
@@ -832,7 +833,7 @@ void TestCppPreprocessorInclude::test_replay_env_dependent()
     p.addProjectFile(dir + "/b.cpp");
     p.preprocess(pSession, dir + "/a.cpp");
     QCOMPARE(p.getDefine(pSession, "SPEED")->value, "100");
-    QCOMPARE(normalizedResult(pSession, dir), QStringList({
+    expectLines(normalizedResult(pSession, dir), QStringList({
                  "#include <DIR>/a.cpp:-1",
                  "#define USE_FAST",
                  "#include <DIR>/config.h:-1",
@@ -848,7 +849,7 @@ void TestCppPreprocessorInclude::test_replay_env_dependent()
     // it is environment-sensitive and re-scanned at b.cpp's include
     // point (it was once replayed from the defines recorded under
     // a.cpp's environment).
-    QCOMPARE(normalizedResult(pSession, dir), QStringList({
+    expectLines(normalizedResult(pSession, dir), QStringList({
                  "#include <DIR>/b.cpp:-1",
                  "#undef USE_FAST",
                  "#include <DIR>/config.h:-1",
@@ -877,7 +878,7 @@ void TestCppPreprocessorInclude::test_replay_env_independent()
     QCOMPARE(p.getDefine(pSession, "CPP17_OK")->value, "1");
     p.preprocess(pSession, dir + "/b2.cpp");
     QCOMPARE(p.getDefine(pSession, "CPP17_OK")->value, "1");
-    QCOMPARE(normalizedResult(pSession, dir), QStringList({
+    expectLines(normalizedResult(pSession, dir), QStringList({
                  "#include <DIR>/b2.cpp:-1",
                  "",
                  "int v2b = 1;"}));
@@ -899,7 +900,7 @@ void TestCppPreprocessorInclude::test_replay_config_macro_stable()
     p.addProjectFile(dir + "/b5.cpp");
     // a4.cpp: config3.h is scanned with CFG_V=1
     p.preprocess(pSession, dir + "/a4.cpp");
-    QCOMPARE(normalizedResult(pSession, dir), QStringList({
+    expectLines(normalizedResult(pSession, dir), QStringList({
                  "#include <DIR>/a4.cpp:-1",
                  "#include <DIR>/cfg_provider.h:-1",
                  "#define CFG_V 1",
@@ -914,14 +915,14 @@ void TestCppPreprocessorInclude::test_replay_config_macro_stable()
                  "int va = 1;"}));
     // b4.cpp: same macro state -> replayed, no re-scan
     p.preprocess(pSession, dir + "/b4.cpp");
-    QCOMPARE(normalizedResult(pSession, dir), QStringList({
+    expectLines(normalizedResult(pSession, dir), QStringList({
                  "#include <DIR>/b4.cpp:-1",
                  "",
                  "",
                  "int vb = 1;"}));
     // b5.cpp: defines CFG_V differently -> state mismatch -> re-scan
     p.preprocess(pSession, dir + "/b5.cpp");
-    QCOMPARE(normalizedResult(pSession, dir), QStringList({
+    expectLines(normalizedResult(pSession, dir), QStringList({
                  "#include <DIR>/b5.cpp:-1",
                  "#define CFG_V 2",
                  "#include <DIR>/config3.h:-1",
@@ -1055,7 +1056,7 @@ void TestCppPreprocessorInclude::test_user_macro_change_forces_rescan()
     QCOMPARE(counts.scan, 2);
     QCOMPARE(counts.replay, 0);
     QCOMPARE(counts.invalidate, 1);
-    QVERIFY(normalizedResult(pSession, dir).contains("int macro_result = 2;"));
+    QVERIFY(hasTokens(normalizedResult(pSession, dir), {"int", "macro_result", "=", "2", ";"}));
 }
 
 void TestCppPreprocessorInclude::test_replayed_entries_extend_prefix()
@@ -1114,8 +1115,8 @@ void TestCppPreprocessorInclude::test_invalidated_prefix_entry_invalidates_suffi
     QCOMPARE(p.eventCounts(first).replay, 0);
     QCOMPARE(p.eventCounts(second).replay, 0);
     QCOMPARE(p.eventCounts(second).invalidate, 1);
-    QVERIFY(pSession.result.contains("int plain_a;"));
-    QVERIFY(pSession.result.contains("int plain_b;"));
+    QVERIFY(hasTokens(pSession.result, {"int", "plain_a", ";"}));
+    QVERIFY(hasTokens(pSession.result, {"int", "plain_b", ";"}));
 }
 
 void TestCppPreprocessorInclude::test_guarded_noop_then_first_boundary_entry()
@@ -1261,8 +1262,8 @@ void TestCppPreprocessorInclude::test_guard_must_cover_whole_file()
     p.addIncludePath(includeDir);
     p.addProjectFile(dir + "/partial_guard.cpp");
     p.preprocess(pSession, dir + "/partial_guard.cpp");
-    QCOMPARE(pSession.result.count("int guarded_part;"), 1);
-    QCOMPARE(pSession.result.count("int unguarded_part;"), 2);
+    QCOMPARE(countTokens(pSession.result, {"int", "guarded_part", ";"}), 1);
+    QCOMPARE(countTokens(pSession.result, {"int", "unguarded_part", ";"}), 2);
 }
 
 void TestCppPreprocessorInclude::test_pragma_once_different_environments()
@@ -1276,10 +1277,10 @@ void TestCppPreprocessorInclude::test_pragma_once_different_environments()
     p.addProjectFile(dir + "/pragma_a.cpp");
     p.addProjectFile(dir + "/pragma_b.cpp");
     p.preprocess(pSession, dir + "/pragma_a.cpp");
-    QVERIFY(pSession.result.contains("int pragma_int;"));
+    QVERIFY(hasTokens(pSession.result, {"int", "pragma_int", ";"}));
 
     p.preprocess(pSession, dir + "/pragma_b.cpp");
-    QVERIFY(pSession.result.contains("int pragma_long;"));
+    QVERIFY(hasTokens(pSession.result, {"int", "pragma_long", ";"}));
     QCOMPARE(p.eventCounts(header).scan, 2);
 }
 
@@ -1296,7 +1297,7 @@ void TestCppPreprocessorInclude::test_user_macro_undefined_state_forces_rescan()
     p.preprocess(pSession, dir + "/macro_one.cpp");
     p.preprocess(pSession, dir + "/macro_none.cpp");
     QCOMPARE(p.eventCounts(header).scan, 2);
-    QVERIFY(pSession.result.contains("int macro_result = 0;"));
+    QVERIFY(hasTokens(pSession.result, {"int", "macro_result", "=", "0", ";"}));
 }
 
 void TestCppPreprocessorInclude::test_user_function_macro_signature_forces_rescan()
@@ -1324,14 +1325,14 @@ void TestCppPreprocessorInclude::test_hard_define_change_resets_parser()
     p.addProjectFile(dir + "/macro_none.cpp");
     p.addHardDefineByLine("#define MODE 1");
     p.preprocess(pSession, dir + "/macro_none.cpp");
-    QVERIFY(pSession.result.contains("int macro_result = 1;"));
+    QVERIFY(hasTokens(pSession.result, {"int", "macro_result", "=", "1", ";"}));
 
     p.resetForReuse();
     p.addIncludePath(includeDir);
     p.addProjectFile(dir + "/macro_none.cpp");
     p.addHardDefineByLine("#define MODE 2");
     p.preprocess(pSession, dir + "/macro_none.cpp");
-    QVERIFY(pSession.result.contains("int macro_result = 2;"));
+    QVERIFY(hasTokens(pSession.result, {"int", "macro_result", "=", "2", ";"}));
 }
 
 void TestCppPreprocessorInclude::test_header_internal_define_undef_replays()
@@ -1377,12 +1378,12 @@ void TestCppPreprocessorInclude::test_indirect_user_header_macro_change_forces_r
     p.addIncludePath(tmp.path());
     p.addProjectFile(main);
     p.preprocess(pSession, main);
-    QVERIFY(pSession.result.contains("int result = 1;"));
+    QVERIFY(hasTokens(pSession.result, {"int", "result", "=", "1", ";"}));
 
     QVERIFY(writeFile(provider, {"#define MODE 2"}));
     p.invalidateFileAndDependents(pSession, provider);
     p.preprocess(pSession, main);
-    QVERIFY(pSession.result.contains("int result = 2;"));
+    QVERIFY(hasTokens(pSession.result, {"int", "result", "=", "2", ";"}));
     QCOMPARE(p.eventCounts(config).scan, 2);
 }
 
@@ -1410,7 +1411,7 @@ void TestCppPreprocessorInclude::test_system_to_user_include_is_diagnosed()
     QTest::ignoreMessage(QtWarningMsg, QRegularExpression(
                 "Boundary-inside file includes a boundary-outside file:.*"));
     p.preprocess(pSession, dir + "/reverse.cpp");
-    QVERIFY(pSession.result.contains("int reverse_user;"));
+    QVERIFY(hasTokens(pSession.result, {"int", "reverse_user", ";"}));
 }
 
 void TestCppPreprocessorInclude::test_touch_conservatively_invalidates()
@@ -1439,7 +1440,7 @@ void TestCppPreprocessorInclude::test_touch_conservatively_invalidates()
     QVERIFY(headerFile.setFileTime(newTime, QFileDevice::FileModificationTime));
     p.preprocess(pSession, main);
     QCOMPARE(p.eventCounts(header).scan, 2);
-    QVERIFY(pSession.result.contains("int touched;"));
+    QVERIFY(hasTokens(pSession.result, {"int", "touched", ";"}));
 }
 
 void TestCppPreprocessorInclude::test_editor_change_invalidates_without_disk_change()
@@ -1471,12 +1472,12 @@ void TestCppPreprocessorInclude::test_editor_change_invalidates_without_disk_cha
         return name == header ? version : 0;
     });
     p.preprocess(pSession, main);
-    QVERIFY(pSession.result.contains("int callback_v1;"));
+    QVERIFY(hasTokens(pSession.result, {"int", "callback_v1", ";"}));
 
     version = 2;
     p.invalidateFileAndDependents(pSession, header);
     p.preprocess(pSession, main);
-    QVERIFY(pSession.result.contains("int callback_v2;"));
+    QVERIFY(hasTokens(pSession.result, {"int", "callback_v2", ";"}));
     QCOMPARE(p.eventCounts(header).scan, 2);
 }
 
@@ -1542,12 +1543,12 @@ void TestCppPreprocessorInclude::test_active_include_stack_is_not_invalidated_mi
         return true;
     }, [](const QString &) { return 1; });
     p.preprocess(pSession, main);
-    QVERIFY(pSession.result.contains("int root_value;"));
-    QVERIFY(pSession.result.contains("int child_value;"));
+    QVERIFY(hasTokens(pSession.result, {"int", "root_value", ";"}));
+    QVERIFY(hasTokens(pSession.result, {"int", "child_value", ";"}));
     QVERIFY(p.findFileInfo(main));
 
     p.preprocess(pSession, main);
-    QVERIFY(pSession.result.contains("int root_value;"));
+    QVERIFY(hasTokens(pSession.result, {"int", "root_value", ";"}));
     QCOMPARE(p.eventCounts(main).scan, 2);
     QCOMPARE(p.eventCounts(child).scan, 1);
     QCOMPARE(p.eventCounts(child).replay, 1);
@@ -1581,8 +1582,8 @@ void TestCppPreprocessorInclude::test_stack_reentry_uses_current_environment()
     p.addProjectFile(main);
     p.setMaxIncludeNestingDepth(10);
     p.preprocess(pSession, main);
-    QCOMPARE(pSession.result.count("int a_mode;"), 1);
-    QVERIFY(pSession.result.count("int a_default;") > 0);
+    QCOMPARE(countTokens(pSession.result, {"int", "a_mode", ";"}), 1);
+    QVERIFY(countTokens(pSession.result, {"int", "a_default", ";"}) > 0);
 }
 
 void TestCppPreprocessorInclude::test_user_to_system_creates_boundary_record()
@@ -1626,8 +1627,8 @@ void TestCppPreprocessorInclude::test_protected_include_cycle_stops()
     p.addIncludePath(tmp.path());
     p.addProjectFile(main);
     p.preprocess(pSession, main);
-    QCOMPARE(pSession.result.count("int in_a;"), 1);
-    QCOMPARE(pSession.result.count("int in_b;"), 1);
+    QCOMPARE(countTokens(pSession.result, {"int", "in_a", ";"}), 1);
+    QCOMPARE(countTokens(pSession.result, {"int", "in_b", ";"}), 1);
     QCOMPARE(p.eventCounts(a).scan, 1);
     PParsedFileInfo aInfo = p.findFileInfo(a);
     QVERIFY(aInfo);
@@ -1669,7 +1670,7 @@ void TestCppPreprocessorInclude::test_replayed_subtree_marks_pragma_once_file_pr
     QCOMPARE(p.eventCounts(inner).scan, 1);
     QCOMPARE(p.eventCounts(inner).skip, 2);
     QCOMPARE(pSession.boundaryPrefix, QStringList{outer});
-    QCOMPARE(pSession.result.count("int inner_value;"), 0);
+    QCOMPARE(countTokens(pSession.result, {"int", "inner_value", ";"}), 0);
 }
 
 void TestCppPreprocessorInclude::test_repeated_unprotected_boundary_replay_data()
@@ -1706,8 +1707,8 @@ void TestCppPreprocessorInclude::test_repeated_unprotected_boundary_replay()
         p.addProjectFile(tmp.filePath("c.h"));
     }
     p.preprocess(pSession, main);
-    QCOMPARE(pSession.result.count("int first_occurrence;"), 1);
-    QCOMPARE(pSession.result.count("int second_occurrence;"), 1);
+    QCOMPARE(countTokens(pSession.result, {"int", "first_occurrence", ";"}), 1);
+    QCOMPARE(countTokens(pSession.result, {"int", "second_occurrence", ";"}), 1);
     QVERIFY(!p.getDefine(pSession, "REPEAT_ACTIVE"));
     QCOMPARE(p.eventCounts(header).scan, 2);
 
@@ -1730,8 +1731,8 @@ void TestCppPreprocessorInclude::test_repeated_unprotected_boundary_replay()
     QCOMPARE(p.eventCounts(header).invalidate, 0);
     QCOMPARE(p.findReplayRecord(header), record);
     QCOMPARE(record->occurrenceCount(), 2);
-    QCOMPARE(pSession.result.count("int first_occurrence;"), 0);
-    QCOMPARE(pSession.result.count("int second_occurrence;"), 0);
+    QCOMPARE(countTokens(pSession.result, {"int", "first_occurrence", ";"}), 0);
+    QCOMPARE(countTokens(pSession.result, {"int", "second_occurrence", ";"}), 0);
     QVERIFY(!p.getDefine(pSession, "REPEAT_ACTIVE"));
 }
 
@@ -1761,8 +1762,8 @@ void TestCppPreprocessorInclude::test_repeated_unprotected_boundary_keeps_occurr
     p.addIncludePath(tmp.path());
     p.addProjectFile(main);
     p.preprocess(pSession, main);
-    QCOMPARE(pSession.result.count("int first_value;"), 1);
-    QCOMPARE(pSession.result.count("int second_value;"), 1);
+    QCOMPARE(countTokens(pSession.result, {"int", "first_value", ";"}), 1);
+    QCOMPARE(countTokens(pSession.result, {"int", "second_value", ";"}), 1);
 
     PReplayRecord record = p.findReplayRecord(header);
     QVERIFY(record);
@@ -1786,8 +1787,8 @@ void TestCppPreprocessorInclude::test_repeated_unprotected_boundary_keeps_occurr
     QVERIFY(!p.hasReplayRecord(header));
     p.preprocess(pSession, main);
     QCOMPARE(p.eventCounts(header).scan, 4);
-    QCOMPARE(pSession.result.count("int first_value;"), 1);
-    QCOMPARE(pSession.result.count("int second_value;"), 1);
+    QCOMPARE(countTokens(pSession.result, {"int", "first_value", ";"}), 1);
+    QCOMPARE(countTokens(pSession.result, {"int", "second_value", ";"}), 1);
 }
 
 void TestCppPreprocessorInclude::test_new_boundary_record_builds_each_occurrence_without_restart()
@@ -1823,7 +1824,7 @@ void TestCppPreprocessorInclude::test_new_boundary_record_builds_each_occurrence
     PReplayRecord addedRecord = p.findReplayRecord(added);
     QVERIFY(addedRecord);
     QCOMPARE(addedRecord->occurrenceCount(), 2);
-    QCOMPARE(pSession.result.count("int added_value;"), 2);
+    QCOMPARE(countTokens(pSession.result, {"int", "added_value", ";"}), 2);
 }
 
 void TestCppPreprocessorInclude::test_replay_mismatch_restarts_once()
@@ -1849,8 +1850,8 @@ void TestCppPreprocessorInclude::test_replay_mismatch_restarts_once()
     QCOMPARE(p.eventCounts(header).scan, 4);
     QCOMPARE(p.eventCounts(header).replay, 0);
     QCOMPARE(p.eventCounts(header).invalidate, 1);
-    QCOMPARE(pSession.result.count("int first_occurrence;"), 1);
-    QCOMPARE(pSession.result.count("int second_occurrence;"), 1);
+    QCOMPARE(countTokens(pSession.result, {"int", "first_occurrence", ";"}), 1);
+    QCOMPARE(countTokens(pSession.result, {"int", "second_occurrence", ";"}), 1);
     QVERIFY(!p.getDefine(pSession, "REPEAT_ACTIVE"));
 
     p.preprocess(pSession, main);
@@ -1881,8 +1882,8 @@ void TestCppPreprocessorInclude::test_removed_occurrence_restarts_once()
     QCOMPARE(p.eventCounts(header).scan, 3);
     QCOMPARE(p.eventCounts(header).replay, 1);
     QCOMPARE(p.eventCounts(header).invalidate, 1);
-    QCOMPARE(pSession.result.count("int first_occurrence;"), 1);
-    QCOMPARE(pSession.result.count("int second_occurrence;"), 0);
+    QCOMPARE(countTokens(pSession.result, {"int", "first_occurrence", ";"}), 1);
+    QCOMPARE(countTokens(pSession.result, {"int", "second_occurrence", ";"}), 0);
     QCOMPARE(p.findReplayRecord(header)->occurrenceCount(), 1);
 
     p.preprocess(pSession, main);
@@ -1916,8 +1917,8 @@ void TestCppPreprocessorInclude::test_protected_repeat_ignores_later_environment
     p.addIncludePath(tmp.path());
     p.addProjectFile(main);
     p.preprocess(pSession, main);
-    QCOMPARE(pSession.result.count("int protected_default;"), 1);
-    QCOMPARE(pSession.result.count("int protected_mode;"), 0);
+    QCOMPARE(countTokens(pSession.result, {"int", "protected_default", ";"}), 1);
+    QCOMPARE(countTokens(pSession.result, {"int", "protected_mode", ";"}), 0);
     QCOMPARE(p.eventCounts(header).scan, 1);
     QCOMPARE(p.eventCounts(header).skip, 1);
     PReplayRecord record = p.findReplayRecord(header);
@@ -1942,7 +1943,7 @@ void TestCppPreprocessorInclude::test_replay_unguarded_cross_reparse()
     p.addProjectFile(dir + "/a3.cpp");
     p.addProjectFile(dir + "/b3.cpp");
     p.preprocess(pSession, dir + "/a3.cpp");
-    QCOMPARE(normalizedResult(pSession, dir), QStringList({
+    expectLines(normalizedResult(pSession, dir), QStringList({
                  "#include <DIR>/a3.cpp:-1",
                  "#include <DIR>/ung.h:-1",
                  "int ung;",
@@ -1950,7 +1951,7 @@ void TestCppPreprocessorInclude::test_replay_unguarded_cross_reparse()
                  "#include <DIR>/a3.cpp:0",
                  "int a3;"}));
     p.preprocess(pSession, dir + "/b3.cpp");
-    QCOMPARE(normalizedResult(pSession, dir), QStringList({
+    expectLines(normalizedResult(pSession, dir), QStringList({
                  "#include <DIR>/b3.cpp:-1",
                  "",
                  "int b3;"}));
@@ -1983,12 +1984,12 @@ void TestCppPreprocessorInclude::test_subtree_mtime_invalidates_matching_prefix(
     p.addIncludePath(tmp.path());
     p.addProjectFile(main);
     p.preprocess(pSession, main);
-    QVERIFY(pSession.result.contains("int inner_v1;"));
+    QVERIFY(hasTokens(pSession.result, {"int", "inner_v1", ";"}));
 
     QTest::qWait(500);
     QVERIFY(writeFile(inner, {"int inner_v2;"}));
     p.preprocess(pSession, main);
-    QVERIFY(pSession.result.contains("int inner_v2;"));
+    QVERIFY(hasTokens(pSession.result, {"int", "inner_v2", ";"}));
     QCOMPARE(p.eventCounts(outer).invalidate, 1);
 }
 
@@ -2022,7 +2023,7 @@ void TestCppPreprocessorInclude::test_replay_external_modification()
     QStringList bResult = pSession.result;
     for (QString& line : bResult)
         line.replace(tmp.path(), "<DIR>");
-    QCOMPARE(bResult, QStringList({
+    expectLines(bResult, QStringList({
                  "#include <DIR>/b.cpp:-1",
                  "#include <DIR>/h.h:-1",
                  "#define V 2",
@@ -2030,4 +2031,30 @@ void TestCppPreprocessorInclude::test_replay_external_modification()
                  "int v2b;",
                  "#include <DIR>/b.cpp:0",
                  "int b;"}));
+}
+
+void TestCppPreprocessorInclude::test_replay_into_fresh_session()
+{
+    const QString dir = scenarioPath("boundary_replay");
+    const QString includeDir = dir + "/include";
+    const QString header = includeDir + "/internal_define.h";
+    CppPreprocessor p;
+    p.addIncludePath(includeDir);
+    p.addProjectFile(dir + "/internal_a.cpp");
+    p.addProjectFile(dir + "/internal_b.cpp");
+
+    {
+        CppPreprocessor::Session firstSession;
+        p.preprocess(firstSession, dir + "/internal_a.cpp");
+        QVERIFY(p.getDefine(firstSession, "INTERNAL_OUT"));
+    } // first session and all of its state destroyed before the replay
+
+    CppPreprocessor::Session secondSession;
+    p.preprocess(secondSession, dir + "/internal_b.cpp");
+    QCOMPARE(p.eventCounts(header).scan, 1);
+    QCOMPARE(p.eventCounts(header).replay, 1);
+    PDefine restored = p.getDefine(secondSession, "INTERNAL_OUT");
+    QVERIFY(restored);
+    QCOMPARE(restored->value, QStringLiteral("1"));
+    QCOMPARE(PreprocessorTest::fromLegacyResult(secondSession.result).layout.lines.isEmpty(), false);
 }

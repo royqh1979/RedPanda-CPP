@@ -41,6 +41,7 @@ private slots:
     void test_resolve_members_of_class_access_scope();
     void test_deleted_function_statements();
     void test_preprocessor_statements();
+    void test_macro_generated_declaration_location();
     void test_scoped_preprocessor_statements();
     void test_preprocessor_condition_with_unknown_special_macros();
     void test_label_statements();

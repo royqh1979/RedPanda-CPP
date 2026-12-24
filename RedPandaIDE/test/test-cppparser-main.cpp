@@ -15,6 +15,7 @@
 #include "test_typeoperationregistry.h"
 #include "test_pptoken.h"
 #include "test_ppexpander.h"
+#include "test_preprocessor_snapshot.h"
 
 namespace {
 template<typename T>
@@ -57,6 +58,7 @@ int main(int argc, char *argv[])
     argv = qtArgs.data();
 
     initializeParserGlobals();
+    runTestSuite<TestPreprocessorSnapshot>(suite, argc, argv, status);
     runTestSuite<TestCppPreprocessor>(suite, argc, argv, status);
     runTestSuite<TestCppPreprocessorInclude>(suite, argc, argv, status);
     runTestSuite<TestCppTokenizer>(suite, argc, argv, status);

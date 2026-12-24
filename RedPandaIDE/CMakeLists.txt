@@ -705,11 +705,13 @@ target_qt_plain_cpp(test-cppparser
     src/parser/cppscopes
     src/parser/parserutils
     src/parser/statementmodel
+    test/preprocessor_snapshot
     test/test_cppparsercomponenttestcase
     test/test_cppparsertestcase
     )
 
 target_moc_classes(test-cppparser
+    test/test_preprocessor_snapshot
     test/test_cppparser
     test/test_cppparserinvalidation
     test/test_cppparsertyntax

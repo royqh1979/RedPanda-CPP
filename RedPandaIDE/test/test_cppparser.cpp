@@ -1327,6 +1327,44 @@ void TestCppParser::test_deleted_function_statements()
     QVERIFY(!assignment->declarations.isEmpty());
 }
 
+void TestCppParser::test_macro_generated_declaration_location()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString header = dir.filePath("macro_defs.h");
+    const QString mainFile = dir.filePath("main.cpp");
+    QVERIFY(writeLines(header, {
+        "#pragma once",
+        "#define MAKE_ITEM() int macro_item = 9;",
+        "#define ITEM_TYPE long"
+    }));
+    QVERIFY(writeLines(mainFile, {
+        "#include \"macro_defs.h\"",
+        "int before;",
+        "MAKE_ITEM()",
+        "ITEM_TYPE typed_item;"
+    }));
+    CppParser::parseFileBlocking(mParser, mainFile, "");
+
+    PStatement macroItem = mParser->findStatement("macro_item");
+    QVERIFY(macroItem);
+    QCOMPARE(macroItem->definition.fileName, mainFile);
+    QCOMPARE(macroItem->definition.range.start.line, 2);
+    QCOMPARE(macroItem->definition.range.start.ch, 0);
+
+    PStatement typedItem = mParser->findStatement("typed_item");
+    QVERIFY(typedItem);
+    QCOMPARE(typedItem->definition.fileName, mainFile);
+    QCOMPARE(typedItem->definition.range.start.line, 3);
+
+    // Source define statement stays at its own spelling location in the header
+    PStatement defineStatement = mParser->findStatement("MAKE_ITEM");
+    QVERIFY(defineStatement);
+    QCOMPARE(defineStatement->kind, StatementKind::Preprocessor);
+    QCOMPARE(defineStatement->definition.fileName, header);
+    QCOMPARE(defineStatement->definition.range.start.line, 1);
+}
+
 void TestCppParser::test_preprocessor_statements()
 {
     mParser->setOnGetFileStream([](const QString &, QStringList &buffer, int &) {

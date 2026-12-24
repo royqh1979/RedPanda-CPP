@@ -3,6 +3,7 @@
 #include <QObject>
 #include <memory>
 #include "src/parser/cpppreprocessor.h"
+#include "preprocessor_snapshot.h"
 
 class TestCppPreprocessor: public QObject
 {
@@ -83,12 +84,27 @@ private slots:
     void test_undef_local();
     void test_leading_space_directive();
     void test_unicode_and_dollar_macros();
+    // Migrated macro/lexer contracts asserted through the preprocess pipeline snapshot
+    void test_token_comment_markers_in_literals();
+    void test_token_raw_strings_single_token();
+    void test_token_line_splicing();
+    void test_macro_engine_contract_basics();
+    void test_macro_engine_contract_rescan_and_recursion();
+    void test_macro_engine_contract_stringize_paste();
+    void test_macro_engine_contract_varargs_and_args();
+    void test_macro_engine_condition_contract();
+    void test_stringize_comment_separator();
 private:
     static QStringList filterIncludes(const QStringList& text);
     // Run the full preprocess pipeline over in-memory content
     // (line splicing + comment removal + directive handling + macro expansion).
     static QStringList preprocessContent(CppPreprocessor& p, CppPreprocessor::Session &session,
                                          const QStringList& lines);
+    static PreprocessorTest::PreprocessSnapshot runMacroPipeline(
+            const QStringList &defineLines, const QStringList &codeLines);
+    static void expectMacroCodeTokens(const QStringList &defineLines,
+                                      const QString &codeLine,
+                                      const QStringList &expectedTokens);
 };
 
 #endif
