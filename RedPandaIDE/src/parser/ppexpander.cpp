@@ -79,30 +79,38 @@ int PpExpander::expandLine(PpTokenizer &input, QString &outText)
     QString prefix;
     bool expandSuffix = mConditionMode;
     while (true) {
+        if (!expandSuffix) {
+            PpTokenLocation location = input.nextLocation();
+            if (location.kind == PpTokenKind::EndOfInput)
+                break;
+            if (location.kind == PpTokenKind::EndOfLine) {
+                prefix = input.lineText(location.line);
+                break;
+            }
+            if (location.kind != PpTokenKind::Identifier)
+                continue;
+            QString name = input.textForLookup(location);
+            if (!mLookup(name))
+                continue;
+            prefix = input.prefixBefore(location);
+            expandSuffix = true;
+            PpToken token = input.materialize(location);
+            linesConsumed += processToken(token, out, pendingWhitespace);
+            continue;
+        }
         PpToken token = nextToken();
         if (token.kind == PpTokenKind::EndOfInput)
             break;
         if (token.kind == PpTokenKind::EndOfLine) {
-            if (expandSuffix) {
-                // line boundary: emit any whitespace the boundary carries
-                // (whitespace-only lines and trailing whitespace)
-                if (!token.whitespaceBefore.isEmpty()) {
-                    PpToken ws;
-                    ws.kind = PpTokenKind::Punct;
-                    ws.whitespaceBefore = token.whitespaceBefore;
-                    out.append(ws);
-                }
-            } else {
-                prefix = input.lineText(input.line() - 1);
+            if (!token.whitespaceBefore.isEmpty()) {
+                PpToken ws;
+                ws.kind = PpTokenKind::Punct;
+                ws.whitespaceBefore = token.whitespaceBefore;
+                out.append(ws);
             }
             break;
         }
-        if (!expandSuffix && token.kind == PpTokenKind::Identifier && mLookup(token.text)) {
-            prefix = input.prefixBefore(token);
-            expandSuffix = true;
-        }
-        if (expandSuffix)
-            linesConsumed += processToken(token, out, pendingWhitespace);
+        linesConsumed += processToken(token, out, pendingWhitespace);
     }
     if (!pendingWhitespace.isEmpty()) {
         PpToken token;
