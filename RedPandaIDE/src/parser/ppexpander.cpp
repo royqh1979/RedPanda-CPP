@@ -18,10 +18,30 @@
 
 #include <utility>
 
+#ifdef REDPANDA_PARSER_TEST
+namespace {
+int argumentPreExpansionCount = 0;
+bool argumentPreExpansionCountEnabled = false;
+}
+#endif
+
 PpExpander::PpExpander(const DefineLookup &lookup)
     : mLookup(lookup)
 {
 }
+
+#ifdef REDPANDA_PARSER_TEST
+void PpExpander::resetArgumentPreExpansionCountForTest()
+{
+    argumentPreExpansionCount = 0;
+    argumentPreExpansionCountEnabled = true;
+}
+
+int PpExpander::argumentPreExpansionCountForTest()
+{
+    return argumentPreExpansionCount;
+}
+#endif
 
 void PpExpander::setConditionMode(bool on, const HasIncludeFunc &hasInclude,
                                   const ConditionRefSink &refSink)
@@ -377,16 +397,27 @@ QVector<PpToken> PpExpander::substitute(const PDefine &define,
 {
     QVector<PpToken> out;
     int varIndex = define->paramNames.indexOf("...");
+    QVector<QVector<PpToken>> rawArguments = args;
     bool varArgsEmpty = false;
     if (varIndex >= 0) {
         varArgsEmpty = true;
+        QVector<PpToken> variadic;
         for (int i = varIndex; i < args.count(); i++) {
-            if (!args[i].isEmpty()) {
+            if (!args[i].isEmpty())
                 varArgsEmpty = false;
-                break;
+            if (i > varIndex) {
+                PpToken comma;
+                comma.kind = PpTokenKind::Punct;
+                comma.text = ",";
+                variadic.append(comma);
             }
+            variadic += args[i];
         }
+        rawArguments.resize(varIndex + 1);
+        rawArguments[varIndex] = variadic;
     }
+    QVector<QVector<PpToken>> expandedArguments(rawArguments.count());
+    QVector<bool> argumentExpanded(rawArguments.count(), false);
     int varOptSkip = 0;
     for (const ReplToken& entry : define->replacementList) {
         switch (entry.kind) {
@@ -408,24 +439,12 @@ QVector<PpToken> PpExpander::substitute(const PDefine &define,
         if (entry.kind == ReplToken::Kind::Text) {
             piece.append(entry.token);
         } else {
-            // Argument
-            QVector<PpToken> argTokens;
-            if (entry.argIndex >= 0 && entry.argIndex < args.count()) {
-                if (varIndex >= 0 && entry.argIndex >= varIndex) {
-                    // join the variadic arguments with commas
-                    for (int i = varIndex; i < args.count(); i++) {
-                        if (i > varIndex) {
-                            PpToken comma;
-                            comma.kind = PpTokenKind::Punct;
-                            comma.text = ",";
-                            argTokens.append(comma);
-                        }
-                        argTokens += args[i];
-                    }
-                } else {
-                    argTokens = args[entry.argIndex];
-                }
-            }
+            int argumentIndex = entry.argIndex;
+            if (varIndex >= 0 && argumentIndex >= varIndex)
+                argumentIndex = varIndex;
+            bool validArgument = argumentIndex >= 0 && argumentIndex < rawArguments.count();
+            QVector<PpToken> argTokens = validArgument
+                    ? rawArguments[argumentIndex] : QVector<PpToken>();
             if (entry.stringize) {
                 PpToken token;
                 token.kind = PpTokenKind::StringLiteral;
@@ -433,13 +452,21 @@ QVector<PpToken> PpExpander::substitute(const PDefine &define,
                 token.whitespaceBefore = entry.whitespaceBefore;
                 piece.append(token);
             } else {
-                if (!entry.pasteBefore && !entry.pasteAfter) {
-                    // arguments not adjacent to ## are expanded before
-                    // substitution (ISO 6.10.3.1)
-                    bool previousArgumentExpansion = mConditionArgumentExpansion;
-                    mConditionArgumentExpansion = true;
-                    argTokens = expandTokens(argTokens);
-                    mConditionArgumentExpansion = previousArgumentExpansion;
+                if (!entry.pasteBefore && !entry.pasteAfter && validArgument) {
+                    if (!argumentExpanded[argumentIndex]) {
+                        // arguments not adjacent to ## are expanded before
+                        // substitution (ISO 6.10.3.1)
+                        bool previousArgumentExpansion = mConditionArgumentExpansion;
+                        mConditionArgumentExpansion = true;
+#ifdef REDPANDA_PARSER_TEST
+                        if (argumentPreExpansionCountEnabled)
+                            ++argumentPreExpansionCount;
+#endif
+                        expandedArguments[argumentIndex] = expandTokens(argTokens);
+                        mConditionArgumentExpansion = previousArgumentExpansion;
+                        argumentExpanded[argumentIndex] = true;
+                    }
+                    argTokens = expandedArguments[argumentIndex];
                     if (!argTokens.isEmpty()) {
                         // the body's spacing at the parameter position
                         // overrides the call-site whitespace (trim)

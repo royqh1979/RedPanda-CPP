@@ -65,6 +65,11 @@ public:
     static QString tokensToString(const QVector<PpToken>& tokens);
     static bool supportsConditionBuiltin(CppCompilerType compilerType, const QString &name);
 
+#ifdef REDPANDA_PARSER_TEST
+    static void resetArgumentPreExpansionCountForTest();
+    static int argumentPreExpansionCountForTest();
+#endif
+
 private:
     struct Frame {
         QVector<PpToken> tokens;
