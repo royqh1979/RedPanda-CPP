@@ -33,7 +33,7 @@ GCC 的 `TV_CPP` 在 `c_lex_with_flags()` 调用 `get_token()` 前开始计时�
 - 另一组核心差异来自 `__has_builtin`。本方 `gccSupported` 仅列出 `__is_aggregate`、`__has_unique_object_representations`、`__builtin_launder`，GCC 15.3 实际接受更多内建。首个差异是本方将 `std::__is_constant_evaluated()` 选为 `false` 分支，GCC 使用 `__builtin_is_constant_evaluated()`；随后 array/pointer/reference/cv、add/remove reference/pointer/cv、decay、tuple pack element、memcmp 等也选择不同分支。
 - 这些分支差异解释了大部分净 Token 差：本方保留更多模板 fallback 声明，GCC 使用编译器内建。还有字符串化空白等少量差异。Statement 数量相同不代表预处理 Token 流完全相同。
 
-因此 GCC 与本方并非完全相同的语义任务；修正内建支持是独立正确性工作，不混入性能优化。净 Token 差只有约 0.28%，不足以解释 Preprocess 约两倍差距。Preprocess 的成本差异主要来自原始字节缓冲与标识符驻留、无中间 QStringList 的按需流水线、条件表达式不构造多轮 QVector，以及本方额外的 Replay/include 关系记录。原始对照和 Token diff 保存在 `R:/parser-preprocess-*`。
+因此 GCC 与本方并非完全相同的语义任务；修正内建支持是独立正确性工作，不混入性能优化。净 Token 差只有约 0.28%，不足以解释 Preprocess 约两倍差距。Preprocess 的成本差异主要来自原始字节缓冲与标识符驻留、无中间 QStringList 的按需流水线、条件表达式不构造多轮 QVector，以及本方额外的 Replay/include 关系记录。原始对照、Token 序列、Token diff 和说明已持久保存在 `E:/workspaces/source/preprocess-semantic-diff-gcc15.3/`，避免 R: 重启清理。
 
 ## 3. 阶段一：Declaration 分项纳秒累计
 
