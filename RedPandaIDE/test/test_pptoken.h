@@ -33,6 +33,7 @@ private slots:
     void test_raw_string_empty_and_unterminated();
     void test_start_position_and_line_text();
     void test_prefix_before();
+    void test_location_materialization();
     void test_end_of_input_is_stable_and_predicates();
     void test_split_macro_params();
     void test_compile_replacement_list();

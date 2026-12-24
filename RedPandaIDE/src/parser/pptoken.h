@@ -24,8 +24,8 @@
 
 /*
  * Light-weight preprocessing-token tokenizer and token structures for
- * the macro expansion engine. See docs/design/parser/cpppreprocessor-design.md
- * (phase 0.6) for the overall design.
+ * the macro expansion engine. See
+ * docs/design/parser/cpppreprocessor-design.md (phase 0.6) for the design.
  */
 
 enum class PpTokenKind {
@@ -50,6 +50,15 @@ struct PpToken {
     }
 };
 
+struct PpTokenLocation {
+    PpTokenKind kind = PpTokenKind::EndOfInput;
+    int line = 0;
+    int startCh = 0;
+    int length = 0;
+    int whitespaceStartCh = 0;
+    int whitespaceLength = 0;
+};
+
 /*
  * Pull-based tokenizer over a list of (already comment-stripped and
  * line-spliced) source lines. Strings and character literals do not
@@ -63,9 +72,13 @@ public:
     PpTokenizer(const QStringList& lines, int startLine = 0, int startCol = 0);
 
     PpToken next();
+    PpTokenLocation nextLocation();
+    PpToken materialize(const PpTokenLocation &location) const;
+    QString textForLookup(const PpTokenLocation &location) const;
     // current position (line of the next token to read)
     int line() const { return mLine; }
     QString prefixBefore(const PpToken &token) const;
+    QString prefixBefore(const PpTokenLocation &location) const;
     QString lineText(int line) const;
 
     static bool isIdentStartChar(const QChar& ch) {
@@ -75,12 +88,17 @@ public:
         return isCppIdPartChar(ch);
     }
 
+#ifdef REDPANDA_PARSER_TEST
+    static void resetMaterializationCountForTest();
+    static int materializationCountForTest();
+#endif
+
 private:
-    PpToken readWord(const QString& line);
-    PpToken readNumber(const QString& line);
-    PpToken readStringOrChar(const QString& line, QChar quote);
-    PpToken readPunct(const QString& line);
-    PpToken makeSimple(PpTokenKind kind, const QString& text) const;
+    PpTokenLocation readWord(const QString& line);
+    PpTokenLocation readNumber(const QString& line);
+    PpTokenLocation readStringOrChar(const QString& line, QChar quote);
+    PpTokenLocation readPunct(const QString& line);
+    PpTokenLocation makeLocation(PpTokenKind kind, int line, int startCh, int length) const;
 
 private:
     const QStringList* mLines; // not owned
@@ -88,7 +106,8 @@ private:
     int mCol;
     enum class State { Other, Raw } mState = State::Other;
     QString mRawDelimiter;
-    QString mWhitespace;
+    int mWhitespaceStartCh = 0;
+    int mWhitespaceLength = 0;
 };
 
 /*
@@ -108,11 +127,10 @@ struct ReplToken {
 using ReplTokenList = QVector<ReplToken>;
 
 /*
- * Split a macro parameter list (the text between the outer parens of a
- * function-like macro definition) at depth-0 commas. Parentheses,
- * braces and brackets are tracked, so parameters like void(*)(int)
- * split correctly (angle brackets are intentionally not tracked,
- * consistent with real compilers).
+ * Split a macro parameter list (the text between the outer parens) at
+ * depth-0 commas. Parentheses, braces and brackets are tracked, so
+ * parameters like void(*)(int) split correctly (angle brackets are
+ * intentionally not tracked, consistent with real compilers).
  */
 QStringList splitMacroParams(const QString& args);
 

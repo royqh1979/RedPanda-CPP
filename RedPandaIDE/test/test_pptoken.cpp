@@ -276,6 +276,29 @@ void TestPpTokenizer::test_prefix_before()
     QCOMPARE(leadingWhitespace.prefixBefore(x), QString());
 }
 
+void TestPpTokenizer::test_location_materialization()
+{
+    const QString unicode = QString::fromUcs4(U"\U00010400");
+    QStringList lines{
+        " \t int x = R\"delim(a ) still)delim\" + 0x1p-2;",
+        "\"text\" 'c' " + unicode + "value 12name \t",
+        "a==b && c!=d"
+    };
+    PpTokenizer located(lines);
+    PpTokenizer expected(lines);
+    while (true) {
+        PpTokenLocation location = located.nextLocation();
+        PpToken actual = located.materialize(location);
+        PpToken expectedToken = expected.next();
+        QCOMPARE(dumpToken(actual), dumpToken(expectedToken));
+        QCOMPARE(located.prefixBefore(location), expected.prefixBefore(expectedToken));
+        if (location.kind == PpTokenKind::Identifier)
+            QCOMPARE(located.textForLookup(location), expectedToken.text);
+        if (actual.kind == PpTokenKind::EndOfInput)
+            break;
+    }
+}
+
 void TestPpTokenizer::test_end_of_input_is_stable_and_predicates()
 {
     QStringList lines{"a"};

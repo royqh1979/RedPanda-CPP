@@ -16,6 +16,13 @@
  */
 #include "pptoken.h"
 
+#ifdef REDPANDA_PARSER_TEST
+namespace {
+int materializationCount = 0;
+bool materializationCountEnabled = false;
+}
+#endif
+
 PpTokenizer::PpTokenizer(const QStringList &lines, int startLine, int startCol)
     : mLines(&lines), mLine(startLine), mCol(startCol)
 {
@@ -29,62 +36,125 @@ QString PpTokenizer::prefixBefore(const PpToken &token) const
     return (*mLines)[mLine].left(qMax(0, prefixLength));
 }
 
+QString PpTokenizer::prefixBefore(const PpTokenLocation &location) const
+{
+    if (location.kind == PpTokenKind::EndOfLine
+            || location.kind == PpTokenKind::EndOfInput
+            || location.line < 0 || location.line >= mLines->count()) {
+        return QString();
+    }
+    int prefixLength = location.whitespaceLength > 0
+            ? location.whitespaceStartCh : location.startCh;
+    return (*mLines)[location.line].left(prefixLength);
+}
+
 QString PpTokenizer::lineText(int line) const
 {
     return line >= 0 && line < mLines->count() ? (*mLines)[line] : QString();
 }
 
-PpToken PpTokenizer::makeSimple(PpTokenKind kind, const QString &text) const
+PpTokenLocation PpTokenizer::makeLocation(PpTokenKind kind, int line, int startCh,
+                                          int length) const
 {
+    PpTokenLocation location;
+    location.kind = kind;
+    location.line = line;
+    location.startCh = startCh;
+    location.length = length;
+    location.whitespaceStartCh = mWhitespaceStartCh;
+    location.whitespaceLength = mWhitespaceLength;
+    return location;
+}
+
+PpToken PpTokenizer::materialize(const PpTokenLocation &location) const
+{
+#ifdef REDPANDA_PARSER_TEST
+    if (materializationCountEnabled)
+        ++materializationCount;
+#endif
     PpToken token;
-    token.kind = kind;
-    token.text = text;
-    token.whitespaceBefore = mWhitespace;
+    token.kind = location.kind;
+    if (location.kind == PpTokenKind::EndOfInput)
+        return token;
+    const QString &line = (*mLines)[location.line];
+    if (location.length > 0)
+        token.text = line.mid(location.startCh, location.length);
+    if (location.whitespaceLength > 0) {
+        token.whitespaceBefore = line.mid(
+                    location.whitespaceStartCh, location.whitespaceLength);
+    }
     return token;
 }
 
+QString PpTokenizer::textForLookup(const PpTokenLocation &location) const
+{
+    const QString &line = (*mLines)[location.line];
+    return QString::fromRawData(line.constData() + location.startCh, location.length);
+}
+
+#ifdef REDPANDA_PARSER_TEST
+void PpTokenizer::resetMaterializationCountForTest()
+{
+    materializationCount = 0;
+    materializationCountEnabled = true;
+}
+
+int PpTokenizer::materializationCountForTest()
+{
+    return materializationCount;
+}
+#endif
+
 PpToken PpTokenizer::next()
+{
+    return materialize(nextLocation());
+}
+
+PpTokenLocation PpTokenizer::nextLocation()
 {
     while (true) {
         if (mLine >= mLines->count())
-            return makeSimple(PpTokenKind::EndOfInput, QString());
+            return makeLocation(PpTokenKind::EndOfInput, mLine, mCol, 0);
         const QString& line = (*mLines)[mLine];
         if (mCol >= line.length()) {
             // end of the physical line; a raw string state survives the
             // boundary and continues on the next line. Whitespace is
             // carried by the boundary token (whitespace-only lines and
             // trailing whitespace must survive).
+            int lineIndex = mLine;
+            int endCh = mCol;
+            PpTokenLocation location = makeLocation(
+                        PpTokenKind::EndOfLine, lineIndex, endCh, 0);
             mLine++;
             mCol = 0;
-            PpToken token = makeSimple(PpTokenKind::EndOfLine, QString());
-            mWhitespace.clear();
-            return token;
+            mWhitespaceLength = 0;
+            return location;
         }
         if (mState == State::Raw) {
             // raw string content: consume verbatim up to the closing
             // )delimiter" sequence, or to the end of the line
             QString terminator = ")" + mRawDelimiter + "\"";
+            int start = mCol;
             int end = line.indexOf(terminator, mCol);
-            QString text;
             if (end < 0) {
-                text = line.mid(mCol);
                 mCol = line.length();
             } else {
-                text = line.mid(mCol, end - mCol + terminator.length());
                 mCol = end + terminator.length();
                 mState = State::Other;
             }
-            PpToken token = makeSimple(PpTokenKind::RawStringFragment, text);
-            mWhitespace.clear();
-            return token;
+            PpTokenLocation location = makeLocation(
+                        PpTokenKind::RawStringFragment, mLine, start, mCol - start);
+            mWhitespaceLength = 0;
+            return location;
         }
-        // accumulate whitespace
+        // accumulate whitespace as a source range; materialize it only if needed
         if (line[mCol] == ' ' || line[mCol] == '\t') {
             int start = mCol++;
             while (mCol < line.length()
                    && (line[mCol] == ' ' || line[mCol] == '\t'))
                 ++mCol;
-            mWhitespace += line.mid(start, mCol - start);
+            mWhitespaceStartCh = start;
+            mWhitespaceLength = mCol - start;
             continue;
         }
         break;
@@ -92,14 +162,17 @@ PpToken PpTokenizer::next()
 
     const QString& line = (*mLines)[mLine];
     QChar ch = line[mCol];
-    PpToken token;
+    PpTokenLocation location;
     if (cppIdStartCodePointLen(line, mCol) > 0) {
-        token = readWord(line);
-        bool rawPrefix = token.text == QLatin1String("R")
-                || token.text == QLatin1String("LR")
-                || token.text == QLatin1String("uR")
-                || token.text == QLatin1String("UR")
-                || token.text == QLatin1String("u8R");
+        location = readWord(line);
+        int start = location.startCh;
+        int length = location.length;
+        QChar first = line[start];
+        bool rawPrefix = (length == 1 && first == 'R')
+                || (length == 2 && (first == 'L' || first == 'u' || first == 'U')
+                    && line[start + 1] == 'R')
+                || (length == 3 && first == 'u' && line[start + 1] == '8'
+                    && line[start + 2] == 'R');
         if (rawPrefix && mCol < line.length() && line[mCol] == '"') {
             auto validDelimiterChar = [](QChar ch) {
                 return ch.isPrint() && ch != ' ' && ch != '(' && ch != ')' && ch != '\\';
@@ -112,27 +185,25 @@ PpToken PpTokenizer::next()
                 p++;
             }
             if (p < line.length() && line[p] == '(') {
-                int prefixLength = token.text.length();
-                token.kind = PpTokenKind::RawStringFragment;
-                token.text = line.mid(mCol - prefixLength, p - mCol + prefixLength + 1);
+                location.kind = PpTokenKind::RawStringFragment;
+                location.length = p + 1 - start;
                 mCol = p + 1;
                 mState = State::Raw;
                 mRawDelimiter = delimiter;
             }
-            // otherwise ill-formed; keep it an identifier token
         }
     } else if (ch.isDigit()) {
-        token = readNumber(line);
+        location = readNumber(line);
     } else if (ch == '"' || ch == '\'') {
-        token = readStringOrChar(line, ch);
+        location = readStringOrChar(line, ch);
     } else {
-        token = readPunct(line);
+        location = readPunct(line);
     }
-    mWhitespace.clear();
-    return token;
+    mWhitespaceLength = 0;
+    return location;
 }
 
-PpToken PpTokenizer::readWord(const QString &line)
+PpTokenLocation PpTokenizer::readWord(const QString &line)
 {
     int start = mCol;
     while (mCol < line.length()) {
@@ -141,10 +212,10 @@ PpToken PpTokenizer::readWord(const QString &line)
             break;
         mCol += length;
     }
-    return makeSimple(PpTokenKind::Identifier, line.mid(start, mCol - start));
+    return makeLocation(PpTokenKind::Identifier, mLine, start, mCol - start);
 }
 
-PpToken PpTokenizer::readNumber(const QString &line)
+PpTokenLocation PpTokenizer::readNumber(const QString &line)
 {
     // pp-number: digits plus letters/underscore/dot/digit separators,
     // and a sign after an exponent marker (e/E/p/P)
@@ -165,10 +236,10 @@ PpToken PpTokenizer::readNumber(const QString &line)
             break;
         }
     }
-    return makeSimple(PpTokenKind::Number, line.mid(start, mCol - start));
+    return makeLocation(PpTokenKind::Number, mLine, start, mCol - start);
 }
 
-PpToken PpTokenizer::readStringOrChar(const QString &line, QChar quote)
+PpTokenLocation PpTokenizer::readStringOrChar(const QString &line, QChar quote)
 {
     // strings and character literals do not cross line boundaries; an
     // unterminated literal runs to the end of the line
@@ -187,11 +258,12 @@ PpToken PpTokenizer::readStringOrChar(const QString &line, QChar quote)
     PpTokenKind kind = (quote == '"')
             ? PpTokenKind::StringLiteral
             : PpTokenKind::CharLiteral;
-    return makeSimple(kind, line.mid(start, mCol - start));
+    return makeLocation(kind, mLine, start, mCol - start);
 }
 
-PpToken PpTokenizer::readPunct(const QString &line)
+PpTokenLocation PpTokenizer::readPunct(const QString &line)
 {
+    int start = mCol;
     int length = 1;
     if (mCol+1<line.length()){
         QChar second = line[mCol+1];
@@ -249,10 +321,8 @@ PpToken PpTokenizer::readPunct(const QString &line)
             break;
         }
     }
-    QString result = line.mid(mCol, length);
-    PpToken token = makeSimple(PpTokenKind::Punct, result);
-    mCol+=length;
-    return token;
+    mCol += length;
+    return makeLocation(PpTokenKind::Punct, mLine, start, length);
 }
 
 static QVector<PpToken> tokenizeAll(const QString& text)

@@ -33,6 +33,7 @@ private slots:
     void test_empty_args();
     void test_condition_mode();
     void test_condition_macro_rescan();
+    void test_lazy_token_materialization();
 private:
     static PDefine makeDefine(const QString& name, const QString& args,
                               const QString& value);

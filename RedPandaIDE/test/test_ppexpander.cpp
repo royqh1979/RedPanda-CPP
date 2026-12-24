@@ -254,3 +254,27 @@ void TestPpExpander::test_condition_macro_rescan()
              "EXAMPLE_ ()(5-1-1) (5-1) (5)");
 }
 
+void TestPpExpander::test_lazy_token_materialization()
+{
+    QHash<QString, PDefine> defs{{"N", makeDefine("N", "", "12")}};
+    PpExpander expander([&defs](const QString &name) {
+        return defs.value(name, PDefine());
+    });
+
+    QStringList noMacroLines{"int value = \"N\"; Nx 12N;"};
+    PpTokenizer noMacroTokenizer(noMacroLines);
+    QString noMacroOutput;
+    PpTokenizer::resetMaterializationCountForTest();
+    expander.expandLine(noMacroTokenizer, noMacroOutput);
+    QCOMPARE(noMacroOutput, noMacroLines.first());
+    QCOMPARE(PpTokenizer::materializationCountForTest(), 0);
+
+    QStringList macroLines{"int before = 1; N int after;"};
+    PpTokenizer macroTokenizer(macroLines);
+    QString macroOutput;
+    PpTokenizer::resetMaterializationCountForTest();
+    expander.expandLine(macroTokenizer, macroOutput);
+    QCOMPARE(macroOutput, "int before = 1; 12 int after;");
+    QCOMPARE(PpTokenizer::materializationCountForTest(), 5);
+}
+
