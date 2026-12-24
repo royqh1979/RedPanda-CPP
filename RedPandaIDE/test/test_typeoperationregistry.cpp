@@ -14,7 +14,7 @@ void TestTypeOperationRegistry::test_container_iterator_and_subscript_operations
                 "  };\n"
                 "}\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/type_operations_container.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -80,7 +80,7 @@ void TestTypeOperationRegistry::test_callable_tuple_and_view_operations()
                 "  namespace views { struct elements {}; }\n"
                 "}\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/type_operations_callable.cpp";
     for (const DeclarationInfo &declaration : declarations)

@@ -13,7 +13,7 @@ void TestCppTypeResolver::test_type_resolver_binds_custom_template_members()
                 "  ValueType value();\n"
                 "};\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -58,7 +58,7 @@ void TestCppTypeResolver::test_type_resolver_applies_default_template_arguments(
                 "  reference front();\n"
                 "};\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -93,7 +93,7 @@ void TestCppTypeResolver::test_type_resolver_namespace_defaults_do_not_capture_c
                 "}\n"
                 "template<typename U> struct Caller { using type = N::Identity; };\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -217,7 +217,7 @@ void TestCppTypeResolver::test_type_resolver_resolves_multisegment_aliases()
                 "namespace Reopened { struct Value { using value_type = int; }; }\n",
                 declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -280,7 +280,7 @@ void TestCppTypeResolver::test_type_resolver_binds_dependent_base_members()
                 "  reference front();\n"
                 "};\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -326,7 +326,7 @@ void TestCppTypeResolver::test_type_resolver_reference_collapsing_and_cycles()
                 "using First = Second;\n"
                 "using Second = First;\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -399,7 +399,7 @@ void TestCppTypeResolver::test_type_resolver_selects_specializations_and_rebind(
                 "template<typename T> struct Ambiguous<T*> { using type = T; };\n"
                 "template<typename T> struct Ambiguous<const T> { using type = T; };\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -454,7 +454,7 @@ void TestCppTypeResolver::test_type_resolver_ignores_recursive_nonmatching_speci
                 "  struct hash<enable_helper<variant<Types...>, remove_const_t<Types>...>> {};\n"
                 "}\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/recursive_specialization.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -474,7 +474,7 @@ void TestCppTypeResolver::test_type_resolver_preserves_fixed_arguments_in_specia
                 "template<typename A> struct Vector<bool, A> { using reference = Vector; };\n",
                 declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -498,7 +498,7 @@ void TestCppTypeResolver::test_type_resolver_evaluates_static_const_member_defau
                 "template<typename T, bool = HasStorage<T>::value> struct Reference { using type = int; };\n"
                 "template<typename T> struct Reference<T, false> {};\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -528,7 +528,7 @@ void TestCppTypeResolver::test_type_resolver_evaluates_specialized_static_const_
                 "template<typename T, bool = HasStorage<T>::value> struct Reference { using type = int; };\n"
                 "template<typename T> struct Reference<T, false> {};\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -551,7 +551,7 @@ void TestCppTypeResolver::test_type_resolver_matches_nested_class_specialization
                 "template<typename T, bool = HasStorage<T>::value> struct Reference { using type = int; };\n"
                 "template<typename T> struct Reference<T, false> {};\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -575,7 +575,7 @@ void TestCppTypeResolver::test_type_resolver_matches_injected_specialization_def
                 "struct Reference { using type = int; };\n"
                 "template<typename T> struct Reference<T, false> {};\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -591,7 +591,7 @@ void TestCppTypeResolver::test_type_resolver_selects_specializations_across_reop
 {
     QVector<DeclarationInfo> declarations;
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     auto build = [&](const QString &text, const QString &fileName) {
         declarations.clear();
         QVERIFY(parseSyntaxText(text, declarations));
@@ -639,7 +639,7 @@ void TestCppTypeResolver::test_type_resolver_computes_bounded_traits()
                 "template<Lock L> struct LockDerived : LockBase<L> { using type = int; };\n",
                 declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -722,7 +722,7 @@ void TestCppTypeResolver::test_type_operations_resolve_container_and_iterator_ch
                 "  };\n"
                 "} }\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -785,7 +785,7 @@ void TestCppTypeResolver::test_type_operations_resolve_standard_range_views()
                 "}\n"
                 "class ToString { public: std::string operator()(int); };\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -829,7 +829,7 @@ void TestCppTypeResolver::test_inline_namespace_member_lookup()
     QVector<DeclarationInfo> declarations;
     QVERIFY(parseSyntaxText("namespace N { namespace Inner { int early; } inline namespace Inner { using String = int; } }", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     builder.build(declarations.first(), context);
@@ -849,7 +849,7 @@ void TestCppTypeResolver::test_reopened_namespace_lookup_checks_all_declarations
     QVector<DeclarationInfo> declarations;
     QVERIFY(parseSyntaxText("namespace N { int first; }", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext firstContext;
     firstContext.fileName = "/tmp/a.h";
     firstContext.boundaryAncestor = "/tmp/a.h";
@@ -875,7 +875,7 @@ void TestCppTypeResolver::test_namespace_using_lookup_prefers_declared_function(
                 "namespace std { using ::abort; }\n"
                 "using std::abort;\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -900,7 +900,7 @@ void TestCppTypeResolver::test_reopened_nested_namespace_lookup_checks_all_branc
                     "namespace N { namespace Inner { namespace Leaf {} } }",
                     declarations));
         StatementModel model;
-        CppStatementBuilder builder(model);
+        CppStatementBuilder builder(model, mTokenizer);
         StatementBuildContext context;
         context.fileName = "/tmp/base.h";
         context.boundaryAncestor = "/tmp/base.h";
@@ -949,7 +949,7 @@ void TestCppTypeResolver::test_reopened_nested_namespace_lookup_checks_all_branc
 void TestCppTypeResolver::test_namespace_lookup_transparency_and_scope_boundaries()
 {
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     QVector<DeclarationInfo> declarations;
     auto build = [&](const QString &text, const QString &fileName) {
         declarations.clear();
@@ -1015,7 +1015,7 @@ void TestCppTypeResolver::test_namespace_delete_does_not_reinsert_transparent_de
     QVERIFY(parseSyntaxText("namespace outer { namespace regular {"
                             " inline namespace abi { int value; } } }", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     context.boundaryAncestor = context.fileName;
@@ -1034,7 +1034,7 @@ void TestCppTypeResolver::test_namespace_delete_does_not_reinsert_transparent_de
 void TestCppTypeResolver::test_qualified_lookup_respects_lexical_and_local_scopes()
 {
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     QVector<DeclarationInfo> declarations;
     auto build = [&](const QString &text, const QString &fileName) {
         declarations.clear();
@@ -1094,7 +1094,7 @@ void TestCppTypeResolver::test_inherited_member_enumeration_and_access()
                 "struct PublicDerived : Base {};\n"
                 "struct ProtectedDerived : protected Base {};\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/inheritance.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1158,7 +1158,7 @@ void TestCppTypeResolver::test_const_member_with_nonmember_candidates()
                 "  friend Iterator operator+(int, Iterator) { return {}; }\n"
                 "};\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/const_member_with_nonmember.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1195,7 +1195,7 @@ void TestCppTypeResolver::test_type_resolver_evaluates_nothrow_invocable_for_fun
                 "template<typename T> struct Selector<T, true> { using type = std::string; };\n",
                 declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/nothrow_invocable.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1254,7 +1254,7 @@ void TestCppTypeResolver::test_type_resolver_matches_explicit_specialization_thr
                 "template<> struct Trait<std::string> { using type = std::string; };\n",
                 declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/alias_specialization.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1287,7 +1287,7 @@ void TestCppTypeResolver::test_type_resolver_evaluates_constructible_traits()
                 "struct NoDefault { NoDefault(int); };\n"
                 "struct Implicit {};\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/constructible.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1323,7 +1323,7 @@ void TestCppTypeResolver::test_type_resolver_evaluates_constructible_from_types(
                 "struct NoDefault { NoDefault(int); };\n"
                 "struct Implicit {};\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/constructible_types.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1384,7 +1384,7 @@ void TestCppTypeResolver::test_type_resolver_evaluates_copy_constructible_throug
                 "template<> struct Selector<true> { using type = std::string; };\n",
                 declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/copy_constructible.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1421,7 +1421,7 @@ void TestCppTypeResolver::test_type_resolver_evaluates_copy_constructible_in_inl
                 "template<> struct Selector<true> { using type = std::string; };\n",
                 declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/inline_copy_constructible.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1454,7 +1454,7 @@ void TestCppTypeResolver::test_type_resolver_evaluates_move_and_default_construc
                 "template<> struct Selector<true> { using type = std::string; };\n",
                 declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/move_default_constructible.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1491,7 +1491,7 @@ void TestCppTypeResolver::test_type_resolver_evaluates_invocable_r()
                 "template<> struct Selector<true> { using type = std::string; };\n",
                 declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/invocable_r.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1545,7 +1545,7 @@ void TestCppTypeResolver::test_type_resolver_evaluates_invocable_r_with_inherite
                 "template<> struct Selector<true> { using type = std::string; };\n",
                 declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/inherited_invocable_r.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1569,7 +1569,7 @@ void TestCppTypeResolver::test_type_resolver_expands_non_type_pack_arguments()
                 "template<bool B> struct Selector { using type = FalseType; };\n"
                 "template<> struct Selector<true> { using type = int; };\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/non_type_pack.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1619,7 +1619,7 @@ void TestCppTypeResolver::test_type_resolver_evaluates_logical_trait_single_valu
                 "template<bool B> struct Selector { using type = FalseType; };\n"
                 "template<> struct Selector<true> { using type = int; };\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/logical_single_values.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1666,7 +1666,7 @@ void TestCppTypeResolver::test_type_resolver_resolves_alias_to_clang_type_builti
                 "  template<typename T> using Reference = __add_lvalue_reference(T);\n"
                 "}\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/builtin_alias.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1705,7 +1705,7 @@ void TestCppTypeResolver::test_type_resolver_expands_base_aliases_and_specializa
                 "  template<typename T> struct shared_ptr : __shared_ptr_access<T> {};\n"
                 "}\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/base_aliases.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1742,7 +1742,7 @@ void TestCppTypeResolver::test_type_resolver_internal_member_interfaces()
                 "};\n"
                 "struct Derived : public Base { int action(); };\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/resolver_member_interfaces.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1848,7 +1848,7 @@ void TestCppTypeResolver::test_type_resolver_matches_function_specialization_pac
                 "template<typename T, typename U>\n"
                 "T* Function<R(Args...)>::target() { return nullptr; }\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/function_specialization_packs.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1899,7 +1899,7 @@ void TestCppTypeResolver::test_type_resolver_internal_binding_interfaces()
                 "int overloaded(int);\n"
                 "double overloaded(double);\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/resolver_binding_interfaces.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -2054,7 +2054,7 @@ void TestCppTypeResolver::test_type_resolver_ranks_partial_function_candidates()
                 "void variadic(int count, ...);\n"
                 "struct Logger { void log(int count, ...) const; };\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/resolver_partial_candidates.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -2113,7 +2113,7 @@ void TestCppTypeResolver::test_c_and_cpp_elaborated_type_lookup()
         StatementModel model;
         CppParsingOptions options;
         options.language = language;
-        CppStatementBuilder builder(model, options);
+        CppStatementBuilder builder(model, mTokenizer, options);
         StatementBuildContext context;
         context.fileName = language == ParserLanguage::C ? "/tmp/lookup.c" : "/tmp/lookup.cpp";
         for (const DeclarationInfo &declaration : declarations)
@@ -2168,7 +2168,7 @@ void TestCppTypeResolver::test_type_resolver_internal_type_and_lookup_interfaces
                 "  template<typename T> struct add_lvalue_reference {};\n"
                 "} }\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/resolver_type_lookup_interfaces.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -2266,7 +2266,7 @@ void TestCppTypeResolver::test_type_resolver_internal_constant_interfaces()
                 "template<bool B> requires (B) int constrained();\n", declarations,
                 CppVersion::Cpp20));
     StatementModel model;
-    CppStatementBuilder builder(model, {CppCompilerType::GCC, CppVersion::Cpp20});
+    CppStatementBuilder builder(model, mTokenizer, {CppCompilerType::GCC, CppVersion::Cpp20});
     StatementBuildContext context;
     context.fileName = "/tmp/resolver_constant_interfaces.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -2383,7 +2383,7 @@ void TestCppTypeResolver::test_type_resolver_matches_alias_patterns_structurally
                 "  template<typename T> using Cycle = Cycle<T>;\n"
                 "} }\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/structural_alias_matching.cpp";
     for (const DeclarationInfo &declaration : declarations)

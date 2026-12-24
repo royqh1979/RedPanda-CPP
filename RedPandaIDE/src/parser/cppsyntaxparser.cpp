@@ -645,8 +645,10 @@ bool CppSyntaxParser::parseFor(DeclarationInfo &result)
             && mDeclarationParser.parseDeclarator(loopVariable)
             && mCursor.consume(":")) {
         result.declarators.append(loopVariable);
+        CppTokenCursor::Checkpoint expressionStart = mCursor.checkpoint();
         result.rangeExpressionPosition = mCursor.current().position;
         result.rangeExpression = readUntil({")"});
+        result.rangeExpressionTokens = {expressionStart.index, mCursor.index()};
         mCursor.consume(")");
         return parseStatementBody(result);
     }
@@ -670,8 +672,10 @@ bool CppSyntaxParser::parseFor(DeclarationInfo &result)
             && mCursor.consume(":")) {
         result.specifiers = rangeSpecifiers;
         result.declarators.append(rangeVariable);
+        CppTokenCursor::Checkpoint expressionStart = mCursor.checkpoint();
         result.rangeExpressionPosition = mCursor.current().position;
         result.rangeExpression = readUntil({")"});
+        result.rangeExpressionTokens = {expressionStart.index, mCursor.index()};
         mCursor.consume(")");
         return parseStatementBody(result);
     }

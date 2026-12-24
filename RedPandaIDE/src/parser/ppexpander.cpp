@@ -110,12 +110,13 @@ int PpExpander::expandLine(PpTokenizer &input, QString &outText)
             if (location.kind != PpTokenKind::Identifier)
                 continue;
             QString name = input.textForLookup(location);
-            if (!mLookup(name))
+            PDefine define = mLookup(name);
+            if (!define)
                 continue;
             prefix = input.prefixBefore(location);
             expandSuffix = true;
             PpToken token = input.materialize(location);
-            linesConsumed += processToken(token, out, pendingWhitespace);
+            linesConsumed += processToken(token, out, pendingWhitespace, define);
             continue;
         }
         PpToken token = nextToken();
@@ -177,7 +178,8 @@ QVector<PpToken> PpExpander::expandTokens(const QVector<PpToken> &tokens)
 
 int PpExpander::processToken(const PpToken &token,
                              QVector<PpToken> &out,
-                             QString &pendingWhitespace)
+                             QString &pendingWhitespace,
+                             const PDefine &knownDefine)
 {
     if (token.kind != PpTokenKind::Identifier) {
         out.append(withPendingWs(token, pendingWhitespace));
@@ -222,7 +224,7 @@ int PpExpander::processToken(const PpToken &token,
             return 0;
         }
     }
-    PDefine define = mLookup(token.text);
+    PDefine define = knownDefine ? knownDefine : mLookup(token.text);
     if (mConditionMode && mRefSink
             && token.text != QLatin1String("true")
             && token.text != QLatin1String("false"))

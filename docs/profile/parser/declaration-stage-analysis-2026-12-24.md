@@ -6,7 +6,7 @@
 
 - `Preprocess`、`Tokenize`、`Declaration 合计` 和 `完整 Parse` 是一次计时区间，不受该分项截断影响。
 - 所有历史 `Parse declarations`/`Build statements` 数值都只能视为低估值，不得用于阶段占比、缺口分析或精确收益归因。
-- 当前代码中的分项累计方式尚未修正；后续 Declaration 工作必须先改为纳秒累计，不应再重复排查已经解释的时间缺口。
+- 分项累计已在增量性能优化分支改为纳秒；后续 Declaration 工作不得再使用逐次整数毫秒累加，也不应再重复排查已经解释的时间缺口。
 
 ## 2. 根因与证据
 

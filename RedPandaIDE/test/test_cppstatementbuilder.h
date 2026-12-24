@@ -33,6 +33,7 @@ private slots:
     void test_statement_builder_distinguishes_class_body_from_variable();
     void test_statement_builder_class_trailing_initializer_preserves_body_scope();
     void test_function_scopes_auto_loops_catch_and_using();
+    void test_auto_inference_nested_templates_and_multiple_declarators();
     void test_lambda_inference_preserves_source_position();
     void test_lambda_scope_registration_precedes_body();
     void test_normalized_template_function_signatures();

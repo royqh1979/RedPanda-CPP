@@ -379,8 +379,9 @@ qlonglong evaluateIntegerConstant(const QString &text, const QHash<QString, qlon
 }
 }
 
-CppStatementBuilder::CppStatementBuilder(StatementModel &model, const CppParsingOptions &options)
-    : mModel(model), mOptions(options),
+CppStatementBuilder::CppStatementBuilder(StatementModel &model, const CppTokenizer &tokenizer,
+                                         const CppParsingOptions &options)
+    : mModel(model), mTokenizer(tokenizer), mOptions(options),
       mTypeResolver(model, nullptr, options), mTypeOperations(mTypeResolver),
       mExpressionEvaluator(model, mTypeResolver, mTypeOperations)
 {
@@ -991,26 +992,20 @@ PStatement CppStatementBuilder::createStatement(const DeclarationInfo &declarati
             && !declaration.structuredBinding
             && (kind == StatementKind::Variable || kind == StatementKind::GlobalVariable
                 || kind == StatementKind::LocalVariable)) {
-        QString expression = declaration.rangeExpression.isEmpty()
-                ? declarator.initializerText : declaration.rangeExpression;
-        if (declaration.rangeExpression.isEmpty()
-                && !declarator.initializerEvaluationText.isEmpty())
-            expression = declarator.initializerEvaluationText;
-        if (!expression.isEmpty()) {
+        bool rangeFor = declaration.rangeExpressionTokens.isValid();
+        TokenRange expressionTokens = rangeFor
+                ? declaration.rangeExpressionTokens : declarator.initializerTokens;
+        if (expressionTokens.isValid() && expressionTokens.start < expressionTokens.end) {
             StatementBuilderProfileScope autoProfileScope(statementBuilderProfile.autoTypeNs);
-            CppTokenizer tokenizer;
-            tokenizer.tokenize(expression.split('\n'));
-            tokenizer.relocateTokens(context.fileName, declaration.rangeExpression.isEmpty()
-                                     ? declarator.initializerPosition : declaration.rangeExpressionPosition);
             PStatement evaluationContext = context.parentScope;
-            if (!declaration.rangeExpression.isEmpty() && evaluationContext)
+            if (rangeFor && evaluationContext)
                 evaluationContext = evaluationContext->parentScope.lock();
             CppTypeResolver::EvaluationContext evaluation;
-            EvalResult evaluated = mExpressionEvaluator.evaluate(tokenizer, evaluationContext,
-                                                                 &evaluation);
+            EvalResult evaluated = mExpressionEvaluator.evaluate(mTokenizer, expressionTokens,
+                                                                 evaluationContext, &evaluation);
             if (evaluated.isValid()) {
                 TypeInfo initializerType = evaluated.type;
-                if (!declaration.rangeExpression.isEmpty()) {
+                if (rangeFor) {
                     bool reference = !declarator.derivations.isEmpty()
                             && (declarator.derivations.first().kind == TypeDerivationKind::LvalueReference
                                 || declarator.derivations.first().kind == TypeDerivationKind::RvalueReference);

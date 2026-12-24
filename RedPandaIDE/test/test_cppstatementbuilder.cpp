@@ -122,7 +122,7 @@ void TestCppStatementBuilder::test_statement_builder_expands_declarators_and_typ
     QCOMPARE(declarations.count(), 1);
 
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     builder.build(declarations.first(), context);
@@ -167,7 +167,7 @@ void TestCppStatementBuilder::test_statement_builder_builds_elaborated_class_dec
     QCOMPARE(declarations.count(), 3);
 
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/elaborated_class.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -211,7 +211,7 @@ void TestCppStatementBuilder::test_statement_builder_cpp_named_typedef_redeclara
                 "struct Standalone { int value; };\n"
                 "using UnknownAlias = MissingType;", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/cpp_named_typedef.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -267,7 +267,7 @@ void TestCppStatementBuilder::test_statement_builder_c_named_typedef_identities(
     StatementModel model;
     CppParsingOptions options;
     options.language = ParserLanguage::C;
-    CppStatementBuilder builder(model, options);
+    CppStatementBuilder builder(model, mTokenizer, options);
     StatementBuildContext context;
     context.fileName = "/tmp/c_named_typedef.c";
     for (const DeclarationInfo &declaration : declarations)
@@ -328,7 +328,7 @@ void TestCppStatementBuilder::test_statement_builder_typedef_type_source_ranges(
     StatementModel model;
     CppParsingOptions options;
     options.language = ParserLanguage::C;
-    CppStatementBuilder builder(model, options);
+    CppStatementBuilder builder(model, mTokenizer, options);
     StatementBuildContext context;
     context.fileName = "/tmp/typedef_ranges.c";
     for (const DeclarationInfo &declaration : declarations)
@@ -369,7 +369,7 @@ void TestCppStatementBuilder::test_statement_builder_typedef_type_source_ranges(
                 "typedef class tagCppNode { int value; } CppNode;\n"
                 "typedef enum class tagScopedState { idle } ScopedState;", declarations));
     StatementModel cppModel;
-    CppStatementBuilder cppBuilder(cppModel);
+    CppStatementBuilder cppBuilder(cppModel, mTokenizer);
     for (const DeclarationInfo &declaration : declarations)
         cppBuilder.build(declaration, context);
     PStatement cppType = findStatement(cppModel.childrenStatements(), "tagCppNode");
@@ -395,7 +395,7 @@ void TestCppStatementBuilder::test_statement_builder_anonymous_typedef_derivatio
                 "typedef union { int unionValue; } *UnionPtr;\n"
                 "typedef enum { AnonymousEnumerator } *EnumPtr;", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/anonymous_typedef_derivations.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -445,7 +445,7 @@ void TestCppStatementBuilder::test_statement_builder_names_anonymous_typedef_typ
     QCOMPARE(declarations.first().declarators.count(), 2);
 
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     builder.build(declarations.first(), context);
@@ -473,7 +473,7 @@ void TestCppStatementBuilder::test_statement_builder_distinguishes_anonymous_typ
                 "typedef struct { int second; } Second;", declarations));
     QCOMPARE(declarations.count(), 2);
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -506,7 +506,7 @@ void TestCppStatementBuilder::test_statement_builder_names_anonymous_variable_ty
     QVector<DeclarationInfo> declarations;
     QVERIFY(parseSyntaxText("struct { int xxx; } test;", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     builder.build(declarations.first(), context);
@@ -533,7 +533,7 @@ void TestCppStatementBuilder::test_statement_builder_names_anonymous_enum_types(
     QVERIFY(parseSyntaxText("typedef enum { A } E;\nenum { B } e;", declarations));
     QCOMPARE(declarations.count(), 2);
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -580,7 +580,7 @@ void TestCppStatementBuilder::test_statement_builder_preserves_function_and_acce
                 "static int internal;\n", declarations));
 
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -656,7 +656,7 @@ void TestCppStatementBuilder::test_statement_builder_preserves_scopes_positions_
                 "}\n", declarations));
 
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/include.h";
     context.boundaryAncestor = "/tmp/main.cpp";
@@ -719,7 +719,7 @@ void TestCppStatementBuilder::test_statement_builder_assigns_out_of_line_special
                 "  template<typename T> int C<T>::operator()(int value) const { return value; }\n"
                 "}\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -765,7 +765,7 @@ void TestCppStatementBuilder::test_statement_builder_assigns_out_of_line_special
                 "template<typename T> N::InlineC<T>::InlineC() {}\n",
                 declarations));
     StatementModel inlineModel;
-    CppStatementBuilder inlineBuilder(inlineModel);
+    CppStatementBuilder inlineBuilder(inlineModel, mTokenizer);
     for (const DeclarationInfo &declaration : declarations)
         inlineBuilder.build(declaration, context);
 
@@ -792,7 +792,7 @@ void TestCppStatementBuilder::test_statement_builder_merges_forward_class_with_d
                 "template<typename T, typename U = T> class C;\n"
                 "template<typename T, typename U> class C : Base<U> {};\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -817,7 +817,7 @@ void TestCppStatementBuilder::test_statement_model_owns_statements_and_weak_inde
     QVector<DeclarationInfo> declarations;
     QVERIFY(parseSyntaxText("int value;", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     QList<std::weak_ptr<AbstractStatement>> built = builder.build(declarations.first(), context);
@@ -865,7 +865,7 @@ void TestCppStatementBuilder::test_statement_builder_preserves_array_suffixes()
     QVector<DeclarationInfo> declarations;
     QVERIFY(parseSyntaxText("int values[2];", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     builder.build(declarations.first(), context);
@@ -890,7 +890,7 @@ void TestCppStatementBuilder::test_statement_builder_registers_nested_body_scope
     const DeclarationInfo &methodDeclaration = classDeclaration.children.first();
 
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     ParsedFileInfo fileInfo("/tmp/main.cpp");
     StatementBuildContext context;
     context.fileName = fileInfo.fileName();
@@ -919,7 +919,7 @@ void TestCppStatementBuilder::test_statement_builder_scope_uses_recovered_file_e
     QVector<DeclarationInfo> declarations;
     QVERIFY(parseSyntaxText("int main(){ int value;", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     ParsedFileInfo fileInfo("/tmp/main.cpp");
     StatementBuildContext context;
     context.fileName = fileInfo.fileName();
@@ -938,7 +938,7 @@ void TestCppStatementBuilder::test_statement_builder_distinguishes_class_body_fr
     QVector<DeclarationInfo> declarations;
     QVERIFY(parseSyntaxText("struct S {} value;", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     builder.build(declarations.first(), context);
@@ -957,7 +957,7 @@ void TestCppStatementBuilder::test_statement_builder_distinguishes_class_body_fr
                 "void f() { struct Local { ~Local() {} } value(this); }",
                 declarations));
     StatementModel localModel;
-    CppStatementBuilder localBuilder(localModel);
+    CppStatementBuilder localBuilder(localModel, mTokenizer);
     localBuilder.build(declarations.first(), context);
 
     PStatement function = findStatement(localModel.childrenStatements(), "f");
@@ -987,7 +987,7 @@ void TestCppStatementBuilder::test_statement_builder_class_trailing_initializer_
     QCOMPARE(declarations.count(), 1);
 
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     ParsedFileInfo fileInfo("/tmp/class_trailing_initializer.cpp");
     StatementBuildContext context;
     context.fileName = fileInfo.fileName();
@@ -1055,7 +1055,7 @@ void TestCppStatementBuilder::test_function_scopes_auto_loops_catch_and_using()
                 "  auto text2 = string();\n"
                 "}\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     ParsedFileInfo fileInfo("/tmp/main.cpp");
     StatementBuildContext context;
     context.fileName = fileInfo.fileName();
@@ -1133,6 +1133,41 @@ void TestCppStatementBuilder::test_function_scopes_auto_loops_catch_and_using()
 }
 
 
+void TestCppStatementBuilder::test_auto_inference_nested_templates_and_multiple_declarators()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "template<typename T> struct Box { using value_type = T; };\n"
+                "template<typename T> Box<T> makeBox();\n"
+                "auto nested = makeBox<Box<int>>();\n"
+                "auto first = 1, second = 2.0;\n"
+                "auto callback = [](int value) { return value; };",
+                declarations));
+    StatementModel model;
+    CppStatementBuilder builder(model, mTokenizer);
+    StatementBuildContext context;
+    context.fileName = "/tmp/main.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+
+    PStatement nested = findStatement(model.childrenStatements(), "nested");
+    QVERIFY(nested);
+    QCOMPARE(statementType(nested), "Box<Box<int>>");
+    QCOMPARE(statementType(findStatement(model.childrenStatements(), "first")), "int");
+    QCOMPARE(statementType(findStatement(model.childrenStatements(), "second")), "double");
+
+    PStatement callback = findStatement(model.childrenStatements(), "callback");
+    QVERIFY(callback);
+    PStatement lambda = std::dynamic_pointer_cast<Statement>(callback)->typeInfo.declaration.lock();
+    QVERIFY(lambda);
+    QCOMPARE(lambda->kind, StatementKind::Lambda);
+    PStatement call = findStatement(std::dynamic_pointer_cast<Statement>(lambda)->children,
+                                   "operator()");
+    QVERIFY(call);
+    QCOMPARE(statementType(call), "int");
+}
+
+
 void TestCppStatementBuilder::test_lambda_inference_preserves_source_position()
 {
     QVector<DeclarationInfo> declarations;
@@ -1141,7 +1176,7 @@ void TestCppStatementBuilder::test_lambda_inference_preserves_source_position()
                 "auto mutableCallback = [](int value) mutable { return value; };",
                 declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1198,7 +1233,7 @@ void TestCppStatementBuilder::test_lambda_scope_registration_precedes_body()
                 "void run(){ auto callback=[](int value){ if(value){int local=value;} int after=value; }; }",
                 declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     ParsedFileInfo fileInfo("/tmp/lambda_scope.cpp");
     StatementBuildContext context;
     context.fileName = fileInfo.fileName();
@@ -1235,7 +1270,7 @@ void TestCppStatementBuilder::test_normalized_template_function_signatures()
                 "  void f(Container<T> values, T (&items)[Size], int extra);\n"
                 "}\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1265,7 +1300,7 @@ void TestCppStatementBuilder::test_nested_namespace_declaration()
     QVector<DeclarationInfo> declarations;
     QVERIFY(parseSyntaxText("namespace A::B::C { int value; }", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     builder.build(declarations.first(), context);
@@ -1288,7 +1323,7 @@ void TestCppStatementBuilder::test_template_forward_declaration_with_default_arg
 {
     for (bool inlineFirst : {false, true}) {
         StatementModel model;
-        CppStatementBuilder builder(model);
+        CppStatementBuilder builder(model, mTokenizer);
         QVector<DeclarationInfo> declarations;
         PStatement inlineNamespace;
         auto build = [&](const QString &text, const QString &fileName,
@@ -1394,7 +1429,7 @@ void TestCppStatementBuilder::test_scope_recovery_preserves_following_declaratio
                 "namespace N { class C { int value; public: constexpr C() : value() { } }; }\n"
                 "int after;", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/recovery.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1415,7 +1450,7 @@ void TestCppStatementBuilder::test_integer_constant_expression_invalid_division(
                 " unknownDivisor = 1 / unknown, unknownModulo = 1 % unknown, valid = 3 };",
                 declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/enum.cpp";
     builder.build(declarations.first(), context);
@@ -1445,7 +1480,7 @@ void TestCppStatementBuilder::test_deduction_guides_are_consumed_without_stateme
                 "} }\n"
                 "auto make_value(int) -> int;", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/guides.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1475,7 +1510,7 @@ void TestCppStatementBuilder::test_unscoped_enumerators_have_outer_and_enum_scop
                 "enum Color { red, green = 4, blue };\n"
                 "enum class Scoped { value };\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/enum_scopes.cpp";
     for (const DeclarationInfo &declaration : declarations)
