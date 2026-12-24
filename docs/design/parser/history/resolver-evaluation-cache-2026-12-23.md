@@ -30,7 +30,7 @@
 ## 实施结果（2026-12-23）
 
 - 新增缓存命中测试在旧实现上失败，新实现通过；Release/Debug 全量 CTest 均 7/7 通过。
-- 9 轮 Statement 均为 61356；Build statements 中位数 72 → 71 ms，区间重叠，没有稳定 Parse 收益。
+- 9 轮 Statement 均为 61356；旧 Build statements 中位数 72 → 71 ms 使用低估分项口径，不用于归因；完整 Parse 没有稳定收益。
 - 容器、运算符、algorithm 三组 Eval 的场景中位数总和分别变化 +1.12%、+1.07%、-1.44%，方向不一致，整体性能基本持平。
 - 详细插桩确认 `resolveType` 3657 → 3495 次、声明查找 5827 → 5566 次、绑定建立 1813 → 1668 次；结论限于减少重复操作，不宣称端到端提速。
 - 原始数据、阶段中位数和限制见 `../../../profile/parser/resolver-evaluation-cache-result.md`。

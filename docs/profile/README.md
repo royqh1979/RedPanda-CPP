@@ -34,6 +34,7 @@
 - `parser/declaration-pattern-baseline.md` — 声明期特化模式范围的 parse/eval 对照。
 - `parser/std-function-eval-baseline.md` — `std::function` 调用与赋值的求值基线、热点和复现方法。
 - `parser/bits-stdcpp-parse-baseline.md` — GCC 15.3 与 Clang 23.1.5 分开测量的 `bits/stdc++.h` 完整解析基线、阶段成本与头文件热点。
+- `parser/declaration-stage-analysis-2026-12-24.md` — Declaration 整数毫秒累计缺陷、纳秒复核后的真实结构、已排除候选及历史结论影响。
 - `parser/parse-hotspots-2026-12-23.md` — 当前完整 Parse 的声明 self-time、预处理器、Tokenizer、Statement/Resolver 热点及分步优化候选。
 - `parser/preprocessor-lazy-tokenization-result.md` — 普通行位置扫描、首个宏后才物化 Token 的 9 轮交替 A/B 与收益边界。
 - `parser/macro-argument-preexpansion-reuse-result.md` — 单次函数宏调用内复用参数预展开结果的调用次数验证及性能持平结论。

@@ -41,7 +41,7 @@ windows.h 场景中，guiddef.h 实际进入 7 次，ancestor 均为 windows.h�
 
 ## bits/stdc++.h Parse 验收
 
-同样交替运行 9 轮，单位均为 ms：
+同样交替运行 9 轮，单位均为 ms。`Parse declarations`/`Build statements` 使用旧整数毫秒累计口径，只作历史记录，不用于精确归因；完整 Parse、Statement 和失效耗时不受此问题影响（见 `declaration-stage-analysis-2026-12-24.md`）：
 
 | 版本 | Preprocess | Tokenize | Parse declarations | Build statements | Declaration 合计 | 完整 Parse | Statement |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |

@@ -4,7 +4,7 @@
 
 Builder 直接沿递归构建关系传递 `parentScopeIndex`，移除了按 parent Statement 全表查找父作用域的实现；Lambda 同时改为先登记 `operator()` body scope，再构建 children。该顺序修复保证离开 Lambda 内的嵌套 Block 后，后续位置仍能沿父索引查回 Lambda 作用域。
 
-GCC 15.3 `bits/stdc++.h` 的 9 轮交替 A/B 中，`Build statements` 中位数由 **88 ms 降至 76 ms**，减少 **12 ms（13.6%）**；两边范围分别为 83–93 ms 和 73–79 ms，阶段收益稳定。完整 Parse 中位数由 **1045 ms 降至 1034 ms**，减少 **11 ms（约 1.1%）**，但两边总耗时范围重叠，不能把插桩测得的 13.2 ms 父查找成本直接等同于端到端收益。
+GCC 15.3 `bits/stdc++.h` 的 9 轮交替 A/B 曾记录 `Build statements` 中位数 **88 → 76 ms**。2026-12-24 复核发现该分项使用逐声明整数毫秒累加，存在截断，因此 **12 ms / 13.6% 的阶段收益结论撤回，不再作为有效证据**。完整 Parse 中位数 **1045 → 1034 ms** 仍是历史观测，但两边总耗时范围重叠，不能证明固定端到端收益；独立插桩测得的父查找 self-time 约 13.2 ms 仅说明原操作成本上限。详见 `declaration-stage-analysis-2026-12-24.md`。
 
 ## 测量方法
 
@@ -28,7 +28,7 @@ GCC 15.3 `bits/stdc++.h` 的 9 轮交替 A/B 中，`Build statements` 中位数�
 | 9 | 1063 | 1052 | 93 | 74 |
 | **中位数** | **1045** | **1034** | **88** | **76** |
 
-候选在 8/9 轮中当轮完整 Parse 较快，第 8 轮慢 8 ms。总耗时噪声来自其它阶段，因此结论以 Build statements 的稳定下降为主，完整 Parse 只报告实际中位数，不外推固定节省比例。
+候选在 8/9 轮中当轮完整 Parse 较快，第 8 轮慢 8 ms。旧 Build statements 分项使用截断累计，不再作为主结论；完整 Parse 只报告实际中位数，不外推固定节省比例。
 
 ## 各阶段中位数
 

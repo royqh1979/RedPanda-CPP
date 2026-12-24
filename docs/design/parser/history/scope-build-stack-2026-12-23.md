@@ -39,6 +39,6 @@
 ## 实施结果（2026-12-23）
 
 - Release/Debug 全量 CTest 均 7/7 通过，StatementBuilder 均 34/34 通过。
-- 9 轮中 Statement 均为 61356；Build statements 中位数由 88 ms 降至 76 ms，采样区间不重叠。
-- 完整 Parse 中位数由 1045 ms 降至 1034 ms，提升约 1.1%；总耗时区间仍有重叠，不宣称固定端到端收益。
+- 9 轮中 Statement 均为 61356；旧记录中的 Build statements 88 → 76 ms 使用逐声明整数毫秒累计，2026-12-24 已撤回其阶段收益结论，不作为有效性能证据。
+- 完整 Parse 中位数由 1045 ms 降至 1034 ms；总耗时区间重叠，不宣称固定端到端收益。分项计时问题见 `../../../profile/parser/declaration-stage-analysis-2026-12-24.md`。
 - 原始样本、阶段中位数和测量限制见 `../../../profile/parser/scope-build-stack-result.md`。

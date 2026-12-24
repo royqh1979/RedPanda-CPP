@@ -42,7 +42,7 @@ Release 和 Debug 全量回归均为 **7/7 通过**。
 
 ## 4. 标准库 Parse 验收
 
-GCC 15.3/libstdc++，主文件包含 `bits/stdc++.h`。基线和修改后各运行三次，表中为中位数，单位 ms。
+GCC 15.3/libstdc++，主文件包含 `bits/stdc++.h`。基线和修改后各运行三次，表中为中位数，单位 ms。声明解析/构建分项为旧整数毫秒累计低估值，不参与结论；完整 Parse 和 Statement 不受影响，详见 `../parser/declaration-stage-analysis-2026-12-24.md`。
 
 | 版本 | Preprocess | Tokenize | Parse declarations | Build statements | Declaration 合计 | 完整 Parse | Statement |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |

@@ -1,5 +1,7 @@
 # 普通行惰性 Token 物化优化结果
 
+> 表中 `Parse declarations`/`Build statements` 是旧整数毫秒累计口径的低估值，不参与本优化归因；Preprocess、Declaration 合计、完整 Parse 和 Statement 不受影响。详见 `declaration-stage-analysis-2026-12-24.md`。
+
 ## 1. 场景与方法
 
 - 基线：`56c588a7`；候选：`feature/preprocessor-lazy-tokenization`。

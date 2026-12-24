@@ -52,7 +52,7 @@ Macro Statement 来自预处理输出 token，不是 `ParsedFileInfo::defines()`
 
 **性能测量必须直接运行 Release 可执行文件，不能在 gdb 下计时。** Windows 下直接运行时，Qt 的 `qWarning()` 默认可能只发往调试器；设置 `QT_FORCE_STDERR_LOGGING=1` 后可在终端取得日志。此前 gdb 下得到的 12.7 秒 `<string>`、89.5 秒完整验收、63 秒 replay 和 21 秒销毁等数据均受调试器干扰，不能用于性能结论或优化前后比较。
 
-`DECLARATION_PROFILE`、`MERGE_DECLARATION_PROFILE` 等详细 profile 默认关闭，只在显式设置 `REDPANDA_PARSER_PROFILE=1` 时启用。嵌套细项计时本身会显著增加开销，优化前后对比必须使用未启用详细 profile 的运行；细项计时使用 `QElapsedTimer::nsecsElapsed()` 累计，不能用逐次 `restart()` 的毫秒取整，否则大量微秒级操作会被错误记为 0。
+`DECLARATION_PROFILE`、`MERGE_DECLARATION_PROFILE` 等详细 profile 默认关闭，只在显式设置 `REDPANDA_PARSER_PROFILE=1` 时启用。嵌套细项计时本身会显著增加开销，优化前后对比必须使用未启用详细 profile 的运行；细项计时使用 `QElapsedTimer::nsecsElapsed()` 累计，不能用逐次 `restart()` 的毫秒取整，否则大量微秒级操作会被错误记为 0。2026-12-24 复核发现 `PARSE_TIMING` 的声明解析/构建分项仍违反了这一约定，相关历史分项已统一标记为低估值，见 `../../../profile/parser/declaration-stage-analysis-2026-12-24.md`。
 
 Direct Release、设置 `QT_FORCE_STDERR_LOGGING=1`、未启用详细 profile 的当前有效实测结果：
 

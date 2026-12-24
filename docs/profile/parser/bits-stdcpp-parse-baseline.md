@@ -1,5 +1,7 @@
 # bits/stdc++.h 完整解析性能基线
 
+> **2026-12-24 分项口径警告：** 本文历史表格中的 `Parse declarations` 和 `Build statements` 使用逐声明整数毫秒累加，均为低估值，不得用于阶段占比或收益归因；`Declaration 合计`、其它阶段和完整 Parse 不受此问题影响。修正证据与真实结构见 `declaration-stage-analysis-2026-12-24.md`。
+
 ## 1. 场景与方法
 
 - 第 5 节旧对照提交：`48119372 Fix std::function evaluation`；最新验收工作区见第 9 节。

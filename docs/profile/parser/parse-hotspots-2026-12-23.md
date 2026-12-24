@@ -1,5 +1,7 @@
 # 2026-12-23 Parser 完整 Parse 热点分析
 
+> **2026-12-24 复核：** 本文第 2 节的 `Parse declarations`/`Build statements` 以及所有基于旧分项差值的缺口判断已失效，根因是逐声明整数毫秒截断。顶层失败、析构和循环控制也已在后续复核中排除，不要重复测量。真实结构和后续顺序见 `declaration-stage-analysis-2026-12-24.md`；Preprocess、Tokenize、Declaration 合计和完整 Parse 仍有效。
+
 ## 1. 场景与方法
 
 - 当前工作区包含 C/C++ typedef 身份处理和 Builder 不解析 alias RHS 的实现。
@@ -69,7 +71,7 @@ Tokenizer 插桩下：`addToken` 43.5 ms / 677948 次、Preprocessor token 27.5 
 原实现按 parent Statement 正向扫描全部节点。最终方案没有只做反向扫描，而是利用 Builder 的递归构建关系直接传递 `parentScopeIndex`，并统一祖先先登记、后代后构建的顺序；Lambda 的登记顺序错误也一并修正。
 
 - 插桩测得原父查找成本为 13.2 ms / 14661 次插入，只用于确定优化上限。
-- 9 轮无插桩交替 A/B 中，Build statements 中位数减少 12 ms，完整 Parse 中位数减少 11 ms；总耗时区间仍有重叠。
+- 旧记录中的 Build statements 减少 12 ms 使用错误累计口径，已撤回；完整 Parse 中位数减少 11 ms 仍区间重叠，不能证明固定收益。
 - Statement 数量保持 61356，Release/Debug 全量回归通过。
 - 结果见 `scope-build-stack-result.md`，已实施方案见 `../../design/parser/history/scope-build-stack-2026-12-23.md`。
 
@@ -81,11 +83,13 @@ Tokenizer 插桩下：`addToken` 43.5 ms / 677948 次、Preprocessor token 27.5 
 - 必须覆盖 `explicit`、`constexpr`、类内/类外、限定名、模板、析构函数、操作符及 deduction guide。
 - 不与 Scope 优化合在同一提交，否则无法区分收益和回归。
 
-### C. 先补测量，再决定是否优化
+### C. 后续测量（2026-12-24 更新）
 
-- 声明失败路径按阶段记录 inclusive/self-time，判断 13663 次失败的实际成本。
+- 声明分项先改为纳秒累计；旧“缺口”已证明主要来自整数毫秒截断，不再重复排查。
+- 顶层失败路径已测得约 0.74 ms，不再把 13659 次内部失败作为优化候选。
+- 下一步拆 `CppSyntaxParser` 和 `parseDeclarator` 内部 self-time，不再重复 Parser/DeclarationInfo 析构或循环控制。
 - Preprocessor 增加 self-time，区分 include、宏展开、条件表达式和文件读取的直接成本。
-- 声明合并拆分为候选查找与属性合并。
+- 声明合并拆分为候选查找与属性合并；auto 分开测 Tokenize/Eval。
 - Tokenizer 测量分配、扩容和 QString 拷贝后再考虑 reserve 或存储结构调整。
 
 暂不建议：跳过 auto 推导、在构建期直接复用查询期缓存、按 STL 名称特判、减少必要 Statement 或放宽错误声明识别。这些做法可能降低数字，但会直接破坏正确性。

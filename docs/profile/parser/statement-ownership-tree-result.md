@@ -20,6 +20,8 @@ StatementModel 的全局扁平 `StatementList mStatements`、`statements()` 和 
 
 环境：Windows，Qt 5.15.18 static Release，GCC 15.3 + libstdc++，C++17。基线为 `3654ac1f`，候选为 `refactor/statement-ownership-tree` 工作区。两边预热后交替运行 9 轮，设置 `LC_ALL=C`，关闭详细 profile。Statement 每轮均为 **61356**。
 
+> 下列 `Parse declarations`/`Build statements` 为旧整数毫秒累计低估值，只保留为历史记录，不用于精确归因；完整 Parse 基本持平的结论不受影响。见 `declaration-stage-analysis-2026-12-24.md`。
+
 | 轮次 | 基线完整 Parse | 候选完整 Parse | 基线 Build statements | 候选 Build statements |
 | --- | ---: | ---: | ---: | ---: |
 | 1 | 996 | 972 | 76 | 63 |

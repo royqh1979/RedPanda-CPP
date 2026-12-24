@@ -21,6 +21,8 @@
 
 环境：Windows，Qt 5.15.18 static Release，GCC 15.3 + libstdc++，C++17。基线为 `8d4f0fb2`，候选为 `perf/resolver-evaluation-cache` 工作区。两边各预热一次，再交替运行 9 轮；直接运行 Release，设置 `LC_ALL=C`，不启用详细 profile。
 
+> 下列声明解析/构建分项为旧整数毫秒累计低估值；1 ms 的 Build statements 差异不得用于归因。完整 Parse 和独立 Eval 结论不受此问题影响。见 `declaration-stage-analysis-2026-12-24.md`。
+
 | 轮次 | 基线完整 Parse | 候选完整 Parse | 基线 Build statements | 候选 Build statements |
 | --- | ---: | ---: | ---: | ---: |
 | 1 | 1038 | 1019 | 64 | 68 |
