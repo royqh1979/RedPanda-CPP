@@ -84,7 +84,8 @@ private:
     // input lines consumed (only > 0 for multi-line invocations).
     int processToken(const PpToken& token,
                      QVector<PpToken>& out,
-                     QString& pendingWhitespace);
+                     QString& pendingWhitespace,
+                     const PDefine &knownDefine = {});
     PpToken withPendingWs(const PpToken& token, QString& pendingWhitespace);
     int expandFunctionLike(const PpToken& openParen,
                            const PpToken& nameToken,

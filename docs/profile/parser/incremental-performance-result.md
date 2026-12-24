@@ -1,10 +1,10 @@
 # Parser 增量性能优化结果
 
-状态：实施中。设计与各阶段验收约束见 `../../design/parser/proposals/parser-incremental-performance-plan.md`。
+状态：局部优化已完成。设计与各阶段验收约束见 `../../design/parser/proposals/parser-incremental-performance-plan.md`；统一 Token 流仍是后续独立方向。
 
 ## 1. 测量环境
 
-- Windows，Qt 5.15.18 Static Release，GCC 15.3/libstdc++，C++17。
+- Windows，Qt 5.15.19 Static Release，GCC 15.3/libstdc++，C++17。
 - 输入为 `TestCppParserStandardLibrary::test_standard_library_parse_baseline`。
 - 直接运行 `test-cppparser`，设置 `LC_ALL=C`，正式基线不启用详细 profile。
 - 日志保存在 R: 内存盘；不同负载和不同构建中的单次耗时只作结构参考，正式优化收益使用预热后的交替 A/B。
@@ -20,6 +20,20 @@ GCC 15.3 源码确认的主要结构差异：
 - 两边声明解析均为递归下降并使用 tentative parsing，不存在“GCC 不回溯、本方完全试探”的本质差异。
 - 本方的文件读取、UTF-8 解码和按行拆分合计约 39 ms / 333 个文件；ByteArray→QString 不是主要成本。
 - 本方仍存在 expanded QStringList、join、再次分词、auto 初始化器重新分词和文本化宏状态等累计成本。
+
+GCC 的 `TV_CPP` 在 `c_lex_with_flags()` 调用 `get_token()` 前开始计时，在 Token 类型、数字和部分字面量转换后结束；因此 GCC 的 preprocessing 分项已经包含 libcpp 的按需词法扫描，不能理解为“排除 Tokenize 后的纯宏展开”。但它不包含本方另一个完整的 CppTokenizer 阶段，二者边界仍需注明。
+
+### 预处理输出对照
+
+使用相同 GCC 15.3/C++17 标准库输入，GCC 执行 `-E -P`；本方 dump 使用相同主文件。临时 dump 代码未保留在交付实现中。
+
+- GCC 原文：93600 行、3468128 字节；本方原文：349077 行、4781370 字节。本方保留 FileBoundary、宏定义和空行，原文行数不能直接代表语义工作量。
+- 用同一个 CppTokenizer 读取两份输出，过滤 FileBoundary 和 Preprocessor 指令后：本方 640608 Token，GCC 638819 Token，净差 1789（约 0.28%）。
+- Histogram diff 有 380 个 hunk，不是纯空白差异。269 个 hunk 来自本方保留 `__FILE__`/`__LINE__`，GCC 展开为实际文件名和行号。
+- 另一组核心差异来自 `__has_builtin`。本方 `gccSupported` 仅列出 `__is_aggregate`、`__has_unique_object_representations`、`__builtin_launder`，GCC 15.3 实际接受更多内建。首个差异是本方将 `std::__is_constant_evaluated()` 选为 `false` 分支，GCC 使用 `__builtin_is_constant_evaluated()`；随后 array/pointer/reference/cv、add/remove reference/pointer/cv、decay、tuple pack element、memcmp 等也选择不同分支。
+- 这些分支差异解释了大部分净 Token 差：本方保留更多模板 fallback 声明，GCC 使用编译器内建。还有字符串化空白等少量差异。Statement 数量相同不代表预处理 Token 流完全相同。
+
+因此 GCC 与本方并非完全相同的语义任务；修正内建支持是独立正确性工作，不混入性能优化。净 Token 差只有约 0.28%，不足以解释 Preprocess 约两倍差距。Preprocess 的成本差异主要来自原始字节缓冲与标识符驻留、无中间 QStringList 的按需流水线、条件表达式不构造多轮 QVector，以及本方额外的 Replay/include 关系记录。原始对照和 Token diff 保存在 `R:/parser-preprocess-*`。
 
 ## 3. 阶段一：Declaration 分项纳秒累计
 
@@ -64,8 +78,25 @@ DeclarationParser 42 项和 StatementBuilder 38 项专项通过。相同详细 p
 
 原始日志：`R:/parser-constructor-gating-detailed.log`。
 
-## 6. 回归与后续阶段
+## 6. 阶段四：首个宏复用已解析 Define
 
-计时修正后的 Release 全量 CTest 为 **7/7**。auto 和构造函数门控合入后的 Release/Debug 全量回归在宏展开阶段结束后统一执行。
+临时插桩测得 `isPainted` 约 0.54 ms、对象宏 replacement 约 2.8 ms，不值得为当前场景改结构；宏查找约 12.75 ms / 369515 次。惰性扫描已经取得首个宏的 Define，原 `processToken()` 又查找一次，因此最终只传递该非空 Define，其余 Token 和条件表达式路径不变。临时插桩已从交付实现移除。
 
-宏展开局部优化尚未形成最终结果。完成后追加测试、原始样本、Statement/类型一致性和收益限制；不得用详细插桩运行替代无插桩 A/B。
+`test_lazy_token_materialization` 增加首个宏查找次数断言，在旧实现上实测为 2 次并失败，修正后为 1 次。PpExpander 29 项、CppPreprocessor 70 项、CppPreprocessorInclude 79 项专项通过。真实标准库重复查找减少 **9482 次**；详细插桩的查找时间仅约 12.75 → 12.55 ms，不夸大收益。
+
+九轮无插桩交替 A/B：
+
+| 指标 | 基线中位数 | 候选中位数 |
+| --- | ---: | ---: |
+| Preprocess | 272 | 269 |
+| 完整 Parse | 914 | 918 |
+
+单位为 ms，Statement 均为 61321。两边各有一个数量级异常样本且发生在同一轮系统干扰中，未通过删样本制造收益；预处理分项略有改善，完整 Parse 基本持平。保留该修改的依据是消除已证明的重复查找和清晰的回归测试，而不是总耗时提升。
+
+原始日志：`R:/parser-macro-before-detailed.log`、`R:/parser-macro-after-detailed.log`、`R:/parser-macro-baseline-ab.log`、`R:/parser-macro-candidate-ab.log`。
+
+## 7. 最终回归
+
+计时修正后的 Release 全量 CTest 为 **7/7**。最终交付实现 Release、Debug 全量 CTest 也均为 **7/7**。
+
+Release 曾在一次全量运行中出现 `test_editor_color_scheme_demo_parser_is_self_contained` 单次失败；该用例单独运行和整个 TestWidgets 在相同 offscreen 环境下重跑均通过，最终全量重跑通过。Debug 初次 CTest 因 Qt DLL 搜索路径全部以 `0xc0000135` 退出，在独立 shell 显式设置 Debug Qt/MinGW PATH 后 7/7；这些均不是最终测试失败。
