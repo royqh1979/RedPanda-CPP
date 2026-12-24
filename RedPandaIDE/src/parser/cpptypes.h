@@ -354,6 +354,7 @@ struct EnumeratorInfo {
 struct DeclarationInfo {
     QString fileName;
     SourceRange range;
+    SourcePosition typeStart;
     SourceRange bodyRange;
     DeclSpecifierInfo specifiers;
     QVector<DeclaratorInfo> declarators;

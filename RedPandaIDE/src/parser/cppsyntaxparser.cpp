@@ -175,6 +175,7 @@ bool CppSyntaxParser::parseDeclaration(DeclarationInfo &result)
 
 bool CppSyntaxParser::parseClass(DeclarationInfo &result)
 {
+    result.typeStart = mCursor.current().position;
     QString keyword = mCursor.currentText();
     mCursor.advance();
     result.kind = DeclarationKind::Class;
@@ -361,6 +362,7 @@ bool CppSyntaxParser::parseNamespace(DeclarationInfo &result)
 
 bool CppSyntaxParser::parseEnum(DeclarationInfo &result)
 {
+    result.typeStart = mCursor.current().position;
     result.kind = DeclarationKind::Enum;
     mCursor.advance();
     if (mCursor.currentText() == "class" || mCursor.currentText() == "struct") {

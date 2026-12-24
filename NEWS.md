@@ -1,5 +1,6 @@
 Red Panda C++ Version 4.0
 
+  - fix: Preserve distinct source positions for typedef aliases and tagged class, struct, union, and enum declarations.
   - fix: Do not reuse ordinary completion candidates when member resolution fails.
   - fix: Preserve boundary ancestors when returning from nested includes.
   - fix: Rebuild included replay records and statements together when invalidating a header hierarchy.
