@@ -18,6 +18,7 @@
 #include "cppdeclarationparser.h"
 #include "cpptokencursor.h"
 #include "cppexpressionevaluator.h"
+#include <qsynedit/cppidentifier.h>
 
 #include <QDebug>
 #include <QElapsedTimer>
@@ -586,8 +587,8 @@ struct ResolutionGuard {
 void appendConstraintToken(QString &target, const QString &text)
 {
     if (!target.isEmpty() && !text.isEmpty()
-            && (target.back().isLetterOrNumber() || target.back() == '_')
-            && (text.front().isLetterOrNumber() || text.front() == '_')) {
+            && isCppIdPartChar(target.back())
+            && isCppIdPartChar(text.front())) {
         target += ' ';
     }
     target += text;
@@ -2817,8 +2818,8 @@ bool CppTypeResolver::parseTypeNameSegments(const QString &text,
 
     auto appendText = [](QString &target, const QString &part) {
         if (!target.isEmpty() && !part.isEmpty()
-                && (target.back().isLetterOrNumber() || target.back() == '_')
-                && (part.front().isLetterOrNumber() || part.front() == '_')) {
+                && isCppIdPartChar(target.back())
+                && isCppIdPartChar(part.front())) {
             target += ' ';
         }
         target += part;
@@ -2988,8 +2989,8 @@ TypeInfo CppTypeResolver::parseTypeText(const QString &text, EvaluationContext &
     if (cached != evaluation.parsedTypeTexts->constEnd())
         return cached.value();
     bool simpleNameCandidate = !text.isEmpty()
-            && (text.front().isLetter() || text.front() == '_' || text.front() == ':')
-            && (text.back().isLetterOrNumber() || text.back() == '_' || text.back() == '>')
+            && (isCppIdStartChar(text.front()) || text.front() == ':')
+            && (isCppIdPartChar(text.back()) || text.back() == '>')
             && text != "false" && text != "true" && text != "nullptr";
     if (simpleNameCandidate) {
         QVector<TypeNameSegment> segments;

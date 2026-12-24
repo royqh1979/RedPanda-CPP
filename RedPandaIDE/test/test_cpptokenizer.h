@@ -8,6 +8,7 @@ class TestCppTokenizer : public CppParserComponentTestCase
     Q_OBJECT
 private slots:
     void test_identifiers_and_operators();
+    void test_unicode_and_dollar_identifiers();
     void test_qualified_names_and_templates_are_split();
     void test_array_and_lambda_brackets_are_split();
     void test_integer_and_floating_literals();

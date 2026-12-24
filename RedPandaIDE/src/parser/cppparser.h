@@ -23,6 +23,7 @@
 #include <QVector>
 #include <atomic>
 #include <memory>
+#include <qsynedit/cppidentifier.h>
 #include "statementmodel.h"
 #include "cpppreprocessor.h"
 #include "cppexpressionevaluator.h"
@@ -141,7 +142,7 @@ public:
     static bool isIdentifier(const QString& token) {
         return !token.isEmpty()
                 && ((token.startsWith("::") && token.length() > 2)
-                    || token.front() == '_' || token.front().isLetter());
+                    || cppIdStartCodePointLen(token, 0) > 0);
     }
     static constexpr bool isSpaceChar(const QChar& ch) { return ch == ' ' || ch == '\t'; }
 

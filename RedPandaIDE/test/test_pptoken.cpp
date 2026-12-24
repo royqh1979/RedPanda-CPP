@@ -39,6 +39,15 @@ QStringList TestPpTokenizer::dumpTokens(const QStringList &lines)
     return result;
 }
 
+void TestPpTokenizer::test_unicode_and_dollar_identifiers()
+{
+    const QString deseret = QString::fromUcs4(U"\U00010400");
+    QCOMPARE(dumpTokens({"$name na$me 变量 a" + QString(QChar(0x0301)) + " " + deseret + "value 42" + deseret}),
+             QStringList({"id:$name", "id+:na$me", "id+:变量",
+                          "id+:a" + QString(QChar(0x0301)), "id+:" + deseret + "value",
+                          "num+:42" + deseret, "eol:", "eof:"}));
+}
+
 void TestPpTokenizer::test_words_and_punct()
 {
     QCOMPARE(dumpTokens({"int x = a+b;"}),

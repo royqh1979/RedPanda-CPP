@@ -82,6 +82,7 @@ private slots:
     // group E: directives (single-file)
     void test_undef_local();
     void test_leading_space_directive();
+    void test_unicode_and_dollar_macros();
 private:
     static QStringList filterIncludes(const QStringList& text);
     // Run the full preprocess pipeline over in-memory content

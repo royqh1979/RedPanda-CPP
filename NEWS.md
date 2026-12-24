@@ -1,5 +1,6 @@
 Red Panda C++ Version 4.0
 
+  - fix: Support dollar and Unicode XID characters in C/C++ identifiers across parsing, highlighting, and symbol renaming.
   - fix: Exclude insertion-only snippets without prefixes from completion candidates.
   - fix: Avoid reparsing and rebuilding the class browser during same-file navigation.
   - fix: Make class-browser sorting deterministic, prioritize anonymous types in alphabetical mode, and compare source positions only within the current file.

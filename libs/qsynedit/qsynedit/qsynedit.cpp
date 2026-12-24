@@ -2114,8 +2114,8 @@ void QSynEdit::selTokenAt(const CharPos &pos)
     QString token;
     PTokenAttribute attr;
     TokenType tokenType;
-    auto isWordChar = [](QChar ch) {
-        return ch == '_' || ch.isLetterOrNumber();
+    auto isWordChar = [this](QChar ch) {
+        return isIdentChar(ch);
     };
     auto isEscapeToken = [](const QString &text) {
         if (text.length() < 2 || !text.startsWith('\\'))

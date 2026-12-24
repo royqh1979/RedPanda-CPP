@@ -8,6 +8,7 @@ set(QSYNEDIT_QT_PLAIN_CPP
     qsynedit/glyphcalculator
     qsynedit/keystrokes
     qsynedit/miscprocs
+    qsynedit/unicodelexicalproperties
     qsynedit/painter
     qsynedit/rowindex
     qsynedit/types

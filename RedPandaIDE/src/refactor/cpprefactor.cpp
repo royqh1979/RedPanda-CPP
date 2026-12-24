@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <QFile>
 #include <qsynedit/document.h>
+#include <qsynedit/cppidentifier.h>
 #include "../editor/editor.h"
 #include "../settings.h"
 #include "../syntaxermanager.h"
@@ -47,14 +48,7 @@ CppRefactor::CppRefactor(
 
 static bool validNewIdentifier(Editor *editor, const QString &newWord)
 {
-    if (!editor || newWord.isEmpty() || isCppKeyword(newWord)
-            || !editor->isIdentStartChar(newWord.front()))
-        return false;
-    for (const QChar &ch : newWord) {
-        if (!editor->isIdentChar(ch))
-            return false;
-    }
-    return true;
+    return editor && !isCppKeyword(newWord) && isValidCppIdentifier(newWord);
 }
 
 static QString parentName(const PStatement &statement)
@@ -901,9 +895,8 @@ RenameResult CppRefactor::prepareRename(
         auto unfreeze = finally([&editor] {
             editor->parser()->unFreeze();
         });
-        QChar current = editor->charAt(pos);
         CharPos expressionPos = pos;
-        if (!editor->isIdentStartChar(current))
+        if (cppIdStartCodePointLen(editor->lineText(pos.line), pos.ch) == 0)
             expressionPos.ch--;
         if (expressionPos.ch < 0)
             return RenameResult::InvalidInput;
@@ -1109,7 +1102,7 @@ RenameResult CppRefactor::renameUndefinedLocalVariable(
         return RenameResult::OutsideAllowedScope;
 
     CharPos expressionPos = pos;
-    if (!editor->isIdentStartChar(editor->charAt(pos)))
+    if (cppIdStartCodePointLen(editor->lineText(pos.line), pos.ch) == 0)
         expressionPos.ch--;
     if (expressionPos.ch < 0)
         return RenameResult::InvalidInput;

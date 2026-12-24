@@ -1,6 +1,36 @@
 #include <QTest>
 #include "test_cpptokenizer.h"
 
+void TestCppTokenizer::test_unicode_and_dollar_identifiers()
+{
+    auto character = [](ushort code) { return QString(QChar(code)); };
+    const QString deseret = QString::fromUcs4(U"\U00010400");
+    const QStringList identifiers{
+        "$name", "na$me", "name$1", "变量", character(0x2118) + "value",
+        "a" + character(0x0301), "a" + character(0x00B7), deseret + "value"
+    };
+    tokenize({identifiers.join(' ')});
+    QCOMPARE(tokenTexts(), identifiers);
+    for (int i = 0; i < identifiers.size(); ++i)
+        QCOMPARE(mTokenizer[i].kind, CppTokenizer::TokenKind::Identifier);
+
+    tokenize({character(0x0301) + "abc"});
+    QCOMPARE(tokenTexts(), QStringList({character(0x0301), "abc"}));
+    QCOMPARE(mTokenizer[0].kind, CppTokenizer::TokenKind::Operator);
+    tokenize({"a" + character(0x00A9) + "b"});
+    QCOMPARE(tokenTexts(), QStringList({"a", character(0x00A9), "b"}));
+
+    tokenize({deseret + " x;"});
+    QCOMPARE(tokenTexts(), QStringList({deseret, "x", ";"}));
+    QCOMPARE(mTokenizer[1].position, (SourcePosition{0, 3}));
+
+    tokenize({"auto value = \"text\"$suffix; auto number=42变量;"});
+    QCOMPARE(mTokenizer[3].text, "\"text\"$suffix");
+    QCOMPARE(mTokenizer[8].text, "42变量");
+    tokenize({"\"text\"" + deseret + " 42" + deseret});
+    QCOMPARE(tokenTexts(), QStringList({"\"text\"" + deseret, "42" + deseret}));
+}
+
 void TestCppTokenizer::test_identifiers_and_operators()
 {
     tokenize({"value>>=1;"});

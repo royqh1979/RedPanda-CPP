@@ -11,6 +11,7 @@ public:
     TestPpTokenizer(QObject *parent=nullptr);
 private slots:
     void test_words_and_punct();
+    void test_unicode_and_dollar_identifiers();
     void test_space_before_flags();
     void test_numbers();
     void test_strings();

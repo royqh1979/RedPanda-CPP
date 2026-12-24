@@ -17,6 +17,7 @@
 #include "cpp.h"
 #include "../constants.h"
 #include "qt_utils/utils.h"
+#include "../cppidentifier.h"
 
 #include <QFont>
 #include <QDebug>
@@ -495,8 +496,12 @@ void CppSyntaxer::procDefineIdent()
 {
     mTokenId = TokenId::Identifier;
 
-    while(mRun < mLineSize && isIdentChar(mLine[mRun]))
-        mRun++;
+    while (mRun < mLineSize) {
+        int length = cppIdPartCodePointLen(mLine, mRun);
+        if (length == 0)
+            break;
+        mRun += length;
+    }
 
     if (mRun<mLineSize)
         mRange.state = RangeState::rsDefineRemaining;
@@ -594,8 +599,11 @@ void CppSyntaxer::procGreater()
 void CppSyntaxer::procIdentifier()
 {
     int wordEnd = mRun;
-    while (wordEnd<mLineSize && isIdentChar(mLine[wordEnd])) {
-        wordEnd+=1;
+    while (wordEnd < mLineSize) {
+        int length = cppIdPartCodePointLen(mLine, wordEnd);
+        if (length == 0)
+            break;
+        wordEnd += length;
     }
     QString word = mLine.mid(mRun,wordEnd-mRun);
     mRun=wordEnd;
@@ -1308,9 +1316,13 @@ void CppSyntaxer::procString() {
         mRun++;
         mRange.state = RangeState::rsUnknown;
         return;
-    } else if (isIdentStartChar(mLine[mRun])) {
-        while (mRun < mLineSize && isIdentChar(mLine[mRun]))
-            mRun++;
+    } else if (cppIdStartCodePointLen(mLine, mRun) > 0) {
+        while (mRun < mLineSize) {
+            int length = cppIdPartCodePointLen(mLine, mRun);
+            if (length == 0)
+                break;
+            mRun += length;
+        }
         return;
     }
     int formatEnd = stringFormatSpecifierEnd(mRun);
@@ -1332,7 +1344,7 @@ void CppSyntaxer::procString() {
             }
         } else if (mLine[mRun]=='%' && stringFormatSpecifierEnd(mRun) > mRun) {
             return;
-        } else if (isIdentStartChar(mLine[mRun])) {
+        } else if (cppIdStartCodePointLen(mLine, mRun) > 0) {
             return;
         }
         mRun+=1;
@@ -1475,7 +1487,7 @@ void CppSyntaxer::processChar()
             procXor();
             break;
         default:
-            if (isIdentStartChar(mLine[mRun])) {
+            if (cppIdStartCodePointLen(mLine, mRun) > 0) {
                 procIdentifier();
             } else {
                 procUnknown();
@@ -1972,12 +1984,12 @@ PSyntaxState CppSyntaxer::getState() const
 
 bool CppSyntaxer::isIdentChar(const QChar &ch) const
 {
-    return ch=='_' || ch.isDigit() || ch.isLetter();
+    return isCppIdPartChar(ch);
 }
 
 bool CppSyntaxer::isIdentStartChar(const QChar &ch) const
 {
-    return ch=='_' || ch.isLetter();
+    return isCppIdStartChar(ch);
 }
 
 QSet<QString> CppSyntaxer::keywords() const

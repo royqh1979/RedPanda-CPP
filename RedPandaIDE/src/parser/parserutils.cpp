@@ -23,6 +23,7 @@
 #include <QGlobalStatic>
 #include "../systemconsts.h"
 #include <qt_utils/utils.h>
+#include <qsynedit/cppidentifier.h>
 
 QStringList cppDirectives;
 QStringList javadocTags;
@@ -435,7 +436,7 @@ QStringList splitQualifiedName(const QString &name)
     bool escaped = false;
 
     auto isNameChar = [](QChar ch) {
-        return ch == '_' || ch.isLetterOrNumber();
+        return isCppIdPartChar(ch);
     };
     auto finishPart = [&](int end) {
         QString part = name.mid(partStart, end - partStart).trimmed();

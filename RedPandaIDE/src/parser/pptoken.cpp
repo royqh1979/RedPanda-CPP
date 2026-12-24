@@ -93,7 +93,7 @@ PpToken PpTokenizer::next()
     const QString& line = (*mLines)[mLine];
     QChar ch = line[mCol];
     PpToken token;
-    if (isIdentStartChar(ch)) {
+    if (cppIdStartCodePointLen(line, mCol) > 0) {
         token = readWord(line);
         bool rawPrefix = token.text == QLatin1String("R")
                 || token.text == QLatin1String("LR")
@@ -135,8 +135,12 @@ PpToken PpTokenizer::next()
 PpToken PpTokenizer::readWord(const QString &line)
 {
     int start = mCol;
-    while (mCol < line.length() && isWordChar(line[mCol]))
-        mCol++;
+    while (mCol < line.length()) {
+        int length = cppIdPartCodePointLen(line, mCol);
+        if (length == 0)
+            break;
+        mCol += length;
+    }
     return makeSimple(PpTokenKind::Identifier, line.mid(start, mCol - start));
 }
 
@@ -147,7 +151,10 @@ PpToken PpTokenizer::readNumber(const QString &line)
     int start = mCol;
     while (mCol < line.length()) {
         QChar ch = line[mCol];
-        if (isWordChar(ch) || ch == '.' || ch == '\'') {
+        int identifierLength = cppIdPartCodePointLen(line, mCol);
+        if (identifierLength > 0) {
+            mCol += identifierLength;
+        } else if (ch == '.' || ch == '\'') {
             mCol++;
         } else if ((ch == '+' || ch == '-')
                    && mCol > start

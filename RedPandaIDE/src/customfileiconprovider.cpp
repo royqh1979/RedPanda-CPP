@@ -16,6 +16,7 @@
  */
 #include "customfileiconprovider.h"
 #include "iconsmanager.h"
+#include "parser/parserutils.h"
 #ifdef ENABLE_VCS
 #include "vcs/gitrepository.h"
 #endif

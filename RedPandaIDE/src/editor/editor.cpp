@@ -41,6 +41,7 @@
 #include <QTemporaryFile>
 #include <QFileSystemWatcher>
 #include <qsynedit/document.h>
+#include <qsynedit/cppidentifier.h>
 #include <qsynedit/syntaxer/cpp.h>
 #include <qsynedit/syntaxer/gas.h>
 #include <qsynedit/syntaxer/nasm.h>
@@ -170,7 +171,7 @@ bool completionTokenHasLiteralSuffix(const CompletionToken &token)
     int suffixStart = token.text.size();
     while (suffixStart > 0) {
         QChar ch = token.text[suffixStart - 1];
-        if (ch != '_' && !ch.isLetterOrNumber())
+        if (!isCppIdPartChar(ch))
             break;
         --suffixStart;
     }
@@ -1832,7 +1833,7 @@ void Editor::onStatusChanged(QSynedit::StatusChanges changes)
                         || (tokenType == QSynedit::TokenType::Keyword)
                         || (tokenType == QSynedit::TokenType::Preprocessor))
                     && !token.isEmpty()
-                    && isIdentStartChar(token[0])) {
+                    && cppIdStartCodePointLen(token, 0) > 0) {
                 mCurrentHighlightedWord = token;
             } else {
                 mCurrentHighlightedWord = "";
@@ -3723,7 +3724,8 @@ void Editor::completionInsert(bool appendFunc)
         insertCodeSnippet(std::dynamic_pointer_cast<Statement>(statement)->value);
     } else {
         if (statement->kind == StatementKind::Keyword
-                && !isIdentStartChar(statement->command[0])
+                && !statement->command.isEmpty()
+                && cppIdStartCodePointLen(statement->command, 0) == 0
                 && statement->command[0] != charAt(pStart)) {
             setSelText(statement->command.mid(1));
         } else
@@ -4270,7 +4272,7 @@ void Editor::updateFunctionTip(bool showTip)
             int i = tokens.length()-1;
             if (i>=0){
                 if (!tokens[i].isEmpty() &&
-                    isIdentStartChar(tokens[i].front())) {
+                    cppIdStartCodePointLen(tokens[i], 0) > 0) {
                     functionNamePos.line = currentLine;
                     functionNamePos.ch = positions[i];
                     break;
