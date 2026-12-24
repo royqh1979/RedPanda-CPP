@@ -234,6 +234,54 @@ void TestPpExpander::test_arg_pre_expansion()
     QCOMPARE(expand(defs, "F(G(2))"), "2*2+1");
 }
 
+void TestPpExpander::test_argument_preexpansion_reuse()
+{
+    QHash<QString, PDefine> defs{
+        {"F", makeDefine("F", "(x)", "x+x")},
+        {"E", makeDefine("E", "(x)", "x+x")},
+        {"G", makeDefine("G", "(x)", "x*2")},
+        {"M", makeDefine("M", "(...)", "f(__VA_ARGS__, __VA_ARGS__)")}};
+
+    PpExpander::resetArgumentPreExpansionCountForTest();
+    QCOMPARE(expand(defs, "F(G(2))"), "2*2+2*2");
+    QCOMPARE(PpExpander::argumentPreExpansionCountForTest(), 2);
+
+    PpExpander::resetArgumentPreExpansionCountForTest();
+    QCOMPARE(expandCondition(defs, "F(G(2))"), "2*2+2*2");
+    QCOMPARE(PpExpander::argumentPreExpansionCountForTest(), 2);
+
+    PpExpander::resetArgumentPreExpansionCountForTest();
+    QCOMPARE(expand(defs, "E()"), "+");
+    QCOMPARE(PpExpander::argumentPreExpansionCountForTest(), 1);
+
+    PpExpander::resetArgumentPreExpansionCountForTest();
+    QCOMPARE(expand(defs, "M(G(1),2)"), "f(1*2,2, 1*2,2)");
+    QCOMPARE(PpExpander::argumentPreExpansionCountForTest(), 2);
+}
+
+void TestPpExpander::test_argument_preexpansion_raw_modes()
+{
+    QHash<QString, PDefine> defs{
+        {"A", makeDefine("A", "", "X")},
+        {"G", makeDefine("G", "(x)", "x*2")},
+        {"S", makeDefine("S", "(x)", "#x + x")},
+        {"P", makeDefine("P", "(a,b)", "a##b")},
+        {"CAT", makeDefine("CAT", "(a,b)", "CAT_IMPL(a,b)")},
+        {"CAT_IMPL", makeDefine("CAT_IMPL", "(a,b)", "a##b")}};
+
+    PpExpander::resetArgumentPreExpansionCountForTest();
+    QCOMPARE(expand(defs, "S(G(2))"), "\"G(2)\" + 2*2");
+    QCOMPARE(PpExpander::argumentPreExpansionCountForTest(), 2);
+
+    PpExpander::resetArgumentPreExpansionCountForTest();
+    QCOMPARE(expand(defs, "P(A,y)"), "Ay");
+    QCOMPARE(PpExpander::argumentPreExpansionCountForTest(), 0);
+
+    PpExpander::resetArgumentPreExpansionCountForTest();
+    QCOMPARE(expand(defs, "CAT(A,y)"), "Xy");
+    QCOMPARE(PpExpander::argumentPreExpansionCountForTest(), 2);
+}
+
 void TestPpExpander::test_word_boundaries()
 {
     QHash<QString, PDefine> defs{{"N", makeDefine("N", "", "12")}};

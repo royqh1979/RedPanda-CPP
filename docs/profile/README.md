@@ -36,6 +36,7 @@
 - `parser/bits-stdcpp-parse-baseline.md` — GCC 15.3 与 Clang 23.1.5 分开测量的 `bits/stdc++.h` 完整解析基线、阶段成本与头文件热点。
 - `parser/parse-hotspots-2026-12-23.md` — 当前完整 Parse 的声明 self-time、预处理器、Tokenizer、Statement/Resolver 热点及分步优化候选。
 - `parser/preprocessor-lazy-tokenization-result.md` — 普通行位置扫描、首个宏后才物化 Token 的 9 轮交替 A/B 与收益边界。
+- `parser/macro-argument-preexpansion-reuse-result.md` — 单次函数宏调用内复用参数预展开结果的调用次数验证及性能持平结论。
 - `parser/scope-build-stack-result.md` — Builder 构建栈传递 parentScopeIndex 的 9 轮交替 A/B、Lambda 顺序修复及 Release/Debug 验收。
 - `parser/resolver-evaluation-cache-result.md` — 空绑定缓存身份与 auto 只读求值缓存的 Parse/Eval 对照、调用次数变化及“性能基本持平”的限制。
 - `parser/statement-ownership-tree-result.md` — 删除全局 Statement 列表的作用域树所有权、两阶段失效、bits 重建正确性与 Parse/Eval 对照。

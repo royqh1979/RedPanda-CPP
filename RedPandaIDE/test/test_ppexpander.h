@@ -30,6 +30,8 @@ private slots:
     void test_unterminated_invocation();
     void test_not_invoked();
     void test_arg_pre_expansion();
+    void test_argument_preexpansion_reuse();
+    void test_argument_preexpansion_raw_modes();
     void test_word_boundaries();
     void test_empty_args();
     void test_condition_mode();
