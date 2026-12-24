@@ -310,6 +310,82 @@ void TestCppStatementBuilder::test_statement_builder_c_named_typedef_identities(
     QCOMPARE(linkType.derivations.first().kind, TypeDerivationKind::Pointer);
 }
 
+void TestCppStatementBuilder::test_statement_builder_typedef_type_source_ranges()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "typedef struct tagNode { int value; } Node;\n"
+                "typedef union tagValue { int value; } Value;\n"
+                "typedef enum tagDeviceState {\n"
+                "   dsIdle = 0,\n"
+                "   dsRunning,\n"
+                "   dsPaused,\n"
+                "   dsError,\n"
+                "   dsMax\n"
+                "} DeviceState;", declarations));
+    QCOMPARE(declarations.count(), 3);
+
+    StatementModel model;
+    CppParsingOptions options;
+    options.language = ParserLanguage::C;
+    CppStatementBuilder builder(model, options);
+    StatementBuildContext context;
+    context.fileName = "/tmp/typedef_ranges.c";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+
+    const StatementMap &globals = model.childrenStatements();
+    auto findByKind = [&](const QString &name, StatementKind kind) {
+        for (const std::weak_ptr<AbstractStatement> &weak : globals.values(name)) {
+            PStatement statement = weak.lock();
+            if (statement && statement->kind == kind)
+                return statement;
+        }
+        return PStatement();
+    };
+    const struct {
+        const char *tag;
+        const char *alias;
+        StatementKind kind;
+        int line;
+    } cases[] = {
+        {"tagNode", "Node", StatementKind::Class, 0},
+        {"tagValue", "Value", StatementKind::Class, 1},
+        {"tagDeviceState", "DeviceState", StatementKind::EnumType, 2},
+    };
+    for (const auto &testCase : cases) {
+        PStatement type = findByKind(testCase.tag, testCase.kind);
+        PStatement alias = findByKind(testCase.alias, StatementKind::Typedef);
+        QVERIFY2(type, testCase.tag);
+        QVERIFY2(alias, testCase.alias);
+        QVERIFY(statementHasDefinition(type));
+        QVERIFY(statementHasDefinition(alias));
+        QCOMPARE(type->definition.range.start, (SourcePosition{testCase.line, 8}));
+        QCOMPARE(alias->definition.range.start, (SourcePosition{testCase.line, 0}));
+    }
+
+    declarations.clear();
+    QVERIFY(parseSyntaxText(
+                "typedef class tagCppNode { int value; } CppNode;\n"
+                "typedef enum class tagScopedState { idle } ScopedState;", declarations));
+    StatementModel cppModel;
+    CppStatementBuilder cppBuilder(cppModel);
+    for (const DeclarationInfo &declaration : declarations)
+        cppBuilder.build(declaration, context);
+    PStatement cppType = findStatement(cppModel.childrenStatements(), "tagCppNode");
+    PStatement cppAlias = findStatement(cppModel.childrenStatements(), "CppNode");
+    QVERIFY(cppType && cppType->kind == StatementKind::Class);
+    QVERIFY(cppAlias && cppAlias->kind == StatementKind::Typedef);
+    QCOMPARE(cppType->definition.range.start, (SourcePosition{0, 8}));
+    QCOMPARE(cppAlias->definition.range.start, (SourcePosition{0, 0}));
+    PStatement scopedType = findStatement(cppModel.childrenStatements(), "tagScopedState");
+    PStatement scopedAlias = findStatement(cppModel.childrenStatements(), "ScopedState");
+    QVERIFY(scopedType && scopedType->kind == StatementKind::EnumClassType);
+    QVERIFY(scopedAlias && scopedAlias->kind == StatementKind::Typedef);
+    QCOMPARE(scopedType->definition.range.start, (SourcePosition{1, 8}));
+    QCOMPARE(scopedAlias->definition.range.start, (SourcePosition{1, 0}));
+}
+
 void TestCppStatementBuilder::test_statement_builder_anonymous_typedef_derivations()
 {
     QVector<DeclarationInfo> declarations;

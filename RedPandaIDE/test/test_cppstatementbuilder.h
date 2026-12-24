@@ -15,6 +15,7 @@ private slots:
     void test_statement_builder_builds_elaborated_class_declarations();
     void test_statement_builder_cpp_named_typedef_redeclarations();
     void test_statement_builder_c_named_typedef_identities();
+    void test_statement_builder_typedef_type_source_ranges();
     void test_statement_builder_anonymous_typedef_derivations();
     void test_statement_builder_names_anonymous_typedef_type();
     void test_statement_builder_distinguishes_anonymous_typedef_types();

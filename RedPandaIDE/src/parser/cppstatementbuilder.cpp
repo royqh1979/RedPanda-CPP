@@ -1037,13 +1037,19 @@ PStatement CppStatementBuilder::createStatement(const DeclarationInfo &declarati
     if (hasBodyDefinition && !declaration.bodyRange.isValid()
             && declarator.definitionKind != DeclaratorDefinitionKind::Defaulted)
         declarationOnly = true;
+    SourceRange occurrenceRange = declaration.range;
+    if (declaration.specifiers.properties.testFlag(DeclSpecifierProperty::Typedef)
+            && (kind == StatementKind::Class || kind == StatementKind::EnumType
+                || kind == StatementKind::EnumClassType) && declaration.typeStart.isValid()) {
+        occurrenceRange.start = declaration.typeStart;
+    }
     if (!declarationOnly) {
         statement->definition = StatementOccurrence{
-            context.fileName, declaration.range, context.boundaryAncestor,
+            context.fileName, occurrenceRange, context.boundaryAncestor,
             declaration.specifiers.properties};
         setStatementHasDefinition(statement, true);
     } else {
-        mModel.addDeclaration(statement, context.fileName, declaration.range,
+        mModel.addDeclaration(statement, context.fileName, occurrenceRange,
                               context.boundaryAncestor, declaration.specifiers.properties);
     }
     if (variable && (declaration.templateKind != TemplateDeclarationKind::None
