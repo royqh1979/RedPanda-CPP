@@ -527,7 +527,7 @@ void UnifiedDirectiveEngine::runActiveDefine(const QVector<UnifiedToken> &operan
         valueText.append(operands.at(i).leadingSpace);
         valueText.append(operands.at(i).text);
     }
-    QString value = mOwner.removeGCCAttributes(valueText.trimmed());
+    QString value = valueText.trimmed();
     value.squeeze();
 
     QString operandText = operands.first().text.toString();

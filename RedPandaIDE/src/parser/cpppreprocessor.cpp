@@ -499,7 +499,7 @@ QString CppPreprocessor::removeGCCAttributes(const QString &line)
             }
             word = "";
             if (i<lenLine) {
-                newLine = newLine+line[i];
+                newLine += line[i];
             }
         }
         i++;
