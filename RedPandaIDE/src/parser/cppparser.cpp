@@ -233,8 +233,8 @@ void CppParser::collectPreprocessorStatements(
         statement->definition = StatementOccurrence{
             currentFile,
             SourceRange{token.position,
-                        SourcePosition{token.position.ch + token.text.length() - 1,
-                                       token.position.line}},
+                        SourcePosition{token.position.line,
+                                       token.position.ch + token.text.length() - 1}},
             currentAncestor, {}};
         setStatementHasDefinition(statement, true);
         statement->properties.setFlag(StatementProperty::InProject,

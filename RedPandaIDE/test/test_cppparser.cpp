@@ -1368,6 +1368,8 @@ void TestCppParser::test_macro_generated_declaration_location()
     QCOMPARE(defineStatement->kind, StatementKind::Preprocessor);
     QCOMPARE(defineStatement->definition.fileName, header);
     QCOMPARE(defineStatement->definition.range.start.line, 1);
+    QCOMPARE(defineStatement->definition.range.end.line, 1);
+    QCOMPARE(defineStatement->definition.range.end.ch, 38);
 }
 
 void TestCppParser::test_macro_location_in_system_header_ancestor()
@@ -1403,6 +1405,8 @@ void TestCppParser::test_macro_location_in_system_header_ancestor()
     QCOMPARE(sysDefine->kind, StatementKind::Preprocessor);
     QCOMPARE(sysDefine->definition.fileName, sysHeader);
     QCOMPARE(sysDefine->definition.range.start, (SourcePosition{1, 0}));
+    QCOMPARE(sysDefine->definition.range.end.line, 1);
+    QCOMPARE(sysDefine->definition.range.end.ch, 41);
     QCOMPARE(sysDefine->definition.boundaryAncestor, sysHeader);
 
     PStatement mainRoot = mParser->findStatement("main_root");

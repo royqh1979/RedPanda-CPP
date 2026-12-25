@@ -214,7 +214,7 @@
 
 - `test_macro_generated_declaration_location` 已补变量 `range.end`（`{2,18}`、`{3,15}`）与 `boundaryAncestor` 为空断言。
 - 新增槽位 `test_macro_location_in_system_header_ancestor`：系统头 `sys/sys_macro_defs.h` 内部调用宏 `MAKE_SYS()`，断言生成变量 `definition.fileName` 为系统头、`range.start`/`range.end` 精确为 `{2,0}`/`{2,22}`、`boundaryAncestor == sysHeader` 且 `InSystemHeader` 属性为真；`MAKE_SYS` 的 Preprocessor Statement `definition.boundaryAncestor == sysHeader`；主文件普通变量 `boundaryAncestor` 为空。
-- 注：Preprocessor Statement 的 `range.end` 存在 `cppparser.cpp:233-236` 既有 `SourcePosition{ch, line}` 参数顺序写反问题（`end.line` 拿到列号+长度-1，`end.ch` 拿到行号）。该 bug 经用户确认作为独立 bug 在本次提交之后单独修复，本提交不改生产代码、不用断言固化错误值；届时补 `end == {line, ch + text.length() - 1}` 断言。
+- Preprocessor Statement 的 `range.end` 也做精确断言（`end.line` 为指令行、`end.ch` 为指令末字符列）：`test_macro_generated_declaration_location` 断言 `end.line == 1`、`end.ch == 38`，`test_macro_location_in_system_header_ancestor` 断言 `end.line == 1`、`end.ch == 41`，与生产 `SourcePosition{line, ch}` 参数顺序一致。
 
 ## 5. 仅新内部结构可执行用例的固定预期（实施时直接编码）
 
