@@ -382,6 +382,7 @@ void UnifiedDirectiveEngine::processDirective(UnifiedToken hashToken, int localL
     PParsedFile current = mSession.includeStack.back();
     if (current->guardClosed)
         current->contentAfterGuard = true;
+
     if (isKnownCommand(command)) {
         const bool branchTrue = mOwner.getCurrentBranch(mSession)
                 == CppPreprocessor::BranchResult::isTrue;
