@@ -511,7 +511,7 @@ private:
         item.ch = startFileCh;
         item.matchIndex = opening;
         fillGeometry(mBuffer, mLineStarts, startOffset, item);
-        fillLegacyBoundaryFields(item);
+        resetBoundaryFields(item);
         mResult.append(item);
 
         if (kind == CppTokenizer::TokenKind::FileBoundary)
@@ -552,7 +552,7 @@ private:
 
 } // namespace
 
-void fillLegacyBoundaryFields(TokenItem &item)
+void resetBoundaryFields(TokenItem &item)
 {
     item.boundaryKind = BoundaryKind::None;
     item.boundaryTargetLine = -1;
@@ -567,37 +567,6 @@ void fillLegacyBoundaryFields(TokenItem &item)
         return;
     item.boundaryKind = line < 0 ? BoundaryKind::Enter : BoundaryKind::Return;
     item.boundaryTargetLine = line + 1;
-}
-
-PreprocessSnapshot fromLegacyResult(const QStringList &resultLines)
-{
-    PreprocessSnapshot snapshot;
-    CppTokenizer tokenizer;
-    tokenizer.tokenize(resultLines);
-
-    const QString buffer = resultLines.join(QLatin1Char('\n'));
-    const QVector<int> lineStarts = computeLineStarts(buffer);
-    int bufferPos = 0;
-
-    for (const CppTokenizer::Token &token : tokenizer.tokens()) {
-        TokenItem item;
-        item.kind = token.kind;
-        item.text = token.text;
-        item.fileName = token.fileName;
-        item.line = token.position.line;
-        item.ch = token.position.ch;
-        item.matchIndex = token.matchIndex;
-
-        const int found = token.text.isEmpty() ? bufferPos
-                                              : buffer.indexOf(token.text, bufferPos);
-        Q_ASSERT(found >= 0);
-        const int startOffset = found >= 0 ? found : bufferPos;
-        fillGeometry(buffer, lineStarts, startOffset, item);
-        fillLegacyBoundaryFields(item);
-        bufferPos = startOffset + token.text.size();
-        snapshot.tokens.append(item);
-    }
-    return snapshot;
 }
 
 TokenSnapshot referenceTokenize(const QStringList &resultLines)
@@ -626,7 +595,7 @@ PreprocessSnapshot fromUnifiedBatch(const QVector<UnifiedToken> &tokens)
             item.ch = t.pos.ch;
             item.leadingWhitespace = t.leadingSpace.toString();
             item.atBol = t.atBol;
-            fillLegacyBoundaryFields(item);
+            resetBoundaryFields(item);
         }
         snapshot.tokens.append(item);
     }

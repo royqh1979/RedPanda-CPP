@@ -44,7 +44,7 @@ private slots:
     void test_event_counts_skip_scan_invalidate();
     void test_layout_contract_view();
     void test_cancel_and_resource_limits();
-    void test_legacy_text_isolation();
+    void test_replay_stream_isolation();
     void test_existing_golden_matrix();
 };
 

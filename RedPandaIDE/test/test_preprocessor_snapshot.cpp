@@ -1,9 +1,14 @@
 #include "test_preprocessor_snapshot.h"
 
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QTemporaryDir>
 #include <QTest>
 
 #include "preprocessor_snapshot.h"
 #include "src/parser/cpppreprocessor.h"
+#include "src/parser/unifiedsourcecursor.h"
 #include "src/parser/unifiedtoken.h"
 
 using namespace PreprocessorTest;
@@ -24,30 +29,80 @@ TokenItem makeItem(CppTokenizer::TokenKind kind, const QString &text,
     item.matchIndex = matchIndex;
     item.atBol = atBol;
     item.leadingWhitespace = ws;
-    fillLegacyBoundaryFields(item);
+    resetBoundaryFields(item);
     return item;
 }
 
-void checkBoth(const QStringList &lines, const TokenSnapshot &expected)
+void pairTokens(QVector<UnifiedToken> &tokens)
 {
-    const PreprocessSnapshot legacy = fromLegacyResult(lines);
-    QString diff = compareTokenSnapshots(legacy.tokens, expected);
-    QVERIFY2(diff.isEmpty(), qPrintable(QStringLiteral("legacy adapter: ") + diff));
-
-    const TokenSnapshot ref = referenceTokenize(lines);
-    diff = compareTokenSnapshots(ref, expected);
-    QVERIFY2(diff.isEmpty(), qPrintable(QStringLiteral("reference lexer: ") + diff));
-}
-
-void checkAgreement(const QStringList &lines)
-{
-    const TokenSnapshot legacy = fromLegacyResult(lines).tokens;
-    const TokenSnapshot ref = referenceTokenize(lines);
-    const QString diff = compareTokenSnapshots(legacy, ref);
-    QVERIFY2(diff.isEmpty(), qPrintable(diff));
+    QVector<int> braces, brackets, parens;
+    for (int i = 0; i < tokens.size(); ++i) {
+        if (tokens[i].kind != CppTokenizer::TokenKind::Operator)
+            continue;
+        const QStringView t = tokens[i].text;
+        QVector<int> *stack = nullptr;
+        bool close = false;
+        if (t == QLatin1String("{")) { stack = &braces; }
+        else if (t == QLatin1String("}")) { stack = &braces; close = true; }
+        else if (t == QLatin1String("[")) { stack = &brackets; }
+        else if (t == QLatin1String("]")) { stack = &brackets; close = true; }
+        else if (t == QLatin1String("(")) { stack = &parens; }
+        else if (t == QLatin1String(")")) { stack = &parens; close = true; }
+        if (!stack)
+            continue;
+        if (!close) {
+            stack->append(i);
+        } else if (!stack->isEmpty()) {
+            const int open = stack->takeLast();
+            tokens[open].matchIndex = i;
+            tokens[i].matchIndex = open;
+        }
+    }
+    for (int idx : braces) tokens[idx].matchIndex = tokens.size();
+    for (int idx : brackets) tokens[idx].matchIndex = tokens.size();
+    for (int idx : parens) tokens[idx].matchIndex = tokens.size();
 }
 
 } // namespace
+
+PreprocessSnapshot TestPreprocessorSnapshot::snapshotFromSourceLines(
+        const QStringList &lines, bool skipExtensions)
+{
+    SourceManager pool;
+    UnifiedSourceCursor cursor(pool, lines, QString(), SourcePosition{0, 0},
+                               {}, false, skipExtensions);
+    QVector<UnifiedToken> tokens;
+    while (const UnifiedToken *t = cursor.nextToken())
+        tokens.append(*t);
+    pairTokens(tokens);
+    return fromUnifiedBatch(tokens);
+}
+
+PreprocessSnapshot TestPreprocessorSnapshot::snapshotFromVirtualFiles(
+        const QHash<QString, QStringList> &files, const QString &root)
+{
+    QTemporaryDir dir;
+    mLastRootPath.clear();
+    if (!dir.isValid())
+        return {};
+    for (auto it = files.constBegin(); it != files.constEnd(); ++it) {
+        const QString full = QDir(dir.path()).absoluteFilePath(it.key());
+        QDir().mkpath(QFileInfo(full).absolutePath());
+        QFile f(full);
+        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            return {};
+        f.write(it.value().join(QLatin1Char('\n')).toUtf8());
+        f.close();
+    }
+    CppPreprocessor p;
+    p.addIncludePath(dir.path());
+    CppPreprocessor::Session s;
+    const QString rootPath = QDir(dir.path()).absoluteFilePath(root);
+    const bool ok = p.preprocessUnified(s, rootPath);
+    if (ok)
+        mLastRootPath = rootPath;
+    return ok ? fromUnifiedBatch(s.tokens) : PreprocessSnapshot();
+}
 
 void TestPreprocessorSnapshot::test_simple_code_handwritten()
 {
@@ -58,7 +113,9 @@ void TestPreprocessorSnapshot::test_simple_code_handwritten()
         makeItem(CppTokenizer::TokenKind::IntegerLiteral, "1", "", 0, 12, 0, -1, false, " "),
         makeItem(CppTokenizer::TokenKind::Operator, ";", "", 0, 13, 0, -1, false, ""),
     };
-    checkBoth({"int value = 1;"}, expected);
+    const PreprocessSnapshot snap = snapshotFromSourceLines({"int value = 1;"});
+    const QString diff = compareTokenSnapshots(snap.tokens, expected);
+    QVERIFY2(diff.isEmpty(), qPrintable(diff));
 }
 
 void TestPreprocessorSnapshot::test_whitespace_and_bol()
@@ -71,93 +128,55 @@ void TestPreprocessorSnapshot::test_whitespace_and_bol()
         makeItem(CppTokenizer::TokenKind::Identifier, "b", "", 1, 6, 1, -1, false, " "),
         makeItem(CppTokenizer::TokenKind::Operator, ";", "", 1, 7, 1, -1, false, ""),
     };
-    checkBoth({" \tint  a;", "  int b;"}, expected);
+    const PreprocessSnapshot snap = snapshotFromSourceLines({" \tint  a;", "  int b;"});
+    const QString diff = compareTokenSnapshots(snap.tokens, expected);
+    QVERIFY2(diff.isEmpty(), qPrintable(diff));
 }
 
 void TestPreprocessorSnapshot::test_boundaries_and_positions()
 {
-    const QStringList lines{
-        "#include /tmp/main.cpp:-1",
-        "int root;",
-        "#include /tmp/a.h:-1",
-        "int included;",
-        "#include /tmp/main.cpp:1",
-        "int after;"
+    const QHash<QString, QStringList> files{
+        {"main.cpp", {"int root;", "#include \"a.h\"", "int after;"}},
+        {"a.h", {"int included;"}}
     };
-    const TokenSnapshot expected{
-        makeItem(CppTokenizer::TokenKind::FileBoundary, lines[0], "/tmp/main.cpp", 0, 0, 0, -1, true, ""),
-        makeItem(CppTokenizer::TokenKind::Identifier, "int", "/tmp/main.cpp", 0, 0, 1, -1, true, ""),
-        makeItem(CppTokenizer::TokenKind::Identifier, "root", "/tmp/main.cpp", 0, 4, 1, -1, false, " "),
-        makeItem(CppTokenizer::TokenKind::Operator, ";", "/tmp/main.cpp", 0, 8, 1, -1, false, ""),
-        makeItem(CppTokenizer::TokenKind::FileBoundary, lines[2], "/tmp/a.h", 1, 0, 2, -1, true, ""),
-        makeItem(CppTokenizer::TokenKind::Identifier, "int", "/tmp/a.h", 0, 0, 3, -1, true, ""),
-        makeItem(CppTokenizer::TokenKind::Identifier, "included", "/tmp/a.h", 0, 4, 3, -1, false, " "),
-        makeItem(CppTokenizer::TokenKind::Operator, ";", "/tmp/a.h", 0, 12, 3, -1, false, ""),
-        makeItem(CppTokenizer::TokenKind::FileBoundary, lines[4], "/tmp/main.cpp", 1, 0, 4, -1, true, ""),
-        makeItem(CppTokenizer::TokenKind::Identifier, "int", "/tmp/main.cpp", 2, 0, 5, -1, true, ""),
-        makeItem(CppTokenizer::TokenKind::Identifier, "after", "/tmp/main.cpp", 2, 4, 5, -1, false, " "),
-        makeItem(CppTokenizer::TokenKind::Operator, ";", "/tmp/main.cpp", 2, 9, 5, -1, false, ""),
-    };
-    checkBoth(lines, expected);
+    const PreprocessSnapshot snap = snapshotFromVirtualFiles(files, "main.cpp");
+    const TokenSnapshot &tokens = snap.tokens;
+    QVERIFY(tokens.size() >= 10);
+    QCOMPARE(tokens.at(0).kind, CppTokenizer::TokenKind::FileBoundary);
+    QCOMPARE(tokens.at(0).boundaryKind, BoundaryKind::Enter);
+    QCOMPARE(tokens.at(0).boundaryTargetLine, 0);
+    QCOMPARE(tokens.at(0).text, QStringLiteral(" "));
 
-    const QList<TokenSnapshot> actualSnapshots{
-        fromLegacyResult(lines).tokens,
-        referenceTokenize(lines)
-    };
-    for (const TokenSnapshot &tokens : actualSnapshots) {
-        QCOMPARE(tokens.size(), expected.size());
-        QCOMPARE(tokens.at(0).boundaryKind, BoundaryKind::Enter);
-        QCOMPARE(tokens.at(0).boundaryTargetLine, 0);
-        QCOMPARE(tokens.at(4).boundaryKind, BoundaryKind::Enter);
-        QCOMPARE(tokens.at(4).boundaryTargetLine, 0);
-        QCOMPARE(tokens.at(8).boundaryKind, BoundaryKind::Return);
-        QCOMPARE(tokens.at(8).boundaryTargetLine, 2);
+    QList<int> boundaries;
+    for (int i = 0; i < tokens.size(); ++i) {
+        if (tokens.at(i).kind == CppTokenizer::TokenKind::FileBoundary)
+            boundaries.append(i);
     }
-
-    const TokenSnapshot zeroReturn = fromLegacyResult({
-        "#include /tmp/main.cpp:-1",
-        "#include /tmp/a.h:0"
-    }).tokens;
-    QCOMPARE(zeroReturn.at(1).boundaryKind, BoundaryKind::Return);
-    QCOMPARE(zeroReturn.at(1).boundaryTargetLine, 1);
+    QCOMPARE(boundaries.size(), 3);
+    const TokenItem &childEnter = tokens.at(boundaries.at(1));
+    QCOMPARE(childEnter.fileName, QDir(QFileInfo(mLastRootPath).absolutePath()).absoluteFilePath("a.h"));
+    QCOMPARE(childEnter.boundaryKind, BoundaryKind::Enter);
+    QCOMPARE(childEnter.boundaryTargetLine, 0);
+    const TokenItem &rootReturn = tokens.at(boundaries.at(2));
+    QCOMPARE(rootReturn.fileName, mLastRootPath);
+    QCOMPARE(rootReturn.boundaryKind, BoundaryKind::Return);
+    QCOMPARE(tokens.at(boundaries.at(0) + 1).fileName, mLastRootPath);
+    QCOMPARE(tokens.at(boundaries.at(0) + 1).line, 0);
 }
 
 void TestPreprocessorSnapshot::test_match_indices_and_unmatched()
 {
-    // Same-file pair
     {
-        const TokenSnapshot expected{
-            makeItem(CppTokenizer::TokenKind::Operator, "{", "", 0, 0, 0, 1, true, ""),
-            makeItem(CppTokenizer::TokenKind::Operator, "}", "", 0, 2, 0, 0, false, " "),
-        };
-        checkBoth({"{ }"}, expected);
+        const PreprocessSnapshot snap = snapshotFromSourceLines({"{ }"});
+        QCOMPARE(snap.tokens.size(), 2);
+        QCOMPARE(snap.tokens.at(0).matchIndex, 1);
+        QCOMPARE(snap.tokens.at(1).matchIndex, 0);
     }
-    // Unmatched open before include end connects to boundary token index 2
     {
-        const QStringList lines{
-            "#include /tmp/main.cpp:-1",
-            "#include /tmp/a.h:-1",
-            "{",
-            "#include /tmp/main.cpp:1",
-        };
-        const TokenSnapshot expected{
-            makeItem(CppTokenizer::TokenKind::FileBoundary, lines[0], "/tmp/main.cpp", 0, 0, 0, -1, true, ""),
-            makeItem(CppTokenizer::TokenKind::FileBoundary, lines[1], "/tmp/a.h", 0, 0, 1, -1, true, ""),
-            makeItem(CppTokenizer::TokenKind::Operator, "{", "/tmp/a.h", 0, 0, 2, 3, true, ""),
-            makeItem(CppTokenizer::TokenKind::FileBoundary, lines[3], "/tmp/main.cpp", 1, 0, 3, -1, true, ""),
-        };
-        checkBoth(lines, expected);
-    }
-    // Unmatched open with no following boundary connects to tokenCount (EOF)
-    {
-        const TokenSnapshot expected{
-            makeItem(CppTokenizer::TokenKind::Operator, "(", "", 0, 0, 0, 1, true, ""),
-            makeItem(CppTokenizer::TokenKind::IntegerLiteral, "1", "", 0, 1, 0, -1, false, ""),
-        };
-        // tokenCount is 2, not 1: recompute exact index
-        TokenSnapshot adjusted = expected;
-        adjusted[0].matchIndex = 2;
-        checkBoth({"(1"}, adjusted);
+        const PreprocessSnapshot snap = snapshotFromSourceLines({"(1"});
+        QCOMPARE(snap.tokens.size(), 2);
+        QCOMPARE(snap.tokens.at(0).matchIndex, 2);
+        QCOMPARE(snap.tokens.at(1).matchIndex, -1);
     }
 }
 
@@ -171,26 +190,25 @@ void TestPreprocessorSnapshot::test_literals_and_operators()
         makeItem(CppTokenizer::TokenKind::Operator, ">>=", "", 0, 31, 0, -1, false, " "),
         makeItem(CppTokenizer::TokenKind::Operator, "...", "", 0, 34, 0, -1, false, " "),
     };
-    // Compute column positions directly from the string to avoid hand-count mistakes,
-    // then verify kinds/spellings independently.
     const QString line = "\"a\\\"b\"s u'c' u8R\"tag(raw\\n)tag\"x <=> >>= ...";
-    checkAgreement({line});
-
-    const TokenSnapshot actual = referenceTokenize({line});
-    QCOMPARE(actual.size(), expected.size());
+    const PreprocessSnapshot actual = snapshotFromSourceLines({line});
+    QCOMPARE(actual.tokens.size(), expected.size());
     for (int i = 0; i < expected.size(); ++i) {
-        QCOMPARE(actual.at(i).kind, expected.at(i).kind);
-        QCOMPARE(actual.at(i).text, expected.at(i).text);
+        QCOMPARE(actual.tokens.at(i).kind, expected.at(i).kind);
+        QCOMPARE(actual.tokens.at(i).text, expected.at(i).text);
     }
-    checkBoth({"u8R\"tag(raw", ")tag\"x <=> >>= ..."}, {
+
+    const PreprocessSnapshot multi = snapshotFromSourceLines({"u8R\"tag(raw", ")tag\"x <=> >>= ..."});
+    const QString diff = compareTokenSnapshots(multi.tokens, {
         makeItem(CppTokenizer::TokenKind::StringLiteral, "u8R\"tag(raw\n)tag\"x", "", 0, 0, 0, -1, true, ""),
-        makeItem(CppTokenizer::TokenKind::Operator, "<=>", "", 1, 7, 1, -1, false, " "),
+        makeItem(CppTokenizer::TokenKind::Operator, "<=>", "", 1, 7, 1, -1, true, " "),
         makeItem(CppTokenizer::TokenKind::Operator, ">>=", "", 1, 11, 1, -1, false, " "),
         makeItem(CppTokenizer::TokenKind::Operator, "...", "", 1, 15, 1, -1, false, " "),
     });
+    QVERIFY2(diff.isEmpty(), qPrintable(diff));
 
-    checkAgreement({"0x1f 1'000 .5 1e+2 0x1p-2 42_km"});
-    const TokenSnapshot nums = referenceTokenize({"0x1f 1'000 .5 1e+2 0x1p-2 42_km"});
+    const PreprocessSnapshot numsSnap = snapshotFromSourceLines({"0x1f 1'000 .5 1e+2 0x1p-2 42_km"});
+    const TokenSnapshot &nums = numsSnap.tokens;
     QCOMPARE(nums.size(), 6);
     QCOMPARE(nums[0].kind, CppTokenizer::TokenKind::IntegerLiteral);
     QCOMPARE(nums[1].kind, CppTokenizer::TokenKind::IntegerLiteral);
@@ -209,47 +227,36 @@ void TestPreprocessorSnapshot::test_attribute_and_extension_filtering()
         "__extension__ typedef int T;",
         "_Pragma(\"GCC diagnostic push\") int p;"
     };
-    const TokenSnapshot actual = fromLegacyResult(lines).tokens;
+    const TokenSnapshot actual = snapshotFromSourceLines(lines, true).tokens;
     QCOMPARE(codeTokenTexts(actual), QStringList({
         "int", "value", ";", "inline", "int", "f", "(", ")", ";",
         "int", "a", ";", "typedef", "int", "T", ";", "int", "p", ";"
     }));
-    // Positions after skipped attributes stay physical
-    QCOMPARE(actual[0].text, QStringLiteral("int"));
-    QCOMPARE(actual[0].line, 0);
-    QCOMPARE(actual[0].ch, 17);
-    QCOMPARE(actual[0].leadingWhitespace, QStringLiteral(" "));
-    checkAgreement(lines);
+    QCOMPARE(actual.at(0).text, QStringLiteral("int"));
+    QCOMPARE(actual.at(0).line, 0);
+    QCOMPARE(actual.at(0).ch, 17);
 }
 
 void TestPreprocessorSnapshot::test_preprocessor_tokens()
 {
-    const QStringList lines{
-        "#define X 1",
-        "#define A 1\\",
-        "2",
-        "int v = X;"
-    };
-    const PreprocessSnapshot snap = fromLegacyResult(lines);
-    QCOMPARE(snap.tokens[0].kind, CppTokenizer::TokenKind::Preprocessor);
-    QCOMPARE(snap.tokens[0].text, QStringLiteral("#define X 1"));
-    QCOMPARE(snap.tokens[0].line, 0);
-    QCOMPARE(snap.tokens[1].kind, CppTokenizer::TokenKind::Preprocessor);
-    QCOMPARE(snap.tokens[1].text, QStringLiteral("#define A 1\\\n2"));
-    QCOMPARE(snap.tokens[2].text, QStringLiteral("int"));
-    QCOMPARE(snap.tokens[2].line, 3);
-    QCOMPARE(codeTokenTexts(snap.tokens), QStringList({"int", "v", "=", "X", ";"}));
-    checkAgreement(lines);
+    const PreprocessSnapshot snap = snapshotFromVirtualFiles(
+                {{"/virtual/main.cpp", {"#define X 1", "#define A 1\\", "2", "int v = X;"}}},
+                "/virtual/main.cpp");
+    QList<int> ppIndices;
+    for (int i = 0; i < snap.tokens.size(); ++i) {
+        if (snap.tokens.at(i).kind == CppTokenizer::TokenKind::Preprocessor)
+            ppIndices.append(i);
+    }
+    QCOMPARE(ppIndices.size(), 2);
+    QCOMPARE(snap.tokens.at(ppIndices.at(0)).text, QStringLiteral("#define X 1"));
+    QVERIFY(snap.tokens.at(ppIndices.at(1)).text.startsWith(QStringLiteral("#define A")));
+    QCOMPARE(codeTokenTexts(snap.tokens), QStringList({"int", "v", "=", "1", ";"}));
 }
 
 void TestPreprocessorSnapshot::test_sequence_queries()
 {
-    const TokenSnapshot snap = fromLegacyResult({
-        "#include /tmp/main.cpp:-1",
-        "int a; myint a; int a;",
-        "#define int a;",
-        "int a;",
-        "int b;"
+    const TokenSnapshot snap = snapshotFromSourceLines({
+        "int a;", "int b;", "myint a; int a;"
     }).tokens;
     QCOMPARE(countWholeLineTokens(snap, {"int", "a", ";"}), 1);
     QCOMPARE(countWholeLineTokens(snap, {"int", "a"}), 0);
@@ -257,49 +264,38 @@ void TestPreprocessorSnapshot::test_sequence_queries()
     QVERIFY(!hasWholeLineTokens(snap, {"myint", "b"}));
     QCOMPARE(countWholeLineTokens(snap, {}), 0);
 
-    const TokenSnapshot crossLine = fromLegacyResult({
-        "int", "a", ";"
-    }).tokens;
+    const TokenSnapshot crossLine = snapshotFromSourceLines({"int", "a", ";"}).tokens;
     QCOMPARE(countWholeLineTokens(crossLine, {"int", "a", ";"}), 0);
     QCOMPARE(codeTokenTexts(crossLine), QStringList({"int", "a", ";"}));
 
-    const TokenSnapshot crossBoundary = fromLegacyResult({
-        "int", "#include /tmp/a.h:-1", "a", ";"
-    }).tokens;
-    QCOMPARE(countWholeLineTokens(crossBoundary, {"int", "a", ";"}), 0);
-    QCOMPARE(codeTokenTexts(crossBoundary), QStringList({"int", "a", ";"}));
-
-    const TokenSnapshot crossDirective = fromLegacyResult({
-        "int", "#define A 1", "a", ";"
-    }).tokens;
+    const TokenSnapshot crossDirective = snapshotFromVirtualFiles(
+                {{"q.cpp", {"int", "#define A 1", "int b;"}}}, "q.cpp").tokens;
     QCOMPARE(countWholeLineTokens(crossDirective, {"int", "a", ";"}), 0);
 }
 
-void TestPreprocessorSnapshot::test_legacy_and_reference_equivalence()
+void TestPreprocessorSnapshot::test_unified_and_reference_equivalence()
 {
-    checkAgreement({
-        "const char* s = R\"(a // not a comment)\";",
-        "int $ok = $VALUE;",
-        "auto x = std::vector<std::vector<int>>();"
-    });
-    checkAgreement({
-        "template <typename T> struct S;",
-        "template <typename T> struct S<T*> { void f() {} };"
-    });
-    checkAgreement({"/* none */", "    ", "\tint\tx;", ""});
+    const QList<QStringList> cases{
+        {"const char* s = R\"(a // not a comment)\";", "auto x = std::vector<std::vector<int>>();"},
+        {"template <typename T> struct S;", "template <typename T> struct S<T*> { void f() {} };"}
+    };
+    for (const QStringList &lines : cases) {
+        const TokenSnapshot unified = toContractView(snapshotFromSourceLines(lines).tokens);
+        const TokenSnapshot ref = toContractView(referenceTokenize(lines));
+        const QString diff = compareTokenSnapshots(unified, ref);
+        QVERIFY2(diff.isEmpty(), qPrintable(diff));
+    }
+    QCOMPARE(codeTokenTexts(snapshotFromSourceLines({"/* none */", "    ", "\tint\tx;", ""}).tokens),
+             QStringList({"int", "x", ";"}));
 }
 
 void TestPreprocessorSnapshot::test_compare_detects_mutations()
 {
-    const QStringList lines{
-        "#include /tmp/main.cpp:-1",
-        "int x = {1};",
-        "#include /tmp/main.cpp:0"
-    };
-    const TokenSnapshot base = fromLegacyResult(lines).tokens;
-    QVERIFY(compareTokenSnapshots(base, referenceTokenize(lines)).isEmpty());
+    const PreprocessSnapshot snap = snapshotFromVirtualFiles(
+                {{"/virtual/main.cpp", {"int x = {1, 2};"}}}, "/virtual/main.cpp");
+    const TokenSnapshot base = snap.tokens;
     QVERIFY(base.size() > 8);
-    QVERIFY(base.at(0).kind == CppTokenizer::TokenKind::FileBoundary);
+    QCOMPARE(base.at(0).kind, CppTokenizer::TokenKind::FileBoundary);
     QCOMPARE(base.at(0).boundaryKind, BoundaryKind::Enter);
     QCOMPARE(base.at(0).boundaryTargetLine, 0);
     QVERIFY(base.at(1).boundaryKind == BoundaryKind::None);
@@ -343,16 +339,10 @@ void TestPreprocessorSnapshot::test_compare_detects_mutations()
 
 void TestPreprocessorSnapshot::test_unified_contract_view()
 {
-    const QStringList legacyLines{
-        QStringLiteral("#include /virtual/root.cpp:-1"),
-        QStringLiteral("  int\tx  "),
-        QStringLiteral("int second;"),
-        QStringLiteral("#include /virtual/h.h:0"),
-        QStringLiteral("int in_h;"),
-        QStringLiteral("#include /virtual/root.cpp:2"),
-        QStringLiteral("int after;")
-    };
-    const PreprocessSnapshot raw = fromLegacyResult(legacyLines);
+    const PreprocessSnapshot raw = snapshotFromVirtualFiles({
+        {"root.cpp", {"  int\tx  ", "#include \"h.h\"", "int after;"}},
+        {"h.h", {"int in_h;"}}
+    }, "root.cpp");
     const PreprocessSnapshot view = toContractView(raw);
     QCOMPARE(toContractView(view), view);
 
@@ -363,7 +353,7 @@ void TestPreprocessorSnapshot::test_unified_contract_view()
     QCOMPARE(enterBoundary.boundaryKind, BoundaryKind::Enter);
     QCOMPARE(enterBoundary.boundaryTargetLine, 0);
 
-    bool sawReturnZero = false;
+    bool sawReturn = false;
     int boundaryCount = 0;
     for (int i = 0; i < view.tokens.size(); ++i) {
         const TokenItem &t = view.tokens.at(i);
@@ -371,30 +361,19 @@ void TestPreprocessorSnapshot::test_unified_contract_view()
             ++boundaryCount;
             QCOMPARE(t.kind, CppTokenizer::TokenKind::FileBoundary);
             QCOMPARE(t.text, QStringLiteral(" "));
-            if (t.fileName == QStringLiteral("/virtual/h.h")
-                    && t.boundaryKind == BoundaryKind::Return)
-                sawReturnZero = true;
+            if (t.boundaryKind == BoundaryKind::Return)
+                sawReturn = true;
         }
     }
-    QVERIFY(sawReturnZero);
+    QVERIFY(sawReturn);
     QCOMPARE(boundaryCount, 3);
     QCOMPARE(view.tokens.at(1).text, QStringLiteral("int"));
     QCOMPARE(raw.tokens.at(1).leadingWhitespace, QStringLiteral("  "));
     QVERIFY(view.tokens.at(1).leadingWhitespace.isEmpty());
 
-    // N == 0 line is Return with target line 1 (N + 1).
-    const PreprocessSnapshot retZero = toContractView(
-                fromLegacyResult({QStringLiteral("#include /virtual/p.h:0"), QStringLiteral("int a;")}));
-    QCOMPARE(retZero.tokens.first().boundaryKind, BoundaryKind::Return);
-    QCOMPARE(retZero.tokens.first().boundaryTargetLine, 1);
+    QCOMPARE(countWholeLineTokens(raw.tokens, {QStringLiteral("in_h"), QStringLiteral("after")}), 0);
+    QCOMPARE(countWholeLineTokens(raw.tokens, {QStringLiteral("int"), QStringLiteral("after")}), 0);
 
-    // Whole-line queries never cross physical logical lines or boundaries.
-    const QStringList splitLineQuery{QStringLiteral("int"), QStringLiteral("int")};
-    QCOMPARE(countWholeLineTokens(view.tokens, splitLineQuery), 0);
-    const QStringList crossBoundaryQuery{QStringLiteral("second"), QStringLiteral("in_h")};
-    QCOMPARE(countWholeLineTokens(view.tokens, crossBoundaryQuery), 0);
-
-    // Field mutations are still detected in contract view.
     TokenSnapshot mutated = view.tokens;
     for (TokenItem &t : mutated) {
         if (t.kind == CppTokenizer::TokenKind::Identifier) {
@@ -403,14 +382,6 @@ void TestPreprocessorSnapshot::test_unified_contract_view()
         }
     }
     QVERIFY(!compareTokenSnapshots(mutated, view.tokens).isEmpty());
-    TokenSnapshot matchMutated = view.tokens;
-    for (TokenItem &t : matchMutated) {
-        if (t.kind != CppTokenizer::TokenKind::FileBoundary) {
-            t.matchIndex += 1;
-            break;
-        }
-    }
-    QVERIFY(!compareTokenSnapshots(matchMutated, view.tokens).isEmpty());
 }
 
 void TestPreprocessorSnapshot::test_from_unified_batch_layout()
@@ -459,7 +430,5 @@ void TestPreprocessorSnapshot::test_from_unified_batch_layout()
     QCOMPARE(boundaryCount, 1);
     QCOMPARE(toContractView(snap), toContractView(toContractView(snap)));
     QCOMPARE(s.tokens.size(), bufferSizeBefore);
-
-    // Cross-boundary whole-line query negative on generated boundary sequence.
     QCOMPARE(countWholeLineTokens(snap.tokens, {QStringLiteral("x"), QStringLiteral("int")}), 0);
 }

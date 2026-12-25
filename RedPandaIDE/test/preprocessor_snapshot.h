@@ -41,13 +41,12 @@ struct PreprocessSnapshot {
     bool operator!=(const PreprocessSnapshot &other) const { return !(*this == other); }
 };
 
-PreprocessSnapshot fromLegacyResult(const QStringList &resultLines);
 PreprocessSnapshot fromUnifiedBatch(const QVector<UnifiedToken> &tokens);
 PreprocessSnapshot toContractView(const PreprocessSnapshot &snapshot);
 TokenSnapshot toContractView(const TokenSnapshot &tokens);
 TokenSnapshot referenceTokenize(const QStringList &resultLines);
 
-void fillLegacyBoundaryFields(TokenItem &item);
+void resetBoundaryFields(TokenItem &item);
 
 int countWholeLineTokens(const TokenSnapshot &tokens,
                          const QStringList &tokenTexts);
