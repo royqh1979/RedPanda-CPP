@@ -17,7 +17,6 @@
 #include "test_cpptyperesolver.h"
 #include "test_cppexpressionevaluator.h"
 #include "test_typeoperationregistry.h"
-#include "test_pptoken.h"
 #include "test_preprocessor_snapshot.h"
 
 namespace {
@@ -74,7 +73,6 @@ int main(int argc, char *argv[])
     runTestSuite<TestCppTypeResolver>(suite, argc, argv, status);
     runTestSuite<TestCppExpressionEvaluator>(suite, argc, argv, status);
     runTestSuite<TestTypeOperationRegistry>(suite, argc, argv, status);
-    runTestSuite<TestPpTokenizer>(suite, argc, argv, status);
     runTestSuite<TestCppParser>(suite, argc, argv, status);
     runTestSuite<TestCppParserInvalidation>(suite, argc, argv, status);
     runTestSuite<TestCppParserSyntax>(suite, argc, argv, status);

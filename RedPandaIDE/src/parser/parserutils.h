@@ -26,7 +26,6 @@
 #include <vector>
 #include <QHash>
 #include <functional>
-#include "pptoken.h"
 #include "cpptypes.h"
 #include "cppscopes.h"
 #include "unifiedtoken.h"

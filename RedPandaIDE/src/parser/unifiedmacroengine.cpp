@@ -23,6 +23,29 @@
 #include "unifiedsourcecursor.h"
 
 namespace {
+
+QStringList splitParamNameList(QStringView inner)
+{
+    QStringList result;
+    int depth = 0;
+    qsizetype start = 0;
+    for (qsizetype i = 0; i < inner.size(); ++i) {
+        const QChar c = inner.at(i);
+        if (c == QLatin1Char('('))
+            ++depth;
+        else if (c == QLatin1Char(')'))
+            --depth;
+        else if (c == QLatin1Char(',') && depth == 0) {
+            result.append(inner.mid(start, i - start).trimmed().toString());
+            start = i + 1;
+        }
+    }
+    const QString tail = inner.mid(start).trimmed().toString();
+    if (!tail.isEmpty() || !result.isEmpty())
+        result.append(tail);
+    return result;
+}
+
 void advancePosByText(SourcePosition &cursor, QStringView text)
 {
     const int nl = text.lastIndexOf(QLatin1Char('\n'));
@@ -165,8 +188,8 @@ void UnifiedMacroEngine::compileDefine(const PDefine &define)
         return;
     if (define->args.size() >= 2 && define->args.startsWith(QLatin1Char('('))
             && define->args.endsWith(QLatin1Char(')'))) {
-        define->paramNames = splitMacroParams(
-                    define->args.mid(1, define->args.size() - 2));
+        define->paramNames = splitParamNameList(
+                    QStringView(define->args).mid(1, define->args.size() - 2));
     } else {
         define->paramNames.clear();
     }

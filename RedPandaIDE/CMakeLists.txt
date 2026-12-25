@@ -21,7 +21,6 @@ target_qt_plain_cpp(RedPandaIDE
     # parser
     src/parser/cppparser
     src/parser/cpppreprocessor
-    src/parser/pptoken
     src/parser/cpptokenizer
     src/parser/cpptokencursor
     src/parser/cpptypes
@@ -257,7 +256,6 @@ target_qt_plain_cpp(test-editor
 
     src/parser/cppparser
     src/parser/cpppreprocessor
-    src/parser/pptoken
     src/parser/cpptokenizer
     src/parser/cpptokencursor
     src/parser/cpptypes
@@ -384,7 +382,6 @@ target_qt_plain_cpp(test-widgets
 
     src/parser/cppparser
     src/parser/cpppreprocessor
-    src/parser/pptoken
     src/parser/cpptokenizer
     src/parser/cpptokencursor
     src/parser/cpptypes
@@ -606,7 +603,6 @@ target_qt_plain_cpp(test-refactor
     src/settings/uisettings
     src/parser/cppparser
     src/parser/cpppreprocessor
-    src/parser/pptoken
     src/parser/cpptokenizer
     src/parser/cpptokencursor
     src/parser/cpptypes
@@ -711,7 +707,6 @@ add_executable(test-cppparser test/test-cppparser-main.cpp)
 target_qt_plain_cpp(test-cppparser
     src/parser/cppparser
     src/parser/cpppreprocessor
-    src/parser/pptoken
     src/parser/cpptokenizer
     src/parser/cpptokencursor
     src/parser/cpptypes
@@ -754,7 +749,6 @@ target_moc_classes(test-cppparser
     test/test_cpptyperesolver
     test/test_cppexpressionevaluator
     test/test_typeoperationregistry
-    test/test_pptoken
 )
 target_include_directories(test-cppparser PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR})
