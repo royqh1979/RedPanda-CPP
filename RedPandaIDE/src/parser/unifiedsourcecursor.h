@@ -39,8 +39,8 @@ public:
     UnifiedSourceCursor(const UnifiedSourceCursor &) = delete;
     UnifiedSourceCursor &operator=(const UnifiedSourceCursor &) = delete;
 
-    std::optional<UnifiedToken> nextToken();
-    std::optional<UnifiedToken> peekToken();
+    const UnifiedToken *nextToken();
+    const UnifiedToken *peekToken();
     SourcePosition position() const;
     bool stopped() const;
     int tokenLogicalLine() const { return mLastTokenLogicalLine; }
@@ -60,7 +60,7 @@ private:
         QStringView leadingSpace;
     };
 
-    std::optional<UnifiedToken> nextTokenImpl();
+    bool nextTokenImpl();
     bool skipInterTokenTrivia();
     int readLogicalUnitsOnLine(int line, int col, LogicalUnit *out, int maxOut) const;
     void advancePhysicalToUnitEnd(const LogicalUnit &lastUnit);
@@ -75,16 +75,16 @@ private:
     void flushPendingToTrailing(int line);
     bool checkStopped();
     bool scanBlockComment();
-    std::optional<UnifiedToken> scanRawString(int prefixLen, const TokenStart &ts);
+    bool scanRawString(int prefixLen, const TokenStart &ts);
     bool isValidRawPrefixAt(int line, int col, int &prefixLen) const;
-    std::optional<UnifiedToken> scanStringOrCharLiteral(int quoteOffset, const TokenStart &ts);
+    bool scanStringOrCharLiteral(int quoteOffset, const TokenStart &ts);
     int literalQuoteOffsetAt(int line, int col, bool &isChar) const;
     bool readUdlSuffix(SegmentAccumulator &acc);
-    std::optional<UnifiedToken> scanIdentifier(const TokenStart &ts);
-    std::optional<UnifiedToken> scanNumber(const TokenStart &ts);
-    std::optional<UnifiedToken> scanOperator(const TokenStart &ts);
-    UnifiedToken finishToken(CppTokenizer::TokenKind kind, const QStringView &text,
-                             const TokenStart &ts);
+    bool scanIdentifier(const TokenStart &ts);
+    bool scanNumber(const TokenStart &ts);
+    bool scanOperator(const TokenStart &ts);
+    bool finishToken(CppTokenizer::TokenKind kind, const QStringView &text,
+                     const TokenStart &ts);
 
     SourceManager *mSources;
     const QStringList *mLines;
@@ -104,7 +104,8 @@ private:
     int mPendingViewLine = -1;
     int mPendingViewStart = 0;
     int mPendingViewLength = 0;
-    std::optional<UnifiedToken> mPeekedToken;
+    UnifiedToken mCurrentToken;
+    bool mHasPeeked = false;
 };
 
 #endif // UNIFIEDSOURCECURSOR_H

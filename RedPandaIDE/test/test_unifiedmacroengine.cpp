@@ -48,7 +48,7 @@ QVector<UnifiedToken> lexLines(const QStringList &lines)
 {
     UnifiedSourceCursor cursor(testPool(), lines, QStringLiteral("/virtual/macro_input.cpp"));
     QVector<UnifiedToken> tokens;
-    while (std::optional<UnifiedToken> t = cursor.nextToken())
+    while (const UnifiedToken *t = cursor.nextToken())
         tokens.append(*t);
     return tokens;
 }

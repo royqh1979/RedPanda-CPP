@@ -38,7 +38,7 @@ void expectTokens(const QStringList &lines, SourcePosition start,
 
     QVector<UnifiedToken> actual;
     QVector<int> logicalLines;
-    while (std::optional<UnifiedToken> token = cursor.nextToken()) {
+    while (const UnifiedToken *token = cursor.nextToken()) {
         logicalLines.append(cursor.tokenLogicalLine());
         actual.append(*token);
     }
@@ -57,8 +57,8 @@ void expectTokens(const QStringList &lines, SourcePosition start,
         QCOMPARE(t.fileName, fileName);
     }
 
-    QCOMPARE(cursor.nextToken().has_value(), false);
-    QCOMPARE(cursor.nextToken().has_value(), false);
+    QCOMPARE(cursor.nextToken() != nullptr, false);
+    QCOMPARE(cursor.nextToken() != nullptr, false);
     if (expectedEof.line >= 0)
         QCOMPARE(cursor.position(), expectedEof);
 }
@@ -411,14 +411,15 @@ void TestUnifiedSourceCursor::test_sharp_tokens()
 
     SourceManager pool;
     UnifiedSourceCursor cursor(pool, lines, QStringLiteral("/virtual/main.cpp"));
-    const std::optional<UnifiedToken> peeked = cursor.peekToken();
-    QVERIFY(peeked.has_value());
-    const std::optional<UnifiedToken> first = cursor.nextToken();
-    QVERIFY(first.has_value());
-    QCOMPARE(first->text, peeked->text.toString());
+    const UnifiedToken *peeked = cursor.peekToken();
+    QVERIFY(peeked != nullptr);
+    const QString peekText = peeked->text.toString();
+    const UnifiedToken *first = cursor.nextToken();
+    QVERIFY(first != nullptr);
+    QCOMPARE(first->text.toString(), peekText);
     QCOMPARE(first->pos.ch, 2);
-    const std::optional<UnifiedToken> secondPeek = cursor.peekToken();
-    QVERIFY(secondPeek.has_value());
+    const UnifiedToken *secondPeek = cursor.peekToken();
+    QVERIFY(secondPeek != nullptr);
     QCOMPARE(secondPeek->text, QStringLiteral("##"));
 }
 
@@ -660,9 +661,9 @@ void TestUnifiedSourceCursor::test_stop_requested()
     const SourcePosition start{0, 2};
     SourceManager pool;
     UnifiedSourceCursor cursor(pool, lines, QStringLiteral("/virtual/main.cpp"), start, []() { return true; });
-    QVERIFY(!cursor.nextToken().has_value());
-    QVERIFY(!cursor.peekToken().has_value());
-    QVERIFY(!cursor.nextToken().has_value());
+    QVERIFY(cursor.nextToken() == nullptr);
+    QVERIFY(cursor.peekToken() == nullptr);
+    QVERIFY(cursor.nextToken() == nullptr);
     QVERIFY(cursor.stopped());
     QCOMPARE(cursor.position(), start);
 }

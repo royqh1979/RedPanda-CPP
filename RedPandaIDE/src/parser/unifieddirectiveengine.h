@@ -63,7 +63,7 @@ private:
 
     bool isDirectiveStart(const UnifiedToken &token) const;
     bool isKnownCommand(QStringView command) const;
-    void processDirective(const UnifiedToken &hashToken, int localLine);
+    void processDirective(UnifiedToken hashToken, int localLine);
     void processCodeRun();
     void runActiveDefine(const QVector<UnifiedToken> &operands, const UnifiedToken &hashToken);
     void runActiveUndef(const QVector<UnifiedToken> &operands, const UnifiedToken &hashToken);

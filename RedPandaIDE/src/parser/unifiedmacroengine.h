@@ -17,6 +17,7 @@
 #ifndef UNIFIEDMACROENGINE_H
 #define UNIFIEDMACROENGINE_H
 
+#include <deque>
 #include <functional>
 #include <optional>
 
@@ -67,7 +68,8 @@ private:
         bool fromMacro = false;
     };
     struct Frame {
-        QVector<Item> items;
+        const Item *items = nullptr;
+        int count = 0;
         int pos = 0;
         const Define *paint = nullptr;
     };
@@ -78,14 +80,15 @@ private:
     void pushFrame(QVector<Item> items, const Define *paint);
     void popFrame();
     void popFramesTo(int floor);
-    std::optional<Item> nextItem(int floor);
-    std::optional<UnifiedToken> nextNonEolToken(int floor);
+    const Item *nextItem(int floor);
+    const UnifiedToken *nextNonEolToken(int floor);
 
     PDefine lookupDefine(QStringView name);
     bool isPainted(const Define *define) const;
-    UnifiedToken withPendingWs(const UnifiedToken &token, QString &pendingWhitespace);
+    void appendWithPendingWs(QVector<UnifiedToken> &out, const UnifiedToken &token,
+                             QString &pendingWhitespace, int posChShift = 0);
 
-    void processToken(UnifiedToken token, QVector<UnifiedToken> &out,
+    void processToken(const UnifiedToken &token, QVector<UnifiedToken> &out,
                       QString &pendingWhitespace, int floor, bool fromMacro);
     void expandFunctionLike(const UnifiedToken &openParen,
                             const UnifiedToken &nameToken,
@@ -116,6 +119,8 @@ private:
     DefineLookup mLookup;
     HasIncludeOperand mHasIncludeHandler;
     QVector<Frame> mFrames;
+    std::deque<QVector<Item>> mItemArena;
+    int mPublicCallDepth = 0;
     QHash<const Define *, int> mActiveCounts;
     struct PooledReplacement {
         PDefine define;

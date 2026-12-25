@@ -353,7 +353,7 @@ bool UnifiedDirectiveEngine::isKnownCommand(QStringView command) const
     return false;
 }
 
-void UnifiedDirectiveEngine::processDirective(const UnifiedToken &hashToken, int localLine)
+void UnifiedDirectiveEngine::processDirective(UnifiedToken hashToken, int localLine)
 {
     emitFilteredCode(QVector<UnifiedToken>(), true);
 
@@ -362,14 +362,15 @@ void UnifiedDirectiveEngine::processDirective(const UnifiedToken &hashToken, int
 
     mDirectiveOperands.clear();
     QVector<UnifiedToken> &operands = mDirectiveOperands;
-    std::optional<UnifiedToken> commandToken;
-    if (fs.cursor->peekToken().has_value()
+    QStringView commandText;
+    if (fs.cursor->peekToken() != nullptr
             && fs.cursor->tokenLogicalLine() == localLine) {
-        commandToken = fs.cursor->nextToken();
-        while (std::optional<UnifiedToken> peek = fs.cursor->peekToken()) {
+        if (const UnifiedToken *cmd = fs.cursor->nextToken())
+            commandText = cmd->text;
+        while (const UnifiedToken *peek = fs.cursor->peekToken()) {
             if (fs.cursor->tokenLogicalLine() != localLine)
                 break;
-            operands.append(std::move(*peek));
+            operands.append(*peek);
             fs.cursor->nextToken();
         }
     }
@@ -378,8 +379,7 @@ void UnifiedDirectiveEngine::processDirective(const UnifiedToken &hashToken, int
     if (current->guardClosed)
         current->contentAfterGuard = true;
 
-    const QStringView command = commandToken.has_value()
-            ? commandToken->text : QStringView();
+    const QStringView command = commandText;
     if (isKnownCommand(command)) {
         const bool branchTrue = mOwner.getCurrentBranch(mSession)
                 == CppPreprocessor::BranchResult::isTrue;
@@ -424,8 +424,8 @@ void UnifiedDirectiveEngine::processCodeRun()
     };
 
     while (true) {
-        std::optional<UnifiedToken> tok = fs.cursor->nextToken();
-        if (!tok.has_value()) {
+        const UnifiedToken *tok = fs.cursor->nextToken();
+        if (!tok) {
             if (mOwner.stopRequested() || mSession.restartRequested)
                 return;
             emitChunk(chunk);
@@ -441,7 +441,7 @@ void UnifiedDirectiveEngine::processCodeRun()
             return;
         }
         if (branchTrue)
-            chunk.append(std::move(*tok));
+            chunk.append(*tok);
     }
 }
 

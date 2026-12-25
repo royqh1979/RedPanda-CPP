@@ -96,25 +96,27 @@ UnifiedSourceCursor::UnifiedSourceCursor(SourceManager &syntheticTexts, const QS
         Q_ASSERT(start.ch <= (*mLines)[start.line].size());
 }
 
-std::optional<UnifiedToken> UnifiedSourceCursor::nextToken()
+const UnifiedToken *UnifiedSourceCursor::nextToken()
 {
     if (mStopped)
-        return std::nullopt;
-    if (mPeekedToken.has_value()) {
-        std::optional<UnifiedToken> result = std::move(mPeekedToken);
-        mPeekedToken.reset();
-        return result;
+        return nullptr;
+    if (mHasPeeked) {
+        mHasPeeked = false;
+        return &mCurrentToken;
     }
-    return nextTokenImpl();
+    return nextTokenImpl() ? &mCurrentToken : nullptr;
 }
 
-std::optional<UnifiedToken> UnifiedSourceCursor::peekToken()
+const UnifiedToken *UnifiedSourceCursor::peekToken()
 {
     if (mStopped)
-        return std::nullopt;
-    if (!mPeekedToken.has_value())
-        mPeekedToken = nextTokenImpl();
-    return mPeekedToken;
+        return nullptr;
+    if (!mHasPeeked) {
+        if (!nextTokenImpl())
+            return nullptr;
+        mHasPeeked = true;
+    }
+    return &mCurrentToken;
 }
 
 SourcePosition UnifiedSourceCursor::position() const
@@ -127,19 +129,19 @@ bool UnifiedSourceCursor::stopped() const
     return mStopped;
 }
 
-std::optional<UnifiedToken> UnifiedSourceCursor::nextTokenImpl()
+bool UnifiedSourceCursor::nextTokenImpl()
 {
     if (mStopped || mEof)
-        return std::nullopt;
+        return false;
     if (mLines->isEmpty() || mLine < 0 || mLine >= mLines->size()) {
         mEof = true;
-        return std::nullopt;
+        return false;
     }
     if (!skipInterTokenTrivia())
-        return std::nullopt;
+        return false;
     if (mLine >= mLines->size() || mCol >= (*mLines)[mLine].size()) {
         mEof = true;
-        return std::nullopt;
+        return false;
     }
 
     TokenStart ts;
@@ -499,7 +501,7 @@ bool UnifiedSourceCursor::isValidRawPrefixAt(int line, int col, int &prefixLen) 
     return true;
 }
 
-std::optional<UnifiedToken> UnifiedSourceCursor::scanRawString(int prefixLen, const TokenStart &ts)
+bool UnifiedSourceCursor::scanRawString(int prefixLen, const TokenStart &ts)
 {
     LogicalUnit openUnits[24];
     const int openCap = readLogicalUnitsOnLine(mLine, mCol, openUnits, 24);
@@ -524,7 +526,7 @@ std::optional<UnifiedToken> UnifiedSourceCursor::scanRawString(int prefixLen, co
     const QString newlineSep = QStringLiteral("\n");
     while (true) {
         if ((mCol & 1023) == 0 && checkStopped())
-            return std::nullopt;
+            return false;
         if (isSpliceBackslashAt(mLine, mCol)) {
             cutSegmentAcrossSplices(acc);
             continue;
@@ -557,7 +559,7 @@ std::optional<UnifiedToken> UnifiedSourceCursor::scanRawString(int prefixLen, co
                 if (match) {
                     consumeLogicalUnits(acc, closeUnits, got);
                     if (!readUdlSuffix(acc))
-                        return std::nullopt;
+                        return false;
                     const QStringView spelling = acc.finish(mCol);
                     return finishToken(CppTokenizer::TokenKind::StringLiteral, spelling, ts);
                 }
@@ -567,7 +569,7 @@ std::optional<UnifiedToken> UnifiedSourceCursor::scanRawString(int prefixLen, co
     }
 }
 
-std::optional<UnifiedToken> UnifiedSourceCursor::scanStringOrCharLiteral(int quoteOffset, const TokenStart &ts)
+bool UnifiedSourceCursor::scanStringOrCharLiteral(int quoteOffset, const TokenStart &ts)
 {
     LogicalUnit openUnits[3];
     const int openCount = quoteOffset + 1;
@@ -584,7 +586,7 @@ std::optional<UnifiedToken> UnifiedSourceCursor::scanStringOrCharLiteral(int quo
     bool escapedNext = false;
     while (true) {
         if ((mCol & 1023) == 0 && checkStopped())
-            return std::nullopt;
+            return false;
         if (isSpliceBackslashAt(mLine, mCol)) {
             cutSegmentAcrossSplices(acc);
             continue;
@@ -604,7 +606,7 @@ std::optional<UnifiedToken> UnifiedSourceCursor::scanStringOrCharLiteral(int quo
             escapedNext = true;
     }
     if (!readUdlSuffix(acc))
-        return std::nullopt;
+        return false;
     const QStringView spelling = acc.finish(mCol);
     return finishToken(kind, spelling, ts);
 }
@@ -677,13 +679,13 @@ bool UnifiedSourceCursor::readUdlSuffix(SegmentAccumulator &acc)
     }
 }
 
-std::optional<UnifiedToken> UnifiedSourceCursor::scanIdentifier(const TokenStart &ts)
+bool UnifiedSourceCursor::scanIdentifier(const TokenStart &ts)
 {
     SegmentAccumulator acc(*mSources, mLines, mLine, ts.position.ch);
     while (true) {
         if (isSpliceBackslashAt(mLine, mCol)) {
             if (checkStopped())
-                return std::nullopt;
+                return false;
             cutSegmentAcrossSplices(acc);
             continue;
         }
@@ -699,7 +701,7 @@ std::optional<UnifiedToken> UnifiedSourceCursor::scanIdentifier(const TokenStart
     return finishToken(CppTokenizer::TokenKind::Identifier, spelling, ts);
 }
 
-std::optional<UnifiedToken> UnifiedSourceCursor::scanNumber(const TokenStart &ts)
+bool UnifiedSourceCursor::scanNumber(const TokenStart &ts)
 {
     LogicalUnit head[2];
     const int hn = readLogicalUnitsOnLine(mLine, mCol, head, 2);
@@ -713,7 +715,7 @@ std::optional<UnifiedToken> UnifiedSourceCursor::scanNumber(const TokenStart &ts
     while (true) {
         if (isSpliceBackslashAt(mLine, mCol)) {
             if (checkStopped())
-                return std::nullopt;
+                return false;
             cutSegmentAcrossSplices(acc);
             continue;
         }
@@ -752,7 +754,7 @@ std::optional<UnifiedToken> UnifiedSourceCursor::scanNumber(const TokenStart &ts
     return finishToken(kind, spelling, ts);
 }
 
-std::optional<UnifiedToken> UnifiedSourceCursor::scanOperator(const TokenStart &ts)
+bool UnifiedSourceCursor::scanOperator(const TokenStart &ts)
 {
     LogicalUnit u[3];
     const int n = readLogicalUnitsOnLine(mLine, mCol, u, 3);
@@ -823,17 +825,18 @@ std::optional<UnifiedToken> UnifiedSourceCursor::scanOperator(const TokenStart &
     return finishToken(CppTokenizer::TokenKind::Operator, spelling, ts);
 }
 
-UnifiedToken UnifiedSourceCursor::finishToken(CppTokenizer::TokenKind kind,
-                                              const QStringView &spelling,
-                                              const TokenStart &ts)
+bool UnifiedSourceCursor::finishToken(CppTokenizer::TokenKind kind,
+                                      const QStringView &spelling,
+                                      const TokenStart &ts)
 {
-    UnifiedToken token;
-    token.kind = kind;
-    token.text = spelling;
-    token.fileName = mFileName;
-    token.pos = ts.position;
-    token.leadingSpace = ts.leadingSpace;
-    token.atBol = ts.logicalLine != mLastTokenLogicalLine;
+    mCurrentToken.kind = kind;
+    mCurrentToken.text = spelling;
+    mCurrentToken.fileName = mFileName;
+    mCurrentToken.pos = ts.position;
+    mCurrentToken.leadingSpace = ts.leadingSpace;
+    mCurrentToken.atBol = ts.logicalLine != mLastTokenLogicalLine;
+    mCurrentToken.matchIndex = -1;
+    mCurrentToken.noExpand = false;
     mLastTokenLogicalLine = ts.logicalLine;
-    return token;
+    return true;
 }
