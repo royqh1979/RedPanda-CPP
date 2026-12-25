@@ -18,53 +18,6 @@
 
 #include <utility>
 
-SourceFile::SourceFile(SourceFileId id, QString canonicalPath,
-                       QStringList lines, int contentVersion)
-    : mId(id),
-      mCanonicalPath(std::move(canonicalPath)),
-      mLines(std::move(lines)),
-      mContentVersion(contentVersion)
-{
-}
-
-SourceFileId SourceFile::id() const
-{
-    return mId;
-}
-
-const QString &SourceFile::canonicalPath() const
-{
-    return mCanonicalPath;
-}
-
-int SourceFile::contentVersion() const
-{
-    return mContentVersion;
-}
-
-const QStringList &SourceFile::lines() const
-{
-    return mLines;
-}
-
-SourceFileId SourceManager::addFile(QString canonicalPath, QStringList lines,
-                                    int contentVersion)
-{
-    const SourceFileId id = static_cast<SourceFileId>(mFiles.size());
-    mFiles.push_back(SourceFile(id, std::move(canonicalPath), std::move(lines), contentVersion));
-    return id;
-}
-
-int SourceManager::fileCount() const
-{
-    return static_cast<int>(mFiles.size());
-}
-
-const SourceFile &SourceManager::file(SourceFileId id) const
-{
-    return mFiles.at(static_cast<std::size_t>(id));
-}
-
 QStringView SourceManager::storeSyntheticText(QString text)
 {
     if (text.isEmpty())

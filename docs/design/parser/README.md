@@ -78,11 +78,9 @@
 - `history/nonmember-operator-evaluation-2026-12-09.md`：非成员二元运算符查找、统一候选评分和模板推导一致性的已实施方案。
 - `proposals/cpp17-support-plan.md`：按能力分层扩展 C++17 的后续计划，不代表所有列举能力已经实现。
 - `proposals/parser-incremental-performance-plan.md`：以独立 A/B 验收的计时修正、auto Token 范围复用、构造函数识别和宏展开局部优化；统一 Token 流另行设计。
-- `proposals/unified-token-stream-design.md`：测试先行、不可变 QStringList SourceManager、非 owning spelling view、统一词法/指令/宏 TokenBatch 冻结、CppParser 只读消费、语义字段分类持久化及 IdentifierPool 暂缓结论的整体重写方案。
-- `proposals/unified-token-stream-core-algorithms.md`：UTF-16 SourceCursor、精确空白与位置契约、临时/最终 TokenBuffer、宏实参收集与重扫、条件求值及 Replay 协作的核心算法和不变量。
-- `proposals/unified-token-stream-test-migration.md`：测试先行的生产消费者审计、语义字段矩阵、旧测试到新快照/Token 断言的逐槽位映射与新内部组件固定测试预期。
-- `proposals/unified-token-stream-step1-2-interfaces.md`：步骤 1 基础模型与步骤 2 UnifiedSourceCursor 的头文件级声明、构建登记、P-SC/P-BUF 逐 Token 测试预期、旧词法测试退役映射和两次提交门禁。
-- `proposals/unified-token-stream-step3-directive-macro-design.md`：步骤 3 在 CppPreprocessor 内共享 Session/Define/Registry/Replay 的统一生成入口、宏编译与事件泵、header-name、条件求值、结构化 Directive、过滤/布局/冻结、纯增量测试及步骤 5 后续退役批次。
+- `proposals/unified-token-stream-design.md`：统一 Token 流当前已实施设计（Session 内 `QStringView` `UnifiedToken` 列表、`FileBoundary` 边界、`preprocessUnified` 直接生成、Parser 用 `UnifiedTokenCursor` 直接消费、仅小段持久 Token 物化、Replay/失效清理与测试快照口径）。
+- `proposals/unified-token-stream-test-migration.md`：测试先行的生产消费者审计、语义字段矩阵、旧测试到新 Token 输出断言的逐槽位映射及步骤 5 退役矩阵。
+- `history/unified-token-stream-core-algorithms-2026-12-25.md`、`history/unified-token-stream-step1-2-interfaces-2026-12-25.md`、`history/unified-token-stream-step3-directive-macro-design-2026-12-25.md`：已实施步骤的历史算法与接口方案归档（其中侧表/Layout/Whitespace/冻结 Batch 等设想已被当前实现取代，现状见上方主设计文档）。
 - `history/macro-argument-preexpansion-reuse-2026-12-24.md`：函数宏实参在单次调用内最多预展开一次、各普通替换位置复用结果的已实施方案及性能限制。
 - `history/preprocessor-lazy-tokenization-2026-12-24.md`：普通行只扫描位置、标识符以 `fromRawData` 查宏、命中后才物化 Token 的已实施方案及验收。
 - `history/statement-ownership-tree-2026-12-23.md`：删除全局扁平 Statement 容器，由作用域树持有实体，并按 FileInfo 快照执行两阶段 occurrence 失效；含 bits 重建验收。

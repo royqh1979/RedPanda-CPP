@@ -1386,15 +1386,15 @@ void TestCppStatementBuilder::test_template_forward_declaration_with_default_arg
         PStatement nestedClosing = resolver.findStatement("std::NestedClosing");
         QVERIFY(nestedClosing);
         QCOMPARE(std::dynamic_pointer_cast<Statement>(nestedClosing)->templateParameters[0].defaultArgumentText,
-                 "std::pair<int, std::string>");
+                 "std::pair<int,std::string>");
         PStatement comparison = resolver.findStatement("std::Comparison");
         QVERIFY(comparison);
-        QCOMPARE(std::dynamic_pointer_cast<Statement>(comparison)->templateParameters[0].defaultArgumentText, "1 < 2");
+        QCOMPARE(std::dynamic_pointer_cast<Statement>(comparison)->templateParameters[0].defaultArgumentText, "1<2");
         QVERIFY(std::dynamic_pointer_cast<Statement>(comparison)->templateParameters[0].type);
         QCOMPARE(std::dynamic_pointer_cast<Statement>(comparison)->templateParameters[0].type->qualifiedName, "int");
         PStatement callDefault = resolver.findStatement("std::CallDefault");
         QVERIFY(callDefault);
-        QCOMPARE(std::dynamic_pointer_cast<Statement>(callDefault)->templateParameters[0].defaultArgumentText, "foo(1, 2)");
+        QCOMPARE(std::dynamic_pointer_cast<Statement>(callDefault)->templateParameters[0].defaultArgumentText, "foo(1,2)");
 
         inlineNamespace.reset();
         model.forEachStatement([&](const PStatement &statement) {
@@ -1414,7 +1414,8 @@ void TestCppStatementBuilder::test_template_forward_declaration_with_default_arg
     CppTokenizer relocated;
     relocated.tokenize({"template<typename T, typename D = default_delete<T>> class unique_ptr;"});
     relocated.relocateTokens("/tmp/relocated.h", {10, 0});
-    CppTokenCursor cursor(relocated);
+    QVector<UnifiedToken> unifiedViews = toUnifiedTokenViews(relocated.tokens());
+    UnifiedTokenCursor cursor(unifiedViews);
     CppDeclarationParser parser(cursor);
     DeclarationInfo declaration;
     QVERIFY(parser.parseDeclaration(declaration));

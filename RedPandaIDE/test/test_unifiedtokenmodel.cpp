@@ -1,127 +1,129 @@
 #include "test_unifiedtokenmodel.h"
 
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QTemporaryDir>
 #include <QTest>
 
 #include "preprocessor_snapshot.h"
-#include "src/parser/unifiedtokenbuffer.h"
+#include "src/parser/cpppreprocessor.h"
+#include "src/parser/unifiedtoken.h"
 
 namespace {
 
-UnifiedToken makeToken(SourceManager &owner, CppTokenizer::TokenKind kind,
-                       const QString &text, SourceFileId fileId,
-                       int line, int ch, int logicalLine = -1,
-                       const QString &ws = QString(), bool atBol = false)
+using Kind = CppTokenizer::TokenKind;
+
+bool writeFile(const QString &path, const QString &content)
+{
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return false;
+    f.write(content.toUtf8());
+    return true;
+}
+
+UnifiedToken makeToken(Kind kind, QStringView text, QStringView ws,
+                       const QString &fileName, int line, int ch)
 {
     UnifiedToken token;
     token.kind = kind;
-    token.spelling = owner.storeSyntheticText(text);
-    token.spellingLocation = UnifiedSourceLocation{fileId, SourcePosition{line, ch}};
-    token.effectiveLocation = token.spellingLocation;
-    token.logicalLine = logicalLine >= 0 ? logicalLine : line;
-    token.leadingWhitespace = owner.storeSyntheticText(ws);
-    token.atBol = atBol;
+    token.text = text;
+    token.fileName = fileName;
+    token.pos = SourcePosition{line, ch};
+    token.leadingSpace = ws;
+    token.atBol = true;
     return token;
 }
 
-int appendToken(UnifiedTokenBuffer &buffer, SourceManager &owner,
-                CppTokenizer::TokenKind kind, const QString &text,
-                SourceFileId fileId, int line, int ch, int logicalLine = -1)
+QVector<int> indicesOfText(const QVector<UnifiedToken> &tokens, QLatin1String text)
 {
-    return buffer.append(makeToken(owner, kind, text, fileId, line, ch, logicalLine));
-}
-
-int appendBoundary(UnifiedTokenBuffer &buffer, SourceManager &owner,
-                   UnifiedBoundaryKind kind, SourceFileId targetFileId,
-                   int targetLine, int occurrence, const QString &ancestor)
-{
-    UnifiedToken token = makeToken(owner, CppTokenizer::TokenKind::Whitespace,
-                                   QStringLiteral(" "), targetFileId,
-                                   0, 0, 0);
-    UnifiedFileBoundary boundary;
-    boundary.kind = kind;
-    boundary.targetFileId = targetFileId;
-    boundary.targetLine = targetLine;
-    boundary.occurrence = occurrence;
-    boundary.boundaryAncestor = ancestor;
-    return buffer.appendBoundary(token, boundary);
+    QVector<int> result;
+    for (int i = 0; i < tokens.size(); ++i) {
+        if (tokens.at(i).kind != Kind::FileBoundary && tokens.at(i).text == text)
+            result.append(i);
+    }
+    return result;
 }
 
 } // namespace
 
 void TestUnifiedTokenModel::test_token_kind_and_snapshot_compatibility()
 {
-    using Kind = CppTokenizer::TokenKind;
-    QCOMPARE(static_cast<int>(Kind::Identifier), 0);
-    QCOMPARE(static_cast<int>(Kind::IntegerLiteral), 1);
-    QCOMPARE(static_cast<int>(Kind::FloatingLiteral), 2);
-    QCOMPARE(static_cast<int>(Kind::StringLiteral), 3);
-    QCOMPARE(static_cast<int>(Kind::CharacterLiteral), 4);
-    QCOMPARE(static_cast<int>(Kind::Operator), 5);
-    QCOMPARE(static_cast<int>(Kind::Preprocessor), 6);
-    QCOMPARE(static_cast<int>(Kind::FileBoundary), 7);
-    QCOMPARE(static_cast<int>(Kind::FileEnd), 8);
-    QCOMPARE(static_cast<int>(Kind::Whitespace), 9);
+    using KindAlias = CppTokenizer::TokenKind;
+    QCOMPARE(static_cast<int>(KindAlias::Identifier), 0);
+    QCOMPARE(static_cast<int>(KindAlias::IntegerLiteral), 1);
+    QCOMPARE(static_cast<int>(KindAlias::FloatingLiteral), 2);
+    QCOMPARE(static_cast<int>(KindAlias::StringLiteral), 3);
+    QCOMPARE(static_cast<int>(KindAlias::CharacterLiteral), 4);
+    QCOMPARE(static_cast<int>(KindAlias::Operator), 5);
+    QCOMPARE(static_cast<int>(KindAlias::Preprocessor), 6);
+    QCOMPARE(static_cast<int>(KindAlias::FileBoundary), 7);
+    QCOMPARE(static_cast<int>(KindAlias::FileEnd), 8);
 
     PreprocessorTest::TokenItem boundary;
-    boundary.kind = Kind::Whitespace;
+    boundary.kind = KindAlias::FileBoundary;
     boundary.text = QStringLiteral(" ");
     PreprocessorTest::TokenItem identifier;
-    identifier.kind = Kind::Identifier;
+    identifier.kind = KindAlias::Identifier;
     identifier.text = QStringLiteral("int");
 
     const PreprocessorTest::TokenSnapshot tokens{boundary, identifier};
     QCOMPARE(PreprocessorTest::codeTokenTexts(tokens), QStringList({"int"}));
 
     PreprocessorTest::TokenSnapshot other = tokens;
-    other[0].kind = Kind::FileBoundary;
+    other[0].kind = KindAlias::Preprocessor;
     const QString diff = PreprocessorTest::compareTokenSnapshots(tokens, other);
     QVERIFY(!diff.isEmpty());
-    QVERIFY2(diff.contains(QStringLiteral("Whitespace")), qPrintable(diff));
+    QVERIFY2(diff.contains(QStringLiteral("FileBoundary")), qPrintable(diff));
 }
 
 void TestUnifiedTokenModel::test_source_text_ownership()
 {
-    SourceManager manager;
-    const SourceFileId first = manager.addFile(
-                QStringLiteral("/virtual/a.cpp"), {QStringLiteral("line0"), QStringLiteral("line1")}, 7);
-    const SourceFileId second = manager.addFile(
-                QStringLiteral("/virtual/b.cpp"), {QStringLiteral("other")}, 0);
-    QCOMPARE(first, 0);
-    QCOMPARE(second, 1);
-    QCOMPARE(manager.fileCount(), 2);
-    QCOMPARE(manager.file(first).canonicalPath(), QStringLiteral("/virtual/a.cpp"));
-    QCOMPARE(manager.file(first).contentVersion(), 7);
-    QCOMPARE(manager.file(first).lines(), QStringList({"line0", "line1"}));
+    CppPreprocessor p;
+    CppPreprocessor::Session session;
+    QStringList sourceLines{QStringLiteral("int value;")};
+    p.setOnGetFileStream([&sourceLines](const QString &, QStringList &out, int &v) {
+        out = sourceLines;
+        v = 1;
+        return true;
+    }, [](const QString &) { return 1; });
+    QVERIFY(p.preprocessUnified(session, QStringLiteral("/virtual/a.cpp")));
 
-    const QStringView view = manager.storeSyntheticText(QStringLiteral("first-token"));
-    for (int i = 0; i < 100; ++i)
-        manager.storeSyntheticText(QStringLiteral("other-%1").arg(i));
-    QCOMPARE(view.toString(), QStringLiteral("first-token"));
-    QVERIFY(manager.storeSyntheticText(QString()).isEmpty());
+    sourceLines[0] = QStringLiteral("xxxxxxxx");
+    sourceLines.append(QStringLiteral("more lines"));
+
+    QStringList texts;
+    for (const UnifiedToken &t : session.tokens) {
+        if (t.kind != Kind::FileBoundary && t.kind != Kind::Preprocessor)
+            texts.append(t.text.toString());
+    }
+    QCOMPARE(texts, QStringList({"int", "value", ";"}));
+    const QVector<int> valueIdx = indicesOfText(session.tokens, QLatin1String("value"));
+    QCOMPARE(valueIdx.size(), 1);
+    QCOMPARE(session.tokens.at(valueIdx.at(0)).pos.line, 0);
+    QCOMPARE(session.tokens.at(valueIdx.at(0)).pos.ch, 4);
+    QCOMPARE(session.tokens.at(valueIdx.at(0)).leadingSpace, QStringLiteral(" "));
 }
 
-void TestUnifiedTokenModel::test_append_freeze_and_file_end()
+void TestUnifiedTokenModel::test_token_list_and_file_end()
 {
-    UnifiedTokenBatch batch;
-    SourceManager &sources = batch.sources();
-    const SourceFileId fileId = sources.addFile(
-                QStringLiteral("/virtual/a.cpp"), {QStringLiteral("int value ;")});
-    UnifiedTokenBuffer &buffer = batch.buffer();
-    appendToken(buffer, sources, CppTokenizer::TokenKind::Identifier, QStringLiteral("int"), fileId, 0, 0, 0);
-    appendToken(buffer, sources, CppTokenizer::TokenKind::Identifier, QStringLiteral("value"), fileId, 0, 4, 0);
-    appendToken(buffer, sources, CppTokenizer::TokenKind::Operator, QStringLiteral(";"), fileId, 0, 10, 0);
-    QVERIFY(!batch.isFrozen());
-    batch.freeze();
-    QVERIFY(batch.isFrozen());
-    QVERIFY(buffer.isFrozen());
-    QCOMPARE(buffer.size(), 3);
+    const QString fileName = QStringLiteral("/virtual/a.cpp");
+    const QString t0 = QStringLiteral("int");
+    const QString t1 = QStringLiteral("value");
+    const QString t2 = QStringLiteral(";");
+    QVector<UnifiedToken> tokens;
+    tokens.append(makeToken(Kind::Identifier, t0, QStringView(), fileName, 0, 0));
+    tokens.append(makeToken(Kind::Identifier, t1, QStringLiteral(" "), fileName, 0, 4));
+    tokens.append(makeToken(Kind::Operator, t2, QStringLiteral(" "), fileName, 0, 10));
 
-    UnifiedTokenCursor cursor(buffer);
+    UnifiedTokenCursor cursor(tokens);
     QVERIFY(!cursor.atEnd());
-    QCOMPARE(cursor.peek(0).spelling.toString(), QStringLiteral("int"));
-    QCOMPARE(cursor.peek().spelling.toString(), QStringLiteral("value"));
-    QCOMPARE(cursor.peek(100).kind, CppTokenizer::TokenKind::FileEnd);
-    QCOMPARE(cursor.peek(-5).kind, CppTokenizer::TokenKind::FileEnd);
+    QCOMPARE(cursor.peek(0).text, QStringLiteral("int"));
+    QCOMPARE(cursor.peek().text, QStringLiteral("value"));
+    QCOMPARE(cursor.peek(100).kind, Kind::FileEnd);
+    QCOMPARE(cursor.peek(-5).kind, Kind::FileEnd);
 
     const UnifiedTokenCursor::Checkpoint start = cursor.checkpoint();
     cursor.advance();
@@ -129,8 +131,8 @@ void TestUnifiedTokenModel::test_append_freeze_and_file_end()
     cursor.advance();
     cursor.advance();
     QVERIFY(cursor.atEnd());
-    QCOMPARE(cursor.current().kind, CppTokenizer::TokenKind::FileEnd);
-    QCOMPARE(cursor.peek().kind, CppTokenizer::TokenKind::FileEnd);
+    QCOMPARE(cursor.current().kind, Kind::FileEnd);
+    QCOMPARE(cursor.peek().kind, Kind::FileEnd);
     QVERIFY(cursor.currentText().isEmpty());
     cursor.advance();
     QCOMPARE(cursor.index(), 3);
@@ -138,31 +140,31 @@ void TestUnifiedTokenModel::test_append_freeze_and_file_end()
     cursor.restore(start);
     QCOMPARE(cursor.index(), 0);
     QCOMPARE(cursor.greaterConsumed(), 0);
-    QCOMPARE(buffer.size(), 3);
-    QCOMPARE(sources.fileCount(), 1);
+    QCOMPARE(tokens.size(), 3);
     cursor.restore(UnifiedTokenCursor::Checkpoint{-1, 0});
-    QCOMPARE(cursor.current().kind, CppTokenizer::TokenKind::FileEnd);
+    QCOMPARE(cursor.current().kind, Kind::FileEnd);
     QVERIFY(cursor.currentText().isEmpty());
 }
 
 void TestUnifiedTokenModel::test_cursor_consume_and_checkpoint()
 {
-    SourceManager sources;
-    const SourceFileId fileId = sources.addFile(QStringLiteral("/virtual/a.cpp"), {QStringLiteral("value + 1")});
-    UnifiedTokenBuffer buffer;
-    appendToken(buffer, sources, CppTokenizer::TokenKind::Identifier, QStringLiteral("value"), fileId, 0, 0);
-    appendToken(buffer, sources, CppTokenizer::TokenKind::Operator, QStringLiteral("+"), fileId, 0, 6);
-    appendToken(buffer, sources, CppTokenizer::TokenKind::IntegerLiteral, QStringLiteral("1"), fileId, 0, 8);
-    buffer.freeze();
+    const QString fileName = QStringLiteral("/virtual/a.cpp");
+    const QString s0 = QStringLiteral("value");
+    const QString s1 = QStringLiteral("+");
+    const QString s2 = QStringLiteral("1");
+    QVector<UnifiedToken> tokens;
+    tokens.append(makeToken(Kind::Identifier, s0, QStringView(), fileName, 0, 0));
+    tokens.append(makeToken(Kind::Operator, s1, QStringLiteral(" "), fileName, 0, 6));
+    tokens.append(makeToken(Kind::IntegerLiteral, s2, QStringLiteral(" "), fileName, 0, 8));
 
-    UnifiedTokenCursor cursor(buffer);
+    UnifiedTokenCursor cursor(tokens);
     QVERIFY(cursor.consume("value"));
-    QCOMPARE(cursor.currentText().toString(), QStringLiteral("+"));
+    QCOMPARE(cursor.currentText(), QStringLiteral("+"));
     const UnifiedTokenCursor::Checkpoint plusCp = cursor.checkpoint();
     cursor.advance();
     QCOMPARE(cursor.index(), 2);
     cursor.restore(plusCp);
-    QCOMPARE(cursor.currentText().toString(), QStringLiteral("+"));
+    QCOMPARE(cursor.currentText(), QStringLiteral("+"));
 
     QVERIFY(!cursor.consume("wrong"));
     QCOMPARE(cursor.index(), 1);
@@ -176,40 +178,42 @@ void TestUnifiedTokenModel::test_cursor_consume_and_checkpoint()
 
 void TestUnifiedTokenModel::test_greater_split_checkpoint_and_range()
 {
-    SourceManager sources;
-    const SourceFileId fileId = sources.addFile(QStringLiteral("/virtual/a.cpp"), {QStringLiteral("vector < vector < int >> x ;")});
-    UnifiedTokenBuffer buffer;
-    appendToken(buffer, sources, CppTokenizer::TokenKind::Identifier, QStringLiteral("vector"), fileId, 0, 0);
-    appendToken(buffer, sources, CppTokenizer::TokenKind::Operator, QStringLiteral("<"), fileId, 0, 7);
-    appendToken(buffer, sources, CppTokenizer::TokenKind::Identifier, QStringLiteral("vector"), fileId, 0, 9);
-    appendToken(buffer, sources, CppTokenizer::TokenKind::Operator, QStringLiteral("<"), fileId, 0, 16);
-    appendToken(buffer, sources, CppTokenizer::TokenKind::Identifier, QStringLiteral("int"), fileId, 0, 18);
-    const int gtIndex = appendToken(buffer, sources, CppTokenizer::TokenKind::Operator, QStringLiteral(">>"), fileId, 0, 22);
-    const int xIndex = appendToken(buffer, sources, CppTokenizer::TokenKind::Identifier, QStringLiteral("x"), fileId, 0, 25);
-    appendToken(buffer, sources, CppTokenizer::TokenKind::Operator, QStringLiteral(";"), fileId, 0, 27);
-    buffer.freeze();
+    const QString fileName = QStringLiteral("/virtual/a.cpp");
+    const QStringList words{QStringLiteral("vector"), QStringLiteral("<"), QStringLiteral("vector"),
+                            QStringLiteral("<"), QStringLiteral("int"), QStringLiteral(">>"),
+                            QStringLiteral("x"), QStringLiteral(";")};
+    QVector<UnifiedToken> tokens;
+    int ch = 0;
+    for (const QString &w : words) {
+        const Kind kind = (w == QLatin1String("<") || w == QLatin1String(">>")
+                           || w == QLatin1String(";")) ? Kind::Operator : Kind::Identifier;
+        tokens.append(makeToken(kind, w, QStringView(), fileName, 0, ch));
+        ch += w.size();
+    }
 
-    UnifiedTokenCursor cursor(buffer);
+    const int gtIndex = 5;
+    const int xIndex = 6;
+    UnifiedTokenCursor cursor(tokens);
     cursor.restore(UnifiedTokenCursor::Checkpoint{gtIndex, 0});
     const UnifiedTokenCursor::Checkpoint initial = cursor.checkpoint();
     QVERIFY(cursor.consumeGreater());
     QCOMPARE(cursor.index(), gtIndex);
     QCOMPARE(cursor.greaterConsumed(), 1);
-    QCOMPARE(cursor.currentText().toString(), QStringLiteral(">"));
-    QCOMPARE(cursor.current().spelling.toString(), QStringLiteral(">>"));
+    QCOMPARE(cursor.currentText(), QStringLiteral(">"));
+    QCOMPARE(cursor.current().text, QStringLiteral(">>"));
     cursor.restore(initial);
     QCOMPARE(cursor.greaterConsumed(), 0);
-    QCOMPARE(cursor.currentText().toString(), QStringLiteral(">>"));
+    QCOMPARE(cursor.currentText(), QStringLiteral(">>"));
 
     cursor.restore(initial);
     QVERIFY(cursor.consume(">"));
     QCOMPARE(cursor.index(), gtIndex);
     QCOMPARE(cursor.greaterConsumed(), 1);
-    QCOMPARE(cursor.currentText().toString(), QStringLiteral(">"));
+    QCOMPARE(cursor.currentText(), QStringLiteral(">"));
     QVERIFY(cursor.consume(">"));
     QCOMPARE(cursor.index(), xIndex);
     QCOMPARE(cursor.greaterConsumed(), 0);
-    QCOMPARE(cursor.currentText().toString(), QStringLiteral("x"));
+    QCOMPARE(cursor.currentText(), QStringLiteral("x"));
 
     UnifiedTokenRange range;
     range.start = UnifiedTokenCheckpoint{gtIndex, 1};
@@ -223,191 +227,205 @@ void TestUnifiedTokenModel::test_greater_split_checkpoint_and_range()
 
 void TestUnifiedTokenModel::test_balanced_and_mismatched_pairs()
 {
-    SourceManager sources;
-    const SourceFileId fileId = sources.addFile(QStringLiteral("/virtual/a.cpp"), {QString()});
-    UnifiedTokenBuffer buffer;
-    const QStringList words{QStringLiteral("int"), QStringLiteral("main"), QStringLiteral("("), QStringLiteral(")"),
-                            QStringLiteral("{"), QStringLiteral("auto"), QStringLiteral("x"), QStringLiteral("="),
-                            QStringLiteral("("), QStringLiteral("values"), QStringLiteral("["), QStringLiteral("0"),
-                            QStringLiteral("]"), QStringLiteral(")"), QStringLiteral(";"), QStringLiteral("}")};
-    int ch = 0;
-    for (const QString &word : words) {
-        const bool isPunct = word.size() == 1 && !word.at(0).isLetterOrNumber();
-        appendToken(buffer, sources, isPunct ? CppTokenizer::TokenKind::Operator : CppTokenizer::TokenKind::Identifier,
-                    word, fileId, 0, ch);
-        ch += word.size();
-    }
-    buffer.freeze();
-    QCOMPARE(buffer.at(2).matchIndex, 3);
-    QCOMPARE(buffer.at(3).matchIndex, 2);
-    QCOMPARE(buffer.at(4).matchIndex, 15);
-    QCOMPARE(buffer.at(15).matchIndex, 4);
-    QCOMPARE(buffer.at(8).matchIndex, 13);
-    QCOMPARE(buffer.at(13).matchIndex, 8);
-    QCOMPARE(buffer.at(10).matchIndex, 12);
-    QCOMPARE(buffer.at(12).matchIndex, 10);
+    const QString path = QStringLiteral("/virtual/balanced.cpp");
+    CppPreprocessor p;
+    CppPreprocessor::Session session;
+    p.setOnGetFileStream([](const QString &, QStringList &out, int &v) {
+        out = QStringList{QStringLiteral("int main() { auto x = (values[0]); }")};
+        v = 1;
+        return true;
+    }, [](const QString &) { return 1; });
+    QVERIFY(p.preprocessUnified(session, path));
 
-    UnifiedTokenCursor cursor(buffer);
-    cursor.restore(UnifiedTokenCursor::Checkpoint{4, 0});
+    const int openBrace = indicesOfText(session.tokens, QLatin1String("{")).constFirst();
+    const int closeBrace = indicesOfText(session.tokens, QLatin1String("}")).constFirst();
+    const int openParen = indicesOfText(session.tokens, QLatin1String("(")).constFirst();
+    const int closeParen = indicesOfText(session.tokens, QLatin1String(")")).constFirst();
+    const int openBrack = indicesOfText(session.tokens, QLatin1String("[")).constFirst();
+    const int closeBrack = indicesOfText(session.tokens, QLatin1String("]")).constFirst();
+    QCOMPARE(session.tokens.at(openBrace).matchIndex, closeBrace);
+    QCOMPARE(session.tokens.at(closeBrace).matchIndex, openBrace);
+    QCOMPARE(session.tokens.at(openParen).matchIndex, closeParen);
+    QCOMPARE(session.tokens.at(closeParen).matchIndex, openParen);
+    QCOMPARE(session.tokens.at(openBrack).matchIndex, closeBrack);
+    QCOMPARE(session.tokens.at(closeBrack).matchIndex, openBrack);
+
+    UnifiedTokenCursor cursor(session.tokens);
+    cursor.restore(UnifiedTokenCursor::Checkpoint{openBrace, 0});
     QCOMPARE(cursor.matchStatus(), UnifiedTokenCursor::MatchStatus::SameFile);
     QCOMPARE(cursor.skipToMatch(), UnifiedTokenCursor::MatchStatus::SameFile);
-    QCOMPARE(cursor.index(), 15);
+    QCOMPARE(cursor.index(), closeBrace);
 
-    UnifiedTokenBuffer mismatched;
-    appendToken(mismatched, sources, CppTokenizer::TokenKind::Operator, QStringLiteral("{"), fileId, 0, 0);
-    appendToken(mismatched, sources, CppTokenizer::TokenKind::Operator, QStringLiteral(")"), fileId, 0, 2);
-    appendToken(mismatched, sources, CppTokenizer::TokenKind::Operator, QStringLiteral("]"), fileId, 0, 4);
-    appendToken(mismatched, sources, CppTokenizer::TokenKind::Operator, QStringLiteral("}"), fileId, 0, 6);
-    mismatched.freeze();
-    QCOMPARE(mismatched.at(0).matchIndex, 3);
-    QCOMPARE(mismatched.at(3).matchIndex, 0);
-    QCOMPARE(mismatched.at(1).matchIndex, -1);
-    QCOMPARE(mismatched.at(2).matchIndex, -1);
+    CppPreprocessor p2;
+    CppPreprocessor::Session mismatchedSession;
+    p2.setOnGetFileStream([](const QString &, QStringList &out, int &v) {
+        out = QStringList{QStringLiteral("{ ) ] }")};
+        v = 1;
+        return true;
+    }, [](const QString &) { return 1; });
+    QVERIFY(p2.preprocessUnified(mismatchedSession, path));
+    const QVector<int> braces = indicesOfText(mismatchedSession.tokens, QLatin1String("{"));
+    const QVector<int> closesBrace = indicesOfText(mismatchedSession.tokens, QLatin1String("}"));
+    const QVector<int> closesParen = indicesOfText(mismatchedSession.tokens, QLatin1String(")"));
+    const QVector<int> closesBrack = indicesOfText(mismatchedSession.tokens, QLatin1String("]"));
+    QCOMPARE(mismatchedSession.tokens.at(braces.constFirst()).matchIndex, closesBrace.constFirst());
+    QCOMPARE(mismatchedSession.tokens.at(closesParen.constFirst()).matchIndex, -1);
+    QCOMPARE(mismatchedSession.tokens.at(closesBrack.constFirst()).matchIndex, -1);
 }
 
 void TestUnifiedTokenModel::test_unmatched_pairs_use_file_end()
 {
-    SourceManager sources;
-    const SourceFileId fileId = sources.addFile(QStringLiteral("/virtual/a.cpp"), {QString()});
-    UnifiedTokenBuffer buffer;
-    appendToken(buffer, sources, CppTokenizer::TokenKind::Identifier, QStringLiteral("if"), fileId, 0, 0);
-    const int parenIndex = appendToken(buffer, sources, CppTokenizer::TokenKind::Operator, QStringLiteral("("), fileId, 0, 3);
-    appendToken(buffer, sources, CppTokenizer::TokenKind::Identifier, QStringLiteral("x"), fileId, 0, 5);
-    const int braceIndex = appendToken(buffer, sources, CppTokenizer::TokenKind::Operator, QStringLiteral("{"), fileId, 0, 7);
-    buffer.freeze();
+    const QString path = QStringLiteral("/virtual/unmatched.cpp");
+    CppPreprocessor p;
+    CppPreprocessor::Session session;
+    p.setOnGetFileStream([](const QString &, QStringList &out, int &v) {
+        out = QStringList{QStringLiteral("if (x {")};
+        v = 1;
+        return true;
+    }, [](const QString &) { return 1; });
+    QVERIFY(p.preprocessUnified(session, path));
+    const int parenIndex = indicesOfText(session.tokens, QLatin1String("(")).constFirst();
+    const int braceIndex = indicesOfText(session.tokens, QLatin1String("{")).constFirst();
+    const int idIndex = indicesOfText(session.tokens, QLatin1String("if")).constFirst();
 
-    QCOMPARE(buffer.at(parenIndex).matchIndex, buffer.size());
-    QCOMPARE(buffer.at(braceIndex).matchIndex, buffer.size());
+    QCOMPARE(session.tokens.at(parenIndex).matchIndex, session.tokens.size());
+    QCOMPARE(session.tokens.at(braceIndex).matchIndex, session.tokens.size());
 
-    UnifiedTokenCursor cursor(buffer);
+    UnifiedTokenCursor cursor(session.tokens);
     cursor.restore(UnifiedTokenCursor::Checkpoint{braceIndex, 0});
     QCOMPARE(cursor.matchStatus(), UnifiedTokenCursor::MatchStatus::FileEnd);
     QCOMPARE(cursor.skipToMatch(), UnifiedTokenCursor::MatchStatus::FileEnd);
-    QCOMPARE(cursor.index(), buffer.size());
+    QCOMPARE(cursor.index(), session.tokens.size());
     QVERIFY(cursor.atEnd());
 
     cursor.restore(UnifiedTokenCursor::Checkpoint{parenIndex, 0});
     QCOMPARE(cursor.skipToMatch(), UnifiedTokenCursor::MatchStatus::FileEnd);
-    QCOMPARE(cursor.index(), buffer.size());
+    QCOMPARE(cursor.index(), session.tokens.size());
 
-    cursor.restore(UnifiedTokenCursor::Checkpoint{0, 0});
+    cursor.restore(UnifiedTokenCursor::Checkpoint{idIndex, 0});
     QCOMPARE(cursor.matchStatus(), UnifiedTokenCursor::MatchStatus::Unmatched);
     QCOMPARE(cursor.skipToMatch(), UnifiedTokenCursor::MatchStatus::Unmatched);
-    QCOMPARE(cursor.index(), 0);
+    QCOMPARE(cursor.index(), idIndex);
 
-    UnifiedTokenBuffer noBoundary;
-    appendToken(noBoundary, sources, CppTokenizer::TokenKind::Operator, QStringLiteral("{"), fileId, 0, 0);
-    appendToken(noBoundary, sources, CppTokenizer::TokenKind::Identifier, QStringLiteral("a"), fileId, 0, 2);
-    noBoundary.freeze();
-    UnifiedTokenCursor noBoundaryCursor(noBoundary);
+    const QString fn = QStringLiteral("/virtual/nb.cpp");
+    const QString braceText = QStringLiteral("{");
+    const QString aText = QStringLiteral("a");
+    QVector<UnifiedToken> noBoundaryTokens;
+    noBoundaryTokens.append(makeToken(Kind::Operator, braceText, QStringView(), fn, 0, 0));
+    noBoundaryTokens.append(makeToken(Kind::Identifier, aText, QStringLiteral(" "), fn, 0, 2));
+    UnifiedTokenCursor noBoundaryCursor(noBoundaryTokens);
     noBoundaryCursor.advanceToFileEnd();
-    QCOMPARE(noBoundaryCursor.index(), noBoundary.size());
+    QCOMPARE(noBoundaryCursor.index(), noBoundaryTokens.size());
 }
 
 void TestUnifiedTokenModel::test_boundary_pairing_and_cursor_stop()
 {
-    SourceManager sources;
-    const SourceFileId rootId = sources.addFile(QStringLiteral("/virtual/root.cpp"), {QString()});
-    const SourceFileId childId = sources.addFile(QStringLiteral("/virtual/a.h"), {QString()});
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString mainPath = tmp.filePath(QStringLiteral("main.cpp"));
+    const QString childPath = tmp.filePath(QStringLiteral("a.h"));
+    QVERIFY(writeFile(childPath, QStringLiteral("{\n")));
 
-    auto build = [&](UnifiedTokenBatch &batch, bool withCloseBrace) {
-        UnifiedTokenBuffer &buffer = batch.buffer();
-        appendBoundary(buffer, sources, UnifiedBoundaryKind::Enter, rootId, 0, 0, QString());
-        appendBoundary(buffer, sources, UnifiedBoundaryKind::Enter, childId, 0, 0, sources.file(childId).canonicalPath());
-        appendToken(buffer, sources, CppTokenizer::TokenKind::Operator, QStringLiteral("{"), childId, 0, 0, 1);
-        appendBoundary(buffer, sources, UnifiedBoundaryKind::Return, rootId, 3, 0, QString());
-        if (withCloseBrace)
-            appendToken(buffer, sources, CppTokenizer::TokenKind::Operator, QStringLiteral("}"), rootId, 3, 0, 2);
-        batch.freeze();
-    };
+    {
+        QVERIFY(writeFile(mainPath, QStringLiteral("#include \"a.h\"\n}\n")));
+        CppPreprocessor p;
+        p.addProjectFile(mainPath);
+        CppPreprocessor::Session session;
+        QVERIFY(p.preprocessUnified(session, mainPath));
 
-    UnifiedTokenBatch crossBatch;
-    build(crossBatch, true);
-    const UnifiedTokenBuffer &crossBuffer = crossBatch.buffer();
-    QCOMPARE(crossBuffer.at(2).matchIndex, 4);
-    QCOMPARE(crossBuffer.at(4).matchIndex, 2);
-    UnifiedTokenCursor crossCursor(crossBuffer);
-    crossCursor.restore(UnifiedTokenCursor::Checkpoint{2, 0});
-    QCOMPARE(crossCursor.matchStatus(), UnifiedTokenCursor::MatchStatus::CrossFile);
-    QCOMPARE(crossCursor.skipToMatch(), UnifiedTokenCursor::MatchStatus::CrossFile);
-    QCOMPARE(crossCursor.index(), 3);
-    QVERIFY(crossCursor.isFileBoundaryToken());
-    crossCursor.restore(UnifiedTokenCursor::Checkpoint{2, 0});
-    crossCursor.advanceToFileEnd();
-    QCOMPARE(crossCursor.index(), 3);
+        const QVector<int> opens = indicesOfText(session.tokens, QLatin1String("{"));
+        const QVector<int> closes = indicesOfText(session.tokens, QLatin1String("}"));
+        QCOMPARE(opens.size(), 1);
+        QCOMPARE(closes.size(), 1);
+        const int openIdx = opens.constFirst();
+        const int closeIdx = closes.constFirst();
+        QVERIFY(closeIdx > openIdx);
+        QCOMPARE(session.tokens.at(openIdx).matchIndex, closeIdx);
+        QCOMPARE(session.tokens.at(closeIdx).matchIndex, openIdx);
 
-    UnifiedTokenBatch unclosedBatch;
-    build(unclosedBatch, false);
-    const UnifiedTokenBuffer &unclosedBuffer = unclosedBatch.buffer();
-    QCOMPARE(unclosedBuffer.at(2).matchIndex, 3);
-    UnifiedTokenCursor cursor(unclosedBuffer);
-    cursor.restore(UnifiedTokenCursor::Checkpoint{2, 0});
-    QCOMPARE(cursor.matchStatus(), UnifiedTokenCursor::MatchStatus::FileEnd);
-    QCOMPARE(cursor.skipToMatch(), UnifiedTokenCursor::MatchStatus::FileEnd);
-    QCOMPARE(cursor.index(), 3);
-    if (!cursor.atEnd() && !cursor.isFileBoundaryToken())
-        cursor.advance();
-    QCOMPARE(cursor.index(), 3);
+        UnifiedTokenCursor cursor(session.tokens);
+        cursor.restore(UnifiedTokenCursor::Checkpoint{openIdx, 0});
+        QCOMPARE(cursor.matchStatus(), UnifiedTokenCursor::MatchStatus::CrossFile);
+        QCOMPARE(cursor.skipToMatch(), UnifiedTokenCursor::MatchStatus::CrossFile);
+        QVERIFY(cursor.isFileBoundaryToken());
+
+        cursor.restore(UnifiedTokenCursor::Checkpoint{openIdx, 0});
+        cursor.advanceToFileEnd();
+        QVERIFY(cursor.isFileBoundaryToken());
+    }
+
+    {
+        QVERIFY(writeFile(mainPath, QStringLiteral("#include \"a.h\"\n")));
+        CppPreprocessor p;
+        p.addProjectFile(mainPath);
+        CppPreprocessor::Session session;
+        QVERIFY(p.preprocessUnified(session, mainPath));
+
+        const QVector<int> opens = indicesOfText(session.tokens, QLatin1String("{"));
+        QCOMPARE(opens.size(), 1);
+        const int openIdx = opens.constFirst();
+        const int boundaryTarget = session.tokens.at(openIdx).matchIndex;
+        QVERIFY(boundaryTarget < session.tokens.size());
+        QCOMPARE(session.tokens.at(boundaryTarget).kind, Kind::FileBoundary);
+
+        UnifiedTokenCursor cursor(session.tokens);
+        cursor.restore(UnifiedTokenCursor::Checkpoint{openIdx, 0});
+        QCOMPARE(cursor.matchStatus(), UnifiedTokenCursor::MatchStatus::FileEnd);
+        QCOMPARE(cursor.skipToMatch(), UnifiedTokenCursor::MatchStatus::FileEnd);
+        QVERIFY(cursor.isFileBoundaryToken());
+    }
 }
 
 void TestUnifiedTokenModel::test_boundary_metadata_and_whitespace_uniqueness()
 {
-    SourceManager sources;
-    const SourceFileId rootId = sources.addFile(QStringLiteral("/virtual/root.cpp"), {QString()});
-    const SourceFileId childId = sources.addFile(QStringLiteral("/virtual/a.h"), {QString()});
-    UnifiedTokenBuffer buffer;
-    const int enterIdx = appendBoundary(buffer, sources, UnifiedBoundaryKind::Enter, childId, 0, 2,
-                                        QStringLiteral("/virtual/root.cpp"));
-    UnifiedToken normal = makeToken(sources, CppTokenizer::TokenKind::Identifier,
-                                    QStringLiteral("x"), childId, 0, 4, 0,
-                                    QStringLiteral(" \t"), true);
-    const int normalIdx = buffer.append(normal);
-    const int returnIdx = appendBoundary(buffer, sources, UnifiedBoundaryKind::Return, rootId, 3, 5, QString());
-    buffer.freeze();
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString mainPath = tmp.filePath(QStringLiteral("main.cpp"));
+    const QString childPath = tmp.filePath(QStringLiteral("a.h"));
+    QVERIFY(writeFile(childPath, QStringLiteral(" \tint x;\n")));
+    QVERIFY(writeFile(mainPath, QStringLiteral("#include \"a.h\"\nint y;\n")));
 
-    QCOMPARE(buffer.boundaries().size(), 2);
-    QCOMPARE(enterIdx, 0);
-    QCOMPARE(normalIdx, 1);
-    QCOMPARE(returnIdx, 2);
+    CppPreprocessor p;
+    p.addProjectFile(mainPath);
+    CppPreprocessor::Session session;
+    QVERIFY(p.preprocessUnified(session, mainPath));
 
-    const UnifiedToken &enterToken = buffer.at(enterIdx);
-    const UnifiedToken &returnToken = buffer.at(returnIdx);
-    QCOMPARE(enterToken.kind, CppTokenizer::TokenKind::Whitespace);
-    QCOMPARE(enterToken.spelling.toString(), QStringLiteral(" "));
-    QCOMPARE(enterToken.boundaryIndex, 0);
-    QCOMPARE(returnToken.boundaryIndex, 1);
-    QCOMPARE(buffer.at(normalIdx).boundaryIndex, -1);
-    QCOMPARE(buffer.at(normalIdx).leadingWhitespace.toString(), QStringLiteral(" \t"));
+    int enterIdx = -1;
+    int returnIdx = -1;
+    int normalIdx = -1;
+    for (int i = 0; i < session.tokens.size(); ++i) {
+        const UnifiedToken &t = session.tokens.at(i);
+        if (t.kind == Kind::Identifier && t.text == QLatin1String("int") && t.fileName == childPath)
+            normalIdx = i;
+    }
+    QVERIFY(normalIdx >= 0);
+    for (int i = 0; i < session.tokens.size(); ++i) {
+        const UnifiedToken &t = session.tokens.at(i);
+        if (t.kind == Kind::FileBoundary && t.fileName == childPath && t.pos.line == 0)
+            enterIdx = i;
+        if (t.kind == Kind::FileBoundary && t.fileName == mainPath && t.pos.line > 0 && i > normalIdx)
+            returnIdx = i;
+    }
+    QVERIFY(enterIdx >= 0);
+    QVERIFY(returnIdx > normalIdx);
 
-    const UnifiedFileBoundary *enter = buffer.boundaryForToken(enterIdx);
-    QVERIFY(enter != nullptr);
-    QCOMPARE(enter->tokenIndex, enterIdx);
-    QCOMPARE(enter->kind, UnifiedBoundaryKind::Enter);
-    QCOMPARE(enter->targetFileId, childId);
-    QCOMPARE(enter->targetLine, 0);
-    QCOMPARE(enter->occurrence, 2);
-    QCOMPARE(enter->boundaryAncestor, QStringLiteral("/virtual/root.cpp"));
+    QCOMPARE(session.tokens.at(enterIdx).text, QStringLiteral(" "));
+    QCOMPARE(session.tokens.at(enterIdx).atBol, true);
+    QCOMPARE(session.tokens.at(returnIdx).kind, Kind::FileBoundary);
+    QCOMPARE(session.tokens.at(returnIdx).fileName, mainPath);
+    QCOMPARE(session.tokens.at(normalIdx).kind, Kind::Identifier);
+    QCOMPARE(session.tokens.at(normalIdx).leadingSpace, QStringLiteral(" \t"));
+    QCOMPARE(session.tokens.at(normalIdx).fileName, childPath);
 
-    const UnifiedFileBoundary *ret = buffer.boundaryForToken(returnIdx);
-    QVERIFY(ret != nullptr);
-    QCOMPARE(ret->tokenIndex, returnIdx);
-    QCOMPARE(ret->kind, UnifiedBoundaryKind::Return);
-    QCOMPARE(ret->targetFileId, rootId);
-    QCOMPARE(ret->targetLine, 3);
-    QCOMPARE(ret->occurrence, 5);
-    QVERIFY(ret->boundaryAncestor.isEmpty());
-
-    QVERIFY(buffer.boundaryForToken(normalIdx) == nullptr);
-    QVERIFY(buffer.boundaryForToken(-1) == nullptr);
-    QVERIFY(buffer.boundaryForToken(buffer.size()) == nullptr);
-    QVERIFY(buffer.boundaryForToken(999) == nullptr);
-    UnifiedTokenCursor cursor(buffer);
-    int whitespaceCount = 0;
-    for (int i = 0; i < buffer.size(); ++i) {
-        if (buffer.at(i).kind == CppTokenizer::TokenKind::Whitespace) {
-            ++whitespaceCount;
+    UnifiedTokenCursor cursor(session.tokens);
+    int boundaryCount = 0;
+    for (int i = 0; i < session.tokens.size(); ++i) {
+        if (session.tokens.at(i).kind == Kind::FileBoundary) {
+            ++boundaryCount;
             QVERIFY(cursor.isFileBoundaryToken(i));
+        } else {
+            QVERIFY(!cursor.isFileBoundaryToken(i));
         }
     }
-    QCOMPARE(whitespaceCount, 2);
+    QCOMPARE(boundaryCount, 3);
 }

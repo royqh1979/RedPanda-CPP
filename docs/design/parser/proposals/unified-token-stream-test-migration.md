@@ -1,5 +1,11 @@
 # 统一 Token 流测试迁移与消费者审计清单
 
+
+> **步骤 4 完成状态（2026-12-25）与当前契约口径**：
+> - 步骤 4 零旧槽位退役：`TestCppPreprocessor` 62、`TestCppPreprocessorInclude` 78、`TestPpTokenizer` 2、`TestPpExpander` 27 全部原样运行并通过。第 4–5 节的槽位映射矩阵继续作为步骤 5 清理依据。
+> - 下文第 0–3 节早期记录中关于 `Whitespace` 边界 kind、`UnifiedFileBoundary`/`boundaryIndex` 侧表、`fileId`/`IdRegistry`、双位置、`logicalLine` 对外字段、`UnifiedDirective` payload、`LayoutSnapshot`、冻结 `UnifiedTokenBatch` 的设想**均未采用，已由当前实现取代**：边界统一为既有 `TokenKind::FileBoundary`（`text=" "`，`fileName` 目标文件，`pos.line` 目标行：Enter 0 / Return 父 include 行+1），`#define`/`#undef` 为 `kind == Preprocessor` 且 `text` 为指令文本的 Token；`UnifiedToken` 仅 8 字段（`kind/text/fileName/pos/matchIndex/leadingSpace/atBol/noExpand`）；`Session` 持有 `QVector<UnifiedToken> tokens`、字符串池 `tokenPool` 和只追加源行池 `fileContents`，无 `freeze`/`UnifiedTokenBuffer`/`UnifiedTokenBatch`。
+> - 测试快照与比较实际落地为：`fromUnifiedBatch(const QVector<UnifiedToken>&)` 直接读取 `session.tokens`；`toContractView` 把两侧边界统一规范为 `FileBoundary`、`text=" "`，严格比较普通 Token 的 `kind`/`text`/`matchIndex` 以及边界 Token 的 `fileName`/`boundaryKind`/`boundaryTargetLine`（不比宏虚拟行列或虚拟空白布局），不存在 `LayoutSnapshot`。详细当前设计见 `unified-token-stream-design.md`。
+
 状态：阶段 0、步骤 1/2 已完成；步骤 3 的可编码接口、**纯增量测试与后续退役批次**见 `unified-token-stream-step3-directive-macro-design.md`。本文件继续记录生产消费者审计、语义字段迁移矩阵、旧测试到新断言的逐用例映射和新组件固定测试编号。总体门禁见 `unified-token-stream-design.md` 第 7、8 节。
 
 ## 0. 阶段 0 边界与当前验证状态

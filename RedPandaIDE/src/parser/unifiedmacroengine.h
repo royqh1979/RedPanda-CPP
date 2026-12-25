@@ -21,14 +21,15 @@
 #include <optional>
 
 #include <QHash>
+#include <QMap>
 #include <QString>
 #include <QStringList>
 #include <QStringView>
 #include <QVector>
 
 #include "parserutils.h"
-#include "unifiedtoken.h"
 #include "unifiedsourcemanager.h"
+#include "unifiedtoken.h"
 
 class UnifiedConditionTokenCursor;
 
@@ -43,7 +44,7 @@ public:
     static QStringList splitParameterCells(const QVector<UnifiedToken> &tokens);
     static void compileDefine(const PDefine &define);
 
-    QVector<UnifiedToken> expandTokens(const QVector<UnifiedToken> &tokens);
+    QVector<UnifiedToken> expandTokens(QVector<UnifiedToken> tokens);
     QVector<UnifiedToken> expandConditionTokens(const QVector<UnifiedToken> &tokens);
 
     void setCompilerType(CppCompilerType type) { mCompilerType = type; }
@@ -63,6 +64,7 @@ private:
     struct Item {
         UnifiedToken token;
         bool eol = false;
+        bool fromMacro = false;
     };
     struct Frame {
         QVector<Item> items;
@@ -70,8 +72,8 @@ private:
         const Define *paint = nullptr;
     };
 
-    static QVector<Item> makeInputItems(const QVector<UnifiedToken> &tokens);
-    QVector<UnifiedToken> expandSequence(const QVector<UnifiedToken> &tokens);
+    static QVector<Item> makeInputItems(QVector<UnifiedToken> tokens);
+    QVector<UnifiedToken> expandSequence(QVector<UnifiedToken> tokens);
 
     void pushFrame(QVector<Item> items, const Define *paint);
     void popFrame();
@@ -83,13 +85,14 @@ private:
     bool isPainted(const Define *define) const;
     UnifiedToken withPendingWs(const UnifiedToken &token, QString &pendingWhitespace);
 
-    void processToken(const UnifiedToken &token, QVector<UnifiedToken> &out,
-                      QString &pendingWhitespace, int floor);
+    void processToken(UnifiedToken token, QVector<UnifiedToken> &out,
+                      QString &pendingWhitespace, int floor, bool fromMacro);
     void expandFunctionLike(const UnifiedToken &openParen,
                             const UnifiedToken &nameToken,
                             const PDefine &define,
                             QVector<UnifiedToken> &out,
-                            QString &pendingWhitespace, int floor);
+                            QString &pendingWhitespace, int floor,
+                            bool fromMacro);
     bool collectArgs(QVector<UnifiedToken> &collected,
                      QVector<QVector<UnifiedToken>> &args,
                      int &firstEolIndex, int floor);
@@ -97,8 +100,9 @@ private:
                               const QVector<QVector<UnifiedToken>> &args) const;
     QVector<UnifiedToken> substitute(const PDefine &define,
                                      const QVector<QVector<UnifiedToken>> &args,
-                                     int callLogicalLine,
-                                     const UnifiedSourceLocation &callEffectiveLocation);
+                                     const QString &callFileName,
+                                     const SourcePosition &callPosition);
+    const UnifiedReplacementList &replacementFor(const PDefine &define);
     UnifiedToken mergeTokens(const UnifiedToken &first, const UnifiedToken &second);
     QString stringize(const QVector<UnifiedToken> &tokens) const;
 
@@ -108,14 +112,21 @@ private:
     void handleHasBuiltin(QVector<UnifiedToken> &out, QStringView whitespace, int floor);
     void handleZeroConditionFunction(QVector<UnifiedToken> &out, QStringView whitespace, int floor);
 
-    SourceManager *mSyntheticTexts;
+    SourceManager *mPool;
     DefineLookup mLookup;
     HasIncludeOperand mHasIncludeHandler;
     QVector<Frame> mFrames;
     QHash<const Define *, int> mActiveCounts;
+    struct PooledReplacement {
+        PDefine define;
+        UnifiedReplacementList entries;
+    };
+    QMap<const Define *, PooledReplacement> mPooledReplacements;
     CppCompilerType mCompilerType = CppCompilerType::GCC;
     bool mConditionMode = false;
     bool mConditionArgumentExpansion = false;
+    int mLineChShift = 0;
+    int mShiftLine = -1;
 };
 
 class UnifiedConditionTokenCursor

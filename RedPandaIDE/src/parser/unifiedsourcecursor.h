@@ -21,21 +21,19 @@
 #include <optional>
 
 #include <QVector>
+#include <QString>
 #include <QStringView>
 
 #include "unifiedsourcemanager.h"
+#include "unifiedtoken.h"
 
-struct UnifiedSourceLineLayout {
-    int physicalLine = -1;
-    QStringView trailingWhitespace;
-};
 
 class UnifiedSourceCursor
 {
 public:
     using StopRequestedHandler = std::function<bool()>;
 
-    UnifiedSourceCursor(SourceManager &sources, SourceFileId fileId,
+    UnifiedSourceCursor(SourceManager &syntheticTexts, const QStringList &lines, const QString &fileName,
                         SourcePosition start = SourcePosition{0, 0},
                         StopRequestedHandler stopRequested = {});
     UnifiedSourceCursor(const UnifiedSourceCursor &) = delete;
@@ -45,7 +43,7 @@ public:
     std::optional<UnifiedToken> peekToken();
     SourcePosition position() const;
     bool stopped() const;
-    const QVector<UnifiedSourceLineLayout> &lineLayouts() const;
+    int tokenLogicalLine() const { return mLastTokenLogicalLine; }
 
 private:
     class SegmentAccumulator;
@@ -59,7 +57,7 @@ private:
     struct TokenStart {
         SourcePosition position;
         int logicalLine;
-        QStringView leadingWs;
+        QStringView leadingSpace;
     };
 
     std::optional<UnifiedToken> nextTokenImpl();
@@ -71,9 +69,8 @@ private:
     bool isSpliceBackslashAt(int line, int col) const;
     bool skipSplices();
     void crossUnsplicedNewline();
-    void ensureLayoutForCurrentLine();
-    UnifiedSourceLineLayout &layoutForPhysicalLine(int line);
     void appendRealWhitespace(int line, int startCh, int length);
+    void materializePendingText();
     QStringView takePendingWhitespace();
     void flushPendingToTrailing(int line);
     bool checkStopped();
@@ -86,12 +83,12 @@ private:
     std::optional<UnifiedToken> scanIdentifier(const TokenStart &ts);
     std::optional<UnifiedToken> scanNumber(const TokenStart &ts);
     std::optional<UnifiedToken> scanOperator(const TokenStart &ts);
-    UnifiedToken finishToken(CppTokenizer::TokenKind kind, const QStringView &spelling,
+    UnifiedToken finishToken(CppTokenizer::TokenKind kind, const QStringView &text,
                              const TokenStart &ts);
 
     SourceManager *mSources;
     const QStringList *mLines;
-    SourceFileId mFileId;
+    QString mFileName;
     StopRequestedHandler mStopRequested;
 
     int mLine = 0;
@@ -106,9 +103,6 @@ private:
     int mPendingViewLine = -1;
     int mPendingViewStart = 0;
     int mPendingViewLength = 0;
-
-    int mFirstLayoutLine = 0;
-    QVector<UnifiedSourceLineLayout> mLineLayouts;
     std::optional<UnifiedToken> mPeekedToken;
 };
 

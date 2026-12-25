@@ -15,6 +15,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "cppexpressionevaluator.h"
+#include "unifiedtoken.h"
 
 #include "cppdeclarationparser.h"
 #include <qsynedit/cppidentifier.h>
@@ -156,7 +157,14 @@ EvalResult CppExpressionEvaluator::evaluate(
         const CppTokenizer &tokenizer, const TokenRange &range, const PStatement &context,
         CppTypeResolver::EvaluationContext *evaluation, ExpressionEvalTrace *trace) const
 {
-    if (!range.isValid() || range.end > tokenizer.tokenCount())
+    return evaluate(tokenizer.tokens(), range, context, evaluation, trace);
+}
+
+EvalResult CppExpressionEvaluator::evaluate(
+        const CppTokenizer::TokenList &tokens, const TokenRange &range, const PStatement &context,
+        CppTypeResolver::EvaluationContext *evaluation, ExpressionEvalTrace *trace) const
+{
+    if (!range.isValid() || range.end > tokens.count())
         return {};
     CppTypeResolver::EvaluationContext localEvaluation;
     if (!evaluation)
@@ -164,7 +172,7 @@ EvalResult CppExpressionEvaluator::evaluate(
     evaluation->identifierTrace = trace;
     int index = range.start;
     int end = range.end;
-    EvalResult result = evaluateBinary(tokenizer.tokens(), index, end, context, 1, evaluation);
+    EvalResult result = evaluateBinary(tokens, index, end, context, 1, evaluation);
     return index == end && (result.isValid() || result.statement)
             ? result : EvalResult();
 }
@@ -731,7 +739,8 @@ TypeInfo CppExpressionEvaluator::parseTypeText(const QString &text) const
 {
     CppTokenizer tokenizer;
     tokenizer.tokenize({text});
-    CppTokenCursor cursor(tokenizer);
+    QVector<UnifiedToken> unifiedViews = toUnifiedTokenViews(tokenizer.tokens());
+    UnifiedTokenCursor cursor(unifiedViews);
     CppDeclarationParser parser(cursor);
     DeclSpecifierInfo specifiers;
     if (!parser.parseDeclSpecifierSeq(specifiers))

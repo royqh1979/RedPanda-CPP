@@ -18,8 +18,11 @@
 #define CPPPREPROCESSOR_H
 
 #include <QObject>
+#include <QMap>
 #include <qsynedit/cppidentifier.h>
 #include "parserutils.h"
+#include "unifiedsourcemanager.h"
+#include "unifiedtoken.h"
 
 struct ParsedFile {
     int index; // 0-based for programming convenience
@@ -38,13 +41,11 @@ struct ParsedFile {
     bool includeGuardDefined = false;
     bool guardClosed = false;
     bool contentAfterGuard = false;
-    SourceFileId sourceFileId = InvalidSourceFileId;
     int occurrenceIndex = 0;
 };
 
 using PParsedFile = std::shared_ptr<ParsedFile>;
 
-class UnifiedTokenBatch;
 class UnifiedDirectiveEngine;
 
 enum class GenerationKind {
@@ -136,6 +137,7 @@ private:
     friend class TestUnifiedMacroEngine;
     friend class TestUnifiedDirectivePipeline;
     friend class TestPreprocessorSnapshot;
+    friend class TestUnifiedTokenModel;
 
     enum class BranchResult {
         isTrue,
@@ -158,6 +160,7 @@ private:
         qint64 scannedIncludeCount = 0;
         bool fileJustOpenned = false;
         QHash<QString, QStringList> fileCache;
+        QVector<QStringList> fileContents; // append-only source line buffers backing Unified token views
         QStringList boundaryPrefix;
         QHash<QString, QStringList> boundaryAncestors;
         QHash<QString, PReplayRecord> previousReplayRecords;
@@ -166,18 +169,16 @@ private:
         QHash<QString, int> occurrenceCounts;
         bool restartRequested = false;
         GenerationKind generationKind = GenerationKind::LegacyText;
-        UnifiedTokenBatch *unifiedBatch = nullptr;
+        QVector<UnifiedToken> tokens; // session-owned Unified token list
+        SourceManager tokenPool; // backing storage for synthetic Unified token strings
         QSet<QString> replayedFiles;
     };
 
     void getDefineParts(const QString& input, QString &name, QString &args, QString &value);
     void preprocess(Session &session, const QString& fileName);
-    std::unique_ptr<UnifiedTokenBatch> generateUnifiedBatch(
-            Session &session, const QString &fileName);
+    bool preprocessUnified(Session &session, const QString &fileName);
     void runGeneration(Session &session, const QString &fileName,
-                       GenerationKind kind,
-                       std::unique_ptr<UnifiedTokenBatch> *unifiedOutput);
-    void generateUnifiedBuffer(Session &session);
+                       GenerationKind kind);
     void removeReplayRecord(const QString& filename);
     QSet<QString> calculateAffectedFiles(const QString &fileName) const;
     void invalidateFileAndDependents(Session &session, const QString &fileName);

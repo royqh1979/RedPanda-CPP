@@ -37,8 +37,7 @@ public:
         Operator,
         Preprocessor,
         FileBoundary,
-        FileEnd,
-        Whitespace
+        FileEnd
     };
 
     struct Token {

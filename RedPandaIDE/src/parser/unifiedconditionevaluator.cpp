@@ -81,7 +81,7 @@ bool UnifiedConditionEvaluator::peek()
 
 bool UnifiedConditionEvaluator::consumeLatin(const char *text)
 {
-    if (!peek() || mLookahead->spelling != QLatin1String(text))
+    if (!peek() || mLookahead->text != QLatin1String(text))
         return false;
     mLookahead.reset();
     return true;
@@ -154,9 +154,9 @@ bool UnifiedConditionEvaluator::parsePrimary(qlonglong &result, bool evaluate)
         const UnifiedToken token = *mLookahead;
         mLookahead.reset();
         if (token.kind == CppTokenizer::TokenKind::IntegerLiteral)
-            return parseNumber(token.spelling.toString(), result);
+            return parseNumber(token.text.toString(), result);
         if (token.kind == CppTokenizer::TokenKind::CharacterLiteral)
-            return parseCharacter(token.spelling.toString(), result);
+            return parseCharacter(token.text.toString(), result);
         return false;
     }
 

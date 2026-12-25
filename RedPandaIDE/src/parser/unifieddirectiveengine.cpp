@@ -16,6 +16,7 @@
  */
 #include "unifieddirectiveengine.h"
 
+#include <algorithm>
 #include <utility>
 
 #include <qt_utils/utils.h>
@@ -34,14 +35,14 @@ const QString &spaceString()
 
 bool isOp(const UnifiedToken &t, QLatin1String text)
 {
-    return t.kind == Kind::Operator && t.spelling == text;
+    return t.kind == Kind::Operator && t.text == text;
 }
 
 bool startsWithAngleOrQuote(const QVector<UnifiedToken> &tokens)
 {
-    if (tokens.isEmpty() || tokens.first().spelling.isEmpty())
+    if (tokens.isEmpty() || tokens.first().text.isEmpty())
         return false;
-    const QChar c = tokens.first().spelling.at(0);
+    const QChar c = tokens.first().text.at(0);
     return c == QLatin1Char('<') || c == QLatin1Char('"');
 }
 
@@ -60,14 +61,14 @@ std::optional<UnifiedHeaderName> readHeaderNameOperand(
     if (ltIndex >= 0) {
         QString name;
         for (int i = ltIndex + 1; i < operand.size(); ++i) {
-            name += operand.at(i).leadingWhitespace.toString();
+            name.append(operand.at(i).leadingSpace);
             if (isOp(operand.at(i), QLatin1String(">"))) {
                 UnifiedHeaderName result;
                 result.fileName = name;
                 result.angle = true;
                 return result;
             }
-            name += operand.at(i).spelling.toString();
+            name.append(operand.at(i).text);
         }
         return std::nullopt;
     }
@@ -75,14 +76,14 @@ std::optional<UnifiedHeaderName> readHeaderNameOperand(
     for (const UnifiedToken &t : operand) {
         if (t.kind != Kind::StringLiteral)
             continue;
-        const int q1 = t.spelling.indexOf(QLatin1Char('"'));
+        const int q1 = t.text.indexOf(QLatin1Char('"'));
         if (q1 < 0)
             continue;
-        const int q2 = t.spelling.indexOf(QLatin1Char('"'), q1 + 1);
+        const int q2 = t.text.indexOf(QLatin1Char('"'), q1 + 1);
         if (q2 < 0)
             continue;
         UnifiedHeaderName result;
-        result.fileName = t.spelling.mid(q1 + 1, q2 - q1 - 1).toString();
+        result.fileName = t.text.mid(q1 + 1, q2 - q1 - 1).toString();
         result.angle = false;
         return result;
     }
@@ -104,36 +105,41 @@ struct UnifiedDirectiveEngine::CppCompatibilityFilterState
             skippedFirstAtBol = t.atBol;
             hasSkippedWs = true;
         }
-        skippedWs += t.leadingWhitespace.toString();
+        skippedWs.append(t.leadingSpace);
     }
 
-    void emitVisible(const UnifiedToken &t, SourceManager &sources,
-                     QVector<UnifiedToken> &out)
+    void emitVisible(const UnifiedToken &t, UnifiedDirectiveEngine &engine)
     {
         UnifiedToken v = t;
         if (!skippedWs.isEmpty()) {
-            v.leadingWhitespace = sources.storeSyntheticText(
-                        skippedWs + v.leadingWhitespace.toString());
+            QString merged = skippedWs;
+            merged.append(v.leadingSpace);
+            v.leadingSpace = engine.mSession.tokenPool.storeSyntheticText(std::move(merged));
         }
         if (hasSkippedWs && skippedFirstAtBol)
             v.atBol = true;
         skippedWs.clear();
         hasSkippedWs = false;
         skippedFirstAtBol = false;
-        out.append(v);
+        engine.appendToken(v);
     }
 
-    void process(QVector<UnifiedToken> tokens, bool flush, SourceManager &sources,
-                 QVector<UnifiedToken> &out)
+    void process(const QVector<UnifiedToken> &tokens, bool flush, UnifiedDirectiveEngine &engine)
     {
-        QVector<UnifiedToken> buf = carry + tokens;
+        QVector<UnifiedToken> joined;
+        if (!carry.isEmpty()) {
+            joined.reserve(carry.size() + tokens.size());
+            joined += carry;
+            joined += tokens;
+        }
+        const QVector<UnifiedToken> &buf = joined.isEmpty() ? tokens : joined;
         int i = 0;
         const int n = buf.size();
 
         while (i < n) {
             const UnifiedToken &t = buf.at(i);
             if (attrBracketDepth > 0) {
-                if (t.kind == Kind::Operator && t.spelling == QLatin1String("[")) {
+                if (t.kind == Kind::Operator && t.text == QLatin1String("[")) {
                     if (i + 1 < n && isOp(buf.at(i + 1), QLatin1String("["))) {
                         noteSkipped(t);
                         noteSkipped(buf.at(i + 1));
@@ -141,11 +147,10 @@ struct UnifiedDirectiveEngine::CppCompatibilityFilterState
                         ++attrBracketDepth;
                         continue;
                     }
-                    if (i + 1 >= n && !flush) {
+                    if (i + 1 >= n && !flush)
                         break;
-                    }
                 }
-                if (t.kind == Kind::Operator && t.spelling == QLatin1String("]")) {
+                if (t.kind == Kind::Operator && t.text == QLatin1String("]")) {
                     if (i + 1 < n && isOp(buf.at(i + 1), QLatin1String("]"))) {
                         noteSkipped(t);
                         noteSkipped(buf.at(i + 1));
@@ -153,9 +158,8 @@ struct UnifiedDirectiveEngine::CppCompatibilityFilterState
                         --attrBracketDepth;
                         continue;
                     }
-                    if (i + 1 >= n && !flush) {
+                    if (i + 1 >= n && !flush)
                         break;
-                    }
                 }
                 noteSkipped(t);
                 ++i;
@@ -182,13 +186,13 @@ struct UnifiedDirectiveEngine::CppCompatibilityFilterState
                     attrBracketDepth = 1;
                     continue;
                 }
-                emitVisible(t, sources, out);
+                emitVisible(t, engine);
                 ++i;
                 continue;
             }
 
             if (t.kind == Kind::Identifier) {
-                const QStringView text = t.spelling;
+                const QStringView text = t.text;
                 if (text == QLatin1String("__extension__")) {
                     noteSkipped(t);
                     ++i;
@@ -210,11 +214,14 @@ struct UnifiedDirectiveEngine::CppCompatibilityFilterState
                 }
             }
 
-            emitVisible(t, sources, out);
+            emitVisible(t, engine);
             ++i;
         }
 
-        carry = buf.mid(i);
+        if (i < n)
+            carry = buf.mid(i);
+        else
+            carry.clear();
         if (flush && carry.isEmpty() && !skippedWs.isEmpty()) {
             skippedWs.clear();
             hasSkippedWs = false;
@@ -224,12 +231,10 @@ struct UnifiedDirectiveEngine::CppCompatibilityFilterState
 };
 
 UnifiedDirectiveEngine::UnifiedDirectiveEngine(CppPreprocessor &owner,
-                                               CppPreprocessor::Session &session,
-                                               UnifiedTokenBatch &batch)
+                                               CppPreprocessor::Session &session)
     : mOwner(owner),
       mSession(session),
-      mBatch(batch),
-      mMacroEngine(batch.sources(), [this](QStringView name) -> PDefine {
+      mMacroEngine(session.tokenPool, [this](QStringView name) -> PDefine {
           return mSession.defines.value(
                       QString::fromRawData(name.data(), name.size()), PDefine());
       }),
@@ -261,6 +266,7 @@ void UnifiedDirectiveEngine::run()
             || mSession.restartRequested)
         return;
 
+    mSession.tokens.reserve(600000);
     pushFrameState(mSession.includeStack.back());
     emitRootEnter();
 
@@ -269,23 +275,9 @@ void UnifiedDirectiveEngine::run()
         if (mFrames.empty()
                 || mSession.includeStack.back() != mFrames.back()->parsedFile)
             break;
-        FrameState &fs = *mFrames.back();
-        const std::optional<UnifiedToken> peek = fs.cursor->peekToken();
-        if (mOwner.stopRequested() || mSession.restartRequested)
-            break;
-        if (!peek.has_value()) {
-            closeCurrentFrame();
-            continue;
-        }
-        if (isDirectiveStart(*peek))
-            processDirective();
-        else
-            processCodeRun();
+        processCodeRun();
     }
-
-    if (mSession.includeStack.isEmpty() && !mSession.restartRequested
-            && !mOwner.stopRequested())
-        finalizeLayoutClassification();
+    finishTokenPairing();
 }
 
 void UnifiedDirectiveEngine::pushFrameState(const PParsedFile &parsedFile)
@@ -293,7 +285,8 @@ void UnifiedDirectiveEngine::pushFrameState(const PParsedFile &parsedFile)
     std::unique_ptr<FrameState> state = std::make_unique<FrameState>();
     state->parsedFile = parsedFile;
     state->cursor = std::make_unique<UnifiedSourceCursor>(
-                mBatch.sources(), parsedFile->sourceFileId, SourcePosition{0, 0},
+                mSession.tokenPool, state->parsedFile->buffer, parsedFile->fileName,
+                SourcePosition{0, 0},
                 [this]() { return mOwner.stopRequested() || mSession.restartRequested; });
     mFrames.push_back(std::move(state));
 }
@@ -301,56 +294,25 @@ void UnifiedDirectiveEngine::pushFrameState(const PParsedFile &parsedFile)
 void UnifiedDirectiveEngine::emitRootEnter()
 {
     PParsedFile root = mSession.includeStack.back();
-    const int boundaryVecIndex = appendBoundaryToken(
-                UnifiedBoundaryKind::Enter, root->sourceFileId, 0,
-                root->occurrenceIndex, root->boundaryAncestor, 0);
-    UnifiedLayoutLine line;
-    line.kind = UnifiedLayoutKind::Boundary;
-    line.payloadIndex = boundaryVecIndex;
-    mBatch.appendLayoutLine(line);
+    appendBoundaryToken(root->fileName, 0);
 }
 
-int UnifiedDirectiveEngine::appendBoundaryToken(UnifiedBoundaryKind kind,
-                                                SourceFileId targetFileId,
-                                                int targetLine, int occurrence,
-                                                const QString &ancestor,
-                                                int layoutLogicalRow)
+void UnifiedDirectiveEngine::appendBoundaryToken(
+        const QString &targetFileName, int targetLine)
 {
     UnifiedToken token;
-    token.kind = Kind::Whitespace;
-    token.spelling = QStringView(spaceString());
-    token.leadingWhitespace = QStringView();
+    token.kind = Kind::FileBoundary;
+    token.text = QStringView(spaceString());
+    token.leadingSpace = QStringView();
     token.atBol = true;
-    token.logicalLine = layoutLogicalRow;
-    token.spellingLocation = UnifiedSourceLocation{targetFileId, SourcePosition{targetLine, 0}};
-    token.effectiveLocation = token.spellingLocation;
-
-    UnifiedFileBoundary boundary;
-    boundary.kind = kind;
-    boundary.targetFileId = targetFileId;
-    boundary.targetLine = targetLine;
-    boundary.occurrence = occurrence;
-    boundary.boundaryAncestor = ancestor;
-
-    mBatch.buffer().appendBoundary(token, boundary);
-    return mBatch.buffer().boundaries().size() - 1;
+    token.fileName = targetFileName;
+    token.pos = SourcePosition{targetLine, 0};
+    appendToken(token);
 }
 
 void UnifiedDirectiveEngine::closeCurrentFrame()
 {
-    FrameState &fs = *mFrames.back();
     emitFilteredCode(QVector<UnifiedToken>(), true);
-
-    const int lineCount = mBatch.sources().file(fs.parsedFile->sourceFileId).lines().size();
-    if (lineCount > 0) {
-        reserveThrough(fs, lineCount - 1);
-        const bool activeAtEnd = mOwner.getCurrentBranch(mSession)
-                == CppPreprocessor::BranchResult::isTrue;
-        for (int p = fs.lastScannedPhysLine + 1; p < fs.plainCodeLine.size(); ++p)
-            fs.plainCodeLine[p] = activeAtEnd;
-    }
-    finalizeTrailingWhitespace(fs);
-
     mFrames.pop_back();
     mOwner.closeInclude(mSession);
 
@@ -359,148 +321,65 @@ void UnifiedDirectiveEngine::closeCurrentFrame()
         return;
 
     PParsedFile parent = mSession.includeStack.back();
-    const int returnLayoutRow = mBatch.mLayoutLines.size();
-    const int boundaryVecIndex = appendBoundaryToken(
-                UnifiedBoundaryKind::Return, parent->sourceFileId,
-                parent->index + 1, parent->occurrenceIndex,
-                parent->boundaryAncestor, returnLayoutRow);
-    UnifiedLayoutLine line;
-    line.kind = UnifiedLayoutKind::Boundary;
-    line.payloadIndex = boundaryVecIndex;
-    mBatch.appendLayoutLine(line);
+    appendBoundaryToken(parent->fileName, parent->index + 1);
 }
 
-int UnifiedDirectiveEngine::reserveThrough(FrameState &fs, int localPhysicalLine)
-{
-    if (localPhysicalLine < 0)
-        return -1;
-    while (fs.localToLayoutRow.size() <= localPhysicalLine) {
-        UnifiedLayoutLine line;
-        line.kind = UnifiedLayoutKind::Blank;
-        const int row = mBatch.appendLayoutLine(line);
-        fs.localToLayoutRow.append(row);
-        fs.plainCodeLine.append(false);
-    }
-    return fs.localToLayoutRow.at(localPhysicalLine);
-}
 
-int UnifiedDirectiveEngine::layoutRowFor(FrameState &fs, int localLogicalLine)
-{
-    reserveThrough(fs, localLogicalLine);
-    return fs.localToLayoutRow.value(localLogicalLine, -1);
-}
 
-QStringView UnifiedDirectiveEngine::trailingWhitespaceForPhysicalLine(
-        FrameState &fs, int localPhysicalLine) const
-{
-    const QVector<UnifiedSourceLineLayout> &layouts = fs.cursor->lineLayouts();
-    for (const UnifiedSourceLineLayout &l : layouts) {
-        if (l.physicalLine == localPhysicalLine)
-            return l.trailingWhitespace;
-    }
-    return QStringView();
-}
 
-void UnifiedDirectiveEngine::finalizeTrailingWhitespace(FrameState &fs)
-{
-    for (const UnifiedSourceLineLayout &l : fs.cursor->lineLayouts()) {
-        const int localLine = l.physicalLine;
-        if (localLine < 0 || localLine >= fs.localToLayoutRow.size())
-            continue;
-        if (!fs.plainCodeLine.at(localLine))
-            continue;
-        const int row = fs.localToLayoutRow.at(localLine);
-        UnifiedLayoutLine line = mBatch.mLayoutLines.at(row);
-        if (line.kind == UnifiedLayoutKind::Directive
-                || line.kind == UnifiedLayoutKind::Boundary)
-            continue;
-        line.trailingWhitespace = l.trailingWhitespace;
-        mBatch.patchLayoutLine(row, line);
-    }
-}
 
-void UnifiedDirectiveEngine::finalizeLayoutClassification()
-{
-    const QVector<bool> occupied = computeUnifiedLayoutOccupancy(
-                mBatch.buffer(), mBatch.mLayoutLines.size());
-    for (int i = 0; i < mBatch.mLayoutLines.size(); ++i) {
-        UnifiedLayoutLine line = mBatch.mLayoutLines.at(i);
-        if (occupied.at(i)) {
-            line.kind = UnifiedLayoutKind::Code;
-        } else if (line.kind != UnifiedLayoutKind::Directive
-                   && line.kind != UnifiedLayoutKind::Boundary) {
-            line.kind = UnifiedLayoutKind::Blank;
-        }
-        mBatch.patchLayoutLine(i, line);
-    }
-}
+
+
+
+
+
 
 bool UnifiedDirectiveEngine::isDirectiveStart(const UnifiedToken &token) const
 {
-    return token.kind == Kind::Operator && token.spelling == QLatin1String("#")
+    return token.kind == Kind::Operator && token.text == QLatin1String("#")
             && token.atBol;
 }
 
-bool UnifiedDirectiveEngine::isKnownCommand(const QString &command) const
+bool UnifiedDirectiveEngine::isKnownCommand(QStringView command) const
 {
-    static const QSet<QString> commands{
-        QStringLiteral("if"), QStringLiteral("ifdef"), QStringLiteral("ifndef"),
-        QStringLiteral("elif"), QStringLiteral("elifdef"), QStringLiteral("elifndef"),
-        QStringLiteral("else"), QStringLiteral("endif"), QStringLiteral("define"),
-        QStringLiteral("undef"), QStringLiteral("include"), QStringLiteral("include_next"),
-        QStringLiteral("pragma")
+    static const char *const commands[] = {
+        "if", "ifdef", "ifndef", "elif", "elifdef", "elifndef",
+        "else", "endif", "define", "undef", "include", "include_next", "pragma"
     };
-    return commands.contains(command);
+    for (const char *c : commands) {
+        if (command == QLatin1String(c))
+            return true;
+    }
+    return false;
 }
 
-void UnifiedDirectiveEngine::processDirective()
+void UnifiedDirectiveEngine::processDirective(const UnifiedToken &hashToken, int localLine)
 {
     emitFilteredCode(QVector<UnifiedToken>(), true);
 
     FrameState &fs = *mFrames.back();
-    const std::optional<UnifiedToken> hashOpt = fs.cursor->nextToken();
-    if (!hashOpt.has_value())
-        return;
-    const UnifiedToken hashToken = *hashOpt;
-    const int localLine = hashToken.logicalLine;
     mSession.index = localLine;
 
-    QVector<UnifiedToken> operands;
+    mDirectiveOperands.clear();
+    QVector<UnifiedToken> &operands = mDirectiveOperands;
     std::optional<UnifiedToken> commandToken;
-    if (std::optional<UnifiedToken> peek = fs.cursor->peekToken()) {
-        if (peek->logicalLine == localLine) {
-            commandToken = *fs.cursor->nextToken();
-            while (std::optional<UnifiedToken> opPeek = fs.cursor->peekToken()) {
-                if (opPeek->logicalLine != localLine)
-                    break;
-                operands.append(*fs.cursor->nextToken());
-            }
+    if (fs.cursor->peekToken().has_value()
+            && fs.cursor->tokenLogicalLine() == localLine) {
+        commandToken = fs.cursor->nextToken();
+        while (std::optional<UnifiedToken> peek = fs.cursor->peekToken()) {
+            if (fs.cursor->tokenLogicalLine() != localLine)
+                break;
+            operands.append(std::move(*peek));
+            fs.cursor->nextToken();
         }
     }
-
-    int endPhysicalLine = localLine;
-    if (commandToken.has_value())
-        endPhysicalLine = qMax(endPhysicalLine, commandToken->spellingLocation.position.line);
-    for (const UnifiedToken &t : operands)
-        endPhysicalLine = qMax(endPhysicalLine, t.spellingLocation.position.line);
-    reserveThrough(fs, endPhysicalLine);
 
     PParsedFile current = mSession.includeStack.back();
     if (current->guardClosed)
         current->contentAfterGuard = true;
 
-    const bool branchBefore = mOwner.getCurrentBranch(mSession)
-            == CppPreprocessor::BranchResult::isTrue;
-    for (int p = fs.lastScannedPhysLine + 1; p < localLine
-         && p < fs.plainCodeLine.size(); ++p)
-        fs.plainCodeLine[p] = branchBefore;
-    for (int p = localLine + 1; p <= endPhysicalLine
-         && p < fs.plainCodeLine.size(); ++p)
-        fs.plainCodeLine[p] = false;
-    fs.lastScannedPhysLine = qMax(fs.lastScannedPhysLine, endPhysicalLine);
-
-    const QString command = commandToken.has_value()
-            ? commandToken->spelling.toString() : QString();
+    const QStringView command = commandToken.has_value()
+            ? commandToken->text : QStringView();
     if (isKnownCommand(command)) {
         const bool branchTrue = mOwner.getCurrentBranch(mSession)
                 == CppPreprocessor::BranchResult::isTrue;
@@ -508,13 +387,13 @@ void UnifiedDirectiveEngine::processDirective()
             // handled conditional branch directive
         } else if (command == QLatin1String("define")) {
             if (branchTrue)
-                runActiveDefine(operands, hashToken, endPhysicalLine);
+                runActiveDefine(operands, hashToken);
         } else if (command == QLatin1String("undef")) {
             if (branchTrue)
-                runActiveUndef(operands, hashToken, endPhysicalLine);
+                runActiveUndef(operands, hashToken);
         } else if (command == QLatin1String("include") || command == QLatin1String("include_next")) {
             runInclude(operands, command == QLatin1String("include_next"),
-                       localLine, endPhysicalLine);
+                       localLine);
         } else if (command == QLatin1String("pragma")) {
             if (reconstructTokensText(operands, true).trimmed() == QLatin1String("once")
                     && mSession.currentFileInfo)
@@ -532,76 +411,110 @@ void UnifiedDirectiveEngine::processCodeRun()
 {
     FrameState &fs = *mFrames.back();
     QVector<UnifiedToken> chunk;
-    int maxPhysLine = 0;
+    auto emitChunk = [this](QVector<UnifiedToken> &c) {
+        if (c.isEmpty() || mOwner.getCurrentBranch(mSession) != CppPreprocessor::BranchResult::isTrue)
+            return;
+        PParsedFile current = mSession.includeStack.back();
+        if (current->guardClosed)
+            current->contentAfterGuard = true;
+        mMacroEngine.setCompilerType(mOwner.mParsingOptions.compilerType);
+        QVector<UnifiedToken> expanded = mMacroEngine.expandTokens(std::move(c));
+        emitFilteredCode(expanded, false);
+    };
+
     while (true) {
-        std::optional<UnifiedToken> peek = fs.cursor->peekToken();
-        if (!peek.has_value() || isDirectiveStart(*peek))
-            break;
-        const UnifiedToken t = *fs.cursor->nextToken();
-        maxPhysLine = qMax(maxPhysLine, t.spellingLocation.position.line);
-        chunk.append(t);
+        std::optional<UnifiedToken> tok = fs.cursor->nextToken();
+        if (!tok.has_value()) {
+            if (mOwner.stopRequested() || mSession.restartRequested)
+                return;
+            emitChunk(chunk);
+            closeCurrentFrame();
+            return;
+        }
+        if (isDirectiveStart(*tok)) {
+            const int hashLine = fs.cursor->tokenLogicalLine();
+            emitChunk(chunk);
+            if (mOwner.stopRequested() || mSession.restartRequested)
+                return;
+            processDirective(*tok, hashLine);
+            return;
+        }
+        chunk.append(std::move(*tok));
         if (mOwner.stopRequested() || mSession.restartRequested)
             return;
     }
-    if (chunk.isEmpty())
-        return;
-
-    PParsedFile current = mSession.includeStack.back();
-    const bool active = mOwner.getCurrentBranch(mSession)
-            == CppPreprocessor::BranchResult::isTrue;
-    int firstPhys = chunk.first().spellingLocation.position.line;
-    for (const UnifiedToken &t : chunk)
-        firstPhys = qMin(firstPhys, t.spellingLocation.position.line);
-    reserveThrough(fs, maxPhysLine);
-    for (int p = fs.lastScannedPhysLine + 1; p < firstPhys
-         && p < fs.plainCodeLine.size(); ++p)
-        fs.plainCodeLine[p] = active;
-    fs.lastScannedPhysLine = qMax(fs.lastScannedPhysLine, maxPhysLine);
-    if (!active)
-        return;
-
-    if (current->guardClosed)
-        current->contentAfterGuard = true;
-
-    mMacroEngine.setCompilerType(mOwner.mParsingOptions.compilerType);
-    QVector<UnifiedToken> expanded = mMacroEngine.expandTokens(chunk);
-
-    const int fallbackRow = layoutRowFor(fs, chunk.first().logicalLine);
-    QHash<int, bool> occupiedLocalLines;
-    for (UnifiedToken &t : expanded) {
-        const int localLogical = t.logicalLine;
-        occupiedLocalLines.insert(localLogical, true);
-        const int mappedRow = fs.localToLayoutRow.value(localLogical, fallbackRow);
-        t.logicalLine = mappedRow;
-    }
-    QHash<int, bool> inputPhysicalLines;
-    for (const UnifiedToken &t : chunk)
-        inputPhysicalLines.insert(t.spellingLocation.position.line, true);
-    for (int p = firstPhys; p <= maxPhysLine && p < fs.plainCodeLine.size(); ++p)
-        fs.plainCodeLine[p] = occupiedLocalLines.contains(p) || !inputPhysicalLines.contains(p);
-
-    emitFilteredCode(expanded, false);
 }
 
 void UnifiedDirectiveEngine::emitFilteredCode(const QVector<UnifiedToken> &tokens, bool flush)
 {
-    QVector<UnifiedToken> visible;
-    mFilter->process(tokens, flush, mBatch.sources(), visible);
-    for (const UnifiedToken &t : visible)
-        mBatch.buffer().append(t);
+    mFilter->process(tokens, flush, *this);
+}
+
+int UnifiedDirectiveEngine::appendToken(const UnifiedToken &token)
+{
+    const int index = mSession.tokens.size();
+    mSession.tokens.append(token);
+    UnifiedToken &stored = mSession.tokens[index];
+    stored.matchIndex = -1;
+    if (token.kind == Kind::FileBoundary) {
+        mBoundaryIndices.append(index);
+    } else if (token.kind == Kind::Operator) {
+        const QStringView text = token.text;
+        if (text == QLatin1String("{")) {
+            mUnmatchedBraces.append(index);
+        } else if (text == QLatin1String("}")) {
+            if (!mUnmatchedBraces.isEmpty()) {
+                const int open = mUnmatchedBraces.takeLast();
+                mSession.tokens[open].matchIndex = index;
+                stored.matchIndex = open;
+            }
+        } else if (text == QLatin1String("[")) {
+            mUnmatchedBrackets.append(index);
+        } else if (text == QLatin1String("]")) {
+            if (!mUnmatchedBrackets.isEmpty()) {
+                const int open = mUnmatchedBrackets.takeLast();
+                mSession.tokens[open].matchIndex = index;
+                stored.matchIndex = open;
+            }
+        } else if (text == QLatin1String("(")) {
+            mUnmatchedParentheses.append(index);
+        } else if (text == QLatin1String(")")) {
+            if (!mUnmatchedParentheses.isEmpty()) {
+                const int open = mUnmatchedParentheses.takeLast();
+                mSession.tokens[open].matchIndex = index;
+                stored.matchIndex = open;
+            }
+        }
+    }
+    return index;
+}
+
+void UnifiedDirectiveEngine::finishTokenPairing()
+{
+    auto closeUnmatched = [&](QVector<int> &stack) {
+        for (int open : stack) {
+            auto it = std::upper_bound(mBoundaryIndices.constBegin(),
+                                       mBoundaryIndices.constEnd(), open);
+            mSession.tokens[open].matchIndex = it == mBoundaryIndices.constEnd()
+                    ? mSession.tokens.size() : *it;
+        }
+        stack.clear();
+    };
+    closeUnmatched(mUnmatchedBraces);
+    closeUnmatched(mUnmatchedBrackets);
+    closeUnmatched(mUnmatchedParentheses);
 }
 
 void UnifiedDirectiveEngine::runActiveDefine(const QVector<UnifiedToken> &operands,
-                                             const UnifiedToken &hashToken,
-                                             int endPhysicalLine)
+                                             const UnifiedToken &hashToken)
 {
     if (operands.isEmpty())
         return;
-    const QString name = operands.first().spelling.toString();
+    const QString name = operands.first().text.toString();
     int idx = 1;
     QString args;
     if (idx < operands.size() && isOp(operands.at(idx), QLatin1String("("))
-            && operands.at(idx).leadingWhitespace.isEmpty()) {
+            && operands.at(idx).leadingSpace.isEmpty()) {
         int depth = 0;
         int closeIdx = -1;
         for (int i = idx; i < operands.size(); ++i) {
@@ -620,8 +533,8 @@ void UnifiedDirectiveEngine::runActiveDefine(const QVector<UnifiedToken> &operan
         QString argText;
         for (int i = idx; i <= closeIdx; ++i) {
             if (i > idx)
-                argText += operands.at(i).leadingWhitespace.toString();
-            argText += operands.at(i).spelling.toString();
+                argText.append(operands.at(i).leadingSpace);
+            argText.append(operands.at(i).text);
         }
         args = argText;
         args.squeeze();
@@ -630,61 +543,39 @@ void UnifiedDirectiveEngine::runActiveDefine(const QVector<UnifiedToken> &operan
 
     QString valueText;
     for (int i = idx; i < operands.size(); ++i) {
-        valueText += operands.at(i).leadingWhitespace.toString();
-        valueText += operands.at(i).spelling.toString();
+        valueText.append(operands.at(i).leadingSpace);
+        valueText.append(operands.at(i).text);
     }
     QString value = mOwner.removeGCCAttributes(valueText.trimmed());
     value.squeeze();
 
-    QString operandText = operands.first().spelling.toString();
+    QString operandText = operands.first().text.toString();
     for (int i = 1; i < operands.size(); ++i) {
-        operandText += operands.at(i).leadingWhitespace.toString();
-        operandText += operands.at(i).spelling.toString();
+        operandText.append(operands.at(i).leadingSpace);
+        operandText.append(operands.at(i).text);
     }
-    FrameState &fs = *mFrames.back();
-    const QString displayText = QStringLiteral("#define ") + operandText
-            + trailingWhitespaceForPhysicalLine(fs, endPhysicalLine).toString();
+    const QString displayText = QStringLiteral("#define ") + operandText;
 
     PParsedFile current = mSession.includeStack.back();
     if (name == current->includeGuardToken)
         current->includeGuardDefined = true;
 
     mOwner.addDefineByParts(&mSession, current->fileName, name, args, value, false,
-                            SourcePosition{hashToken.spellingLocation.position.line,
-                                           hashToken.spellingLocation.position.ch});
-
-    UnifiedDirective dir;
-    dir.kind = UnifiedDirective::Kind::Define;
-    dir.name = name;
-    dir.args = args;
-    dir.value = value;
-    dir.displayText = displayText;
-    dir.sourceLocation = hashToken.spellingLocation;
-    dir.sourceEndCh = operands.last().spellingLocation.position.ch
-            + operands.last().spelling.size();
+                            hashToken.pos);
 
     UnifiedToken token;
-    token.spelling = mBatch.sources().storeSyntheticText(displayText);
-    token.spellingLocation = hashToken.spellingLocation;
-    token.effectiveLocation = hashToken.effectiveLocation;
-    token.leadingWhitespace = hashToken.leadingWhitespace;
+    token.kind = Kind::Preprocessor;
+    token.text = mSession.tokenPool.storeSyntheticText(displayText);
+    token.fileName = hashToken.fileName;
+    token.pos = hashToken.pos;
+    token.leadingSpace = hashToken.leadingSpace;
     token.atBol = true;
-    token.logicalLine = layoutRowFor(fs, hashToken.logicalLine);
-
-    const int dirIndex = mBatch.appendDirective(token, dir);
-    UnifiedLayoutLine line;
-    line.kind = UnifiedLayoutKind::Directive;
-    line.payloadIndex = dirIndex;
-    mBatch.patchLayoutLine(token.logicalLine, line);
-    if (hashToken.logicalLine >= 0 && hashToken.logicalLine < fs.plainCodeLine.size())
-        fs.plainCodeLine[hashToken.logicalLine] = false;
+    appendToken(token);
 }
 
 void UnifiedDirectiveEngine::runActiveUndef(const QVector<UnifiedToken> &operands,
-                                            const UnifiedToken &hashToken,
-                                            int endPhysicalLine)
+                                            const UnifiedToken &hashToken)
 {
-    Q_UNUSED(endPhysicalLine);
     const QString name = reconstructTokensText(operands, true).trimmed();
     PDefine define = mOwner.getDefine(mSession, name);
     if (define) {
@@ -696,39 +587,19 @@ void UnifiedDirectiveEngine::runActiveUndef(const QVector<UnifiedToken> &operand
         }
     }
 
-    UnifiedDirective dir;
-    dir.kind = UnifiedDirective::Kind::Undef;
-    dir.name = name;
-    dir.displayText = QStringLiteral("#undef ") + name;
-    dir.sourceLocation = hashToken.spellingLocation;
-    dir.sourceEndCh = operands.isEmpty() ? hashToken.spellingLocation.position.ch
-            : operands.last().spellingLocation.position.ch + operands.last().spelling.size();
-
-    FrameState &fs = *mFrames.back();
     UnifiedToken token;
-    token.spelling = mBatch.sources().storeSyntheticText(dir.displayText);
-    token.spellingLocation = hashToken.spellingLocation;
-    token.effectiveLocation = hashToken.effectiveLocation;
-    token.leadingWhitespace = hashToken.leadingWhitespace;
+    token.kind = Kind::Preprocessor;
+    token.text = mSession.tokenPool.storeSyntheticText(QStringLiteral("#undef ") + name);
+    token.fileName = hashToken.fileName;
+    token.pos = hashToken.pos;
+    token.leadingSpace = hashToken.leadingSpace;
     token.atBol = true;
-    token.logicalLine = layoutRowFor(fs, hashToken.logicalLine);
-
-    const int dirIndex = mBatch.appendDirective(token, dir);
-    UnifiedLayoutLine line;
-    line.kind = UnifiedLayoutKind::Directive;
-    line.payloadIndex = dirIndex;
-    mBatch.patchLayoutLine(token.logicalLine, line);
-    if (hashToken.logicalLine >= 0 && hashToken.logicalLine < fs.plainCodeLine.size())
-        fs.plainCodeLine[hashToken.logicalLine] = false;
+    appendToken(token);
 }
 
 void UnifiedDirectiveEngine::runInclude(const QVector<UnifiedToken> &operands,
-                                        bool fromNext, int startLocalLine,
-                                        int endPhysicalLine)
+                                        bool fromNext, int startLocalLine)
 {
-    Q_UNUSED(endPhysicalLine);
-    FrameState &fs = *mFrames.back();
-    const int layoutRow = layoutRowFor(fs, startLocalLine);
     if (mOwner.getCurrentBranch(mSession) != CppPreprocessor::BranchResult::isTrue)
         return;
     if (operands.isEmpty())
@@ -756,21 +627,12 @@ void UnifiedDirectiveEngine::runInclude(const QVector<UnifiedToken> &operands,
         return;
 
     PParsedFile child = mSession.includeStack.back();
-    const int boundaryVecIndex = appendBoundaryToken(
-                UnifiedBoundaryKind::Enter, child->sourceFileId, 0,
-                child->occurrenceIndex, child->boundaryAncestor, layoutRow);
-    UnifiedLayoutLine line;
-    line.kind = UnifiedLayoutKind::Boundary;
-    line.payloadIndex = boundaryVecIndex;
-    mBatch.patchLayoutLine(layoutRow, line);
-    if (startLocalLine >= 0 && startLocalLine < fs.plainCodeLine.size())
-        fs.plainCodeLine[startLocalLine] = false;
-
+    appendBoundaryToken(child->fileName, 0);
     pushFrameState(child);
 }
 
 bool UnifiedDirectiveEngine::handleConditionDirective(
-        const QString &command, const QVector<UnifiedToken> &operands,
+        QStringView command, const QVector<UnifiedToken> &operands,
         FrameState &fs, int startLocalLine)
 {
     Q_UNUSED(fs);
@@ -886,8 +748,8 @@ QString UnifiedDirectiveEngine::reconstructTokensText(
     QString result;
     for (int i = 0; i < tokens.size(); ++i) {
         if (i > 0 || !skipFirstWs)
-            result += tokens.at(i).leadingWhitespace.toString();
-        result += tokens.at(i).spelling.toString();
+            result.append(tokens.at(i).leadingSpace);
+        result.append(tokens.at(i).text);
     }
     return result;
 }

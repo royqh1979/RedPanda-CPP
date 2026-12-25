@@ -752,28 +752,17 @@ void CppPreprocessor::addDefineByLine(const QString &line, bool hardCoded)
 
 void CppPreprocessor::preprocess(Session &session, const QString &fileName)
 {
-    runGeneration(session, fileName, GenerationKind::LegacyText, nullptr);
+    runGeneration(session, fileName, GenerationKind::LegacyText);
 }
 
-std::unique_ptr<UnifiedTokenBatch> CppPreprocessor::generateUnifiedBatch(
-        Session &session, const QString &fileName)
+bool CppPreprocessor::preprocessUnified(Session &session, const QString &fileName)
 {
-    std::unique_ptr<UnifiedTokenBatch> batch;
-    runGeneration(session, fileName, GenerationKind::UnifiedTokens, &batch);
-    return batch;
-}
-
-void CppPreprocessor::generateUnifiedBuffer(Session &session)
-{
-    if (!session.unifiedBatch)
-        return;
-    UnifiedDirectiveEngine engine(*this, session, *session.unifiedBatch);
-    engine.run();
+    runGeneration(session, fileName, GenerationKind::UnifiedTokens);
+    return !session.restartRequested && !stopRequested();
 }
 
 void CppPreprocessor::runGeneration(Session &session, const QString &fileName,
-                                    GenerationKind kind,
-                                    std::unique_ptr<UnifiedTokenBatch> *unifiedOutput)
+                                    GenerationKind kind)
 {
     PParsedFileInfo oldRootInfo = findFileInfo(fileName);
     QHash<QString, PReplayRecord> previousRecords = mRegistry.replayRecords;
@@ -795,24 +784,14 @@ void CppPreprocessor::runGeneration(Session &session, const QString &fileName,
         session.previousReplayRecords = previousRecords;
         session.previousRootRecords = previousRootRecords;
         mStopPreprocessing = false;
-        if (stopRequested()) {
-            if (unifiedOutput)
-                unifiedOutput->reset();
+        if (stopRequested())
             return;
-        }
         QSet<QString> pendingInvalidations = mRegistry.pendingInvalidations;
         mRegistry.pendingInvalidations.clear();
         for (const QString &pendingFile : pendingInvalidations)
             invalidateFileAndDependents(session, pendingFile);
         session.defines = mHardDefines;
         session.fileName = fileName;
-        std::unique_ptr<UnifiedTokenBatch> batch;
-        if (kind == GenerationKind::UnifiedTokens) {
-            if (unifiedOutput)
-                unifiedOutput->reset();
-            batch = std::make_unique<UnifiedTokenBatch>();
-            session.unifiedBatch = batch.get();
-        }
         PParsedFileInfo rootInfoBeforePass = findFileInfo(fileName);
         if (rootInfoBeforePass
                 && hasChangedFiles(rootInfoBeforePass->fileName(), rootInfoBeforePass->includes()))
@@ -821,11 +800,11 @@ void CppPreprocessor::runGeneration(Session &session, const QString &fileName,
             removeReplayRecord(fileName);
         openInclude(session, fileName);
         if (kind == GenerationKind::UnifiedTokens) {
-            generateUnifiedBuffer(session);
+            UnifiedDirectiveEngine engine(*this, session);
+            engine.run();
         } else {
             preprocessBuffer(session);
         }
-        session.unifiedBatch = nullptr;
 
         if (!session.restartRequested && !stopRequested()) {
             for (const QString &previousFile : session.previousRootRecords) {
@@ -838,17 +817,8 @@ void CppPreprocessor::runGeneration(Session &session, const QString &fileName,
                 }
             }
         }
-        if (!session.restartRequested || stopRequested()) {
-            if (kind == GenerationKind::UnifiedTokens && unifiedOutput) {
-                if (!session.restartRequested && !stopRequested() && batch) {
-                    batch->freeze();
-                    *unifiedOutput = std::move(batch);
-                } else {
-                    unifiedOutput->reset();
-                }
-            }
+        if (!session.restartRequested || stopRequested())
             break;
-        }
 
         PParsedFileInfo currentRootInfo = findFileInfo(fileName);
         invalidateForReplayRestart(fileName, oldRootInfo, currentRootInfo);
@@ -1372,8 +1342,7 @@ void CppPreprocessor::openInclude(Session &session, QString fileName, int unifie
             }
         }
         parsedFile->buffer = rawLines;
-        parsedFile->sourceFileId = session.unifiedBatch->sources().addFile(
-                    fileName, scanContent ? rawLines : QStringList(), fileInfo->contentVersion());
+        session.fileContents.append(rawLines);
     } else if (session.fileCache.contains(fileName)) {
         parsedFile->buffer = session.fileCache.value(fileName);
     } else if (scanContent) {

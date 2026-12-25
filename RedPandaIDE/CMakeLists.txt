@@ -26,9 +26,8 @@ target_qt_plain_cpp(RedPandaIDE
     src/parser/cpptokenizer
     src/parser/cpptokencursor
     src/parser/cpptypes
-    src/parser/unifiedtoken
     src/parser/unifiedsourcemanager
-    src/parser/unifiedtokenbuffer
+    src/parser/unifiedtoken
     src/parser/unifiedsourcecursor
     src/parser/unifiedmacroengine
     src/parser/unifiedconditionevaluator
@@ -264,9 +263,8 @@ target_qt_plain_cpp(test-editor
     src/parser/cpptokenizer
     src/parser/cpptokencursor
     src/parser/cpptypes
-    src/parser/unifiedtoken
     src/parser/unifiedsourcemanager
-    src/parser/unifiedtokenbuffer
+    src/parser/unifiedtoken
     src/parser/unifiedsourcecursor
     src/parser/unifiedmacroengine
     src/parser/unifiedconditionevaluator
@@ -393,9 +391,8 @@ target_qt_plain_cpp(test-widgets
     src/parser/cpptokenizer
     src/parser/cpptokencursor
     src/parser/cpptypes
-    src/parser/unifiedtoken
     src/parser/unifiedsourcemanager
-    src/parser/unifiedtokenbuffer
+    src/parser/unifiedtoken
     src/parser/unifiedsourcecursor
     src/parser/unifiedmacroengine
     src/parser/unifiedconditionevaluator
@@ -617,9 +614,8 @@ target_qt_plain_cpp(test-refactor
     src/parser/cpptokenizer
     src/parser/cpptokencursor
     src/parser/cpptypes
-    src/parser/unifiedtoken
     src/parser/unifiedsourcemanager
-    src/parser/unifiedtokenbuffer
+    src/parser/unifiedtoken
     src/parser/unifiedsourcecursor
     src/parser/unifiedmacroengine
     src/parser/unifiedconditionevaluator
@@ -724,9 +720,8 @@ target_qt_plain_cpp(test-cppparser
     src/parser/cpptokenizer
     src/parser/cpptokencursor
     src/parser/cpptypes
-    src/parser/unifiedtoken
     src/parser/unifiedsourcemanager
-    src/parser/unifiedtokenbuffer
+    src/parser/unifiedtoken
     src/parser/unifiedsourcecursor
     src/parser/unifiedmacroengine
     src/parser/unifiedconditionevaluator

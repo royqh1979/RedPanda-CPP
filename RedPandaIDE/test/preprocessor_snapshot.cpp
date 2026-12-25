@@ -4,7 +4,7 @@
 #include <QTest>
 #include <algorithm>
 
-#include "src/parser/unifiedtokenbuffer.h"
+#include "src/parser/unifiedtoken.h"
 
 #include <qsynedit/cppidentifier.h>
 
@@ -17,7 +17,6 @@ bool TokenItem::operator==(const TokenItem &other) const
             && fileName == other.fileName
             && line == other.line
             && ch == other.ch
-            && logicalLine == other.logicalLine
             && matchIndex == other.matchIndex
             && atBol == other.atBol
             && leadingWhitespace == other.leadingWhitespace
@@ -51,7 +50,6 @@ void fillGeometry(const QString &buffer, const QVector<int> &lineStarts,
     while (wsStart > lineStartOffset && buffer.at(wsStart - 1).isSpace())
         --wsStart;
 
-    item.logicalLine = lineIndex;
     item.leadingWhitespace = buffer.mid(wsStart, startOffset - wsStart);
     item.atBol = buffer.mid(lineStartOffset, wsStart - lineStartOffset).trimmed().isEmpty();
 }
@@ -60,8 +58,7 @@ bool isCodeToken(const TokenItem &token)
 {
     return token.kind != CppTokenizer::TokenKind::Preprocessor
             && token.kind != CppTokenizer::TokenKind::FileBoundary
-            && token.kind != CppTokenizer::TokenKind::FileEnd
-            && token.kind != CppTokenizer::TokenKind::Whitespace;
+            && token.kind != CppTokenizer::TokenKind::FileEnd;
 }
 
 const char *kindName(CppTokenizer::TokenKind kind)
@@ -76,18 +73,17 @@ const char *kindName(CppTokenizer::TokenKind kind)
     case CppTokenizer::TokenKind::Preprocessor: return "Preprocessor";
     case CppTokenizer::TokenKind::FileBoundary: return "FileBoundary";
     case CppTokenizer::TokenKind::FileEnd: return "FileEnd";
-    case CppTokenizer::TokenKind::Whitespace: return "Whitespace";
     }
     return "?";
 }
 
 QString itemSummary(const TokenItem &t)
 {
-    return QStringLiteral("kind=%1 text=%2 file=%3 pos=(%4,%5) logicalLine=%6 match=%7 bol=%8 ws=%9 boundary=%10/%11")
+    return QStringLiteral("kind=%1 text=%2 file=%3 pos=(%4,%5) match=%6 bol=%7 ws=%8 boundary=%9/%10")
             .arg(QLatin1String(kindName(t.kind)))
             .arg(QStringLiteral("'%1'").arg(t.text))
             .arg(QStringLiteral("'%1'").arg(t.fileName))
-            .arg(t.line).arg(t.ch).arg(t.logicalLine).arg(t.matchIndex)
+            .arg(t.line).arg(t.ch).arg(t.matchIndex)
             .arg(t.atBol).arg(QStringLiteral("'%1'").arg(t.leadingWhitespace))
             .arg(static_cast<int>(t.boundaryKind)).arg(t.boundaryTargetLine);
 }
@@ -576,8 +572,6 @@ void fillLegacyBoundaryFields(TokenItem &item)
 PreprocessSnapshot fromLegacyResult(const QStringList &resultLines)
 {
     PreprocessSnapshot snapshot;
-    snapshot.layout.lines = resultLines;
-
     CppTokenizer tokenizer;
     tokenizer.tokenize(resultLines);
 
@@ -585,8 +579,7 @@ PreprocessSnapshot fromLegacyResult(const QStringList &resultLines)
     const QVector<int> lineStarts = computeLineStarts(buffer);
     int bufferPos = 0;
 
-    const auto legacyTokens = tokenizer.tokens();
-    for (const CppTokenizer::Token &token : legacyTokens) {
+    for (const CppTokenizer::Token &token : tokenizer.tokens()) {
         TokenItem item;
         item.kind = token.kind;
         item.text = token.text;
@@ -612,124 +605,58 @@ TokenSnapshot referenceTokenize(const QStringList &resultLines)
     return ReferenceLexer(resultLines).run();
 }
 
-PreprocessSnapshot fromUnifiedBatch(const UnifiedTokenBatch &batch)
+PreprocessSnapshot fromUnifiedBatch(const QVector<UnifiedToken> &tokens)
 {
-    const SourceManager &sources = batch.sources();
-    const UnifiedTokenBuffer &buffer = batch.buffer();
-    const QVector<UnifiedLayoutLine> &layouts = batch.layoutLines();
-    const QVector<UnifiedDirective> &directives = batch.directives();
-
     PreprocessSnapshot snapshot;
-    snapshot.layout.lines.clear();
-    for (int i = 0; i < layouts.size(); ++i)
-        snapshot.layout.lines.append(QString());
-
-    QHash<int, int> boundaryLayoutRows;
-    for (int i = 0; i < layouts.size(); ++i) {
-        if (layouts.at(i).kind == UnifiedLayoutKind::Boundary)
-            boundaryLayoutRows.insert(layouts.at(i).payloadIndex, i);
-    }
-
-    const auto filePathForId = [&sources](SourceFileId id) -> QString {
-        if (id < 0 || id >= sources.fileCount())
-            return QString();
-        return sources.file(id).canonicalPath();
-    };
-
-    for (int i = 0; i < buffer.size(); ++i) {
-        const UnifiedToken &t = buffer.at(i);
+    for (const UnifiedToken &t : tokens) {
         TokenItem item;
+        item.kind = t.kind;
+        item.text = t.text.toString();
+        item.fileName = t.fileName;
         item.matchIndex = t.matchIndex;
-        if (t.kind == CppTokenizer::TokenKind::Whitespace) {
-            const UnifiedFileBoundary *b = buffer.boundaryForToken(i);
-            item.kind = CppTokenizer::TokenKind::Whitespace;
-            item.text = QStringLiteral(" ");
-            item.fileName = b ? filePathForId(b->targetFileId) : QString();
-            item.boundaryKind = (b && b->kind == UnifiedBoundaryKind::Enter)
-                    ? BoundaryKind::Enter : BoundaryKind::Return;
-            item.boundaryTargetLine = b ? b->targetLine : -1;
-            item.logicalLine = b ? boundaryLayoutRows.value(t.boundaryIndex, -1) : -1;
+        if (t.kind == CppTokenizer::TokenKind::FileBoundary) {
             item.line = -1;
             item.ch = -1;
+            item.leadingWhitespace.clear();
             item.atBol = true;
+            item.boundaryTargetLine = t.pos.line;
+            item.boundaryKind = t.pos.line == 0 ? BoundaryKind::Enter : BoundaryKind::Return;
         } else {
-            item.kind = t.kind;
-            item.text = t.spelling.toString();
-            const SourceFileId fid = t.effectiveLocation.fileId != InvalidSourceFileId
-                    ? t.effectiveLocation.fileId : t.spellingLocation.fileId;
-            item.fileName = filePathForId(fid);
-            item.line = t.effectiveLocation.position.line;
-            item.ch = t.effectiveLocation.position.ch;
-            item.logicalLine = t.logicalLine;
+            item.line = t.pos.line;
+            item.ch = t.pos.ch;
+            item.leadingWhitespace = t.leadingSpace.toString();
             item.atBol = t.atBol;
-            item.leadingWhitespace = t.leadingWhitespace.toString();
+            fillLegacyBoundaryFields(item);
         }
         snapshot.tokens.append(item);
-    }
-
-    const QVector<bool> occupied = computeUnifiedLayoutOccupancy(buffer, layouts.size());
-    int row = -1;
-    for (const UnifiedToken &t : buffer.tokens()) {
-        if (t.kind == CppTokenizer::TokenKind::Whitespace
-                || t.kind == CppTokenizer::TokenKind::Preprocessor)
-            continue;
-        const int logicalStart = t.logicalLine;
-        if (logicalStart < 0 || logicalStart >= layouts.size())
-            continue;
-        row = row < 0 ? logicalStart : qMax(row, logicalStart);
-        const QStringList fragments = t.spelling.toString().split(QLatin1Char('\n'));
-        for (int f = 0; f < fragments.size(); ++f) {
-            if (f == 0) {
-                if (row < 0 || row >= snapshot.layout.lines.size())
-                    break;
-                snapshot.layout.lines[row] += t.leadingWhitespace.toString();
-            } else {
-                row = qMax(row + 1, logicalStart + f);
-            }
-            if (row < 0 || row >= snapshot.layout.lines.size())
-                break;
-            snapshot.layout.lines[row] += fragments.at(f);
-        }
-    }
-
-    for (int i = 0; i < layouts.size(); ++i) {
-        UnifiedLayoutKind kind = layouts.at(i).kind;
-        if (occupied.at(i))
-            kind = UnifiedLayoutKind::Code;
-        else if (kind == UnifiedLayoutKind::Code)
-            kind = UnifiedLayoutKind::Blank;
-        if (kind == UnifiedLayoutKind::Directive) {
-            const int pi = layouts.at(i).payloadIndex;
-            snapshot.layout.lines[i] = (pi >= 0 && pi < directives.size())
-                    ? directives.at(pi).displayText : QString();
-        } else if (kind == UnifiedLayoutKind::Boundary) {
-            snapshot.layout.lines[i].clear();
-        } else {
-            snapshot.layout.lines[i] += layouts.at(i).trailingWhitespace.toString();
-        }
     }
     return snapshot;
 }
 
-PreprocessSnapshot toContractView(const PreprocessSnapshot &snapshot)
+TokenSnapshot toContractView(const TokenSnapshot &tokens)
 {
-    PreprocessSnapshot out = snapshot;
-    for (TokenItem &item : out.tokens) {
-        const bool isBoundary = item.kind == CppTokenizer::TokenKind::FileBoundary
-                || (item.kind == CppTokenizer::TokenKind::Whitespace
-                    && item.boundaryKind != BoundaryKind::None);
-        if (!isBoundary)
+    TokenSnapshot out = tokens;
+    for (TokenItem &item : out) {
+        if (item.kind == CppTokenizer::TokenKind::FileBoundary) {
+            item.text = QStringLiteral(" ");
+            item.line = -1;
+            item.ch = -1;
+            item.leadingWhitespace.clear();
+            item.atBol = true;
             continue;
-        item.kind = CppTokenizer::TokenKind::Whitespace;
-        item.text = QStringLiteral(" ");
+        }
         item.line = -1;
         item.ch = -1;
         item.leadingWhitespace.clear();
-        item.atBol = true;
-        if (item.logicalLine >= 0 && item.logicalLine < out.layout.lines.size())
-            out.layout.lines[item.logicalLine] = QString();
+        item.atBol = false;
+        item.fileName.clear();
     }
     return out;
+}
+
+PreprocessSnapshot toContractView(const PreprocessSnapshot &snapshot)
+{
+    return PreprocessSnapshot{toContractView(snapshot.tokens)};
 }
 
 int countWholeLineTokens(const TokenSnapshot &tokens,
@@ -741,7 +668,8 @@ int countWholeLineTokens(const TokenSnapshot &tokens,
     int i = 0;
     while (i < tokens.size()) {
         int end = i + 1;
-        while (end < tokens.size() && tokens.at(end).logicalLine == tokens.at(i).logicalLine)
+        while (end < tokens.size() && tokens.at(end).line == tokens.at(i).line
+               && tokens.at(end).fileName == tokens.at(i).fileName)
             ++end;
         bool allCode = true;
         for (int k = i; k < end; ++k) {
@@ -800,13 +728,12 @@ QString compareTokenSnapshots(const TokenSnapshot &actual,
     return QString();
 }
 
-void expectPreprocessLines(const QStringList &actualResultLines,
+void expectPreprocessLines(const PreprocessSnapshot &snapshot,
                            const QStringList &expectedLines)
 {
-    const PreprocessSnapshot snapshot = fromLegacyResult(actualResultLines);
-    QCOMPARE(snapshot.layout.lines, expectedLines);
-    const QString diff = compareTokenSnapshots(snapshot.tokens,
-                                               referenceTokenize(expectedLines));
+    const TokenSnapshot actual = toContractView(snapshot.tokens);
+    const TokenSnapshot expected = toContractView(referenceTokenize(expectedLines));
+    const QString diff = compareTokenSnapshots(actual, expected);
     QVERIFY2(diff.isEmpty(), qPrintable(diff));
 }
 

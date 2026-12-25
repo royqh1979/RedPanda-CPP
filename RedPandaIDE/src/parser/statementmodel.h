@@ -60,8 +60,10 @@ public:
                                  bool isInline);
     bool hasDeclarationInFile(const PStatement &statement, const QString &fileName) const;
     bool isInFile(const PStatement &statement, const QString &fileName) const;
-    void removeDeclarations(const PStatement &statement, const QString &fileName);
-    void removeNamespaceDeclarations(const PStatement &statement, const QString &fileName);
+    void removeDeclarations(const PStatement &statement, const QString &fileName,
+                            const QSet<QString> *preservedFiles = nullptr);
+    void removeNamespaceDeclarations(const PStatement &statement, const QString &fileName,
+                                     const QSet<QString> *preservedFiles = nullptr);
 #ifdef QT_DEBUG
     void dump(const QString& logFile) const;
 #endif

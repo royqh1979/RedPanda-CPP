@@ -1,3 +1,5 @@
+> 实施完成并归档：2026-12-25。当前统一 Token 流现状设计以 `../proposals/unified-token-stream-design.md` 为准。
+
 # 统一 Token 流核心算法详细设计
 
 状态：步骤 1/2 已实现，其余设计待实施。总体目标、接口决策和测试迁移要求见 `unified-token-stream-design.md`；步骤 1–2 接口见 `unified-token-stream-step1-2-interfaces.md`；步骤 3 可编码接口见 `unified-token-stream-step3-directive-macro-design.md`。

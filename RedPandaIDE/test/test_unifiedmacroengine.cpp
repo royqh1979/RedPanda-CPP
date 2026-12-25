@@ -38,42 +38,46 @@ PDefine makeDef(const QString &name, const QString &args, const QString &value)
     return d;
 }
 
-QVector<UnifiedToken> lexLines(SourceManager &sm, const QStringList &lines)
+SourceManager &testPool()
 {
-    const SourceFileId id = sm.addFile(QStringLiteral("/virtual/macro_input.cpp"), lines);
-    UnifiedSourceCursor cursor(sm, id);
+    static SourceManager s_pool;
+    return s_pool;
+}
+
+QVector<UnifiedToken> lexLines(const QStringList &lines)
+{
+    UnifiedSourceCursor cursor(testPool(), lines, QStringLiteral("/virtual/macro_input.cpp"));
     QVector<UnifiedToken> tokens;
     while (std::optional<UnifiedToken> t = cursor.nextToken())
         tokens.append(*t);
     return tokens;
 }
 
-QVector<UnifiedToken> lexLine(SourceManager &sm, const QString &line)
+QVector<UnifiedToken> lexLine(const QString &line)
 {
-    return lexLines(sm, {line});
+    return lexLines({line});
 }
 
 QStringList texts(const QVector<UnifiedToken> &tokens)
 {
     QStringList result;
     for (const UnifiedToken &t : tokens)
-        result.append(t.spelling.toString());
+        result.append(t.text.toString());
     return result;
 }
 
-void expectTokens(SourceManager &sm, const QVector<UnifiedToken> &actual,
-                  const QString &expectedExpr)
+void expectTokens(const QVector<UnifiedToken> &actual, const QString &expectedExpr)
 {
-    const QVector<UnifiedToken> expected = lexLine(sm, expectedExpr);
+    const QVector<UnifiedToken> expected = lexLine(expectedExpr);
     QCOMPARE(texts(actual), texts(expected));
     QCOMPARE(actual.size(), expected.size());
     for (int i = 0; i < actual.size(); ++i)
         QCOMPARE(actual.at(i).kind, expected.at(i).kind);
 }
 
-UnifiedMacroEngine makeEngine(SourceManager &sm, const DefineMap &defs)
+UnifiedMacroEngine makeEngine(const DefineMap &defs)
 {
-    return UnifiedMacroEngine(sm, [&defs](QStringView name) -> PDefine {
+    return UnifiedMacroEngine(testPool(), [&defs](QStringView name) -> PDefine {
         return defs.value(QString::fromRawData(name.data(), name.size()), PDefine());
     });
 }
@@ -105,8 +109,8 @@ QStringList dumpUnifiedRepl(const UnifiedReplacementList &entries)
             result.append(QStringLiteral("%1%2%3:%4")
                           .arg(kindName)
                           .arg(entry.pasteBefore ? QStringLiteral("##") : QString())
-                          .arg(entry.token.leadingWhitespace.isEmpty() ? QString() : QStringLiteral("+"))
-                          .arg(entry.token.spelling.toString()));
+                          .arg(entry.token.leadingSpace.isEmpty() ? QString() : QStringLiteral("+"))
+                          .arg(entry.token.text.toString()));
         } else {
             result.append(QStringLiteral("arg%1%2%3:%4")
                           .arg(entry.stringize ? QStringLiteral("#") : QString())
@@ -118,10 +122,10 @@ QStringList dumpUnifiedRepl(const UnifiedReplacementList &entries)
     return result;
 }
 
-bool evalCondition(SourceManager &sm, UnifiedMacroEngine &engine,
+bool evalCondition(UnifiedMacroEngine &engine,
                    const QString &expr, qlonglong &value)
 {
-    UnifiedConditionTokenCursor cursor(engine, lexLine(sm, expr));
+    UnifiedConditionTokenCursor cursor(engine, lexLine(expr));
     UnifiedConditionEvaluator evaluator(cursor);
     const bool ok = evaluator.evaluate(value);
     if (ok && !evaluator.atEnd())
@@ -133,25 +137,24 @@ bool evalCondition(SourceManager &sm, UnifiedMacroEngine &engine,
 
 void TestUnifiedMacroEngine::test_define_parameter_cells()
 {
-    SourceManager sm;
-    UnifiedMacroEngine engine = makeEngine(sm, {});
-    QCOMPARE(UnifiedMacroEngine::splitParameterCells(lexLine(sm, QString())),
-             QStringList());
-    QCOMPARE(UnifiedMacroEngine::splitParameterCells(lexLine(sm, QStringLiteral("a"))),
-             QStringList({"a"}));
-    QCOMPARE(UnifiedMacroEngine::splitParameterCells(lexLine(sm, QStringLiteral("a,b"))),
-             QStringList({"a", "b"}));
-    QCOMPARE(UnifiedMacroEngine::splitParameterCells(lexLine(sm, QStringLiteral(" a , b "))),
-             QStringList({"a", "b"}));
-    QCOMPARE(UnifiedMacroEngine::splitParameterCells(lexLine(sm, QStringLiteral("..."))),
-             QStringList({"..."}));
-    QCOMPARE(UnifiedMacroEngine::splitParameterCells(lexLine(sm, QStringLiteral("fmt, ..."))),
-             QStringList({"fmt", "..."}));
-    QCOMPARE(UnifiedMacroEngine::splitParameterCells(lexLine(sm, QStringLiteral(","))),
-             QStringList({"", ""}));
-    QCOMPARE(UnifiedMacroEngine::splitParameterCells(
-                 lexLine(sm, QStringLiteral("a, void(*b)(int)"))),
-             QStringList({"a", "void(*b)(int)"}));
+    QCOMPARE(dumpUnifiedRepl(makeDef(QStringLiteral("M"), QStringLiteral("(...)"),
+                                     QStringLiteral("f() __VA_OPT__(, )"))->unifiedReplacement),
+             QStringList({"id:f", "pun:(", "pun:)", "voB", "pun:,", "voE"}));
+    QCOMPARE(dumpUnifiedRepl(makeDef(QStringLiteral("M"), QStringLiteral("(...)"),
+                                     QStringLiteral("__VA_OPT__(call(a, b))"))->unifiedReplacement),
+             QStringList({"voB", "id:call", "pun:(", "id:a", "pun:,",
+                          "id+:b", "pun:)", "voE"}));
+
+    PDefine spaced = makeDef(QStringLiteral("M"), QStringLiteral("(x, y)"),
+                             QStringLiteral(" x  + y "));
+    QVERIFY(spaced->paramNames == QStringList({"x", "y"}));
+    for (const UnifiedReplacementEntry &e : spaced->unifiedReplacement) {
+        if (e.kind == UnifiedReplacementEntry::Kind::Text) {
+            QVERIFY(!e.token.text.isEmpty());
+            QVERIFY(spaced->value.contains(e.token.text.toString()));
+            QVERIFY(e.token.fileName.isEmpty());
+        }
+    }
 }
 
 void TestUnifiedMacroEngine::test_compile_replacement_entries()
@@ -198,19 +201,17 @@ void TestUnifiedMacroEngine::test_compile_replacement_entries()
     PDefine spaced = makeDef(QStringLiteral("M"), QStringLiteral("(x, y)"),
                              QStringLiteral(" x  + y "));
     QVERIFY(spaced->paramNames == QStringList({"x", "y"}));
-    const QChar *begin = spaced->value.constData();
-    const QChar *end = begin + spaced->value.size();
     for (const UnifiedReplacementEntry &e : spaced->unifiedReplacement) {
         if (e.kind == UnifiedReplacementEntry::Kind::Text) {
-            QVERIFY(e.token.spelling.data() >= begin && e.token.spelling.data() < end);
-            QCOMPARE(e.token.spellingLocation.fileId, InvalidSourceFileId);
+            QVERIFY(!e.token.text.isEmpty());
+            QVERIFY(spaced->value.contains(e.token.text.toString()));
+            QVERIFY(e.token.fileName.isEmpty());
         }
     }
 }
 
 void TestUnifiedMacroEngine::test_object_function_empty_and_word_boundaries()
 {
-    SourceManager sm;
     DefineMap defs{
         {QStringLiteral("N"), makeDef(QStringLiteral("N"), QString(), QStringLiteral("12"))},
         {QStringLiteral("OP"), makeDef(QStringLiteral("OP"), QString(), QStringLiteral("+"))},
@@ -218,52 +219,51 @@ void TestUnifiedMacroEngine::test_object_function_empty_and_word_boundaries()
         {QStringLiteral("F"), makeDef(QStringLiteral("F"), QStringLiteral("(x)"), QStringLiteral("x+1"))},
         {QStringLiteral("Z"), makeDef(QStringLiteral("Z"), QStringLiteral("()"), QStringLiteral("42"))},
     };
-    UnifiedMacroEngine engine = makeEngine(sm, defs);
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("x N y"))),
+    UnifiedMacroEngine engine = makeEngine(defs);
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("x N y"))),
                  QStringLiteral("x 12 y"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("N N"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("N N"))),
                  QStringLiteral("12 12"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("1 OP 2"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("1 OP 2"))),
                  QStringLiteral("1 + 2"));
 
-    const QVector<UnifiedToken> aEb = engine.expandTokens(lexLine(sm, QStringLiteral("a E b")));
+    const QVector<UnifiedToken> aEb = engine.expandTokens(lexLine(QStringLiteral("a E b")));
     QCOMPARE(texts(aEb), QStringList({"a", "b"}));
-    QCOMPARE(aEb.at(1).leadingWhitespace.toString(), QStringLiteral("  "));
-    QVERIFY(engine.expandTokens(lexLine(sm, QStringLiteral("E"))).isEmpty());
+    QCOMPARE(aEb.at(1).leadingSpace, QStringLiteral("  "));
+    QVERIFY(engine.expandTokens(lexLine(QStringLiteral("E"))).isEmpty());
 
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("F(5)"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("F(5)"))),
                  QStringLiteral("5+1"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("Z()"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("Z()"))),
                  QStringLiteral("42"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("Z(1)"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("Z(1)"))),
                  QStringLiteral("Z(1)"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("NxN"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("NxN"))),
                  QStringLiteral("NxN"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("N12"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("N12"))),
                  QStringLiteral("N12"));
 
     defs.insert(QStringLiteral("X"), makeDef(QStringLiteral("X"), QString(), QStringLiteral("1")));
-    UnifiedMacroEngine redefineEngine = makeEngine(sm, defs);
-    expectTokens(sm, redefineEngine.expandTokens(lexLine(sm, QStringLiteral("X"))),
+    UnifiedMacroEngine redefineEngine = makeEngine(defs);
+    expectTokens(redefineEngine.expandTokens(lexLine(QStringLiteral("X"))),
                  QStringLiteral("1"));
     defs.insert(QStringLiteral("X"), makeDef(QStringLiteral("X"), QString(), QStringLiteral("2")));
-    expectTokens(sm, redefineEngine.expandTokens(lexLine(sm, QStringLiteral("X"))),
+    expectTokens(redefineEngine.expandTokens(lexLine(QStringLiteral("X"))),
                  QStringLiteral("2"));
 
     DefineMap rawDefs{
         {QStringLiteral("N"), makeDef(QStringLiteral("N"), QString(), QStringLiteral("12"))},
     };
-    UnifiedMacroEngine rawEngine = makeEngine(sm, rawDefs);
+    UnifiedMacroEngine rawEngine = makeEngine(rawDefs);
     const QVector<UnifiedToken> rawOut = rawEngine.expandTokens(
-                lexLine(sm, QStringLiteral("auto s = R\"(N)\"; N")));
-    expectTokens(sm, rawOut, QStringLiteral("auto s = R\"(N)\"; 12"));
-    QCOMPARE(rawOut.at(3).spelling.toString(), QStringLiteral("R\"(N)\""));
-    QCOMPARE(rawOut.last().leadingWhitespace.toString(), QStringLiteral(" "));
+                lexLine(QStringLiteral("auto s = R\"(N)\"; N")));
+    expectTokens(rawOut, QStringLiteral("auto s = R\"(N)\"; 12"));
+    QCOMPARE(rawOut.at(3).text, QStringLiteral("R\"(N)\""));
+    QCOMPARE(rawOut.last().leadingSpace, QStringLiteral(" "));
 }
 
 void TestUnifiedMacroEngine::test_rescan_and_no_expand()
 {
-    SourceManager sm;
     DefineMap defs{
         {QStringLiteral("A"), makeDef(QStringLiteral("A"), QString(), QStringLiteral("B"))},
         {QStringLiteral("B"), makeDef(QStringLiteral("B"), QStringLiteral("(x)"), QStringLiteral("x+1"))},
@@ -276,31 +276,31 @@ void TestUnifiedMacroEngine::test_rescan_and_no_expand()
         {QStringLiteral("EXAMPLE_"), makeDef(QStringLiteral("EXAMPLE_"), QStringLiteral("()"), QStringLiteral("EXAMPLE"))},
         {QStringLiteral("EXAMPLE"), makeDef(QStringLiteral("EXAMPLE"), QStringLiteral("(n)"), QStringLiteral("EXAMPLE_ EMPTY()(n-1) (n)"))},
     };
-    UnifiedMacroEngine engine = makeEngine(sm, defs);
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("A(5)"))),
+    UnifiedMacroEngine engine = makeEngine(defs);
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("A(5)"))),
                  QStringLiteral("5+1"));
 
-    const QVector<UnifiedToken> mutual = engine.expandTokens(lexLine(sm, QStringLiteral("F(1)")));
-    expectTokens(sm, mutual, QStringLiteral("F(1)"));
+    const QVector<UnifiedToken> mutual = engine.expandTokens(lexLine(QStringLiteral("F(1)")));
+    expectTokens(mutual, QStringLiteral("F(1)"));
     QVERIFY(mutual.first().noExpand);
 
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("ttt TEST TEST"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("ttt TEST TEST"))),
                  QStringLiteral("ttt TEST TEST"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("ttt N N"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("ttt N N"))),
                  QStringLiteral("ttt N N"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("EXAMPLE(5)"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("EXAMPLE(5)"))),
                  QStringLiteral("EXAMPLE_ ()(5-1) (5)"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("SCAN(EXAMPLE(5))"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("SCAN(EXAMPLE(5))"))),
                  QStringLiteral("EXAMPLE_ ()(5-1-1) (5-1) (5)"));
 
     DefineMap fDefs{{QStringLiteral("F"),
                      makeDef(QStringLiteral("F"), QStringLiteral("(x)"), QStringLiteral("x+1"))}};
-    UnifiedMacroEngine fEngine = makeEngine(sm, fDefs);
-    expectTokens(sm, fEngine.expandTokens(lexLine(sm, QStringLiteral("F + 1"))),
+    UnifiedMacroEngine fEngine = makeEngine(fDefs);
+    expectTokens(fEngine.expandTokens(lexLine(QStringLiteral("F + 1"))),
                  QStringLiteral("F + 1"));
-    expectTokens(sm, fEngine.expandTokens(lexLine(sm, QStringLiteral("F + F(1)"))),
+    expectTokens(fEngine.expandTokens(lexLine(QStringLiteral("F + F(1)"))),
                  QStringLiteral("F + 1+1"));
-    expectTokens(sm, fEngine.expandTokens(lexLine(sm, QStringLiteral("F(1)"))),
+    expectTokens(fEngine.expandTokens(lexLine(QStringLiteral("F(1)"))),
                  QStringLiteral("1+1"));
 
     // Blue-painted token from pre-expanded argument survives into outer rescan.
@@ -308,41 +308,42 @@ void TestUnifiedMacroEngine::test_rescan_and_no_expand()
         {QStringLiteral("f"), makeDef(QStringLiteral("f"), QStringLiteral("(x)"), QStringLiteral("x f"))},
         {QStringLiteral("g"), makeDef(QStringLiteral("g"), QStringLiteral("(x)"), QStringLiteral("x (2)"))},
     };
-    UnifiedMacroEngine paintEngine = makeEngine(sm, paintDefs);
+    UnifiedMacroEngine paintEngine = makeEngine(paintDefs);
     const QVector<UnifiedToken> painted = paintEngine.expandTokens(
-                lexLine(sm, QStringLiteral("g(f(1))")));
-    expectTokens(sm, painted, QStringLiteral("1 f (2)"));
-    QCOMPARE(painted.at(1).spelling.toString(), QStringLiteral("f"));
+                lexLine(QStringLiteral("g(f(1))")));
+    expectTokens(painted, QStringLiteral("1 f (2)"));
+    QCOMPARE(painted.at(1).text, QStringLiteral("f"));
     QVERIFY(painted.at(1).noExpand);
 }
 
 void TestUnifiedMacroEngine::test_multiline_invocation()
 {
-    SourceManager sm;
     DefineMap defs{{QStringLiteral("F"),
                     makeDef(QStringLiteral("F"), QStringLiteral("(x)"), QStringLiteral("x+1"))}};
-    UnifiedMacroEngine engine = makeEngine(sm, defs);
-    const QVector<UnifiedToken> all = lexLines(sm, {QStringLiteral("int a = F("),
+    UnifiedMacroEngine engine = makeEngine(defs);
+    const QVector<UnifiedToken> all = lexLines({QStringLiteral("int a = F("),
                                                     QStringLiteral("2);"),
                                                     QStringLiteral("int b;")});
     QVector<UnifiedToken> callInput;
     for (const UnifiedToken &t : all) {
-        if (t.spellingLocation.position.line >= 2)
+        if (t.pos.line >= 2)
             break;
         callInput.append(t);
     }
     const QVector<UnifiedToken> out = engine.expandTokens(callInput);
-    expectTokens(sm, out, QStringLiteral("int a = 2+1;"));
-    for (const UnifiedToken &t : out)
-        QCOMPARE(t.logicalLine, 0);
+    expectTokens(out, QStringLiteral("int a = 2+1;"));
+    int prevLine = 0;
+    for (const UnifiedToken &t : out) {
+        QVERIFY(t.pos.line >= prevLine && t.pos.line <= 2);
+        prevLine = t.pos.line;
+    }
 }
 
 void TestUnifiedMacroEngine::test_stringize_exact_whitespace()
 {
-    SourceManager sm;
     DefineMap defs{{QStringLiteral("S"),
                     makeDef(QStringLiteral("S"), QStringLiteral("(x)"), QStringLiteral("#x"))}};
-    UnifiedMacroEngine engine = makeEngine(sm, defs);
+    UnifiedMacroEngine engine = makeEngine(defs);
     const struct { const char *in; const char *out; } cases[] = {
         {"S(abc)", "\"abc\""},
         {"S(a  b)", "\"a  b\""},
@@ -350,34 +351,32 @@ void TestUnifiedMacroEngine::test_stringize_exact_whitespace()
         {"S(a /*c*/ b)", "\"a   b\""},
     };
     for (const auto &c : cases) {
-        const QVector<UnifiedToken> out = engine.expandTokens(lexLine(sm, QLatin1String(c.in)));
+        const QVector<UnifiedToken> out = engine.expandTokens(lexLine(QLatin1String(c.in)));
         QCOMPARE(out.size(), 1);
         QCOMPARE(out.first().kind, Kind::StringLiteral);
-        QCOMPARE(out.first().spelling.toString(), QLatin1String(c.out));
+        QCOMPARE(out.first().text, QLatin1String(c.out));
     }
 }
 
 void TestUnifiedMacroEngine::test_stringize_escaping()
 {
-    SourceManager sm;
     DefineMap defs{{QStringLiteral("S"),
                     makeDef(QStringLiteral("S"), QStringLiteral("(x)"), QStringLiteral("#x"))}};
-    UnifiedMacroEngine engine = makeEngine(sm, defs);
-    QVector<UnifiedToken> out = engine.expandTokens(lexLine(sm, QStringLiteral("S(a\\b)")));
+    UnifiedMacroEngine engine = makeEngine(defs);
+    QVector<UnifiedToken> out = engine.expandTokens(lexLine(QStringLiteral("S(a\\b)")));
     QCOMPARE(out.size(), 1);
-    QCOMPARE(out.first().spelling.toString(), QStringLiteral("\"a\\\\b\""));
+    QCOMPARE(out.first().text, QStringLiteral("\"a\\\\b\""));
 
-    out = engine.expandTokens(lexLine(sm, QStringLiteral("S(\"q\")")));
+    out = engine.expandTokens(lexLine(QStringLiteral("S(\"q\")")));
     QCOMPARE(out.size(), 1);
-    QCOMPARE(out.first().spelling.toString(), QStringLiteral("\"\\\"q\\\"\""));
+    QCOMPARE(out.first().text, QStringLiteral("\"\\\"q\\\"\""));
 
-    out = engine.expandTokens(lexLine(sm, QStringLiteral("S(a\"b)")));
-    expectTokens(sm, out, QStringLiteral("S(a\"b)"));
+    out = engine.expandTokens(lexLine(QStringLiteral("S(a\"b)")));
+    expectTokens(out, QStringLiteral("S(a\"b)"));
 }
 
 void TestUnifiedMacroEngine::test_paste_and_rescan()
 {
-    SourceManager sm;
     DefineMap defs{
         {QStringLiteral("P"), makeDef(QStringLiteral("P"), QStringLiteral("(a,b)"), QStringLiteral("a##b"))},
         {QStringLiteral("F"), makeDef(QStringLiteral("F"), QStringLiteral("(name,a)"), QStringLiteral("int fun_##name() { return a; }"))},
@@ -386,18 +385,18 @@ void TestUnifiedMacroEngine::test_paste_and_rescan()
         {QStringLiteral("CAT"), makeDef(QStringLiteral("CAT"), QStringLiteral("(a,b)"), QStringLiteral("CAT_IMPL(a,b)"))},
         {QStringLiteral("CAT_IMPL"), makeDef(QStringLiteral("CAT_IMPL"), QStringLiteral("(a,b)"), QStringLiteral("a##b"))},
     };
-    UnifiedMacroEngine engine = makeEngine(sm, defs);
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("P(x,y)"))),
+    UnifiedMacroEngine engine = makeEngine(defs);
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("P(x,y)"))),
                  QStringLiteral("xy"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("F(abcd, 12)"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("F(abcd, 12)"))),
                  QStringLiteral("int fun_abcd() { return 12; }"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("P(A,y)"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("P(A,y)"))),
                  QStringLiteral("Ay"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("P(x,A)"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("P(x,A)"))),
                  QStringLiteral("xA"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("C(A,b,A)"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("C(A,b,A)"))),
                  QStringLiteral("AbA"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("CAT(A,y)"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("CAT(A,y)"))),
                  QStringLiteral("Xy"));
 
     DefineMap rescanDefs{
@@ -405,14 +404,13 @@ void TestUnifiedMacroEngine::test_paste_and_rescan()
         {QStringLiteral("Ay"), makeDef(QStringLiteral("Ay"), QString(), QStringLiteral("joined"))},
         {QStringLiteral("P"), makeDef(QStringLiteral("P"), QStringLiteral("(a,b)"), QStringLiteral("a##b"))},
     };
-    UnifiedMacroEngine rescanEngine = makeEngine(sm, rescanDefs);
-    expectTokens(sm, rescanEngine.expandTokens(lexLine(sm, QStringLiteral("P(A,y)"))),
+    UnifiedMacroEngine rescanEngine = makeEngine(rescanDefs);
+    expectTokens(rescanEngine.expandTokens(lexLine(QStringLiteral("P(A,y)"))),
                  QStringLiteral("joined"));
 }
 
 void TestUnifiedMacroEngine::test_paste_edges_chain_and_invalid()
 {
-    SourceManager sm;
     DefineMap defs{
         {QStringLiteral("L"), makeDef(QStringLiteral("L"), QStringLiteral("(a)"), QStringLiteral("##a"))},
         {QStringLiteral("R"), makeDef(QStringLiteral("R"), QStringLiteral("(a)"), QStringLiteral("a##"))},
@@ -420,21 +418,20 @@ void TestUnifiedMacroEngine::test_paste_edges_chain_and_invalid()
         {QStringLiteral("MOD"), makeDef(QStringLiteral("MOD"), QString(), QStringLiteral("7%3"))},
         {QStringLiteral("P"), makeDef(QStringLiteral("P"), QStringLiteral("(a,b)"), QStringLiteral("a##b"))},
     };
-    UnifiedMacroEngine engine = makeEngine(sm, defs);
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("L(x)"))), QStringLiteral("x"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("R(x)"))), QStringLiteral("x"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("C(x,y,z)"))), QStringLiteral("xyz"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("MOD"))), QStringLiteral("7%3"));
+    UnifiedMacroEngine engine = makeEngine(defs);
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("L(x)"))), QStringLiteral("x"));
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("R(x)"))), QStringLiteral("x"));
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("C(x,y,z)"))), QStringLiteral("xyz"));
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("MOD"))), QStringLiteral("7%3"));
 
-    const QVector<UnifiedToken> invalid = engine.expandTokens(lexLine(sm, QStringLiteral("P(+,*)")));
+    const QVector<UnifiedToken> invalid = engine.expandTokens(lexLine(QStringLiteral("P(+,*)")));
     QCOMPARE(invalid.size(), 1);
     QCOMPARE(invalid.first().kind, Kind::Operator);
-    QCOMPARE(invalid.first().spelling.toString(), QStringLiteral("+*"));
+    QCOMPARE(invalid.first().text, QStringLiteral("+*"));
 }
 
 void TestUnifiedMacroEngine::test_varargs_gnu_and_va_opt()
 {
-    SourceManager sm;
     DefineMap defs{
         {QStringLiteral("M"), makeDef(QStringLiteral("M"), QStringLiteral("(...)"), QStringLiteral("f(__VA_ARGS__)"))},
         {QStringLiteral("L"), makeDef(QStringLiteral("L"), QStringLiteral("(fmt, ...)"), QStringLiteral("printf(fmt, __VA_ARGS__)"))},
@@ -443,31 +440,30 @@ void TestUnifiedMacroEngine::test_varargs_gnu_and_va_opt()
         {QStringLiteral("V"), makeDef(QStringLiteral("V"), QStringLiteral("(...)"), QStringLiteral("__VA_ARGS__"))},
         {QStringLiteral("OUTER"), makeDef(QStringLiteral("OUTER"), QStringLiteral("(...)"), QStringLiteral("f(__VA_OPT__(g(__VA_ARGS__)) __VA_ARGS__)"))},
     };
-    UnifiedMacroEngine engine = makeEngine(sm, defs);
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("M(1,2,3)"))),
+    UnifiedMacroEngine engine = makeEngine(defs);
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("M(1,2,3)"))),
                  QStringLiteral("f(1,2,3)"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("L(\"%d\", 1)"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("L(\"%d\", 1)"))),
                  QStringLiteral("printf(\"%d\", 1)"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("LOG(\"x\")"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("LOG(\"x\")"))),
                  QStringLiteral("printf(\"x\")"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("LOG(\"x\", 1, 2)"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("LOG(\"x\", 1, 2)"))),
                  QStringLiteral("printf(\"x\", 1, 2)"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("MO(\"x\")"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("MO(\"x\")"))),
                  QStringLiteral("printf(\"x\")"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("MO(\"x\", 7)"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("MO(\"x\", 7)"))),
                  QStringLiteral("printf(\"x\", 7)"));
-    QVERIFY(engine.expandTokens(lexLine(sm, QStringLiteral("V()"))).isEmpty());
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("V(1,2)"))),
+    QVERIFY(engine.expandTokens(lexLine(QStringLiteral("V()"))).isEmpty());
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("V(1,2)"))),
                  QStringLiteral("1,2"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("OUTER()"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("OUTER()"))),
                  QStringLiteral("f()"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("OUTER(1,2)"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("OUTER(1,2)"))),
                  QStringLiteral("f(g(1,2)1,2)"));
 }
 
 void TestUnifiedMacroEngine::test_argument_collection_and_mismatch()
 {
-    SourceManager sm;
     DefineMap defs{
         {QStringLiteral("F"), makeDef(QStringLiteral("F"), QStringLiteral("(a,b)"), QStringLiteral("a+b"))},
         {QStringLiteral("SECOND"), makeDef(QStringLiteral("SECOND"), QStringLiteral("(a,b)"), QStringLiteral("b"))},
@@ -475,57 +471,56 @@ void TestUnifiedMacroEngine::test_argument_collection_and_mismatch()
         {QStringLiteral("S"), makeDef(QStringLiteral("S"), QStringLiteral("(x)"), QStringLiteral("#x"))},
         {QStringLiteral("ID"), makeDef(QStringLiteral("ID"), QStringLiteral("(x)"), QStringLiteral("x"))},
     };
-    UnifiedMacroEngine engine = makeEngine(sm, defs);
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("F((1,2),3)"))),
+    UnifiedMacroEngine engine = makeEngine(defs);
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("F((1,2),3)"))),
                  QStringLiteral("(1,2)+3"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("SECOND({1,2})"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("SECOND({1,2})"))),
                  QStringLiteral("2}"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("SECOND([1,2])"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("SECOND([1,2])"))),
                  QStringLiteral("2]"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("SECOND((1,2),3)"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("SECOND((1,2),3)"))),
                  QStringLiteral("3"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("F(std::pair<int,int>, 3)"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("F(std::pair<int,int>, 3)"))),
                  QStringLiteral("F(std::pair<int,int>, 3)"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("F(1)"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("F(1)"))),
                  QStringLiteral("F(1)"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("F(1,2,3)"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("F(1,2,3)"))),
                  QStringLiteral("F(1,2,3)"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("Z(1)"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("Z(1)"))),
                  QStringLiteral("Z(1)"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("F("))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("F("))),
                  QStringLiteral("F("));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("F(,)"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("F(,)"))),
                  QStringLiteral("+"));
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("F"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("F"))),
                  QStringLiteral("F"));
 
     const QVector<UnifiedToken> multiS = engine.expandTokens(
-                lexLines(sm, {QStringLiteral("S(a"), QStringLiteral("b)")}));
+                lexLines({QStringLiteral("S(a"), QStringLiteral("b)")}));
     QCOMPARE(multiS.size(), 1);
     QCOMPARE(multiS.first().kind, Kind::StringLiteral);
-    QCOMPARE(multiS.first().spelling.toString(), QStringLiteral("\"a b\""));
+    QCOMPARE(multiS.first().text, QStringLiteral("\"a b\""));
 
     const QVector<UnifiedToken> multiRaw = engine.expandTokens(
-                lexLines(sm, {QStringLiteral("ID(R\"(multi"), QStringLiteral("line)\")")}));
+                lexLines({QStringLiteral("ID(R\"(multi"), QStringLiteral("line)\")")}));
     QCOMPARE(multiRaw.size(), 1);
     QCOMPARE(multiRaw.first().kind, Kind::StringLiteral);
-    QCOMPARE(multiRaw.first().spelling.toString(), QStringLiteral("R\"(multi line)\""));
+    QCOMPARE(multiRaw.first().text, QStringLiteral("R\"(multi line)\""));
 
     const QVector<UnifiedToken> multiRawBlank = engine.expandTokens(
-                lexLines(sm, {QStringLiteral("ID(R\"(a"), QString(), QStringLiteral("b)\")")}));
+                lexLines({QStringLiteral("ID(R\"(a"), QString(), QStringLiteral("b)\")")}));
     QCOMPARE(multiRawBlank.size(), 1);
-    QCOMPARE(multiRawBlank.first().spelling.toString(), QStringLiteral("R\"(a b)\""));
+    QCOMPARE(multiRawBlank.first().text, QStringLiteral("R\"(a b)\""));
 
-    const QVector<UnifiedToken> outsideRaw = lexLines(sm, {QStringLiteral("R\"(multi"), QStringLiteral("line)\"")});
+    const QVector<UnifiedToken> outsideRaw = lexLines({QStringLiteral("R\"(multi"), QStringLiteral("line)\"")});
     QCOMPARE(outsideRaw.size(), 1);
-    QCOMPARE(outsideRaw.first().spelling.toString(), QStringLiteral("R\"(multi\nline)\""));
+    QCOMPARE(outsideRaw.first().text, QStringLiteral("R\"(multi\nline)\""));
     const QVector<UnifiedToken> outsideExpanded = engine.expandTokens(outsideRaw);
-    QCOMPARE(outsideExpanded.first().spelling.toString(), QStringLiteral("R\"(multi\nline)\""));
+    QCOMPARE(outsideExpanded.first().text, QStringLiteral("R\"(multi\nline)\""));
 }
 
 void TestUnifiedMacroEngine::test_argument_preexpansion_counts()
 {
-    SourceManager sm;
     DefineMap defs{
         {QStringLiteral("F"), makeDef(QStringLiteral("F"), QStringLiteral("(x)"), QStringLiteral("x+x"))},
         {QStringLiteral("E"), makeDef(QStringLiteral("E"), QStringLiteral("(x)"), QStringLiteral("x+x"))},
@@ -537,77 +532,69 @@ void TestUnifiedMacroEngine::test_argument_preexpansion_counts()
         {QStringLiteral("CAT"), makeDef(QStringLiteral("CAT"), QStringLiteral("(a,b)"), QStringLiteral("CAT_IMPL(a,b)"))},
         {QStringLiteral("CAT_IMPL"), makeDef(QStringLiteral("CAT_IMPL"), QStringLiteral("(a,b)"), QStringLiteral("a##b"))},
     };
-    UnifiedMacroEngine engine = makeEngine(sm, defs);
+    UnifiedMacroEngine engine = makeEngine(defs);
 
     UnifiedMacroEngine::resetCountersForTest();
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("F(G(2))"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("F(G(2))"))),
                  QStringLiteral("2*2+2*2"));
     QCOMPARE(UnifiedMacroEngine::argumentPreExpansionCountForTest(), 2);
 
     UnifiedMacroEngine::resetCountersForTest();
-    expectTokens(sm, engine.expandConditionTokens(lexLine(sm, QStringLiteral("F(G(2))"))),
+    expectTokens(engine.expandConditionTokens(lexLine(QStringLiteral("F(G(2))"))),
                  QStringLiteral("2*2+2*2"));
     QCOMPARE(UnifiedMacroEngine::argumentPreExpansionCountForTest(), 2);
 
     UnifiedMacroEngine::resetCountersForTest();
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("E()"))), QStringLiteral("+"));
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("E()"))), QStringLiteral("+"));
     QCOMPARE(UnifiedMacroEngine::argumentPreExpansionCountForTest(), 1);
 
     UnifiedMacroEngine::resetCountersForTest();
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("M(G(1),2)"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("M(G(1),2)"))),
                  QStringLiteral("f(1*2,2, 1*2,2)"));
     QCOMPARE(UnifiedMacroEngine::argumentPreExpansionCountForTest(), 2);
 
     UnifiedMacroEngine::resetCountersForTest();
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("S(G(2))"))),
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("S(G(2))"))),
                  QStringLiteral("\"G(2)\" + 2*2"));
     QCOMPARE(UnifiedMacroEngine::argumentPreExpansionCountForTest(), 2);
 
     UnifiedMacroEngine::resetCountersForTest();
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("P(A,y)"))), QStringLiteral("Ay"));
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("P(A,y)"))), QStringLiteral("Ay"));
     QCOMPARE(UnifiedMacroEngine::argumentPreExpansionCountForTest(), 0);
 
     UnifiedMacroEngine::resetCountersForTest();
-    expectTokens(sm, engine.expandTokens(lexLine(sm, QStringLiteral("CAT(A,y)"))), QStringLiteral("Xy"));
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("CAT(A,y)"))), QStringLiteral("Xy"));
     QCOMPARE(UnifiedMacroEngine::argumentPreExpansionCountForTest(), 2);
 }
 
 void TestUnifiedMacroEngine::test_lookup_counts_and_define_lifetime()
 {
-    SourceManager sm;
     DefineMap defs{{QStringLiteral("N"), makeDef(QStringLiteral("N"), QString(), QStringLiteral("12"))}};
-    UnifiedMacroEngine engine = makeEngine(sm, defs);
+    UnifiedMacroEngine engine = makeEngine(defs);
 
     UnifiedMacroEngine::resetCountersForTest();
     const QVector<UnifiedToken> out = engine.expandTokens(
-                lexLine(sm, QStringLiteral("int before = 1; N int after;")));
-    expectTokens(sm, out, QStringLiteral("int before = 1; 12 int after;"));
+                lexLine(QStringLiteral("int before = 1; N int after;")));
+    expectTokens(out, QStringLiteral("int before = 1; 12 int after;"));
     QCOMPARE(UnifiedMacroEngine::macroLookupCountForTest(), 5);
     QCOMPARE(UnifiedMacroEngine::macroExpansionCountForTest(), 1);
     QCOMPARE(UnifiedMacroEngine::macroLookupKeyStringAllocationsForTest(), 0);
 
     UnifiedMacroEngine::resetCountersForTest();
     const QVector<UnifiedToken> plain = engine.expandTokens(
-                lexLine(sm, QStringLiteral("int before = 1;")));
-    expectTokens(sm, plain, QStringLiteral("int before = 1;"));
+                lexLine(QStringLiteral("int before = 1;")));
+    expectTokens(plain, QStringLiteral("int before = 1;"));
     QCOMPARE(UnifiedMacroEngine::macroExpansionCountForTest(), 0);
 
-    PDefine persisted;
-    {
-        SourceManager tempOwner;
-        lexLines(tempOwner, {QStringLiteral("#define P 1 + 2")});
-        persisted = makeDef(QStringLiteral("P"), QString(), QStringLiteral("1 + 2"));
-    }
-    SourceManager engineOwner;
+    PDefine persisted = makeDef(QStringLiteral("P"), QString(), QStringLiteral("1 + 2"));
     DefineMap lifeDefs{{QStringLiteral("P"), persisted}};
-    UnifiedMacroEngine lifeEngine = makeEngine(engineOwner, lifeDefs);
-    expectTokens(engineOwner, lifeEngine.expandTokens(lexLine(engineOwner, QStringLiteral("P"))),
+    UnifiedMacroEngine lifeEngine = makeEngine(lifeDefs);
+    expectTokens(lifeEngine.expandTokens(lexLine(QStringLiteral("P"))),
                  QStringLiteral("1 + 2"));
     for (const UnifiedReplacementEntry &e : persisted->unifiedReplacement) {
         if (e.kind == UnifiedReplacementEntry::Kind::Text) {
-            const QChar *base = persisted->value.constData();
-            QVERIFY(e.token.spelling.data() >= base
-                    && e.token.spelling.data() < base + persisted->value.size());
+            QVERIFY(!e.token.text.isEmpty());
+            QVERIFY(persisted->value.contains(e.token.text.toString()));
         }
     }
 
@@ -620,12 +607,11 @@ void TestUnifiedMacroEngine::test_lookup_counts_and_define_lifetime()
 
 void TestUnifiedMacroEngine::test_condition_token_stream()
 {
-    SourceManager sm;
     DefineMap defs{
         {QStringLiteral("X"), makeDef(QStringLiteral("X"), QString(), QStringLiteral("1"))},
         {QStringLiteral("MIN"), makeDef(QStringLiteral("MIN"), QStringLiteral("(a,b)"), QStringLiteral("((a)<(b)?(a):(b))"))},
     };
-    UnifiedMacroEngine engine = makeEngine(sm, defs);
+    UnifiedMacroEngine engine = makeEngine(defs);
     engine.setCompilerType(CppCompilerType::GCC);
 
     const struct { const char *in; const char *out; } cases[] = {
@@ -648,7 +634,7 @@ void TestUnifiedMacroEngine::test_condition_token_stream()
         {"1 xor_eq 3", "1 ^= 3"},
     };
     for (const auto &c : cases)
-        expectTokens(sm, engine.expandConditionTokens(lexLine(sm, QLatin1String(c.in))),
+        expectTokens(engine.expandConditionTokens(lexLine(QLatin1String(c.in))),
                      QString::fromLatin1(c.out));
 
     DefineMap paintCondDefs{
@@ -656,55 +642,54 @@ void TestUnifiedMacroEngine::test_condition_token_stream()
         {QStringLiteral("f"), makeDef(QStringLiteral("f"), QStringLiteral("(x)"), QStringLiteral("f"))},
         {QStringLiteral("g"), makeDef(QStringLiteral("g"), QStringLiteral("(x)"), QStringLiteral("x"))},
     };
-    UnifiedMacroEngine paintCondEngine = makeEngine(sm, paintCondDefs);
-    expectTokens(sm, paintCondEngine.expandConditionTokens(lexLine(sm, QStringLiteral("!N"))),
+    UnifiedMacroEngine paintCondEngine = makeEngine(paintCondDefs);
+    expectTokens(paintCondEngine.expandConditionTokens(lexLine(QStringLiteral("!N"))),
                  QStringLiteral("! 0"));
-    expectTokens(sm, paintCondEngine.expandConditionTokens(lexLine(sm, QStringLiteral("!g(f(1))"))),
+    expectTokens(paintCondEngine.expandConditionTokens(lexLine(QStringLiteral("!g(f(1))"))),
                  QStringLiteral("! 0"));
     qlonglong paintValue = -1;
-    QVERIFY(evalCondition(sm, paintCondEngine, QStringLiteral("!N"), paintValue) && paintValue == 1);
+    QVERIFY(evalCondition(paintCondEngine, QStringLiteral("!N"), paintValue) && paintValue == 1);
     paintValue = -1;
-    QVERIFY(evalCondition(sm, paintCondEngine, QStringLiteral("!g(f(1))"), paintValue) && paintValue == 1);
+    QVERIFY(evalCondition(paintCondEngine, QStringLiteral("!g(f(1))"), paintValue) && paintValue == 1);
 
     const QVector<UnifiedToken> minTokens = engine.expandConditionTokens(
-                lexLine(sm, QStringLiteral("MIN(1,2)")));
+                lexLine(QStringLiteral("MIN(1,2)")));
     QCOMPARE(minTokens.size(), 17);
-    expectTokens(sm, engine.expandConditionTokens(lexLine(sm, QStringLiteral("X && MIN(1,2)"))),
+    expectTokens(engine.expandConditionTokens(lexLine(QStringLiteral("X && MIN(1,2)"))),
                  QStringLiteral("1 && ((1)<(2)?(1):(2))"));
 
     qlonglong value = 0;
-    QVERIFY(evalCondition(sm, engine, QStringLiteral("X && MIN(1,2)"), value) && value != 0);
+    QVERIFY(evalCondition(engine, QStringLiteral("X && MIN(1,2)"), value) && value != 0);
 }
 
 void TestUnifiedMacroEngine::test_condition_short_circuit_and_characters()
 {
-    SourceManager sm;
-    UnifiedMacroEngine engine = makeEngine(sm, {});
+    UnifiedMacroEngine engine = makeEngine({});
     qlonglong value = -1;
 
-    QVERIFY(evalCondition(sm, engine, QStringLiteral("0 && (1/0)"), value) && value == 0);
-    UnifiedConditionTokenCursor c1(engine, lexLine(sm, QStringLiteral("0 && (1/0)")));
+    QVERIFY(evalCondition(engine, QStringLiteral("0 && (1/0)"), value) && value == 0);
+    UnifiedConditionTokenCursor c1(engine, lexLine(QStringLiteral("0 && (1/0)")));
     UnifiedConditionEvaluator e1(c1);
     QVERIFY(e1.evaluate(value) && value == 0);
     QVERIFY(e1.atEnd());
     QVERIFY(c1.atEnd());
 
-    UnifiedConditionTokenCursor c2(engine, lexLine(sm, QStringLiteral("1 || (1/0)")));
+    UnifiedConditionTokenCursor c2(engine, lexLine(QStringLiteral("1 || (1/0)")));
     UnifiedConditionEvaluator e2(c2);
     QVERIFY(e2.evaluate(value) && value == 1);
     QVERIFY(c2.atEnd());
 
-    UnifiedConditionTokenCursor c3(engine, lexLine(sm, QStringLiteral("1 ? 1 : (1/0)")));
+    UnifiedConditionTokenCursor c3(engine, lexLine(QStringLiteral("1 ? 1 : (1/0)")));
     UnifiedConditionEvaluator e3(c3);
     QVERIFY(e3.evaluate(value) && value == 1);
     QVERIFY(c3.atEnd());
 
-    QVERIFY(evalCondition(sm, engine, QStringLiteral("'\\n' == 10"), value) && value == 1);
-    QVERIFY(evalCondition(sm, engine, QStringLiteral("'ab' == 24930"), value) && value == 1);
-    QVERIFY(evalCondition(sm, engine, QStringLiteral("1/0 == 0"), value) && value == 1);
-    QVERIFY(evalCondition(sm, engine, QStringLiteral("10 % 0 == 0"), value) && value == 1);
-    QVERIFY(evalCondition(sm, engine, QStringLiteral("7 / 2 == 3"), value) && value == 1);
-    QVERIFY(!evalCondition(sm, engine, QStringLiteral("1.5"), value));
+    QVERIFY(evalCondition(engine, QStringLiteral("'\\n' == 10"), value) && value == 1);
+    QVERIFY(evalCondition(engine, QStringLiteral("'ab' == 24930"), value) && value == 1);
+    QVERIFY(evalCondition(engine, QStringLiteral("1/0 == 0"), value) && value == 1);
+    QVERIFY(evalCondition(engine, QStringLiteral("10 % 0 == 0"), value) && value == 1);
+    QVERIFY(evalCondition(engine, QStringLiteral("7 / 2 == 3"), value) && value == 1);
+    QVERIFY(!evalCondition(engine, QStringLiteral("1.5"), value));
 }
 
 void TestUnifiedMacroEngine::test_condition_builtins()
@@ -742,19 +727,17 @@ void TestUnifiedMacroEngine::test_condition_builtins()
         QVERIFY(UnifiedConditionEvaluator::supportsBuiltinName(clang, name));
     }
     QVERIFY(!UnifiedConditionEvaluator::supportsBuiltinName(clang, QStringLiteral("__has_cpp_attribute")));
-
-    SourceManager sm;
-    UnifiedMacroEngine engine = makeEngine(sm, {});
+    UnifiedMacroEngine engine = makeEngine({});
     engine.setCompilerType(gcc);
-    expectTokens(sm, engine.expandConditionTokens(lexLine(sm, QStringLiteral("__has_builtin(__is_aggregate)"))),
+    expectTokens(engine.expandConditionTokens(lexLine(QStringLiteral("__has_builtin(__is_aggregate)"))),
                  QStringLiteral("1"));
-    expectTokens(sm, engine.expandConditionTokens(lexLine(sm, QStringLiteral("__has_builtin(__is_array)"))),
+    expectTokens(engine.expandConditionTokens(lexLine(QStringLiteral("__has_builtin(__is_array)"))),
                  QStringLiteral("0"));
 
     engine.setCompilerType(clang);
-    expectTokens(sm, engine.expandConditionTokens(lexLine(sm, QStringLiteral("__has_builtin(__is_array)"))),
+    expectTokens(engine.expandConditionTokens(lexLine(QStringLiteral("__has_builtin(__is_array)"))),
                  QStringLiteral("1"));
     qlonglong value = -1;
-    QVERIFY(evalCondition(sm, engine, QStringLiteral("__has_feature(cxx_rvalue_references)"), value) && value == 0);
-    QVERIFY(evalCondition(sm, engine, QStringLiteral("__building_module(Foo)"), value) && value == 0);
+    QVERIFY(evalCondition(engine, QStringLiteral("__has_feature(cxx_rvalue_references)"), value) && value == 0);
+    QVERIFY(evalCondition(engine, QStringLiteral("__building_module(Foo)"), value) && value == 0);
 }

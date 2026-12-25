@@ -6,7 +6,7 @@
 #include <QVector>
 #include "src/parser/cpptokenizer.h"
 
-class UnifiedTokenBatch;
+struct UnifiedToken;
 
 namespace PreprocessorTest {
 
@@ -22,7 +22,6 @@ struct TokenItem {
     QString fileName;
     int line = -1;
     int ch = -1;
-    int logicalLine = -1;
     int matchIndex = -1;
     bool atBol = false;
     QString leadingWhitespace;
@@ -35,27 +34,17 @@ struct TokenItem {
 
 using TokenSnapshot = QVector<TokenItem>;
 
-struct LayoutSnapshot {
-    QStringList lines;
-
-    bool operator==(const LayoutSnapshot &other) const { return lines == other.lines; }
-    bool operator!=(const LayoutSnapshot &other) const { return !(*this == other); }
-};
-
 struct PreprocessSnapshot {
     TokenSnapshot tokens;
-    LayoutSnapshot layout;
 
-    bool operator==(const PreprocessSnapshot &other) const
-    {
-        return tokens == other.tokens && layout == other.layout;
-    }
+    bool operator==(const PreprocessSnapshot &other) const { return tokens == other.tokens; }
     bool operator!=(const PreprocessSnapshot &other) const { return !(*this == other); }
 };
 
 PreprocessSnapshot fromLegacyResult(const QStringList &resultLines);
-PreprocessSnapshot fromUnifiedBatch(const UnifiedTokenBatch &batch);
+PreprocessSnapshot fromUnifiedBatch(const QVector<UnifiedToken> &tokens);
 PreprocessSnapshot toContractView(const PreprocessSnapshot &snapshot);
+TokenSnapshot toContractView(const TokenSnapshot &tokens);
 TokenSnapshot referenceTokenize(const QStringList &resultLines);
 
 void fillLegacyBoundaryFields(TokenItem &item);
@@ -69,7 +58,7 @@ QStringList codeTokenTexts(const TokenSnapshot &tokens);
 QString compareTokenSnapshots(const TokenSnapshot &actual,
                               const TokenSnapshot &expected);
 
-void expectPreprocessLines(const QStringList &actualResultLines,
+void expectPreprocessLines(const PreprocessSnapshot &actual,
                            const QStringList &expectedLines);
 
 } // namespace PreprocessorTest

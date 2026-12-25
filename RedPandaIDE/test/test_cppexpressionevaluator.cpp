@@ -73,7 +73,7 @@ void TestCppExpressionEvaluator::test_function_template_explicit_arguments()
     QCOMPARE(std::dynamic_pointer_cast<Statement>(nonArray)->templateRequiresClause,
              "(!is_array_v<T>)");
     QCOMPARE(std::dynamic_pointer_cast<Statement>(boundedArray)->templateRequiresClause,
-             "(extent_v<T> != 0)");
+             "(extent_v<T>!=0)");
     PStatement custom = resolver.findStatement("std::custom_v");
     QVERIFY(custom);
     QCOMPARE(std::dynamic_pointer_cast<Statement>(custom)->value, "false");

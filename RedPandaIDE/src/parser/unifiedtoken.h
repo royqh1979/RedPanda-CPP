@@ -19,47 +19,19 @@
 
 #include <QString>
 #include <QStringView>
+#include <QVector>
 
 #include "cpptokenizer.h"
 
-using SourceFileId = int;
-inline constexpr SourceFileId InvalidSourceFileId = -1;
-
-struct UnifiedSourceLocation {
-    SourceFileId fileId = InvalidSourceFileId;
-    SourcePosition position;
-
-    bool operator==(const UnifiedSourceLocation &other) const;
-    bool operator!=(const UnifiedSourceLocation &other) const { return !(*this == other); }
-};
-
-enum class UnifiedBoundaryKind {
-    None,
-    Enter,
-    Return
-};
-
-struct UnifiedFileBoundary {
-    int tokenIndex = -1;
-    UnifiedBoundaryKind kind = UnifiedBoundaryKind::None;
-    SourceFileId targetFileId = InvalidSourceFileId;
-    int targetLine = -1;
-    int occurrence = -1;
-    QString boundaryAncestor;
-};
-
 struct UnifiedToken {
     CppTokenizer::TokenKind kind = CppTokenizer::TokenKind::Operator;
-    QStringView spelling;
-    UnifiedSourceLocation spellingLocation;
-    UnifiedSourceLocation effectiveLocation;
-    int logicalLine = -1;
+    QStringView text;
+    QString fileName;
+    SourcePosition pos;
     int matchIndex = -1;
-    QStringView leadingWhitespace;
+    QStringView leadingSpace;
     bool atBol = false;
     bool noExpand = false;
-    int boundaryIndex = -1;
-    int directiveIndex = -1;
 };
 
 struct UnifiedTokenCheckpoint {
@@ -86,23 +58,85 @@ struct UnifiedReplacementEntry {
 };
 using UnifiedReplacementList = QVector<UnifiedReplacementEntry>;
 
-struct UnifiedDirective {
-    enum class Kind { Define, Undef };
-    Kind kind = Kind::Define;
-    QString name;
-    QString args;
-    QString value;
-    QString displayText;
-    UnifiedSourceLocation sourceLocation;
-    int sourceEndCh = -1;
+
+class UnifiedTokenCursor
+{
+public:
+    using Checkpoint = UnifiedTokenCheckpoint;
+    enum class MatchStatus { SameFile, FileEnd, CrossFile, Unmatched };
+
+    explicit UnifiedTokenCursor(const QVector<UnifiedToken> &tokens);
+    bool atEnd() const { return mIndex >= mTokens->size(); }
+    int index() const { return mIndex; }
+    int greaterConsumed() const { return mGreaterConsumed; }
+    const UnifiedToken &current() const { return (mIndex < 0 || atEnd()) ? fileEndToken() : mTokens->at(mIndex); }
+    const UnifiedToken &peek(int offset = 1) const
+    {
+        const int target = mIndex + offset;
+        return (target < 0 || target >= mTokens->size()) ? fileEndToken() : mTokens->at(target);
+    }
+    QStringView currentText() const
+    {
+        static const QString sGreater = QStringLiteral(">");
+        if (atEnd() || mIndex < 0)
+            return QStringView();
+        if (mGreaterConsumed > 0)
+            return QStringView(sGreater);
+        return current().text;
+    }
+    void advance();
+    bool consume(const char *text);
+    bool consume(QStringView text);
+    bool consumeGreater();
+    Checkpoint checkpoint() const { return Checkpoint{mIndex, mGreaterConsumed}; }
+    void restore(Checkpoint checkpoint);
+    bool isFileBoundaryToken() const;
+    bool isFileBoundaryToken(int index) const;
+    MatchStatus matchStatus() const;
+    MatchStatus skipToMatch();
+    void advanceToFileEnd();
+
+private:
+    static const UnifiedToken &fileEndToken()
+    {
+        static const UnifiedToken sFileEnd = []() {
+            UnifiedToken token;
+            token.kind = CppTokenizer::TokenKind::FileEnd;
+            return token;
+        }();
+        return sFileEnd;
+    }
+
+    template <typename TextLike>
+    bool consumeImpl(const TextLike &text)
+    {
+        if (text == QLatin1String(">"))
+            return consumeGreater();
+        if (atEnd() || currentText() != text)
+            return false;
+        advance();
+        return true;
+    }
+
+    const QVector<UnifiedToken> *mTokens;
+    int mIndex = 0;
+    int mGreaterConsumed = 0;
 };
 
-enum class UnifiedLayoutKind { Code, Blank, Boundary, Directive };
-
-struct UnifiedLayoutLine {
-    UnifiedLayoutKind kind = UnifiedLayoutKind::Blank;
-    int payloadIndex = -1;
-    QStringView trailingWhitespace;
-};
+inline QVector<UnifiedToken> toUnifiedTokenViews(const CppTokenizer::TokenList &tokens)
+{
+    QVector<UnifiedToken> result;
+    result.reserve(tokens.size());
+    for (const CppTokenizer::Token &t : tokens) {
+        UnifiedToken u;
+        u.kind = t.kind;
+        u.text = QStringView(t.text);
+        u.fileName = t.fileName;
+        u.pos = t.position;
+        u.matchIndex = t.matchIndex;
+        result.append(u);
+    }
+    return result;
+}
 
 #endif // UNIFIEDTOKEN_H

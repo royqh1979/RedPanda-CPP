@@ -1,3 +1,5 @@
+> 实施完成并归档：2026-12-25。当前统一 Token 流现状设计以 `../proposals/unified-token-stream-design.md` 为准。
+
 # 统一 Token 流步骤 1–2：基础模型与 SourceCursor 接口、测试落点
 
 状态：步骤 1/2 已实现。步骤 3 将极简 UnifiedDefine 演进决策修订为共享旧 Define/PDefine，见 `unified-token-stream-step3-directive-macro-design.md`；SourceManager/Buffer/SourceCursor 接口以实际代码为准。

@@ -20,29 +20,7 @@
 #include <deque>
 
 #include <QString>
-#include <QStringList>
 #include <QStringView>
-
-#include "unifiedtoken.h"
-
-class SourceFile
-{
-public:
-    SourceFileId id() const;
-    const QString &canonicalPath() const;
-    int contentVersion() const;
-    const QStringList &lines() const;
-
-private:
-    friend class SourceManager;
-    SourceFile(SourceFileId id, QString canonicalPath,
-               QStringList lines, int contentVersion);
-
-    SourceFileId mId;
-    QString mCanonicalPath;
-    QStringList mLines;
-    int mContentVersion;
-};
 
 class SourceManager
 {
@@ -50,15 +28,12 @@ public:
     SourceManager() = default;
     SourceManager(const SourceManager &) = delete;
     SourceManager &operator=(const SourceManager &) = delete;
+    SourceManager(SourceManager &&) noexcept = default;
+    SourceManager &operator=(SourceManager &&) noexcept = default;
 
-    SourceFileId addFile(QString canonicalPath, QStringList lines,
-                         int contentVersion = 0);
-    int fileCount() const;
-    const SourceFile &file(SourceFileId id) const;
     QStringView storeSyntheticText(QString text);
 
 private:
-    std::deque<SourceFile> mFiles;
     std::deque<QString> mSyntheticTexts;
 };
 

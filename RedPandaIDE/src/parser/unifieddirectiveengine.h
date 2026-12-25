@@ -27,7 +27,6 @@
 
 #include "cpppreprocessor.h"
 #include "unifiedmacroengine.h"
-#include "unifiedtokenbuffer.h"
 #include "unifiedsourcecursor.h"
 
 struct UnifiedHeaderName {
@@ -42,8 +41,7 @@ class UnifiedDirectiveEngine
 {
 public:
     UnifiedDirectiveEngine(CppPreprocessor &owner,
-                           CppPreprocessor::Session &session,
-                           UnifiedTokenBatch &batch);
+                           CppPreprocessor::Session &session);
     ~UnifiedDirectiveEngine();
     UnifiedDirectiveEngine(const UnifiedDirectiveEngine &) = delete;
     UnifiedDirectiveEngine &operator=(const UnifiedDirectiveEngine &) = delete;
@@ -54,9 +52,6 @@ private:
     struct FrameState {
         PParsedFile parsedFile;
         std::unique_ptr<UnifiedSourceCursor> cursor;
-        QVector<int> localToLayoutRow;
-        QVector<bool> plainCodeLine;
-        int lastScannedPhysLine = -1;
     };
 
     struct CppCompatibilityFilterState;
@@ -65,20 +60,15 @@ private:
     void emitRootEnter();
     void closeCurrentFrame();
 
-    int reserveThrough(FrameState &fs, int localPhysicalLine);
-    int layoutRowFor(FrameState &fs, int localLogicalLine);
-    QStringView trailingWhitespaceForPhysicalLine(FrameState &fs, int localPhysicalLine) const;
-    void finalizeTrailingWhitespace(FrameState &fs);
-    void finalizeLayoutClassification();
 
     bool isDirectiveStart(const UnifiedToken &token) const;
-    bool isKnownCommand(const QString &command) const;
-    void processDirective();
+    bool isKnownCommand(QStringView command) const;
+    void processDirective(const UnifiedToken &hashToken, int localLine);
     void processCodeRun();
-    void runActiveDefine(const QVector<UnifiedToken> &operands, const UnifiedToken &hashToken, int endPhysicalLine);
-    void runActiveUndef(const QVector<UnifiedToken> &operands, const UnifiedToken &hashToken, int endPhysicalLine);
-    void runInclude(const QVector<UnifiedToken> &operands, bool fromNext, int startLocalLine, int endPhysicalLine);
-    bool handleConditionDirective(const QString &command, const QVector<UnifiedToken> &operands,
+    void runActiveDefine(const QVector<UnifiedToken> &operands, const UnifiedToken &hashToken);
+    void runActiveUndef(const QVector<UnifiedToken> &operands, const UnifiedToken &hashToken);
+    void runInclude(const QVector<UnifiedToken> &operands, bool fromNext, int startLocalLine);
+    bool handleConditionDirective(QStringView command, const QVector<UnifiedToken> &operands,
                                   FrameState &fs, int startLocalLine);
 
     bool evaluateCondition(const QVector<UnifiedToken> &operands);
@@ -86,16 +76,21 @@ private:
                               const QString &relativeTo) const;
     QString reconstructTokensText(const QVector<UnifiedToken> &tokens, bool skipFirstWs) const;
     void emitFilteredCode(const QVector<UnifiedToken> &tokens, bool flush);
-    int appendBoundaryToken(UnifiedBoundaryKind kind, SourceFileId targetFileId,
-                            int targetLine, int occurrence, const QString &ancestor,
-                            int layoutLogicalRow);
+    void appendBoundaryToken(const QString &targetFileName,
+                             int targetLine);
+    int appendToken(const UnifiedToken &token);
+    void finishTokenPairing();
 
     CppPreprocessor &mOwner;
     CppPreprocessor::Session &mSession;
-    UnifiedTokenBatch &mBatch;
     UnifiedMacroEngine mMacroEngine;
     std::vector<std::unique_ptr<FrameState>> mFrames;
     std::unique_ptr<CppCompatibilityFilterState> mFilter;
+    QVector<int> mUnmatchedBraces;
+    QVector<int> mUnmatchedBrackets;
+    QVector<int> mUnmatchedParentheses;
+    QVector<int> mBoundaryIndices;
+    QVector<UnifiedToken> mDirectiveOperands;
 };
 
 #endif // UNIFIEDDIRECTIVEENGINE_H

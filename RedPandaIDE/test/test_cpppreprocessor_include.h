@@ -1,3 +1,4 @@
+#include "preprocessor_snapshot.h"
 #ifndef TEST_CPPPREPROCESSOR_INCLUDE_H
 #define TEST_CPPPREPROCESSOR_INCLUDE_H
 #include <QObject>
@@ -96,10 +97,11 @@ private:
     // Absolute path of resources/preprocessor/<name>
     static QString scenarioPath(const QString& name);
     // Result lines with the scenario dir replaced by "<DIR>"
-    static QStringList normalizedResult(const CppPreprocessor::Session &session, const QString& scenarioDir);
+    static PreprocessorTest::TokenSnapshot runUnifiedTokens(CppPreprocessor &p, CppPreprocessor::Session &session, const QString &fileName);
+    static PreprocessorTest::TokenSnapshot normalizedTokens(const PreprocessorTest::TokenSnapshot &tokens, const QString &scenarioDir);
     static QStringList readGolden(const QString& fileName);
     // Preprocess <dir>/<mainFile> and return the normalized result lines.
-    static QStringList runScenario(CppPreprocessor& p, CppPreprocessor::Session &session,
+    static PreprocessorTest::TokenSnapshot runScenario(CppPreprocessor& p, CppPreprocessor::Session &session,
                                    const QString& dir, const QString& mainFile);
 };
 

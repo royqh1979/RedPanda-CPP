@@ -1,14 +1,17 @@
 #include "test_cpppreprocessor.h"
 #include "preprocessor_snapshot.h"
 #include "src/parser/cpppreprocessor.h"
+#include "src/parser/unifiedtoken.h"
 #include "qt_utils/utils.h"
 #include <QTest>
 
 namespace {
-void expectResultSnapshot(const QStringList &actualLines, const QStringList &expectedLines)
+void expectResultSnapshot(const PreprocessorTest::PreprocessSnapshot &actual,
+                          const QStringList &expectedLines)
 {
-    PreprocessorTest::expectPreprocessLines(actualLines, expectedLines);
+    PreprocessorTest::expectPreprocessLines(actual, expectedLines);
 }
+
 }
 
 TestCppPreprocessor::TestCppPreprocessor(QObject *parent):
@@ -22,12 +25,16 @@ void TestCppPreprocessor::test_macro_replace_1()
     CppPreprocessor preprocessor;
     CppPreprocessor::Session preprocessorSession;
     QFileInfo info("resources/preprocessor-macros-1.cpp");
-    preprocessor.preprocess(preprocessorSession, info.absoluteFilePath());
-    QStringList text1 = filterIncludes(preprocessorSession.result);
-    QStringList text2 = readFileToLines("resources/preprocessor-macros-1-result.cpp");
-    QVERIFY(!text1.isEmpty());
-    QVERIFY(!text2.isEmpty());
-    expectResultSnapshot(text1, text2);
+    const bool batch_ok = preprocessor.preprocessUnified(preprocessorSession, info.absoluteFilePath());
+    QVERIFY(batch_ok);
+    QStringList expectedLines;
+    for (const QString &line : readFileToLines("resources/preprocessor-macros-1-result.cpp")) {
+        if (!line.startsWith("#include"))
+            expectedLines.append(line);
+    }
+    expectedLines.prepend(QStringLiteral("#include ") + info.absoluteFilePath() + QStringLiteral(":-1"));
+    QVERIFY(!expectedLines.isEmpty());
+    expectResultSnapshot(PreprocessorTest::fromUnifiedBatch(preprocessorSession.tokens), expectedLines);
 }
 
 void TestCppPreprocessor::test_macro_replace_2()
@@ -76,12 +83,16 @@ void TestCppPreprocessor::test_macro_replace_6()
     CppPreprocessor preprocessor;
     CppPreprocessor::Session preprocessorSession;
     QFileInfo info("resources/preprocessor-macros-2.cpp");
-    preprocessor.preprocess(preprocessorSession, info.absoluteFilePath());
-    QStringList text1 = filterIncludes(preprocessorSession.result);
-    QStringList text2 = readFileToLines("resources/preprocessor-macros-2-result.cpp");
-    QVERIFY(!text1.isEmpty());
-    QVERIFY(!text2.isEmpty());
-    expectResultSnapshot(text1, text2);
+    const bool batch_ok = preprocessor.preprocessUnified(preprocessorSession, info.absoluteFilePath());
+    QVERIFY(batch_ok);
+    QStringList expectedLines;
+    for (const QString &line : readFileToLines("resources/preprocessor-macros-2-result.cpp")) {
+        if (!line.startsWith("#include"))
+            expectedLines.append(line);
+    }
+    expectedLines.prepend(QStringLiteral("#include ") + info.absoluteFilePath() + QStringLiteral(":-1"));
+    QVERIFY(!expectedLines.isEmpty());
+    expectResultSnapshot(PreprocessorTest::fromUnifiedBatch(preprocessorSession.tokens), expectedLines);
 }
 
 void TestCppPreprocessor::test_macro_replace_7()
@@ -89,12 +100,16 @@ void TestCppPreprocessor::test_macro_replace_7()
     CppPreprocessor preprocessor;
     CppPreprocessor::Session preprocessorSession;
     QFileInfo info("resources/preprocessor-macros-3.cpp");
-    preprocessor.preprocess(preprocessorSession, info.absoluteFilePath());
-    QStringList text1 = filterIncludes(preprocessorSession.result);
-    QStringList text2 = readFileToLines("resources/preprocessor-macros-3-result.cpp");
-    QVERIFY(!text1.isEmpty());
-    QVERIFY(!text2.isEmpty());
-    expectResultSnapshot(text1, text2);
+    const bool batch_ok = preprocessor.preprocessUnified(preprocessorSession, info.absoluteFilePath());
+    QVERIFY(batch_ok);
+    QStringList expectedLines;
+    for (const QString &line : readFileToLines("resources/preprocessor-macros-3-result.cpp")) {
+        if (!line.startsWith("#include"))
+            expectedLines.append(line);
+    }
+    expectedLines.prepend(QStringLiteral("#include ") + info.absoluteFilePath() + QStringLiteral(":-1"));
+    QVERIFY(!expectedLines.isEmpty());
+    expectResultSnapshot(PreprocessorTest::fromUnifiedBatch(preprocessorSession.tokens), expectedLines);
 }
 
 void TestCppPreprocessor::test_macro_replace_8()
@@ -102,12 +117,16 @@ void TestCppPreprocessor::test_macro_replace_8()
     CppPreprocessor preprocessor;
     CppPreprocessor::Session preprocessorSession;
     QFileInfo info("resources/preprocessor-macros-4.cpp");
-    preprocessor.preprocess(preprocessorSession, info.absoluteFilePath());
-    QStringList text1 = filterIncludes(preprocessorSession.result);
-    QStringList text2 = readFileToLines("resources/preprocessor-macros-4-result.cpp");
-    QVERIFY(!text1.isEmpty());
-    QVERIFY(!text2.isEmpty());
-    expectResultSnapshot(text1, text2);
+    const bool batch_ok = preprocessor.preprocessUnified(preprocessorSession, info.absoluteFilePath());
+    QVERIFY(batch_ok);
+    QStringList expectedLines;
+    for (const QString &line : readFileToLines("resources/preprocessor-macros-4-result.cpp")) {
+        if (!line.startsWith("#include"))
+            expectedLines.append(line);
+    }
+    expectedLines.prepend(QStringLiteral("#include ") + info.absoluteFilePath() + QStringLiteral(":-1"));
+    QVERIFY(!expectedLines.isEmpty());
+    expectResultSnapshot(PreprocessorTest::fromUnifiedBatch(preprocessorSession.tokens), expectedLines);
 }
 
 void TestCppPreprocessor::test_replace_macros_in_constant_expression_1()
@@ -381,24 +400,17 @@ void TestCppPreprocessor::test_parsing_options()
     QCOMPARE(options.cppVersion, CppVersion::Cpp17);
 }
 
-QStringList TestCppPreprocessor::filterIncludes(const QStringList &text)
-{
-    QStringList result;
-    foreach(const QString& s, text) {
-        if (!s.startsWith("#include"))
-            result.append(s);
-    }
-    return result;
-}
 
-QStringList TestCppPreprocessor::preprocessContent(CppPreprocessor &p, CppPreprocessor::Session &session, const QStringList &lines)
+PreprocessorTest::PreprocessSnapshot TestCppPreprocessor::preprocessContent(
+        CppPreprocessor &p, CppPreprocessor::Session &session, const QStringList &lines)
 {
     p.setOnGetFileStream([&lines](const QString&, QStringList& out, int &){
         out = lines;
         return true;
     }, [](const QString &) { return 1; });
-    p.preprocess(session, "/virtual/main.cpp");
-    return session.result;
+    const bool batch_ok = p.preprocessUnified(session, "/virtual/main.cpp");
+    return batch_ok ? PreprocessorTest::fromUnifiedBatch(session.tokens)
+                 : PreprocessorTest::PreprocessSnapshot();
 }
 
 void TestCppPreprocessor::test_backslash_in_directive_name()
@@ -434,13 +446,14 @@ void TestCppPreprocessor::test_backslash_result_line_alignment()
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
     QStringList src{"int a;\\", "int b;", "int c;"};
-    QStringList result = preprocessContent(p, pSession, src);
+    const PreprocessorTest::PreprocessSnapshot result = preprocessContent(p, pSession, src);
     expectResultSnapshot(result, QStringList({
                  "#include /virtual/main.cpp:-1",
                  "int a;int b;",
                  "",
                  "int c;"}));
-    QCOMPARE(result.count(), 1 + src.count());
+    QCOMPARE(PreprocessorTest::codeTokenTexts(result.tokens),
+             QStringList({"int", "a", ";", "int", "b", ";", "int", "c", ";"}));
 }
 
 void TestCppPreprocessor::test_macro_not_expanded_in_string()
@@ -661,7 +674,7 @@ void TestCppPreprocessor::test_nested_branches()
 {
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QStringList result = preprocessContent(p, pSession, {
+    const PreprocessorTest::PreprocessSnapshot result = preprocessContent(p, pSession, {
         "#define A 1",        // 1
         "#if A",              // 2
         "int l3;",            // 3
@@ -712,7 +725,7 @@ void TestCppPreprocessor::test_define_in_false_branch()
 {
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QStringList result = preprocessContent(p, pSession, {
+    const PreprocessorTest::PreprocessSnapshot result = preprocessContent(p, pSession, {
         "#if 0",
         "#define X 1",
         "#endif",
@@ -1024,10 +1037,11 @@ void TestCppPreprocessor::test_conditional1_resource()
         CppPreprocessor p;
         CppPreprocessor::Session pSession;
         p.addHardDefineByLine(cplusplusDefine);
-        p.preprocess(pSession, absPath);
-        QStringList result = pSession.result;
-        for (QString& line : result)
-            line.replace(absPath, "<PATH>");
+        const bool batch_ok = p.preprocessUnified(pSession, absPath);
+        QVERIFY(batch_ok);
+        PreprocessorTest::PreprocessSnapshot result = PreprocessorTest::fromUnifiedBatch(pSession.tokens);
+        for (PreprocessorTest::TokenItem &t : result.tokens)
+            t.fileName.replace(absPath, "<PATH>");
         expectResultSnapshot(result, readFileToLines(goldenName));
     };
     run("#define __cplusplus 202302", "resources/conditional1-result-cpp23.cpp");
@@ -1041,8 +1055,7 @@ PreprocessorTest::PreprocessSnapshot TestCppPreprocessor::runMacroPipeline(
     for (const QString &line : defineLines)
         p.addHardDefineByLine(line);
     CppPreprocessor::Session session;
-    const QStringList result = preprocessContent(p, session, codeLines);
-    return PreprocessorTest::fromLegacyResult(result);
+    return preprocessContent(p, session, codeLines);
 }
 
 void TestCppPreprocessor::expectMacroCodeTokens(const QStringList &defineLines,
@@ -1051,14 +1064,14 @@ void TestCppPreprocessor::expectMacroCodeTokens(const QStringList &defineLines,
 {
     const auto snapshot = runMacroPipeline(defineLines, {codeLine});
     QCOMPARE(PreprocessorTest::codeTokenTexts(snapshot.tokens), expectedTokens);
-    QCOMPARE(snapshot.layout.lines.size(), 2);
+    QVERIFY(!snapshot.tokens.isEmpty());
 }
 
 void TestCppPreprocessor::test_token_comment_markers_in_literals()
 {
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    const QStringList result = preprocessContent(p, pSession, {
+    const PreprocessorTest::PreprocessSnapshot result = preprocessContent(p, pSession, {
         "const char* a = \"http://example\";",
         "const char* b = \"x/*y\";",
         "const char* c = \"a\\\"b\"; // c",
@@ -1068,7 +1081,7 @@ void TestCppPreprocessor::test_token_comment_markers_in_literals()
         "/* quote \" inside */ int x;"
     });
     const QStringList tokens = PreprocessorTest::codeTokenTexts(
-                PreprocessorTest::fromLegacyResult(result).tokens);
+                result.tokens);
     QVERIFY(tokens.contains(QStringLiteral("\"http://example\"")));
     QVERIFY(tokens.contains(QStringLiteral("\"x/*y\"")));
     QVERIFY(tokens.contains(QStringLiteral("\"a\\\"b\"")));
@@ -1083,7 +1096,7 @@ void TestCppPreprocessor::test_token_raw_strings_single_token()
 {
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    const QStringList result = preprocessContent(p, pSession, {
+    const PreprocessorTest::PreprocessSnapshot result = preprocessContent(p, pSession, {
         "const char* a = R\"(x)\";",
         "const char* b = R\"delim(a ) still)delim\";",
         "const char* c = LR\"(u)\" + uR\"(v)\" + UR\"(w)\" + u8R\"(z)\";",
@@ -1091,7 +1104,7 @@ void TestCppPreprocessor::test_token_raw_strings_single_token()
         "line)\";"
     });
     const PreprocessorTest::TokenSnapshot allTokens =
-            PreprocessorTest::fromLegacyResult(result).tokens;
+            result.tokens;
     const QStringList tokens = PreprocessorTest::codeTokenTexts(allTokens);
     QVERIFY(tokens.contains(QStringLiteral("R\"(x)\"")));
     QVERIFY(tokens.contains(QStringLiteral("R\"delim(a ) still)delim\"")));
@@ -1152,12 +1165,15 @@ void TestCppPreprocessor::test_macro_engine_contract_basics()
 
     const auto layoutSnap = runMacroPipeline({"#define N 12"},
                                              {"  int\t x  =  N + 1;  "});
-    QCOMPARE(layoutSnap.layout.lines.value(1), QStringLiteral("  int\t x  =  12 + 1;  "));
+    PreprocessorTest::expectPreprocessLines(layoutSnap, {
+        QStringLiteral("#include /virtual/main.cpp:-1"),
+        QStringLiteral("  int x = 12 + 1;")
+    });
 
     const auto multi = runMacroPipeline({"#define F(x) x+1"},
                                         {"int a = F(", "2);", "int b;"});
-    QCOMPARE(multi.layout.lines, QStringList({
-        "#include /virtual/main.cpp:-1", "int a = 2+1;", "", "int b;"}));
+    PreprocessorTest::expectPreprocessLines(multi, QStringList({
+        "#include /virtual/main.cpp:-1", "int a = 2+1;", "int b;"}));
     QCOMPARE(PreprocessorTest::codeTokenTexts(multi.tokens),
              QStringList({"int", "a", "=", "2", "+", "1", ";", "int", "b", ";"}));
 }

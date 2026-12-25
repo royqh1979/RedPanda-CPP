@@ -1,3 +1,5 @@
+> 实施完成并归档：2026-12-25。当前统一 Token 流现状设计以 `../proposals/unified-token-stream-design.md` 为准。
+
 # 统一 Token 流步骤 3：Directive/MacroEngine 与完整 TokenBatch 生成
 
 状态：已实现（步骤 3）。步骤 1/2 已实现；本文固定步骤 3 的公开接口、算法、兼容口径和测试落点。总体约束见 `unified-token-stream-design.md`，算法不变量见 `unified-token-stream-core-algorithms.md`，固定 P-BUF/P-MACRO/P-COND 预期见 `unified-token-stream-test-migration.md`。

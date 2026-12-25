@@ -30,53 +30,47 @@ void expectTokens(const QStringList &lines, SourcePosition start,
                   bool checkTrailing = false,
                   SourcePosition expectedEof = SourcePosition{-1, -1})
 {
-    SourceManager sources;
-    const SourceFileId fileId = sources.addFile(QStringLiteral("/virtual/main.cpp"), lines);
-    UnifiedSourceCursor cursor(sources, fileId, start);
+    Q_UNUSED(expectedTrailing);
+    Q_UNUSED(checkTrailing);
+    const QString fileName = QStringLiteral("/virtual/main.cpp");
+    SourceManager pool;
+    UnifiedSourceCursor cursor(pool, lines, fileName, start);
 
     QVector<UnifiedToken> actual;
-    while (std::optional<UnifiedToken> token = cursor.nextToken())
+    QVector<int> logicalLines;
+    while (std::optional<UnifiedToken> token = cursor.nextToken()) {
+        logicalLines.append(cursor.tokenLogicalLine());
         actual.append(*token);
+    }
 
     QCOMPARE(actual.size(), expected.size());
     for (int i = 0; i < expected.size(); ++i) {
         const UnifiedToken &t = actual.at(i);
         const E &e = expected.at(i);
         QCOMPARE(t.kind, e.kind);
-        QCOMPARE(t.spelling.toString(), e.text);
-        QCOMPARE(t.spellingLocation.position.line, e.line);
-        QCOMPARE(t.spellingLocation.position.ch, e.ch);
-        QCOMPARE(t.effectiveLocation.position.line, e.line);
-        QCOMPARE(t.effectiveLocation.position.ch, e.ch);
-        QCOMPARE(t.logicalLine, e.logLine);
-        QCOMPARE(t.leadingWhitespace.toString(), e.ws);
+        QCOMPARE(t.text.toString(), e.text);
+        QCOMPARE(t.pos.line, e.line);
+        QCOMPARE(t.pos.ch, e.ch);
+        QCOMPARE(logicalLines.at(i), e.logLine);
+        QCOMPARE(t.leadingSpace.toString(), e.ws);
         QCOMPARE(t.atBol, e.bol);
-        QVERIFY(t.spellingLocation == t.effectiveLocation);
+        QCOMPARE(t.fileName, fileName);
     }
 
     QCOMPARE(cursor.nextToken().has_value(), false);
     QCOMPARE(cursor.nextToken().has_value(), false);
     if (expectedEof.line >= 0)
         QCOMPARE(cursor.position(), expectedEof);
-
-    if (checkTrailing) {
-        const QVector<UnifiedSourceLineLayout> &layouts = cursor.lineLayouts();
-        QCOMPARE(layouts.size(), expectedTrailing.size());
-        for (int i = 0; i < expectedTrailing.size(); ++i) {
-            QCOMPARE(layouts.at(i).physicalLine, start.line + i);
-            QCOMPARE(layouts.at(i).trailingWhitespace.toString(), expectedTrailing.at(i));
-        }
-    }
-}
-
-void expectSimple(const QStringList &lines, const QVector<E> &expected)
-{
-    expectTokens(lines, SourcePosition{0, 0}, expected);
 }
 
 QString deseretChar()
 {
     return QString::fromUcs4(U"\U00010400");
+}
+
+void expectSimple(const QStringList &lines, const QVector<E> &expected)
+{
+    expectTokens(lines, SourcePosition{0, 0}, expected);
 }
 
 } // namespace
@@ -415,18 +409,17 @@ void TestUnifiedSourceCursor::test_sharp_tokens()
         makeE(K::Identifier, QStringLiteral("b"), 0, 8, 0),
     });
 
-    SourceManager sources;
-    const SourceFileId fileId = sources.addFile(QStringLiteral("/virtual/main.cpp"), lines);
-    UnifiedSourceCursor cursor(sources, fileId);
+    SourceManager pool;
+    UnifiedSourceCursor cursor(pool, lines, QStringLiteral("/virtual/main.cpp"));
     const std::optional<UnifiedToken> peeked = cursor.peekToken();
     QVERIFY(peeked.has_value());
     const std::optional<UnifiedToken> first = cursor.nextToken();
     QVERIFY(first.has_value());
-    QCOMPARE(first->spelling.toString(), peeked->spelling.toString());
-    QCOMPARE(first->spellingLocation.position.ch, 2);
+    QCOMPARE(first->text, peeked->text.toString());
+    QCOMPARE(first->pos.ch, 2);
     const std::optional<UnifiedToken> secondPeek = cursor.peekToken();
     QVERIFY(secondPeek.has_value());
-    QCOMPARE(secondPeek->spelling.toString(), QStringLiteral("##"));
+    QCOMPARE(secondPeek->text, QStringLiteral("##"));
 }
 
 void TestUnifiedSourceCursor::test_raw_delimiter_validation()
@@ -663,11 +656,10 @@ void TestUnifiedSourceCursor::test_utf16_positions_after_literals()
 
 void TestUnifiedSourceCursor::test_stop_requested()
 {
-    SourceManager sources;
-    const SourceFileId fileId = sources.addFile(QStringLiteral("/virtual/main.cpp"),
-                                                {QStringLiteral("int value;")});
+    const QStringList lines{QStringLiteral("int value;")};
     const SourcePosition start{0, 2};
-    UnifiedSourceCursor cursor(sources, fileId, start, []() { return true; });
+    SourceManager pool;
+    UnifiedSourceCursor cursor(pool, lines, QStringLiteral("/virtual/main.cpp"), start, []() { return true; });
     QVERIFY(!cursor.nextToken().has_value());
     QVERIFY(!cursor.peekToken().has_value());
     QVERIFY(!cursor.nextToken().has_value());

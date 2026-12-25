@@ -80,10 +80,9 @@ private slots:
     void test_macro_engine_condition_contract();
     void test_stringize_comment_separator();
 private:
-    static QStringList filterIncludes(const QStringList& text);
     // Run the full preprocess pipeline over in-memory content
     // (line splicing + comment removal + directive handling + macro expansion).
-    static QStringList preprocessContent(CppPreprocessor& p, CppPreprocessor::Session &session,
+    static PreprocessorTest::PreprocessSnapshot preprocessContent(CppPreprocessor& p, CppPreprocessor::Session &session,
                                          const QStringList& lines);
     static PreprocessorTest::PreprocessSnapshot runMacroPipeline(
             const QStringList &defineLines, const QStringList &codeLines);
