@@ -42,6 +42,7 @@ public:
     const UnifiedToken *nextToken();
     const UnifiedToken *peekToken();
     bool skipToDirective();
+    void skipLogicalLine(int logicalLine);
     SourcePosition position() const;
     bool stopped() const;
     int tokenLogicalLine() const { return mLastTokenLogicalLine; }

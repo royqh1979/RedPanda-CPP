@@ -360,18 +360,28 @@ void UnifiedDirectiveEngine::processDirective(UnifiedToken hashToken, int localL
 
     mDirectiveOperands.clear();
     QVector<UnifiedToken> &operands = mDirectiveOperands;
-    while (const UnifiedToken *peek = fs.cursor->peekToken()) {
-        if (fs.cursor->tokenLogicalLine() != localLine)
-            break;
-        operands.append(*peek);
-        fs.cursor->nextToken();
+    const QStringView command = hashToken.text.mid(1);
+    const bool branchTrueBefore = mOwner.getCurrentBranch(mSession)
+            == CppPreprocessor::BranchResult::isTrue;
+    const bool skipDeadOperands = !branchTrueBefore
+            && (command == QLatin1String("if") || command == QLatin1String("ifdef")
+                || command == QLatin1String("ifndef") || command == QLatin1String("define")
+                || command == QLatin1String("undef") || command == QLatin1String("include")
+                || command == QLatin1String("include_next"));
+    if (skipDeadOperands) {
+        fs.cursor->skipLogicalLine(localLine);
+    } else {
+        while (const UnifiedToken *peek = fs.cursor->peekToken()) {
+            if (fs.cursor->tokenLogicalLine() != localLine)
+                break;
+            operands.append(*peek);
+            fs.cursor->nextToken();
+        }
     }
 
     PParsedFile current = mSession.includeStack.back();
     if (current->guardClosed)
         current->contentAfterGuard = true;
-
-    const QStringView command = hashToken.text.mid(1);
     if (isKnownCommand(command)) {
         const bool branchTrue = mOwner.getCurrentBranch(mSession)
                 == CppPreprocessor::BranchResult::isTrue;

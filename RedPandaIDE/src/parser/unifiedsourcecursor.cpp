@@ -153,6 +153,19 @@ bool UnifiedSourceCursor::skipToDirective()
     return false;
 }
 
+void UnifiedSourceCursor::skipLogicalLine(int logicalLine)
+{
+    mHasPeeked = false;
+    while (!mEof && !mStopped && mLogicalLine == logicalLine) {
+        if (!skipInterTokenTrivia())
+            return;
+        if (mLogicalLine != logicalLine || mEof || mStopped)
+            return;
+        if (!nextTokenImpl())
+            return;
+    }
+}
+
 SourcePosition UnifiedSourceCursor::position() const
 {
     return SourcePosition{mLine, mCol};

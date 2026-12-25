@@ -510,6 +510,25 @@ void TestUnifiedDirectivePipeline::test_inactive_splice_and_directive_skip()
     QVERIFY(p.preprocessUnified(s, vp.path(QStringLiteral("main.cpp"))));
     QCOMPARE(codeTexts(s.tokens), QStringList({"int", "real_code", ";"}));
     QVERIFY(s.branchResults.isEmpty());
+
+    QVERIFY(vp.put(QStringLiteral("main2.cpp"), {
+        QStringLiteral("#if 0"),
+        QStringLiteral("#include <nonexistent_dead_header_12345.h>"),
+        QStringLiteral("#define DEAD_FN(x) ((x) + \\"),
+        QStringLiteral("        2) /* dead comment */"),
+        QStringLiteral("#undef NOT_DEFINED"),
+        QStringLiteral("#if (1 + UNDEF_MACRO_CALL(2) * 3)"),
+        QStringLiteral("int dead_inner;"),
+        QStringLiteral("#endif"),
+        QStringLiteral("#endif"),
+        QStringLiteral("int after_dead;")
+    }));
+    CppPreprocessor p2;
+    CppPreprocessor::Session s2;
+    QVERIFY(p2.preprocessUnified(s2, vp.path(QStringLiteral("main2.cpp"))));
+    QCOMPARE(codeTexts(s2.tokens), QStringList({"int", "after_dead", ";"}));
+    QVERIFY(!p2.getDefine(s2, QStringLiteral("DEAD_FN")));
+    QVERIFY(s2.branchResults.isEmpty());
 }
 
 void TestUnifiedDirectivePipeline::test_include_guards_and_pragma_once()
