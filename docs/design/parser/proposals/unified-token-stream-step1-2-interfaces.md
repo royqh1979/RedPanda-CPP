@@ -375,7 +375,7 @@ SourceCursor 对活跃源码中的所有 Token 一视同仁：
 - `atBol` 表示“当前逻辑扫描行内，此 Token 前没有其它 Token，只有空白/注释”。指定非零 start 构造时把该偏移视为扫描逻辑行首，所以 P-SC-15 的 int 为 true；不回读 start 之前的文本。
 - `leadingWhitespace` 不含换行或反斜杠，保留同一物理行连续空格/Tab view；块注释贡献一个空格。若空白跨越注释或拼接而不连续，则合成完整空白字符串。
 - 空白归属使用**延迟提交**：从上一个 Token 之后开始，按源顺序暂存真实空格/Tab 段和每个块注释的一个分隔空格。遇到下一 Token 且仍在同一 logicalLine 时，全部暂存段按顺序提交为该 Token 的 leadingWhitespace；遇到未拼接换行或 EOF 而不能交给同一逻辑行 Token 时，提交为对应物理行的 trailingWhitespace。
-- 因此，块注释与后随 Token 在同一逻辑行（同物理行，或经反斜杠拼接）时，注释空格只进后随 Token 的 leadingWhitespace，注释起始行 trailingWhitespace 不重复记录；块注释跨未拼接换行后才遇到下一 Token 或 EOF 时，注释空格记入 `/*` 起始物理行的 trailingWhitespace，后随 Token 的 leadingWhitespace 只含闭合后其所在物理行真实存在的空格/Tab。
+- 因此，块注释与后随 Token 在同一逻辑行（同物理行，或经反斜杠拼接）时，注释空格只进后随 Token 的 leadingWhitespace，注释起始行 trailingWhitespace 不重复记录；块注释跨未拼接换行后才遇到下一 Token 或 EOF 时，注释空格随暂存空白提交到该逻辑行在未拼接换行/EOF 处结束所在的物理行 trailingWhitespace（未跨拼接时该行即 `/*` 起始行；若注释内部先拼接再跨未拼接换行，则为实际提交离开的那一物理行），后随 Token 的 leadingWhitespace 只含闭合后本逻辑行新暂存的真实空格/Tab。
 - 一个物理行有多个空白/注释段时，属于 trailing 的段按出现顺序拼接；已提交给后随 Token leading 的段不得再进 trailing。若 Token 后先有一个真实空格再开跨行注释，二者都进入起始行 trailing，例如 P-SC-01 第 16 行为两个空格；若 Token 后直接开跨行注释，trailing 只有注释空格。`//` 自身不增加分隔空格，但其前真实空格仍归 trailing。
 - `trailingWhitespace` 保存上述行尾提交结果；空白-only 行的全部空白保存在这里，拼接吞掉且没有行尾空白段的后续物理行该项为空。行尾注释文本不保存。
 - SourceCursor 没有根边界行。完整 LayoutSnapshot（根 Enter 占位、include Return、宏展开空行）属于步骤 3 的生成器测试。SourceCursor 测试用 Token leadingWhitespace + spelling + trailingWhitespace 重建本文件可见行。
@@ -383,12 +383,17 @@ SourceCursor 对活跃源码中的所有 Token 一视同仁：
 ### 5.4 词法规则
 
 1. **拼接**：存在下一物理行时，反斜杠后只有空格/Tab 再遇换行也拼接，与旧实现一致；删除反斜杠及尾部空格/Tab。最后一行裸反斜杠作为普通 Operator。
-2. **注释**：块注释只贡献一个逻辑空格；`//` 跳到物理行尾。字符串、字符和 raw string 内不识别注释。
+2. **注释**：块注释只贡献一个逻辑空格；`//` 吞到当前逻辑行尾（拼接延续的物理行仍属同一行注释）。字符串、字符和 raw string 内不识别注释。
 3. **数字**：完全沿用 `CppTokenizer::readNumber` 的现行规则，包括无条件 `'`、十六进制指数符号限制和 Unicode id-part；扫描时同步计算 Integer/Floating，不为调用 `numberTokenKind()` 临时复制 QString。因此 `1'e+3` 是一个 FloatingLiteral。
-4. **字面量**：保留完整原始 spelling 和 UDL。普通字符串/字符遇未拼接换行结束；raw string 可跨行，spelling 用 `\n` 连接并由 SourceManager 持有。
-5. **raw 校验**：采用 PpTokenizer 已测契约：delimiter 最多 16 个可打印字符，排除空格、`(`、`)`、反斜杠；非法 raw 回退为 Identifier 前缀加普通字符串。合法 raw 后继续读取 UDL id-part。
+4. **字面量**：保留完整原始 spelling 和 UDL。普通字符串/字符遇未拼接换行结束；raw string 可跨行，其中拼接换行按拼接规则消除、未拼接换行在 spelling 中以 `\n` 连接，跨行文本由 SourceManager 持有。
+5. **raw 校验**：采用 PpTokenizer 已测契约：delimiter 最多 16 个可打印字符，排除空格、`(`、`)`、反斜杠；非法 raw（含无 `(` 或 delimiter 非法）回退为完整字母前缀的 Identifier 加普通字符串（`R"abc"` → `id:R` + `str:"abc"`，`LR"abc"` → `id:LR` + `str:"abc"`，`u8R"abc"` → `id:u8R` + `str:"abc"`，与 `PpTokenizer` 回退一致）。合法 raw 后继续读取 UDL id-part。
 6. **运算符**：采用 CppTokenizer 最长匹配表，不能匹配时消费一个 UTF-16 code unit，kind 为 Operator。
 7. **取消**：在进入新 Token 及长字面量/注释循环检查 stop；停止后不再发 Token，状态稳定。
+8. **统一拼接前置不变量（skipSplices）**：SourceCursor 的**所有**词法扫描循环（Token 间 trivia、`//` 行注释体、块注释体、普通字符串/字符体、raw 内容与终结查找、UDL 后缀、标识符、pp-number、运算符）在每次迭代做行尾/字符判定前都必须先调用同一个 `skipSplices()`：仅把游标物理位置跨过 `\`+空格/Tab+换行段（同时补齐所经物理行 `lineLayouts` 项、保持 `logicalLine` 不变），之后循环内只剩“逻辑字符”和“未拼接换行/EOF”两种状态。需要多字符前瞻时统一经 `readLogicalUnitsOnLine`（内部同样跳过拼接段、停在未拼接换行）读取 `LogicalUnit{ch,line,col}` 并按最后消费单元的物理位置前进。因此拼接对下游词法状态完全透明，不允许个别循环保留单物理行分支。拼接处的拼写段切分统一经 `cutSegmentAcrossSplices`：先保存旧段结束列（拼接反斜杠处）、执行 `skipSplices()` 到真实落点后再用落点的实际 `mLine/mCol` 设置新段行列（禁止写死 `mLine+1` 导致连续无字符拼接行时新段行号落后，切片长度有 `Q_ASSERT` 边界保护）：
+  - `//` 行注释跨拼接时继续吞掉拼接后续物理行直到未拼接行尾/EOF（拼接行中的代码不会漏出为普通 Token）；块注释 `*/` 与注释 `//`/`/*` 起点可跨拼接闭合/开启。
+  - raw string 内容遵循与旧管线相同的先拼接规则：拼接换行直接消除（不在拼接处产生 `\n` 分隔），raw 终止序列可跨拼接匹配；只有未拼接换行才在 raw spelling 中加入 `\n` 并把 `mLogicalLine` 推进到新物理行。
+  - 字面量 UDL 后缀只在跨拼接后的下一逻辑字符为 `cppIdPartCodePointLen > 0` 时并入同一字面量 `SegmentAccumulator` 与 spelling（否则保留游标在拼接前交给 Token 间处理）；数字 `0x` 十六进制与 `.数字` 起始判定读取逻辑单元。
+  - 跨拼接 spelling 由 SourceManager 合成自持，物理起点取首逻辑字符位置；上述反例（跨拼接 `L`/`u8`/`R` 前缀、UDL `s`+`v`、`*/` 闭合、`//` 吞拼接行、`0x` hex、`.5` 起始、raw 内容/终结拼接）均由 P-SC 对应槽位直接固定测试。
 
 ## 6. 步骤 1 测试槽位与精确落点
 
@@ -651,7 +656,7 @@ id:x   (1,6) logicalLine=1 ws=" "  BOL=false
 
 1. `Deseret + " x;"`：`id:Deseret(0,0,len2)`、`id:x(0,3)`、`pun:;(0,4)`。
 2. `Deseret + "value x;"`：`id:Deseret+value(0,0,len7)`、`id:x(0,8)`、`pun:;(0,9)`。
-3. `{"R\"tag(first","second)tag\"; int after;"}`：str spelling `R"tag(first\nsecond)tag"` 起点 0,0；`;` 在 1,11，`int` 在 1,13，`after` 在 1,17，logicalLine 均为 1；raw 后物理列按实际 UTF-16 消费位置计算。
+3. `{"R\"tag(first","second)tag\"; int after;"}`：str spelling 为 `R"tag(first` 换行后接 `second)tag"` 的单个字符串（含中间一个换行符），起点 `(0,0)`、logicalLine 0；其后的 4 个代码 Token 均在 logicalLine 1：`;` 在 `(1,11)`（atBol=true、ws 空），`int` 在 `(1,13)`（atBol=false、ws 一个空格），`after` 在 `(1,17)`（atBol=false、ws 一个空格），语句末尾 `;` 在 `(1,22)`（atBol=false、ws 空），共 5 个 Token；EOF position 为 `(1,23)`。
 
 ### 7.17 `test_stop_requested`
 

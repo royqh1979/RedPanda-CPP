@@ -11,8 +11,6 @@ class TestCppPreprocessor: public QObject
 public:
     TestCppPreprocessor(QObject *parent=nullptr);
 private slots:
-    void test_combine_lines_ending_with_backslash();
-    void test_replace_comments_with_space_char();
     void test_macro_replace_1();
     void test_macro_replace_2();
     void test_macro_replace_3();
@@ -29,23 +27,10 @@ private slots:
     void test_c_version_value();
     void test_parsing_options();
     // group A: line continuation
-    void test_combine_backslash_trailing_space();
-    void test_combine_backslash_multiple();
-    void test_combine_backslash_last_line();
-    void test_combine_backslash_in_block_comment();
     void test_backslash_in_directive_name();
     void test_backslash_in_string();
     void test_backslash_result_line_alignment();
     // group B: strings & characters
-    void test_comment_markers_inside_string();
-    void test_escaped_quote_in_string();
-    void test_char_literals();
-    void test_quote_inside_comment();
-    void test_raw_string_basic();
-    void test_raw_string_delimiter();
-    void test_raw_string_with_comment_markers();
-    void test_raw_string_multiline();
-    void test_raw_string_after_identifier();
     void test_macro_not_expanded_in_string();
     void test_raw_string_pipeline_canary();
     void test_raw_string_macro_not_expanded();

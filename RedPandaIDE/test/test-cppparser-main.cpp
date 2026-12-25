@@ -9,6 +9,7 @@
 #include "test_cpppreprocessor_include.h"
 #include "test_cpptokenizer.h"
 #include "test_unifiedtokenmodel.h"
+#include "test_unifiedsourcecursor.h"
 #include "test_cppdeclarationparser.h"
 #include "test_cppstatementbuilder.h"
 #include "test_cpptyperesolver.h"
@@ -64,6 +65,7 @@ int main(int argc, char *argv[])
     runTestSuite<TestCppPreprocessorInclude>(suite, argc, argv, status);
     runTestSuite<TestCppTokenizer>(suite, argc, argv, status);
     runTestSuite<TestUnifiedTokenModel>(suite, argc, argv, status);
+    runTestSuite<TestUnifiedSourceCursor>(suite, argc, argv, status);
     runTestSuite<TestCppDeclarationParser>(suite, argc, argv, status);
     runTestSuite<TestCppStatementBuilder>(suite, argc, argv, status);
     runTestSuite<TestCppTypeResolver>(suite, argc, argv, status);

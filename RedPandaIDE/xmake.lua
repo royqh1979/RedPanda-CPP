@@ -98,6 +98,7 @@ target("RedPandaIDE")
         "src/parser/unifiedtoken.cpp",
         "src/parser/unifiedsourcemanager.cpp",
         "src/parser/unifiedtokenbuffer.cpp",
+        "src/parser/unifiedsourcecursor.cpp",
         "src/parser/cppdeclarationparser.cpp",
         "src/parser/cppsyntaxparser.cpp",
         "src/parser/cppstatementbuilder.cpp",

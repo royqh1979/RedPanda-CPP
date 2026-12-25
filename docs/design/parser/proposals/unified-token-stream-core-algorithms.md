@@ -59,7 +59,7 @@ include metadata
 - 宏 replacement Token 引用步骤 1 新 `UnifiedDefine` 自己拥有的 replacement 文本；步骤 1 只建立自持文本模型，步骤 3 编译 replacement Token，不修改旧生产 Define。
 - 跨行拼接的标识符/宏名、字符串化和粘贴等无法直接引用单行的生成期 spelling，由 Session 持有 QString。raw string 在扫描时定位起止 delimiter 并推进物理位置，其 Token spelling 保留完整原始字面量文本：单行 raw string 可直接引用源行视图，跨行 raw string 以 `\n` 连接各行后由 Session 持有 QString。
 - 前导空白同样优先引用原始行；只有合成空白才需要 Session 所有文本。空白 view 必须保留精确长度和内容。`UnifiedSourceCursor` 另为每个访问过的物理行记录 `UnifiedSourceLineLayout{physicalLine,trailingWhitespace}`；空白-only 行的全部空白和没有行尾空白段的拼接后续行由此表达，不生成完整清理后 QStringList。
-- 空白段采用延迟提交：从上个 Token 后按源顺序暂存真实空格/Tab 和每个块注释的一个分隔空格；同一 logicalLine 遇到下一 Token 时全部按序成为其 leadingWhitespace，遇未拼接换行或 EOF 时成为对应物理行 trailingWhitespace。注释与下一 Token 同逻辑行时不重复记 trailing；跨未拼接换行或到 EOF 时，注释空格记在 `/*` 起始物理行 trailing，后随 Token leading 只含闭合后本行真实空格/Tab。
+- 空白段采用延迟提交：从上个 Token 后按源顺序暂存真实空格/Tab 和每个块注释的一个分隔空格；同一 logicalLine 遇到下一 Token 时全部按序成为其 leadingWhitespace，遇未拼接换行或 EOF 时成为对应物理行 trailingWhitespace。注释与下一 Token 同逻辑行时不重复记 trailing；跨未拼接换行或到 EOF 时，注释空格随暂存空白提交到该逻辑行在未拼接换行/EOF 处结束所在的物理行 trailing（未跨拼接时该行即 `/*` 起始行；若注释内部先拼接再跨未拼接换行，则为实际提交离开的那一物理行），后随 Token leading 只含闭合后本逻辑行新暂存的真实空格/Tab。
 - 同一物理行的多个 trailing 段按出现顺序拼接，已归入后随 Token leading 的段不再进入 trailing，保证每段只记录一次。Token 后真实空格再开跨行注释时二者累计；`//` 不增加空格，但其前真实空格保留。
 - 凡因注释或行拼接导致前导空白在原始行中不连续的，该空白视为合成文本由 Session 持有，不得引用跨越注释文本或换行的原始行范围。例如 `S(a /* c */ b)` 中 `b` 的前导空白来自注释产生的逻辑分隔空白，是合成文本。
 - Statement 创建时从 Token spelling 按值取得自己的 QString，不保存 SourceFile/Define/Session 视图。
@@ -96,7 +96,7 @@ RawString
 6. 在 Normal 中处理引号、raw prefix 和转义状态。
 7. 返回逻辑字符及其物理 SourceLocation、逻辑输出行。
 
-多行块注释后的 BOL 按物理换行恢复；不能因注释跨行而丢失后续 `#` 的 BOL 身份。若 Token spelling 因行拼接而在原始文件中不连续，只把该 Token 的 spelling 合成到 Session 持有 QString，不能直接用包含反斜杠/换行的原始范围查宏或显示。
+多行块注释后的 BOL 按物理换行恢复；不能因注释跨行而丢失后续 `#` 的 BOL 身份。若 Token spelling 因行拼接而在原始文件中不连续，只把该 Token 的 spelling 合成到 Session 持有 QString，不能直接用包含反斜杠/换行的原始范围查宏或显示。实现时 SourceCursor 的所有扫描循环（含 `//` 延续、块注释闭合、raw 内容、UDL、数字起点）统一在迭代判定前先执行 `skipSplices()`，多字符前瞻统一经跳过拼接的逻辑单元接口，禁止各状态各自只按单物理行处理（测试映射见接口文档 §5.4.8）。
 
 ### 4.3 指令识别与单遍消费
 

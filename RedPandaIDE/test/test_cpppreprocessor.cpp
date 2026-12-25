@@ -17,27 +17,6 @@ TestCppPreprocessor::TestCppPreprocessor(QObject *parent):
 
 }
 
-void TestCppPreprocessor::test_combine_lines_ending_with_backslash()
-{
-    QStringList text1 = readFileToLines("resources/preprocessor-backslashes-1.cpp");
-    QStringList text2 = readFileToLines("resources/preprocessor-backslashes-1-result.cpp");
-    QVERIFY(!text1.isEmpty());
-    QVERIFY(!text2.isEmpty());
-    CppPreprocessor::combineLinesEndingWithBackslash(text1);
-    QCOMPARE(text1,text2);
-
-}
-
-void TestCppPreprocessor::test_replace_comments_with_space_char()
-{
-    QStringList text1 = readFileToLines("resources/preprocessor-comments-1.cpp");
-    QStringList text2 = readFileToLines("resources/preprocessor-comments-1-result.cpp");
-    QVERIFY(!text1.isEmpty());
-    QVERIFY(!text2.isEmpty());
-    CppPreprocessor::replaceCommentsBySpaceChar(text1);
-    QCOMPARE(text1,text2);
-}
-
 void TestCppPreprocessor::test_macro_replace_1()
 {
     CppPreprocessor preprocessor;
@@ -422,41 +401,6 @@ QStringList TestCppPreprocessor::preprocessContent(CppPreprocessor &p, CppPrepro
     return session.result;
 }
 
-void TestCppPreprocessor::test_combine_backslash_trailing_space()
-{
-    // Current behavior is intentionally lenient: a backslash followed by
-    // trailing spaces still splices the lines (the C standard requires the
-    // backslash to be immediately followed by newline).
-    QStringList text{"abc\\  ", "def"};
-    CppPreprocessor::combineLinesEndingWithBackslash(text);
-    QCOMPARE(text, QStringList({"abcdef", ""}));
-}
-
-void TestCppPreprocessor::test_combine_backslash_multiple()
-{
-    QStringList text{"a\\", "b\\", "c"};
-    CppPreprocessor::combineLinesEndingWithBackslash(text);
-    QCOMPARE(text, QStringList({"abc", "", ""}));
-}
-
-void TestCppPreprocessor::test_combine_backslash_last_line()
-{
-    // Backslash on the last line: nothing to merge with, line kept as-is.
-    QStringList text{"abc\\"};
-    CppPreprocessor::combineLinesEndingWithBackslash(text);
-    QCOMPARE(text, QStringList({"abc\\"}));
-}
-
-void TestCppPreprocessor::test_combine_backslash_in_block_comment()
-{
-    // Line splicing happens before comment removal, so a block comment
-    // split by a line continuation stays intact.
-    QStringList text{"/* com\\", "ment */ int x;"};
-    CppPreprocessor::combineLinesEndingWithBackslash(text);
-    CppPreprocessor::replaceCommentsBySpaceChar(text);
-    QCOMPARE(text, QStringList({"  int x;", ""}));
-}
-
 void TestCppPreprocessor::test_backslash_in_directive_name()
 {
     // Line splicing happens before directive parsing, so even the directive
@@ -497,122 +441,6 @@ void TestCppPreprocessor::test_backslash_result_line_alignment()
                  "",
                  "int c;"}));
     QCOMPARE(result.count(), 1 + src.count());
-}
-
-void TestCppPreprocessor::test_comment_markers_inside_string()
-{
-    // Comment markers inside string literals must not start a comment.
-    QStringList text{
-        "const char* a = \"http://example\";",
-        "const char* b = \"x/*y\";",
-        "int c; // trailing"};
-    CppPreprocessor::replaceCommentsBySpaceChar(text);
-    QCOMPARE(text, QStringList({
-                "const char* a = \"http://example\";",
-                "const char* b = \"x/*y\";",
-                "int c; "}));
-}
-
-void TestCppPreprocessor::test_escaped_quote_in_string()
-{
-    // An escaped quote must not terminate the string literal.
-    QStringList text{
-        "const char* s = \"a\\\"b\"; // c",
-        "int x;"};
-    CppPreprocessor::replaceCommentsBySpaceChar(text);
-    QCOMPARE(text, QStringList({
-                "const char* s = \"a\\\"b\"; ",
-                "int x;"}));
-}
-
-void TestCppPreprocessor::test_char_literals()
-{
-    QStringList text{
-        "char a = '\\'';",
-        "char b = '\\\\';",
-        "char c = '\\n';",
-        "int d = 'ab'; // x"};
-    CppPreprocessor::replaceCommentsBySpaceChar(text);
-    QCOMPARE(text, QStringList({
-                "char a = '\\'';",
-                "char b = '\\\\';",
-                "char c = '\\n';",
-                "int d = 'ab'; "}));
-}
-
-void TestCppPreprocessor::test_quote_inside_comment()
-{
-    // A quote inside a block comment must not start a string literal.
-    QStringList text{"/* \" */ int x; // y"};
-    CppPreprocessor::replaceCommentsBySpaceChar(text);
-    QCOMPARE(text, QStringList({"  int x; "}));
-}
-
-void TestCppPreprocessor::test_raw_string_basic()
-{
-    // The raw-string state terminates at the closing )delimiter"
-    // sequence; comments after the raw string are stripped.
-    QStringList text{
-        "const char* s = R\"(x)\"; // trailing",
-        "int y; // also kept"};
-    CppPreprocessor::replaceCommentsBySpaceChar(text);
-    QCOMPARE(text, QStringList({
-                "const char* s = R\"(x)\"; ",
-                "int y; "}));
-}
-
-void TestCppPreprocessor::test_raw_string_delimiter()
-{
-    // A custom delimiter is honored: the string only terminates at
-    // )delim", so ')' alone does not close it.
-    QStringList text{
-        "const char* s = R\"delim(a ) still)delim\"; // c",
-        "int y;"};
-    CppPreprocessor::replaceCommentsBySpaceChar(text);
-    QCOMPARE(text, QStringList({
-                "const char* s = R\"delim(a ) still)delim\"; ",
-                "int y;"}));
-}
-
-void TestCppPreprocessor::test_raw_string_with_comment_markers()
-{
-    // Comment-looking text inside a raw string is not a comment.
-    // (Passes today, though only because the raw-string state never
-    // terminates - see test_raw_string_basic.)
-    QStringList text{
-        "const char* s = R\"(a // not a comment)\";"};
-    CppPreprocessor::replaceCommentsBySpaceChar(text);
-    QCOMPARE(text, QStringList({
-                "const char* s = R\"(a // not a comment)\";"}));
-}
-
-void TestCppPreprocessor::test_raw_string_multiline()
-{
-    // The raw-string state spans lines and terminates at the closing
-    // sequence; comments after it are stripped.
-    QStringList text{
-        "const char* s = R\"(multi",
-        "line)\";",
-        "int z; // c"};
-    CppPreprocessor::replaceCommentsBySpaceChar(text);
-    QCOMPARE(text, QStringList({
-                "const char* s = R\"(multi",
-                "line)\";",
-                "int z; "}));
-}
-
-void TestCppPreprocessor::test_raw_string_after_identifier()
-{
-    // A bare R"..." starts a raw string; an 'R' inside an identifier
-    // (COLORR) does not, and the regular string after it is handled
-    // normally (its comment is stripped).
-    QStringList text{
-        "const char* a = R\"(x)\";",
-        "const char* b = COLORR\"(y)\"; // c"};
-    CppPreprocessor::replaceCommentsBySpaceChar(text);
-    QCOMPARE(text, QStringList({
-                "const char* a = R\"(x)\";",
-                "const char* b = COLORR\"(y)\"; "}));
 }
 
 void TestCppPreprocessor::test_macro_not_expanded_in_string()

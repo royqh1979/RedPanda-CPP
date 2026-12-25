@@ -12,7 +12,7 @@
   - `TestCppPreprocessorInclude`：78 槽位全部通过（含数据驱动 `direct`/`indirect` 分支和新增跨 Session Replay 槽位）；
   - `TestCppParser::test_macro_generated_declaration_location` 与 `test_macro_location_in_system_header_ancestor`（均新增/扩充）通过；
   - `test-cppparser` 整个 CTest 目标全量通过（未删减其它套件）。
-- 当前断言规模未减少：所有原测试槽位均在运行。仍引用旧静态/私有接口或 PpTokenizer/PpExpander 私有结构的旧断言按第 4 节映射表保留到对应新组件测试就绪，再按表替换并移除旧断言；映射关系在本阶段先行固定，不在实现后反推。
+- 阶段 0 完成时断言规模未减少：当时所有原测试槽位均在运行（步骤 2 起的私有槽位等价退役按 §4 与接口文档 §8 执行）。仍引用旧静态/私有接口或 PpTokenizer/PpExpander 私有结构的旧断言按第 4 节映射表保留到对应新组件测试就绪，再按表替换并移除旧断言；映射关系在本阶段先行固定，不在实现后反推。
 
 ## 1. 生产消费者审计（代码核实）
 
@@ -115,6 +115,8 @@
 
 ### 4.1 `TestCppPreprocessor`（原 68 槽位 + 新增 9 槽位 = 77）
 
+> 步骤 2 更新：新组件测试 `TestUnifiedTokenModel`、`TestUnifiedSourceCursor` 已落地通过，下列映射中的 15 个旧静态辅助槽位（`combineLinesEndingWithBackslash`/`replaceCommentsBySpaceChar` 等私有词法表征）已按详细接口文档 §8.2 等价退役；当前 `TestCppPreprocessor` 为 **62 槽位**（永久公开管线契约与宏场景全部保留）。各表保留原映射记录备查。
+
 **A 组：已直接切换到 `expectResultSnapshot`（同时断言精确行布局与完整 TokenSnapshot）的原槽位（19 个）**
 
 `test_macro_replace_1`、`test_macro_replace_6`、`test_macro_replace_7`、`test_macro_replace_8`（仍过滤 `#include` 边界行后与各自 `*-result.cpp` golden 比较）、`test_backslash_in_directive_name`、`test_backslash_in_string`、`test_backslash_result_line_alignment`（另保留行数断言）、`test_raw_string_pipeline_canary`、`test_raw_string_macro_not_expanded`、`test_nested_branches`（另保留 `isLineVisible` 断言）、`test_define_in_false_branch`、`test_multiline_macro_call_in_true_branch`、`test_multiline_macro_call_in_false_branch`、`test_unbalanced_directives`、`test_elifdef_elifndef_supported`、`test_elifdef_elifndef_unsupported`、`test_elifdef_cpp23_detection`、`test_undef_local`、`test_leading_space_directive`、`test_unicode_and_dollar_macros` 中的管线部分，以及 `test_conditional1_resource`（`cpp23`/`legacy` 两个 golden 文件均同时做行布局和 TokenSnapshot 比较）。
@@ -160,6 +162,8 @@
 
 `test_pptoken.cpp` 在阶段 0 保留并全部通过；右侧映射断言已存在或在第 5 节固定。删除 PpTokenizer 前必须逐行勾销并运行右侧测试：
 
+> 步骤 2 更新：下表中 25 个纯词法槽位已由 `TestUnifiedSourceCursor`（P-SC）等价替代并退役；`TestPpTokenizer` 当前保留 `test_split_macro_params`、`test_compile_replacement_list` **2 槽位**（含 `dumpRepl` 辅助）至步骤 3 P-MACRO-01 就绪后处理。
+
 | PpTokenizer 槽位 | 映射到稳定契约（已运行或第 5 节固定） |
 | --- | --- |
 | `test_words_and_punct` | 已运行：`expectResultSnapshot` 各用例（`kind`/`text`/`leadingWhitespace`） |
@@ -180,7 +184,7 @@
 | `test_start_position_and_line_text` | P-SC-15（从第 2 行开始扫描时 `line/ch` 物理坐标和 `atBol`；替代 `lineText` 对私有缓冲的访问） |
 | `test_prefix_before` | 已运行：`TokenItem::leadingWhitespace`（`TestPreprocessorSnapshot`）+ 前置 Token 序列由 TokenSnapshot 前缀给出 |
 | `test_location_materialization` | P-SC-16（非 BMP Deseret 列按 UTF-16 code unit 计数、raw string 与字面量 suffix 的整体 spelling 一致性） |
-| `test_end_of_input_is_stable_and_predicates` | 新 Buffer 的 `atEnd()`/末尾只读性由 P-BUF-01 覆盖；词法 `isCppIdStartChar`/`isCppIdPartChar` 由 `TestPpTokenizer::test_unicode_and_dollar_identifiers` 和 P-SC-06 覆盖 |
+| `test_end_of_input_is_stable_and_predicates` | 新 Buffer 的 `atEnd()`/末尾只读性由 P-BUF-01 覆盖；词法 `isCppIdStartChar`/`isCppIdPartChar` 接口由 P-SC-06/P-SC-16 统一覆盖（该旧私有槽位已在步骤 2 退役） |
 | `test_split_macro_params` | 已运行：参数列表宏展开行为（`F( a , b )`、`...`、`fmt, ...` 等在 `test_macro_engine_*`）；纯切分边界（空列表、`,` 双空参、`void(*b)(int)` 不拆逗号）固定在 P-MACRO-01 的 define 编译器参数列表契约 |
 | `test_compile_replacement_list` | 已运行：由对应宏展开结果断言逐项覆盖（见下），替代对私有 `ReplToken` 数组的直接比较 |
 
@@ -239,7 +243,7 @@
 - **P-SC-13** `{"\"abc\\x","'x\\y"}` 分别产生不跨行的 str/chr；为承接旧 `test_unterminated_escape`，再以单物理行 `"abc\` 和 `'x\` 分别扫描到 EOF，spelling 包含末尾反斜杠。两个末尾反斜杠输入不得放成相邻两行，否则按统一阶段 2 规则必须先拼接。
 - **P-SC-14** `R"()"`、`{"R\"(a","","b)\""}`、`{"R\"(abc","def"}` 各产生一个 StringLiteral，spelling 分别为 `R"()"`、`R"(a\n\nb)"`、`R"(abc\ndef"`；后两者 EOF position 分别为 `(2,3)`、`(1,3)`。
 - **P-SC-15** 从 `(1,2)` 扫描 `{"skip","  int x"}`：`int(1,2)` 的 leadingWhitespace 为空、atBol=true，`x(1,6)` 的 leadingWhitespace 为一个空格、atBol=false；不回读第 0 行，EOF position 为 `(1,7)`。atBol 从指定扫描偏移所开始的逻辑扫描行计算。
-- **P-SC-16** Deseret 后空格再写 `x` 时 x 的 ch=3；Deseret+`value` 后 x 的 ch=8。`{"R\"tag(first","second)tag\"; int after;"}` 中 raw spelling 以 `\n` 连接，`;`、`int`、`after` 分别位于 `(1,11)`、`(1,13)`、`(1,17)`。
+- **P-SC-16** Deseret 后空格再写 `x` 时 x 的 ch=3；Deseret+`value` 后 x 的 ch=8。`{"R\"tag(first","second)tag\"; int after;"}` 中 raw spelling 以 `\n` 连接，`;`、`int`、`after` 和语句末尾的 `;` 分别位于 `(1,11)`、`(1,13)`、`(1,17)`、`(1,22)`（str 的 logicalLine 为 0，后四个代码 Token 的 logicalLine 均为 1）。
 
 > 本节编号与详细接口文档第 7 节一一对应。步骤 2 不再保留“实现时再核对”的悬空预期；退役槽位与映射见详细接口文档第 8 节。
 
