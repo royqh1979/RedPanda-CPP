@@ -2,6 +2,9 @@
 #include "preprocessor_snapshot.h"
 #include "src/parser/cpppreprocessor.h"
 #include "src/parser/unifiedtoken.h"
+#include "src/parser/unifiedmacroengine.h"
+#include "src/parser/unifiedsourcecursor.h"
+#include "src/parser/unifiedconditionevaluator.h"
 #include "qt_utils/utils.h"
 #include <QTest>
 
@@ -12,6 +15,53 @@ void expectResultSnapshot(const PreprocessorTest::PreprocessSnapshot &actual,
     PreprocessorTest::expectPreprocessLines(actual, expectedLines);
 }
 
+
+}
+
+QString TestCppPreprocessor::expandMacrosUnified(CppPreprocessor &p, const QString &text)
+{
+    CppPreprocessor::Session s;
+    s.defines = p.hardDefines();
+    for (const PDefine &d : s.defines)
+        s.macroIndex.insert(d->name, d);
+    SourceManager pool;
+    const QStringList lines{text};
+    UnifiedSourceCursor cursor(pool, lines, QString());
+    QVector<UnifiedToken> input;
+    while (const UnifiedToken *t = cursor.nextToken())
+        input.append(*t);
+    UnifiedMacroEngine engine(pool, [&s](QStringView name) -> PDefine {
+        return s.macroIndex.value(name, PDefine());
+    });
+    engine.setCompilerType(p.parsingOptions().compilerType);
+    QString out;
+    for (const UnifiedToken &t : engine.expandTokens(std::move(input))) {
+        out.append(t.leadingSpace);
+        out.append(t.text);
+    }
+    return out.trimmed();
+}
+
+bool TestCppPreprocessor::evalConditionUnified(CppPreprocessor &p, const QString &expr)
+{
+    CppPreprocessor::Session s;
+    s.defines = p.hardDefines();
+    for (const PDefine &d : s.defines)
+        s.macroIndex.insert(d->name, d);
+    SourceManager pool;
+    const QStringList lines{expr};
+    UnifiedSourceCursor cursor(pool, lines, QString());
+    QVector<UnifiedToken> input;
+    while (const UnifiedToken *t = cursor.nextToken())
+        input.append(*t);
+    UnifiedMacroEngine engine(pool, [&s](QStringView name) -> PDefine {
+        return s.macroIndex.value(name, PDefine());
+    });
+    engine.setCompilerType(p.parsingOptions().compilerType);
+    UnifiedConditionTokenCursor condCursor(engine, input);
+    UnifiedConditionEvaluator ev(condCursor);
+    qlonglong value = 0;
+    return ev.evaluate(value) && ev.atEnd() && value != 0;
 }
 
 TestCppPreprocessor::TestCppPreprocessor(QObject *parent):
@@ -45,9 +95,9 @@ void TestCppPreprocessor::test_macro_replace_2()
     preprocessor.addHardDefineByLine("#define EXAMPLE_()  EXAMPLE");
     preprocessor.addHardDefineByLine("#define EXAMPLE(n)  EXAMPLE_ EMPTY()(n-1) (n)");
     QCOMPARE("EXAMPLE_ ()(5-1) (5)",
-             preprocessor.expandMacros("EXAMPLE(5)"));
+             expandMacrosUnified(preprocessor, "EXAMPLE(5)"));
     QCOMPARE("EXAMPLE_ ()(5-1-1) (5-1) (5)",
-             preprocessor.expandMacros("SCAN(EXAMPLE(5))"));
+             expandMacrosUnified(preprocessor, "SCAN(EXAMPLE(5))"));
 }
 
 void TestCppPreprocessor::test_macro_replace_3()
@@ -55,7 +105,7 @@ void TestCppPreprocessor::test_macro_replace_3()
     CppPreprocessor preprocessor;
     preprocessor.addHardDefineByLine("#define TEST 123");
     QCOMPARE("ttt 123 123",
-             preprocessor.expandMacros("ttt TEST TEST"));
+             expandMacrosUnified(preprocessor, "ttt TEST TEST"));
 }
 
 void TestCppPreprocessor::test_macro_replace_4()
@@ -64,9 +114,9 @@ void TestCppPreprocessor::test_macro_replace_4()
     preprocessor.addHardDefineByLine("#define N TEST");
     preprocessor.addHardDefineByLine("#define TEST N");
     QCOMPARE("ttt TEST TEST",
-             preprocessor.expandMacros("ttt TEST TEST"));
+             expandMacrosUnified(preprocessor, "ttt TEST TEST"));
     QCOMPARE("ttt N N",
-             preprocessor.expandMacros("ttt N N"));
+             expandMacrosUnified(preprocessor, "ttt N N"));
 }
 
 void TestCppPreprocessor::test_macro_replace_5()
@@ -75,7 +125,7 @@ void TestCppPreprocessor::test_macro_replace_5()
     preprocessor.addHardDefineByLine("#define NNN 123");
     preprocessor.addHardDefineByLine("#define TEST NNN");
     QCOMPARE("ttt 123 123",
-             preprocessor.expandMacros("ttt TEST TEST"));
+             expandMacrosUnified(preprocessor, "ttt TEST TEST"));
 }
 
 void TestCppPreprocessor::test_macro_replace_6()
@@ -137,100 +187,100 @@ void TestCppPreprocessor::test_replace_macros_in_constant_expression_1()
     preprocessor.addHardDefineByLine("#define __GNUC__ 15");
     preprocessor.addHardDefineByLine("#define __GNUC_MINOR__ 3");
     preprocessor.addHardDefineByLine("#define __MINGW_GNUC_PREREQ(major, minor) (__GNUC__ > (major) || (__GNUC__ == (major) && __GNUC_MINOR__ >= (minor)))");
-    QVERIFY(preprocessor.evaluateIf("__cplusplus == 201703L"));
-    QVERIFY(!preprocessor.evaluateIf("__cplusplus > 201703L"));
-    QVERIFY(preprocessor.evaluateIf("defined(__cplusplus)"));
-    QVERIFY(preprocessor.evaluateIf("defined __cplusplus"));
-    QVERIFY(preprocessor.evaluateIf("defined(__has_builtin)"));
-    QVERIFY(preprocessor.evaluateIf("defined(__has_include)"));
-    QVERIFY(!preprocessor.evaluateIf("defined(__has_feature)"));
-    QVERIFY(!preprocessor.evaluateIf("defined(__building_module)"));
-    QVERIFY(!preprocessor.evaluateIf("defined(__cplus)"));
-    QVERIFY(!preprocessor.evaluateIf("defined __cplus"));
-    QVERIFY(!preprocessor.evaluateIf("__has_builtin(__builtin_is_constant_evaluated)"));
-    QVERIFY(!preprocessor.evaluateIf("__has_builtin(__is_trivially_destructible)"));
-    QVERIFY(preprocessor.evaluateIf("__has_builtin(__is_aggregate)"));
-    QVERIFY(preprocessor.evaluateIf("__has_builtin(__has_unique_object_representations)"));
-    QVERIFY(preprocessor.evaluateIf("__has_builtin(__builtin_launder)"));
+    QVERIFY(evalConditionUnified(preprocessor, "__cplusplus == 201703L"));
+    QVERIFY(!evalConditionUnified(preprocessor, "__cplusplus > 201703L"));
+    QVERIFY(evalConditionUnified(preprocessor, "defined(__cplusplus)"));
+    QVERIFY(evalConditionUnified(preprocessor, "defined __cplusplus"));
+    QVERIFY(evalConditionUnified(preprocessor, "defined(__has_builtin)"));
+    QVERIFY(evalConditionUnified(preprocessor, "defined(__has_include)"));
+    QVERIFY(!evalConditionUnified(preprocessor, "defined(__has_feature)"));
+    QVERIFY(!evalConditionUnified(preprocessor, "defined(__building_module)"));
+    QVERIFY(!evalConditionUnified(preprocessor, "defined(__cplus)"));
+    QVERIFY(!evalConditionUnified(preprocessor, "defined __cplus"));
+    QVERIFY(!evalConditionUnified(preprocessor, "__has_builtin(__builtin_is_constant_evaluated)"));
+    QVERIFY(!evalConditionUnified(preprocessor, "__has_builtin(__is_trivially_destructible)"));
+    QVERIFY(evalConditionUnified(preprocessor, "__has_builtin(__is_aggregate)"));
+    QVERIFY(evalConditionUnified(preprocessor, "__has_builtin(__has_unique_object_representations)"));
+    QVERIFY(evalConditionUnified(preprocessor, "__has_builtin(__builtin_launder)"));
     CppPreprocessor wrapped;
     wrapped.addHardDefineByLine("#define __GNUC__ 15");
     wrapped.addHardDefineByLine("#define _GLIBCXX_HAS_BUILTIN(B) __has_builtin(B)");
-    QVERIFY(wrapped.evaluateIf("_GLIBCXX_HAS_BUILTIN(__is_aggregate)"));
+    QVERIFY(evalConditionUnified(wrapped, "_GLIBCXX_HAS_BUILTIN(__is_aggregate)"));
     preprocessor.addHardDefineByLine("#define __clang__ 1");
-    QVERIFY(preprocessor.evaluateIf("defined(__has_feature)"));
-    QVERIFY(preprocessor.evaluateIf("defined(__building_module)"));
-    QVERIFY(preprocessor.evaluateIf(
+    QVERIFY(evalConditionUnified(preprocessor, "defined(__has_feature)"));
+    QVERIFY(evalConditionUnified(preprocessor, "defined(__building_module)"));
+    QVERIFY(evalConditionUnified(preprocessor,
                 "!defined(offsetof) || (__has_feature(modules) && !__building_module(_Builtin_stddef))"));
-    QVERIFY(preprocessor.evaluateIf("__has_builtin(__is_trivially_destructible)"));
-    QVERIFY(preprocessor.evaluateIf("__has_builtin(__add_lvalue_reference)"));
-    QVERIFY(!preprocessor.evaluateIf("__has_builtin(__unknown_builtin)"));
+    QVERIFY(evalConditionUnified(preprocessor, "__has_builtin(__is_trivially_destructible)"));
+    QVERIFY(evalConditionUnified(preprocessor, "__has_builtin(__add_lvalue_reference)"));
+    QVERIFY(!evalConditionUnified(preprocessor, "__has_builtin(__unknown_builtin)"));
 }
 
 void TestCppPreprocessor::test_evaluate_constant_expression_1()
 {
     CppPreprocessor preprocessor;
-    QCOMPARE(preprocessor.evaluateIf("0(0)"),false);
-    QCOMPARE(preprocessor.evaluateIf("1 && !1 && !0    && !0"),false);
-    QCOMPARE(preprocessor.evaluateIf("1&& (8* 4) <= 32"), true);
-    QCOMPARE(preprocessor.evaluateIf("1&& (8* 4) == 32"), true);
-    QCOMPARE(preprocessor.evaluateIf("0 || 1"), true);
-    QCOMPARE(preprocessor.evaluateIf("1 || 0"), true);
-    QCOMPARE(preprocessor.evaluateIf("1 || 1"), true);
-    QCOMPARE(preprocessor.evaluateIf("0 || 0"), false);
-    QCOMPARE(preprocessor.evaluateIf("(0 || 1) && 1"), true);
-    QCOMPARE(preprocessor.evaluateIf("(1 || 0) && 1"), true);
-    QCOMPARE(preprocessor.evaluateIf("(1 || 1) && 1"), true);
-    QCOMPARE(preprocessor.evaluateIf("(0 || 0) && 1"), false);
-    QCOMPARE(preprocessor.evaluateIf("1 && (0 || 1)"), true);
-    QCOMPARE(preprocessor.evaluateIf("1 && (1 || 0)"), true);
-    QCOMPARE(preprocessor.evaluateIf("1 && (1 || 1)"), true);
-    QCOMPARE(preprocessor.evaluateIf("1 && (0 || 0)"), false);
-    QCOMPARE(preprocessor.evaluateIf("0 && 1"), false);
-    QCOMPARE(preprocessor.evaluateIf("1 && 0"), false);
-    QCOMPARE(preprocessor.evaluateIf("1 && 1"), true);
-    QCOMPARE(preprocessor.evaluateIf("0 && 0"), false);
-    QCOMPARE(preprocessor.evaluateIf("(0 && 1) || 0"), false);
-    QCOMPARE(preprocessor.evaluateIf("(1 && 0) || 0"), false);
-    QCOMPARE(preprocessor.evaluateIf("(1 && 1) || 0"), true);
-    QCOMPARE(preprocessor.evaluateIf("(0 && 0) || 0"), false);
-    QCOMPARE(preprocessor.evaluateIf("0 || (0 && 1)"), false);
-    QCOMPARE(preprocessor.evaluateIf("0 || (1 && 0)"), false);
-    QCOMPARE(preprocessor.evaluateIf("0 || (1 && 1)"), true);
-    QCOMPARE(preprocessor.evaluateIf("0 || (0 && 0)"), false);
-    QCOMPARE(preprocessor.evaluateIf("!0"), true);
-    QCOMPARE(preprocessor.evaluateIf("!1"), false);
-    QCOMPARE(preprocessor.evaluateIf("8*4 == 32"), true);
-    QCOMPARE(preprocessor.evaluateIf("8*4 >= 32"), true);
-    QCOMPARE(preprocessor.evaluateIf("8*4 <= 32"), true);
-    QCOMPARE(preprocessor.evaluateIf("8*4 < 32"), false);
-    QCOMPARE(preprocessor.evaluateIf("8*4 > 32"), false);
-    QCOMPARE(preprocessor.evaluateIf("8*4 != 32"), false);
-    QCOMPARE(preprocessor.evaluateIf("0x10 > 15"), true);
-    QCOMPARE(preprocessor.evaluateIf("0x10 == 16"), true);
-    QCOMPARE(preprocessor.evaluateIf("0x10 < 17"), true);
-    QCOMPARE(preprocessor.evaluateIf("0x10L == 16"), true);
-    QCOMPARE(preprocessor.evaluateIf("0x10UL == 16"), true);
-    QCOMPARE(preprocessor.evaluateIf("0x10LL == 16"), true);
-    QCOMPARE(preprocessor.evaluateIf("0x10ULL == 16"), true);
-    QCOMPARE(preprocessor.evaluateIf("010 > 7"), true);
-    QCOMPARE(preprocessor.evaluateIf("010 == 8"), true);
-    QCOMPARE(preprocessor.evaluateIf("010 < 9"), true);
-    QCOMPARE(preprocessor.evaluateIf("010L == 8"), true);
-    QCOMPARE(preprocessor.evaluateIf("010UL == 8"), true);
-    QCOMPARE(preprocessor.evaluateIf("010LL == 8"), true);
-    QCOMPARE(preprocessor.evaluateIf("010ULL == 8"), true);
-    QCOMPARE(preprocessor.evaluateIf("(15> (14) || (15== (14) && 3>= (15)))"), true);
-    QCOMPARE(preprocessor.evaluateIf("(0 > 3 || (0 == 3 && 0 >= 1)) &&     !1  "), false);
-    QCOMPARE(preprocessor.evaluateIf("1?0:1"), false);
-    QCOMPARE(preprocessor.evaluateIf("0?0:1"), true);
-    QCOMPARE(preprocessor.evaluateIf("1?1:0"), true);
-    QCOMPARE(preprocessor.evaluateIf("0?1:0"), false);
-    QCOMPARE(preprocessor.evaluateIf("0 && 1 || 1"), true);
-    QCOMPARE(preprocessor.evaluateIf("0 && (1 || 1) || 1"), true);
-    QCOMPARE(preprocessor.evaluateIf("0 && 1 && 1 || 1"), true);
-    QCOMPARE(preprocessor.evaluateIf("1 || 0 && 0"), true);
-    QCOMPARE(preprocessor.evaluateIf("0 ? 0 : 1 ? 0 : 1"), false);
-    QCOMPARE(preprocessor.evaluateIf("1 ? 1 : 0 ? 0 : 1"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "0(0)"),false);
+    QCOMPARE(evalConditionUnified(preprocessor, "1 && !1 && !0    && !0"),false);
+    QCOMPARE(evalConditionUnified(preprocessor, "1&& (8* 4) <= 32"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "1&& (8* 4) == 32"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "0 || 1"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "1 || 0"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "1 || 1"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "0 || 0"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "(0 || 1) && 1"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "(1 || 0) && 1"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "(1 || 1) && 1"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "(0 || 0) && 1"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "1 && (0 || 1)"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "1 && (1 || 0)"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "1 && (1 || 1)"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "1 && (0 || 0)"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "0 && 1"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "1 && 0"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "1 && 1"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "0 && 0"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "(0 && 1) || 0"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "(1 && 0) || 0"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "(1 && 1) || 0"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "(0 && 0) || 0"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "0 || (0 && 1)"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "0 || (1 && 0)"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "0 || (1 && 1)"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "0 || (0 && 0)"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "!0"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "!1"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "8*4 == 32"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "8*4 >= 32"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "8*4 <= 32"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "8*4 < 32"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "8*4 > 32"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "8*4 != 32"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "0x10 > 15"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "0x10 == 16"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "0x10 < 17"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "0x10L == 16"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "0x10UL == 16"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "0x10LL == 16"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "0x10ULL == 16"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "010 > 7"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "010 == 8"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "010 < 9"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "010L == 8"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "010UL == 8"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "010LL == 8"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "010ULL == 8"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "(15> (14) || (15== (14) && 3>= (15)))"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "(0 > 3 || (0 == 3 && 0 >= 1)) &&     !1  "), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "1?0:1"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "0?0:1"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "1?1:0"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "0?1:0"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "0 && 1 || 1"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "0 && (1 || 1) || 1"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "0 && 1 && 1 || 1"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "1 || 0 && 0"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "0 ? 0 : 1 ? 0 : 1"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "1 ? 1 : 0 ? 0 : 1"), true);
 
 }
 
@@ -242,11 +292,11 @@ void TestCppPreprocessor::test_evaluate_constant_expression_2()
     preprocessor.addHardDefineByLine("#define __GNUC__ 15");
     preprocessor.addHardDefineByLine("#define __GNUC_MINOR__ 3");
     preprocessor.addHardDefineByLine("#define __MINGW_GNUC_PREREQ(major, minor) (__GNUC__ > (major) || (__GNUC__ == (major) && __GNUC_MINOR__ >= (minor)))");
-    QCOMPARE(preprocessor.evaluateIf("__MINGW_GNUC_PREREQ(14,15)"), true);
-    QCOMPARE(preprocessor.evaluateIf("__MINGW_GNUC_PREREQ(15,2)"), true);
-    QCOMPARE(preprocessor.evaluateIf("__MINGW_GNUC_PREREQ(15,3)"), true);
-    QCOMPARE(preprocessor.evaluateIf("__MINGW_GNUC_PREREQ(15,4)"), false);
-    QCOMPARE(preprocessor.evaluateIf("__MINGW_GNUC_PREREQ(16,0)"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "__MINGW_GNUC_PREREQ(14,15)"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "__MINGW_GNUC_PREREQ(15,2)"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "__MINGW_GNUC_PREREQ(15,3)"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "__MINGW_GNUC_PREREQ(15,4)"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "__MINGW_GNUC_PREREQ(16,0)"), false);
 }
 
 void TestCppPreprocessor::test_compare_cpp_version()
@@ -254,74 +304,74 @@ void TestCppPreprocessor::test_compare_cpp_version()
     CppPreprocessor preprocessor;
     preprocessor.resetForReuse();
     preprocessor.addHardDefineByLine("#define __cplusplus 199711L");
-    QCOMPARE(preprocessor.evaluateIf("defined(__cplusplus)"), true);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus >= 201103L"), false);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus >= 201402L"), false);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus >= 201703L"), false);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus >= 202002L"), false);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus > 202002L"), false);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus > 202302L"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "defined(__cplusplus)"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus >= 201103L"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus >= 201402L"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus >= 201703L"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus >= 202002L"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus > 202002L"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus > 202302L"), false);
 
     preprocessor.resetForReuse();
     preprocessor.addHardDefineByLine("#define __cplusplus 201103L");
-    QCOMPARE(preprocessor.evaluateIf("defined(__cplusplus)"), true);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus >= 201103L"), true);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus >= 201402L"), false);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus >= 201703L"), false);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus >= 202002L"), false);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus > 202002L"), false);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus > 202302L"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "defined(__cplusplus)"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus >= 201103L"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus >= 201402L"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus >= 201703L"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus >= 202002L"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus > 202002L"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus > 202302L"), false);
 
     preprocessor.resetForReuse();
     preprocessor.addHardDefineByLine("#define __cplusplus 201402L");
-    QCOMPARE(preprocessor.evaluateIf("defined(__cplusplus)"), true);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus >= 201103L"), true);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus >= 201402L"), true);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus >= 201703L"), false);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus >= 202002L"), false);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus > 202002L"), false);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus > 202302L"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "defined(__cplusplus)"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus >= 201103L"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus >= 201402L"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus >= 201703L"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus >= 202002L"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus > 202002L"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus > 202302L"), false);
 
     preprocessor.resetForReuse();
     preprocessor.addHardDefineByLine("#define __cplusplus 201703L");
-    QCOMPARE(preprocessor.evaluateIf("defined(__cplusplus)"), true);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus >= 201103L"), true);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus >= 201402L"), true);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus >= 201703L"), true);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus >= 202002L"), false);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus > 202002L"), false);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus > 202302L"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "defined(__cplusplus)"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus >= 201103L"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus >= 201402L"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus >= 201703L"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus >= 202002L"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus > 202002L"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus > 202302L"), false);
 
 
     preprocessor.resetForReuse();
     preprocessor.addHardDefineByLine("#define __cplusplus 202002L");
-    QCOMPARE(preprocessor.evaluateIf("defined(__cplusplus)"), true);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus >= 201103L"), true);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus >= 201402L"), true);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus >= 201703L"), true);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus >= 202002L"), true);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus > 202002L"), false);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus > 202302L"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "defined(__cplusplus)"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus >= 201103L"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus >= 201402L"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus >= 201703L"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus >= 202002L"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus > 202002L"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus > 202302L"), false);
 
     preprocessor.resetForReuse();
     preprocessor.addHardDefineByLine("#define __cplusplus 202302L");
-    QCOMPARE(preprocessor.evaluateIf("defined(__cplusplus)"), true);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus >= 201103L"), true);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus >= 201402L"), true);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus >= 201703L"), true);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus >= 202002L"), true);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus > 202002L"), true);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus > 202302L"), false);
+    QCOMPARE(evalConditionUnified(preprocessor, "defined(__cplusplus)"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus >= 201103L"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus >= 201402L"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus >= 201703L"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus >= 202002L"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus > 202002L"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus > 202302L"), false);
 
     preprocessor.resetForReuse();
     preprocessor.addHardDefineByLine("#define __cplusplus 202400L");
-    QCOMPARE(preprocessor.evaluateIf("defined(__cplusplus)"), true);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus >= 201103L"), true);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus >= 201402L"), true);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus >= 201703L"), true);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus >= 202002L"), true);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus > 202002L"), true);
-    QCOMPARE(preprocessor.evaluateIf("__cplusplus > 202302L"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "defined(__cplusplus)"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus >= 201103L"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus >= 201402L"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus >= 201703L"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus >= 202002L"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus > 202002L"), true);
+    QCOMPARE(evalConditionUnified(preprocessor, "__cplusplus > 202302L"), true);
 
 }
 
@@ -460,11 +510,11 @@ void TestCppPreprocessor::test_macro_not_expanded_in_string()
 {
     CppPreprocessor p;
     p.addHardDefineByLine("#define X 1");
-    QCOMPARE(p.expandMacros("const char* s = \"X\";"),
+    QCOMPARE(expandMacrosUnified(p, "const char* s = \"X\";"),
              "const char* s = \"X\";");
-    QCOMPARE(p.expandMacros("char c = 'X';"),
+    QCOMPARE(expandMacrosUnified(p, "char c = 'X';"),
              "char c = 'X';");
-    QCOMPARE(p.expandMacros("int a = X;"),
+    QCOMPARE(expandMacrosUnified(p, "int a = X;"),
              "int a = 1;");
 }
 
@@ -507,7 +557,7 @@ void TestCppPreprocessor::test_stringize_with_spaces()
     // become a single space).
     CppPreprocessor p;
     p.addHardDefineByLine("#define S(x) #x");
-    QCOMPARE(p.expandMacros("S(a  b)"), "\"a  b\"");
+    QCOMPARE(expandMacrosUnified(p, "S(a  b)"), "\"a  b\"");
 }
 
 void TestCppPreprocessor::test_stringize_escaping()
@@ -518,9 +568,9 @@ void TestCppPreprocessor::test_stringize_escaping()
     // deliberately left unexpanded.
     CppPreprocessor p;
     p.addHardDefineByLine("#define S(x) #x");
-    QCOMPARE(p.expandMacros("S(a\"b)"), "S(a\"b)");
-    QCOMPARE(p.expandMacros("S(a\\b)"), "\"a\\\\b\"");
-    QCOMPARE(p.expandMacros("S(\"q\")"), "\"\\\"q\\\"\"");
+    QCOMPARE(expandMacrosUnified(p, "S(a\"b)"), "S(a\"b)");
+    QCOMPARE(expandMacrosUnified(p, "S(a\\b)"), "\"a\\\\b\"");
+    QCOMPARE(expandMacrosUnified(p, "S(\"q\")"), "\"\\\"q\\\"\"");
 }
 
 void TestCppPreprocessor::test_token_paste_edges()
@@ -530,8 +580,8 @@ void TestCppPreprocessor::test_token_paste_edges()
     CppPreprocessor p;
     p.addHardDefineByLine("#define P(a) ##a");
     p.addHardDefineByLine("#define Q(a) a##");
-    QCOMPARE(p.expandMacros("P(x)"), "x");
-    QCOMPARE(p.expandMacros("Q(x)"), "x");
+    QCOMPARE(expandMacrosUnified(p, "P(x)"), "x");
+    QCOMPARE(expandMacrosUnified(p, "Q(x)"), "x");
 }
 
 void TestCppPreprocessor::test_token_paste_chain()
@@ -539,7 +589,7 @@ void TestCppPreprocessor::test_token_paste_chain()
     // Consecutive '##' operators chain the arguments together.
     CppPreprocessor p;
     p.addHardDefineByLine("#define CAT3(a,b,c) a##b##c");
-    QCOMPARE(p.expandMacros("CAT3(x,y,z)"), "xyz");
+    QCOMPARE(expandMacrosUnified(p, "CAT3(x,y,z)"), "xyz");
 }
 
 void TestCppPreprocessor::test_named_args_with_varargs()
@@ -547,7 +597,7 @@ void TestCppPreprocessor::test_named_args_with_varargs()
     // Named parameters and __VA_ARGS__ can be mixed.
     CppPreprocessor p;
     p.addHardDefineByLine("#define LOG(fmt, ...) printf(fmt, __VA_ARGS__)");
-    QCOMPARE(p.expandMacros("LOG(\"%d\", 1)"), "printf(\"%d\", 1)");
+    QCOMPARE(expandMacrosUnified(p, "LOG(\"%d\", 1)"), "printf(\"%d\", 1)");
 }
 
 void TestCppPreprocessor::test_args_comma_in_parens()
@@ -555,16 +605,16 @@ void TestCppPreprocessor::test_args_comma_in_parens()
     // Commas inside parentheses do not split macro arguments.
     CppPreprocessor p;
     p.addHardDefineByLine("#define F(a,b) a+b");
-    QCOMPARE(p.expandMacros("F((1,2),3)"), "(1,2)+3");
+    QCOMPARE(expandMacrosUnified(p, "F((1,2),3)"), "(1,2)+3");
 }
 
 void TestCppPreprocessor::test_args_comma_in_braces_and_brackets()
 {
     CppPreprocessor p;
     p.addHardDefineByLine("#define SECOND(a,b) b");
-    QCOMPARE(p.expandMacros("SECOND({1,2})"), "2}");
-    QCOMPARE(p.expandMacros("SECOND([1,2])"), "2]");
-    QCOMPARE(p.expandMacros("SECOND((1,2),3)"), "3");
+    QCOMPARE(expandMacrosUnified(p, "SECOND({1,2})"), "2}");
+    QCOMPARE(expandMacrosUnified(p, "SECOND([1,2])"), "2]");
+    QCOMPARE(expandMacrosUnified(p, "SECOND((1,2),3)"), "3");
 }
 
 void TestCppPreprocessor::test_args_comma_in_template_angle()
@@ -576,9 +626,9 @@ void TestCppPreprocessor::test_args_comma_in_template_angle()
     // once silently dropped, producing garbage).
     CppPreprocessor p;
     p.addHardDefineByLine("#define F(a,b) a+b");
-    QCOMPARE(p.expandMacros("F(std::pair<int,int>, 3)"), "F(std::pair<int,int>, 3)");
-    QCOMPARE(p.expandMacros("F(1)"), "F(1)");
-    QCOMPARE(p.expandMacros("F(1,2)"), "1+2");
+    QCOMPARE(expandMacrosUnified(p, "F(std::pair<int,int>, 3)"), "F(std::pair<int,int>, 3)");
+    QCOMPARE(expandMacrosUnified(p, "F(1)"), "F(1)");
+    QCOMPARE(expandMacrosUnified(p, "F(1,2)"), "1+2");
 }
 
 void TestCppPreprocessor::test_zero_param_macro()
@@ -587,15 +637,15 @@ void TestCppPreprocessor::test_zero_param_macro()
     // non-empty parentheses are a mismatch and stay unexpanded.
     CppPreprocessor p;
     p.addHardDefineByLine("#define Z() 42");
-    QCOMPARE(p.expandMacros("Z()"), "42");
-    QCOMPARE(p.expandMacros("Z(1)"), "Z(1)");
+    QCOMPARE(expandMacrosUnified(p, "Z()"), "42");
+    QCOMPARE(expandMacrosUnified(p, "Z(1)"), "Z(1)");
 }
 
 void TestCppPreprocessor::test_empty_args()
 {
     CppPreprocessor p;
     p.addHardDefineByLine("#define F(a,b) a+b");
-    QCOMPARE(p.expandMacros("F(,)"), "+");
+    QCOMPARE(expandMacrosUnified(p, "F(,)"), "+");
 }
 
 void TestCppPreprocessor::test_empty_varargs()
@@ -603,8 +653,8 @@ void TestCppPreprocessor::test_empty_varargs()
     // The space before '#' is kept (stringize). Variadic arguments may be empty.
     CppPreprocessor p;
     p.addHardDefineByLine("#define OUTER(...) WORD #__VA_ARGS__");
-    QCOMPARE(p.expandMacros("OUTER()"), "WORD \"\"");
-    QCOMPARE(p.expandMacros("OUTER(x)"), "WORD \"x\"");
+    QCOMPARE(expandMacrosUnified(p, "OUTER()"), "WORD \"\"");
+    QCOMPARE(expandMacrosUnified(p, "OUTER(x)"), "WORD \"x\"");
 }
 
 void TestCppPreprocessor::test_chain_rescan_object_to_function()
@@ -614,7 +664,7 @@ void TestCppPreprocessor::test_chain_rescan_object_to_function()
     CppPreprocessor p;
     p.addHardDefineByLine("#define A B");
     p.addHardDefineByLine("#define B(x) x+1");
-    QCOMPARE(p.expandMacros("A(5)"), "5+1");
+    QCOMPARE(expandMacrosUnified(p, "A(5)"), "5+1");
 }
 
 void TestCppPreprocessor::test_mutual_recursion_function_macros()
@@ -624,7 +674,7 @@ void TestCppPreprocessor::test_mutual_recursion_function_macros()
     CppPreprocessor p;
     p.addHardDefineByLine("#define F(x) G(x)");
     p.addHardDefineByLine("#define G(x) F(x)");
-    QCOMPARE(p.expandMacros("F(1)"), "F(1)");
+    QCOMPARE(expandMacrosUnified(p, "F(1)"), "F(1)");
 }
 
 void TestCppPreprocessor::test_redefine_overwrites()
@@ -632,7 +682,7 @@ void TestCppPreprocessor::test_redefine_overwrites()
     CppPreprocessor p;
     p.addHardDefineByLine("#define X 1");
     p.addHardDefineByLine("#define X 2");
-    QCOMPARE(p.expandMacros("X"), "2");
+    QCOMPARE(expandMacrosUnified(p, "X"), "2");
 }
 
 void TestCppPreprocessor::test_empty_body_macro()
@@ -641,8 +691,8 @@ void TestCppPreprocessor::test_empty_body_macro()
     // spaces are both kept.
     CppPreprocessor p;
     p.addHardDefineByLine("#define E");
-    QCOMPARE(p.expandMacros("a E b"), "a  b");
-    QCOMPARE(p.expandMacros("E"), "");
+    QCOMPARE(expandMacrosUnified(p, "a E b"), "a  b");
+    QCOMPARE(expandMacrosUnified(p, "E"), "");
 }
 
 void TestCppPreprocessor::test_macro_word_boundaries()
@@ -650,10 +700,10 @@ void TestCppPreprocessor::test_macro_word_boundaries()
     // Macros only expand as whole identifiers.
     CppPreprocessor p;
     p.addHardDefineByLine("#define N 12");
-    QCOMPARE(p.expandMacros("x N y"), "x 12 y");
-    QCOMPARE(p.expandMacros("NxN"), "NxN");
-    QCOMPARE(p.expandMacros("N12"), "N12");
-    QCOMPARE(p.expandMacros("N N"), "12 12");
+    QCOMPARE(expandMacrosUnified(p, "x N y"), "x 12 y");
+    QCOMPARE(expandMacrosUnified(p, "NxN"), "NxN");
+    QCOMPARE(expandMacrosUnified(p, "N12"), "N12");
+    QCOMPARE(expandMacrosUnified(p, "N N"), "12 12");
 }
 
 void TestCppPreprocessor::test_if_undefined_identifier()
@@ -662,12 +712,12 @@ void TestCppPreprocessor::test_if_undefined_identifier()
     // evaluate to 0 (and true/false to 1/0). They were once kept
     // verbatim, breaking evaluation (e.g. "UNDEFINED == 0" was false).
     CppPreprocessor p;
-    QCOMPARE(p.evaluateIf("UNDEFINED"), false);
-    QCOMPARE(p.evaluateIf("UNDEFINED == 0"), true);
-    QCOMPARE(p.evaluateIf("UNDEFINED == 1"), false);
-    QCOMPARE(p.evaluateIf("!defined(UNDEFINED)"), true);
-    QCOMPARE(p.evaluateIf("true"), true);
-    QCOMPARE(p.evaluateIf("false"), false);
+    QCOMPARE(evalConditionUnified(p, "UNDEFINED"), false);
+    QCOMPARE(evalConditionUnified(p, "UNDEFINED == 0"), true);
+    QCOMPARE(evalConditionUnified(p, "UNDEFINED == 1"), false);
+    QCOMPARE(evalConditionUnified(p, "!defined(UNDEFINED)"), true);
+    QCOMPARE(evalConditionUnified(p, "true"), true);
+    QCOMPARE(evalConditionUnified(p, "false"), false);
 }
 
 void TestCppPreprocessor::test_nested_branches()
@@ -836,19 +886,19 @@ void TestCppPreprocessor::test_unbalanced_directives()
 void TestCppPreprocessor::test_and_or_keywords()
 {
     CppPreprocessor p;
-    QCOMPARE(p.evaluateIf("1 and 1"), true);
-    QCOMPARE(p.evaluateIf("1 and 0"), false);
-    QCOMPARE(p.evaluateIf("0 or 1"), true);
-    QCOMPARE(p.evaluateIf("0 or 0"), false);
+    QCOMPARE(evalConditionUnified(p, "1 and 1"), true);
+    QCOMPARE(evalConditionUnified(p, "1 and 0"), false);
+    QCOMPARE(evalConditionUnified(p, "0 or 1"), true);
+    QCOMPARE(evalConditionUnified(p, "0 or 0"), false);
     // the full set of C++ alternative tokens (iso646 keywords)
-    QCOMPARE(p.evaluateIf("not 0"), true);
-    QCOMPARE(p.evaluateIf("not 1"), false);
-    QCOMPARE(p.evaluateIf("(3 bitand 1) == 1"), true);
-    QCOMPARE(p.evaluateIf("(2 bitor 1) == 3"), true);
-    QCOMPARE(p.evaluateIf("compl 0 == -1"), true);
-    QCOMPARE(p.evaluateIf("(3 xor 1) == 2"), true);
-    QCOMPARE(p.evaluateIf("1 not_eq 0"), true);
-    QCOMPARE(p.evaluateIf("not defined(SOMETHING)"), true);
+    QCOMPARE(evalConditionUnified(p, "not 0"), true);
+    QCOMPARE(evalConditionUnified(p, "not 1"), false);
+    QCOMPARE(evalConditionUnified(p, "(3 bitand 1) == 1"), true);
+    QCOMPARE(evalConditionUnified(p, "(2 bitor 1) == 3"), true);
+    QCOMPARE(evalConditionUnified(p, "compl 0 == -1"), true);
+    QCOMPARE(evalConditionUnified(p, "(3 xor 1) == 2"), true);
+    QCOMPARE(evalConditionUnified(p, "1 not_eq 0"), true);
+    QCOMPARE(evalConditionUnified(p, "not defined(SOMETHING)"), true);
 }
 
 void TestCppPreprocessor::test_char_constant_in_if()
@@ -857,12 +907,12 @@ void TestCppPreprocessor::test_char_constant_in_if()
     // point (they were once unsupported and always evaluated false),
     // and identifiers inside them are not macro-expanded.
     CppPreprocessor p;
-    QCOMPARE(p.evaluateIf("'a' == 97"), true);
-    QCOMPARE(p.evaluateIf("'a'"), true);
-    QCOMPARE(p.evaluateIf("'z' != 'a'"), true);
-    QCOMPARE(p.evaluateIf("'a' == 'a'"), true);
-    QCOMPARE(p.evaluateIf("'\\n' == 10"), true);
-    QCOMPARE(p.evaluateIf("'a' == \"a\""), false);
+    QCOMPARE(evalConditionUnified(p, "'a' == 97"), true);
+    QCOMPARE(evalConditionUnified(p, "'a'"), true);
+    QCOMPARE(evalConditionUnified(p, "'z' != 'a'"), true);
+    QCOMPARE(evalConditionUnified(p, "'a' == 'a'"), true);
+    QCOMPARE(evalConditionUnified(p, "'\\n' == 10"), true);
+    QCOMPARE(evalConditionUnified(p, "'a' == \"a\""), false);
 }
 
 void TestCppPreprocessor::test_elifdef_elifndef_supported()
@@ -903,7 +953,7 @@ void TestCppPreprocessor::test_elifdef_cpp23_detection()
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
     p.addHardDefineByLine("#define __cplusplus 202302L");
-    QCOMPARE(p.evaluateIf("__cplusplus >= 202302L"), true);
+    QCOMPARE(evalConditionUnified(p, "__cplusplus >= 202302L"), true);
     expectResultSnapshot(preprocessContent(p, pSession, {
                  "#ifdef CPU",
                  "int a;",
@@ -1006,10 +1056,10 @@ void TestCppPreprocessor::test_unicode_and_dollar_macros()
     CppPreprocessor p;
     p.addHardDefineByLine("#define $VALUE 7");
     p.addHardDefineByLine("#define 中文(参数) 参数 + $VALUE");
-    QCOMPARE(p.expandMacros("中文(1)"), "1 + 7");
+    QCOMPARE(expandMacrosUnified(p, "中文(1)"), "1 + 7");
     const QString deseret = QString::fromUcs4(U"\U00010400");
     p.addHardDefineByLine("#define " + deseret + "(参数) 参数 + $VALUE");
-    QCOMPARE(p.expandMacros(deseret + "(2)"), "2 + 7");
+    QCOMPARE(expandMacrosUnified(p, deseret + "(2)"), "2 + 7");
 
     CppPreprocessor::Session pSession;
     expectResultSnapshot(preprocessContent(p, pSession, {
@@ -1274,16 +1324,16 @@ void TestCppPreprocessor::test_macro_engine_condition_contract()
     CppPreprocessor p;
     p.addHardDefineByLine("#define X 1");
     p.addHardDefineByLine("#define MIN(a,b) ((a)<(b)?(a):(b))");
-    QVERIFY(p.evaluateIf("defined(X)"));
-    QVERIFY(!p.evaluateIf("defined(Y)"));
-    QVERIFY(p.evaluateIf("defined X"));
-    QVERIFY(!p.evaluateIf("UNDEFINED"));
-    QVERIFY(p.evaluateIf("UNDEFINED == 0"));
-    QVERIFY(p.evaluateIf("true"));
-    QVERIFY(!p.evaluateIf("false"));
-    QVERIFY(p.evaluateIf("X && MIN(1,2)"));
-    QVERIFY(p.evaluateIf("1 and 1"));
-    QVERIFY(!p.evaluateIf("1 and 0"));
+    QVERIFY(evalConditionUnified(p, "defined(X)"));
+    QVERIFY(!evalConditionUnified(p, "defined(Y)"));
+    QVERIFY(evalConditionUnified(p, "defined X"));
+    QVERIFY(!evalConditionUnified(p, "UNDEFINED"));
+    QVERIFY(evalConditionUnified(p, "UNDEFINED == 0"));
+    QVERIFY(evalConditionUnified(p, "true"));
+    QVERIFY(!evalConditionUnified(p, "false"));
+    QVERIFY(evalConditionUnified(p, "X && MIN(1,2)"));
+    QVERIFY(evalConditionUnified(p, "1 and 1"));
+    QVERIFY(!evalConditionUnified(p, "1 and 0"));
 }
 
 void TestCppPreprocessor::test_stringize_comment_separator()

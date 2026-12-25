@@ -94,6 +94,7 @@ private slots:
     void test_removed_occurrence_restarts_once();
     void test_protected_repeat_ignores_later_environment();
 private:
+    static QString expandMacrosInSession(CppPreprocessor::Session &s, const QString &text);
     // Absolute path of resources/preprocessor/<name>
     static QString scenarioPath(const QString& name);
     // Result lines with the scenario dir replaced by "<DIR>"

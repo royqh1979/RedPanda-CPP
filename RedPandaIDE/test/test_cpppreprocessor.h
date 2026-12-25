@@ -80,6 +80,8 @@ private slots:
     void test_macro_engine_condition_contract();
     void test_stringize_comment_separator();
 private:
+    QString expandMacrosUnified(CppPreprocessor &p, const QString &text);
+    bool evalConditionUnified(CppPreprocessor &p, const QString &expr);
     // Run the full preprocess pipeline over in-memory content
     // (line splicing + comment removal + directive handling + macro expansion).
     static PreprocessorTest::PreprocessSnapshot preprocessContent(CppPreprocessor& p, CppPreprocessor::Session &session,

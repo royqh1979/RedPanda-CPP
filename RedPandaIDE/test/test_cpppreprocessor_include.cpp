@@ -2,6 +2,8 @@
 #include "preprocessor_snapshot.h"
 #include "src/parser/cpppreprocessor.h"
 #include "src/parser/unifiedtoken.h"
+#include "src/parser/unifiedmacroengine.h"
+#include "src/parser/unifiedsourcecursor.h"
 #include "qt_utils/utils.h"
 #include <QFile>
 #include <QFileInfo>
@@ -10,6 +12,7 @@
 #include <QTest>
 
 namespace {
+
 bool writeScenarioFile(const QString &path, const QStringList &lines)
 {
     QFile file(path);
@@ -98,6 +101,26 @@ QStringList TestCppPreprocessorInclude::readGolden(const QString &fileName)
 {
     QStringList lines = readFileToLines(fileName);
     return lines;
+}
+
+QString TestCppPreprocessorInclude::expandMacrosInSession(CppPreprocessor::Session &s, const QString &text)
+{
+    SourceManager pool;
+    const QStringList lines{text};
+    UnifiedSourceCursor cursor(pool, lines, QString());
+    QVector<UnifiedToken> input;
+    while (const UnifiedToken *t = cursor.nextToken())
+        input.append(*t);
+    UnifiedMacroEngine engine(pool, [&s](QStringView name) -> PDefine {
+        return s.macroIndex.value(name, PDefine());
+    });
+    QVector<UnifiedToken> expanded = engine.expandTokens(std::move(input));
+    QString out;
+    for (const UnifiedToken &t : expanded) {
+        out.append(t.leadingSpace);
+        out.append(t.text);
+    }
+    return out.trimmed();
 }
 
 void TestCppPreprocessorInclude::test_basic_include()
@@ -1101,7 +1124,7 @@ void TestCppPreprocessorInclude::test_replay_same_user_macros()
     CppPreprocessor::EventCounts counts = p.eventCounts(header);
     QCOMPARE(counts.scan, 1);
     QCOMPARE(counts.replay, 1);
-    QCOMPARE(p.expandMacros(pSession,"MACRO_RESULT"), QString("1"));
+    QCOMPARE(expandMacrosInSession(pSession,"MACRO_RESULT"), QString("1"));
 }
 
 void TestCppPreprocessorInclude::test_user_macro_change_forces_rescan()
@@ -1294,7 +1317,7 @@ void TestCppPreprocessorInclude::test_file_info_and_replay_record_partition()
     QCOMPARE(p.eventCounts(root).scan, 1);
     QCOMPARE(p.eventCounts(root).replay, 1);
     QCOMPARE(p.eventCounts(inner).scan, 1);
-    QCOMPARE(p.expandMacros(pSession,"INNER_VALUE"), QString("2"));
+    QCOMPARE(expandMacrosInSession(pSession,"INNER_VALUE"), QString("2"));
     QVERIFY(!p.getDefine(pSession, "ROOT_VALUE"));
 }
 
@@ -1427,7 +1450,7 @@ void TestCppPreprocessorInclude::test_header_internal_define_undef_replays()
     tokens_pSession = runUnifiedTokens(p, pSession, dir + "/internal_b.cpp");
     QCOMPARE(p.eventCounts(header).scan, 1);
     QCOMPARE(p.eventCounts(header).replay, 1);
-    QCOMPARE(p.expandMacros(pSession,"INTERNAL_OUT"), QString("1"));
+    QCOMPARE(expandMacrosInSession(pSession,"INTERNAL_OUT"), QString("1"));
 }
 
 void TestCppPreprocessorInclude::test_indirect_user_header_macro_change_forces_rescan()
