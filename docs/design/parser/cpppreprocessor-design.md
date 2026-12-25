@@ -4,20 +4,20 @@
 
 ## 1. 目标与范围
 
-预处理管线为 preprocess → tokenize → analysis。本次改造处理：
+预处理管线由 `preprocessUnified` 一步完成词法扫描与宏展开并直接产出 `session.tokens`（`UnifiedToken` 列表），随后由声明解析与 Statement 构建消费。本文处理：
 
 - 单次预处理的 Session 状态与跨轮 Registry 数据分离；
 - include 扫描、replay、include 保护和失效的统一规则；
 - Statement 的实际文件与跨边界祖先双重归属；
 - Session 文件内容缓存，以及 include 路径解析和 replay 缓存的复用。
 
-pp-token 宏展开器不在本次重写范围内。
+预处理只保留统一 Token 流主路径；Legacy 文本预处理（`preprocess`/`session.result`）与 `PpTokenizer`/`PpExpander` 已移除，独立 `CppTokenizer` 仅保留用于非预处理场景的独立词法分析。
 
 硬性验收条件：边界外用户宏、跨边界包含前缀和文件内容均未变化时，`bits/stdc++.h` 不得因 reparse 被重新扫描。
 
 ## 2. 术语与生命周期
 
-- **Session**：一次 `preprocess()` 的临时状态，包括 include 栈、当前行游标、分支栈、当前文件、本轮有序跨边界前缀和文件内容缓存。每轮从空状态开始。
+- **Session**：一次 `preprocessUnified` 的临时状态，包括 include 栈、分支栈、宏表（`defines` 与 `macroIndex`）、最终 `tokens` 列表、`tokenPool` arena、本轮有序跨边界前缀和文件内容缓存。每轮从空状态开始。
 - **Registry**：跨 preprocess 轮次保留的派生分析结果，包括文件记录、include 闭包、replay 记录和延迟失效集合。
 - **Configuration**：调用方提供的项目上下文和输入配置，包括项目文件、include 路径、hard defines 和扫描选项；唯一 `CppParsingOptions` 保存解析语言、编译器类型、C 标准和 C++ 标准。它们不属于解析产生的 Registry。
 - **边界外文件**：当前 TU 根文件和项目文件。被编辑器作为根打开的文件始终属于边界外。
@@ -182,11 +182,12 @@ Replay 正确后再处理其它缓存：
 - **Session 文件内容缓存**：缓存续行合并和注释剥离后的行表，仅供同一轮中重复扫描的文件复用；每轮 preprocess 开始时清空，不做 Registry 级内容缓存或全局 LRU。
 - **include 路径缓存**：只缓存“名字→路径”的正结果；每次做存在性校验，路径配置变化时清空，负结果不缓存。
 - **文件解码**：文件按字节整块读取并一次解码，再拆分为行；保留空行、CRLF 和末尾换行语义，非法编码仍按原有候选编码顺序重试。
-- **普通行展开**：`PpTokenizer` 的位置扫描只返回 Token 类型及文本/空白在源行中的范围，原 `next()` 由位置扫描和物化组成，完整与轻量路径共用同一词法状态机。普通行第一个已定义宏之前不构造 `PpToken`；标识符以 `QString::fromRawData()` 查询现有宏表，避免复制字符内容，但不声称 QString 管理对象零分配。命中宏后物化当前 Token，只有宏及其后缀进入完整展开器；首个 Token 处理直接复用位置扫描已经取得的非空 Define，不在 `processToken()` 中重复查表。整行无宏直接保留原行。原始前缀、宏空白、raw string、多行宏调用和重扫语义不变。条件表达式仍走完整展开路径，因为未定义标识符也有条件求值语义。
-- **宏 value token 缓存**：所有宏在定义时完成 value token 化。对象宏将 token 序列保存在 `valueTokens`，展开时按 QVector 隐式共享复制并重扫；函数宏继续使用预编译的 `replacementList`，不重复保存原始 token 序列。宏重定义创建新的 Define，因此无需额外缓存失效。原始 `value` 文本仍用于 replay 宏签名、define 保存和 hard-define 补全 Statement，不能因展开器不再读取它而删除。
-- **参数替换与 Token 粘贴**：函数宏实参在单次调用中按参数独立完成预展开，普通替换位置复用同一调用的缓存结果；空实参和连接后的可变参数同样最多展开一次。每个替换位置仍独立设置首 Token 空白，不修改缓存规范结果。用于 `#` 或紧邻 `##` 任一侧时保留原始 Token 拼写。`ReplToken` 分别记录 `pasteBefore`/`pasteAfter`，拼接后的结果仍按宏规则重扫。需要“先展开再拼接”的调用可通过两层宏实现。
-- **展开帧 token 移动**：`nextToken()` 从展开帧取出已消费 token 时使用移动返回，避免复制其中的 QString 并增加引用计数操作。帧弹出后不再读取已消费 token；未消费 token 和 `paintedName` 必须保留，递归宏抑制语义不得改变。逐次计时和低频采样都会被计时器自身开销主导，因此该热点以无插桩 A/B 验证，不使用短函数耗时外推。
-- **条件表达式求值**：`#if`/`#elif` 与宏展开共用 PpTokenizer/PpExpander；PpTokenizer 对 `==`、`&&`、移位等运算符采用最长匹配，求值器不重新拼接字符。展开后的 PpToken 序列直接交给 PpConditionEvaluator 按优先级递归求值，不再拼回 QString 后做第二遍字符扫描。运算符匹配使用无分配的 Latin-1 比较和枚举分支，不构造候选字符串列表或以 QString 保存运算符；数字后缀使用 Latin-1 比较，数值转换直接使用 Qt 的整数转换方法。内部 `evaluate` 参数区分计算与仅推进：`0 && rhs`、`1 || rhs` 以及 `?:` 的未选分支以 `false` 递归，从而定位外层运算符但不执行算术、位运算、比较或逻辑计算。`#if` 条件块本身的跳过由 `#else`/`#elif`/`#endif` 处理，与表达式内部短路无关。
+- **词法与扩展过滤**：`UnifiedSourceCursor` 按行扫描直接产出 `UnifiedToken`（`text`/`leadingSpace` 为视图，源行内 token 直接切片源行缓冲，跨行拼接与合成文本写入 Session `tokenPool` 的 `QChar` bump arena，跨块扩展不移动地址）。BOL `#` 与指令名合并为 `Preprocessor` 指令头 Token；`__extension__` 及带括号参数的 `__attribute__`/`alignas`/`_Pragma`、`[[...]]` 在游标层直接平衡跳过，不生成 token。非活跃分支分别由 `skipToDirective()`（跳非预处理行，处理行尾 `\` 续行）和 `skipLogicalLine()`（推进死分支指令到逻辑行尾、不求值不产 token）跳过；`skipLogicalLine` 内部只使用原始单 token 步进，不跨逻辑行多消费。
+- **宏定义预编译与替换缓存**：`Define` 保存自持的 `name`/`args`/`value`/`paramNames` 与预编译的 `unifiedReplacement`（`compileDefine` 在定义时生成，函数宏参数名由不依赖词法器的视图切分函数切分）。首次展开时 `replacementFor` 把替换视图整体拷入 Session `tokenPool` arena 并重绑到该 arena 内，结果按 `Define*` 缓存于 `mPooledReplacements`；宏重定义生成新 `Define` 对象，缓存自然隔离。原始 `value` 文本仍用于 replay 宏签名、define 保存和 hard-define Statement。
+- **参数替换与 Token 粘贴**：函数宏实参在单次调用中按参数独立完成预展开并缓存复用（`__VA_OPT__` 可变参数跳过按需处理）；用于 `#` 或紧邻 `##` 时保留原始 token 拼写或文本。`UnifiedReplacementEntry` 记录 `pasteBefore`/`pasteAfter`，`##` 粘贴通过 `mergeTokens` 重新词法分类并写入 Session arena，合成后的结果按宏规则重扫。
+- **展开帧引用**：宏展开帧直接保存底层 token 数组指针与长度，游标按位置取 `const UnifiedToken*`，展开输出直接追加到结果向量，不在游标与帧之间反复搬运 `UnifiedToken`；`paint` 与 `noExpand` 集合维持递归宏抑制语义。蓝漆判定以 `Define*` 活跃计数维护。
+- **宏查找**：统一宏查找经 Session `macroIndex`（`QStringViewHashMap<PDefine>`）完成：`key` 存自持 `QString`（跨 Session 的 ReplayRecord 安全），查找直接接受 `QStringView`（按字节哈希，未命中零 `QString` 分配）。
+- **条件表达式求值**：`#if`/`#elif` 的 token 由 `UnifiedConditionTokenCursor` 在条件模式下通过 `UnifiedMacroEngine` 惰性泵送展开，`UnifiedConditionEvaluator` 直接读取展开的 `UnifiedToken` 按优先级递归求值。整数/字符字面量直接从 `QStringView` 解析后缀与进制，不分配临时 `QString`。内部 `evaluate` 参数区分计算与仅推进：`0 && rhs`、`1 || rhs` 以及 `?:` 的未选分支以 `false` 递归，定位外层运算符但不执行除零等运算。`defined`、alternative tokens（`and`/`or` 等）及 `__has_builtin`/`__has_include` 走统一宏引擎条件分支与内建支持表。
 - 性能验收记录首扫、reparse 和缓存命中。正确性测试失败时不得以性能数据替代验收。preprocessor 和完整 parse 的性能测量以独立新进程连续运行两次并采用第二次结果，排除系统文件缓存 miss；同一进程内的 reparse 只用于测量 Parser 自身缓存行为，不能替代该基线。
 
 正式基线、逐轮对照和优化结果统一由 `docs/profile/README.md` 索引，不在本文复制性能数字。性能比较必须保持相同工具链和输入，并同时验证缓存命中、Statement 数量及公开接口完整性。
