@@ -34,23 +34,3 @@ bool UnifiedTokenRange::isValid() const
         return false;
     return true;
 }
-
-UnifiedDefine::UnifiedDefine(QString name, QString replacementText)
-    : mName(std::move(name)), mReplacementText(std::move(replacementText))
-{
-}
-
-const QString &UnifiedDefine::name() const
-{
-    return mName;
-}
-
-const QString &UnifiedDefine::replacementText() const
-{
-    return mReplacementText;
-}
-
-QStringView UnifiedDefine::replacementView() const
-{
-    return QStringView(mReplacementText);
-}

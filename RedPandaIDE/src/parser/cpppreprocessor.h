@@ -38,9 +38,19 @@ struct ParsedFile {
     bool includeGuardDefined = false;
     bool guardClosed = false;
     bool contentAfterGuard = false;
+    SourceFileId sourceFileId = InvalidSourceFileId;
+    int occurrenceIndex = 0;
 };
 
 using PParsedFile = std::shared_ptr<ParsedFile>;
+
+class UnifiedTokenBatch;
+class UnifiedDirectiveEngine;
+
+enum class GenerationKind {
+    LegacyText,
+    UnifiedTokens
+};
 
 class CppPreprocessor
 {
@@ -122,6 +132,10 @@ private:
     friend class CppParser;
     friend class TestCppPreprocessor;
     friend class TestCppPreprocessorInclude;
+    friend class UnifiedDirectiveEngine;
+    friend class TestUnifiedMacroEngine;
+    friend class TestUnifiedDirectivePipeline;
+    friend class TestPreprocessorSnapshot;
 
     enum class BranchResult {
         isTrue,
@@ -151,10 +165,19 @@ private:
         QSet<QString> previousRootRecords;
         QHash<QString, int> occurrenceCounts;
         bool restartRequested = false;
+        GenerationKind generationKind = GenerationKind::LegacyText;
+        UnifiedTokenBatch *unifiedBatch = nullptr;
+        QSet<QString> replayedFiles;
     };
 
     void getDefineParts(const QString& input, QString &name, QString &args, QString &value);
     void preprocess(Session &session, const QString& fileName);
+    std::unique_ptr<UnifiedTokenBatch> generateUnifiedBatch(
+            Session &session, const QString &fileName);
+    void runGeneration(Session &session, const QString &fileName,
+                       GenerationKind kind,
+                       std::unique_ptr<UnifiedTokenBatch> *unifiedOutput);
+    void generateUnifiedBuffer(Session &session);
     void removeReplayRecord(const QString& filename);
     QSet<QString> calculateAffectedFiles(const QString &fileName) const;
     void invalidateFileAndDependents(Session &session, const QString &fileName);
@@ -218,7 +241,7 @@ private:
     PParsedFile getInclude(const Session &session, int index) const {
         return session.includeStack[index];
     }
-    void openInclude(Session &session, QString fileName);
+    void openInclude(Session &session, QString fileName, int unifiedIncludeStartLine = -1);
     void closeInclude(Session &session);
 
     // branch stuff
@@ -253,7 +276,8 @@ private:
     void applyReplayOccurrence(Session &session, const QString &fileName,
                                const PReplayOccurrence &occurrence);
     void addDefineByParts(Session *session, const QString &fileName, const QString& name, const QString& args,
-                          const QString& value, bool hardCoded);
+                          const QString& value, bool hardCoded,
+                          SourcePosition sourcePosition = SourcePosition{});
     void addDefineByLine(const QString& line, bool hardCoded);
     static QString signatureOfDefine(const PDefine& define);
     QHash<QString,QString> userMacroSnapshot(const Session &session) const;

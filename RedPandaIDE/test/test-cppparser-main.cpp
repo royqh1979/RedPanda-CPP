@@ -10,6 +10,8 @@
 #include "test_cpptokenizer.h"
 #include "test_unifiedtokenmodel.h"
 #include "test_unifiedsourcecursor.h"
+#include "test_unifiedmacroengine.h"
+#include "test_unifieddirectivepipeline.h"
 #include "test_cppdeclarationparser.h"
 #include "test_cppstatementbuilder.h"
 #include "test_cpptyperesolver.h"
@@ -66,6 +68,8 @@ int main(int argc, char *argv[])
     runTestSuite<TestCppTokenizer>(suite, argc, argv, status);
     runTestSuite<TestUnifiedTokenModel>(suite, argc, argv, status);
     runTestSuite<TestUnifiedSourceCursor>(suite, argc, argv, status);
+    runTestSuite<TestUnifiedMacroEngine>(suite, argc, argv, status);
+    runTestSuite<TestUnifiedDirectivePipeline>(suite, argc, argv, status);
     runTestSuite<TestCppDeclarationParser>(suite, argc, argv, status);
     runTestSuite<TestCppStatementBuilder>(suite, argc, argv, status);
     runTestSuite<TestCppTypeResolver>(suite, argc, argv, status);

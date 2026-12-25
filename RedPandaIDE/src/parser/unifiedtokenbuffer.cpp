@@ -17,6 +17,7 @@
 #include "unifiedtokenbuffer.h"
 
 #include <algorithm>
+#include <utility>
 
 int UnifiedTokenBuffer::append(const UnifiedToken &token)
 {
@@ -168,6 +169,29 @@ const UnifiedToken &UnifiedTokenBuffer::fileEndToken()
     return sFileEnd;
 }
 
+QVector<bool> computeUnifiedLayoutOccupancy(const UnifiedTokenBuffer &buffer, int rowCount)
+{
+    QVector<bool> occupied(rowCount, false);
+    int row = -1;
+    for (const UnifiedToken &t : buffer.tokens()) {
+        if (t.kind == CppTokenizer::TokenKind::Whitespace
+                || t.kind == CppTokenizer::TokenKind::Preprocessor)
+            continue;
+        const int logicalStart = t.logicalLine;
+        if (logicalStart < 0 || logicalStart >= rowCount)
+            continue;
+        row = row < 0 ? logicalStart : qMax(row, logicalStart);
+        const QStringList fragments = t.spelling.toString().split(QLatin1Char('\n'));
+        for (int f = 0; f < fragments.size(); ++f) {
+            if (f > 0)
+                row = qMax(row + 1, logicalStart + f);
+            if (row >= 0 && row < rowCount)
+                occupied[row] = true;
+        }
+    }
+    return occupied;
+}
+
 SourceManager &UnifiedTokenBatch::sources()
 {
     return mSources;
@@ -186,6 +210,40 @@ UnifiedTokenBuffer &UnifiedTokenBatch::buffer()
 const UnifiedTokenBuffer &UnifiedTokenBatch::buffer() const
 {
     return mBuffer;
+}
+
+const QVector<UnifiedDirective> &UnifiedTokenBatch::directives() const
+{
+    return mDirectives;
+}
+
+const QVector<UnifiedLayoutLine> &UnifiedTokenBatch::layoutLines() const
+{
+    return mLayoutLines;
+}
+
+int UnifiedTokenBatch::appendDirective(UnifiedToken token, UnifiedDirective directive)
+{
+    Q_ASSERT(!isFrozen());
+    const int directiveIndex = mDirectives.size();
+    mDirectives.append(std::move(directive));
+    token.kind = CppTokenizer::TokenKind::Preprocessor;
+    token.directiveIndex = directiveIndex;
+    mBuffer.append(token);
+    return directiveIndex;
+}
+
+int UnifiedTokenBatch::appendLayoutLine(const UnifiedLayoutLine &line)
+{
+    Q_ASSERT(!isFrozen());
+    mLayoutLines.append(line);
+    return mLayoutLines.size() - 1;
+}
+
+void UnifiedTokenBatch::patchLayoutLine(int index, const UnifiedLayoutLine &line)
+{
+    Q_ASSERT(!isFrozen());
+    mLayoutLines[index] = line;
 }
 
 void UnifiedTokenBatch::freeze()

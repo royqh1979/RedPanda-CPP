@@ -17,6 +17,8 @@ private slots:
     void test_sequence_queries();
     void test_legacy_and_reference_equivalence();
     void test_compare_detects_mutations();
+    void test_unified_contract_view();
+    void test_from_unified_batch_layout();
 };
 
 #endif // TEST_PREPROCESSOR_SNAPSHOT_H

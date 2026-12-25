@@ -59,6 +59,7 @@ struct UnifiedToken {
     bool atBol = false;
     bool noExpand = false;
     int boundaryIndex = -1;
+    int directiveIndex = -1;
 };
 
 struct UnifiedTokenCheckpoint {
@@ -73,17 +74,35 @@ struct UnifiedTokenRange {
     bool isValid() const;
 };
 
-class UnifiedDefine
-{
-public:
-    UnifiedDefine(QString name, QString replacementText);
-    const QString &name() const;
-    const QString &replacementText() const;
-    QStringView replacementView() const;
+struct UnifiedReplacementEntry {
+    enum class Kind { Text, Argument, VarOptBegin, VarOptEnd };
+    Kind kind = Kind::Text;
+    UnifiedToken token;
+    int argumentIndex = -1;
+    bool stringize = false;
+    bool pasteBefore = false;
+    bool pasteAfter = false;
+    QStringView whitespaceBefore;
+};
+using UnifiedReplacementList = QVector<UnifiedReplacementEntry>;
 
-private:
-    QString mName;
-    QString mReplacementText;
+struct UnifiedDirective {
+    enum class Kind { Define, Undef };
+    Kind kind = Kind::Define;
+    QString name;
+    QString args;
+    QString value;
+    QString displayText;
+    UnifiedSourceLocation sourceLocation;
+    int sourceEndCh = -1;
+};
+
+enum class UnifiedLayoutKind { Code, Blank, Boundary, Directive };
+
+struct UnifiedLayoutLine {
+    UnifiedLayoutKind kind = UnifiedLayoutKind::Blank;
+    int payloadIndex = -1;
+    QStringView trailingWhitespace;
 };
 
 #endif // UNIFIEDTOKEN_H

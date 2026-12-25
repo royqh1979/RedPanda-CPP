@@ -52,6 +52,8 @@ private:
     bool mFrozen = false;
 };
 
+QVector<bool> computeUnifiedLayoutOccupancy(const UnifiedTokenBuffer &buffer, int rowCount);
+
 class UnifiedTokenBatch
 {
 public:
@@ -63,12 +65,21 @@ public:
     const SourceManager &sources() const;
     UnifiedTokenBuffer &buffer();
     const UnifiedTokenBuffer &buffer() const;
+    const QVector<UnifiedDirective> &directives() const;
+    const QVector<UnifiedLayoutLine> &layoutLines() const;
     void freeze();
     bool isFrozen() const;
 
 private:
+    friend class UnifiedDirectiveEngine;
+    int appendDirective(UnifiedToken token, UnifiedDirective directive);
+    int appendLayoutLine(const UnifiedLayoutLine &line);
+    void patchLayoutLine(int index, const UnifiedLayoutLine &line);
+
     SourceManager mSources;
     UnifiedTokenBuffer mBuffer;
+    QVector<UnifiedDirective> mDirectives;
+    QVector<UnifiedLayoutLine> mLayoutLines;
 };
 
 class UnifiedTokenCursor

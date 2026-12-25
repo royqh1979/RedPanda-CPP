@@ -6,6 +6,8 @@
 #include <QVector>
 #include "src/parser/cpptokenizer.h"
 
+class UnifiedTokenBatch;
+
 namespace PreprocessorTest {
 
 enum class BoundaryKind {
@@ -43,9 +45,17 @@ struct LayoutSnapshot {
 struct PreprocessSnapshot {
     TokenSnapshot tokens;
     LayoutSnapshot layout;
+
+    bool operator==(const PreprocessSnapshot &other) const
+    {
+        return tokens == other.tokens && layout == other.layout;
+    }
+    bool operator!=(const PreprocessSnapshot &other) const { return !(*this == other); }
 };
 
 PreprocessSnapshot fromLegacyResult(const QStringList &resultLines);
+PreprocessSnapshot fromUnifiedBatch(const UnifiedTokenBatch &batch);
+PreprocessSnapshot toContractView(const PreprocessSnapshot &snapshot);
 TokenSnapshot referenceTokenize(const QStringList &resultLines);
 
 void fillLegacyBoundaryFields(TokenItem &item);

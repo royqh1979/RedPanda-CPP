@@ -79,7 +79,7 @@ void TestUnifiedTokenModel::test_token_kind_and_snapshot_compatibility()
     QVERIFY2(diff.contains(QStringLiteral("Whitespace")), qPrintable(diff));
 }
 
-void TestUnifiedTokenModel::test_source_and_define_text_ownership()
+void TestUnifiedTokenModel::test_source_text_ownership()
 {
     SourceManager manager;
     const SourceFileId first = manager.addFile(
@@ -98,15 +98,6 @@ void TestUnifiedTokenModel::test_source_and_define_text_ownership()
         manager.storeSyntheticText(QStringLiteral("other-%1").arg(i));
     QCOMPARE(view.toString(), QStringLiteral("first-token"));
     QVERIFY(manager.storeSyntheticText(QString()).isEmpty());
-
-    UnifiedDefine define(QStringLiteral("X"), QStringLiteral("1 + 2"));
-    {
-        SourceManager localManager;
-        localManager.storeSyntheticText(QStringLiteral("local"));
-    }
-    QCOMPARE(define.name(), QStringLiteral("X"));
-    QCOMPARE(define.replacementText(), QStringLiteral("1 + 2"));
-    QCOMPARE(define.replacementView().toString(), QStringLiteral("1 + 2"));
 }
 
 void TestUnifiedTokenModel::test_append_freeze_and_file_end()

@@ -1,0 +1,144 @@
+/*
+ * Copyright (C) 2026 Roy Qu (royqh1979@gmail.com)
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+#ifndef UNIFIEDMACROENGINE_H
+#define UNIFIEDMACROENGINE_H
+
+#include <functional>
+#include <optional>
+
+#include <QHash>
+#include <QString>
+#include <QStringList>
+#include <QStringView>
+#include <QVector>
+
+#include "parserutils.h"
+#include "unifiedtoken.h"
+#include "unifiedsourcemanager.h"
+
+class UnifiedConditionTokenCursor;
+
+class UnifiedMacroEngine
+{
+public:
+    using DefineLookup = std::function<PDefine(QStringView)>;
+    using HasIncludeOperand = std::function<bool(const QVector<UnifiedToken> &, bool)>;
+
+    UnifiedMacroEngine(SourceManager &syntheticTexts, DefineLookup lookup);
+
+    static QStringList splitParameterCells(const QVector<UnifiedToken> &tokens);
+    static void compileDefine(const PDefine &define);
+
+    QVector<UnifiedToken> expandTokens(const QVector<UnifiedToken> &tokens);
+    QVector<UnifiedToken> expandConditionTokens(const QVector<UnifiedToken> &tokens);
+
+    void setCompilerType(CppCompilerType type) { mCompilerType = type; }
+    void setHasIncludeHandler(const HasIncludeOperand &handler) { mHasIncludeHandler = handler; }
+
+#ifdef REDPANDA_PARSER_TEST
+    static void resetCountersForTest();
+    static int argumentPreExpansionCountForTest();
+    static int macroExpansionCountForTest();
+    static int macroLookupCountForTest();
+    static int macroLookupKeyStringAllocationsForTest();
+#endif
+
+private:
+    friend class UnifiedConditionTokenCursor;
+
+    struct Item {
+        UnifiedToken token;
+        bool eol = false;
+    };
+    struct Frame {
+        QVector<Item> items;
+        int pos = 0;
+        const Define *paint = nullptr;
+    };
+
+    static QVector<Item> makeInputItems(const QVector<UnifiedToken> &tokens);
+    QVector<UnifiedToken> expandSequence(const QVector<UnifiedToken> &tokens);
+
+    void pushFrame(QVector<Item> items, const Define *paint);
+    void popFrame();
+    void popFramesTo(int floor);
+    std::optional<Item> nextItem(int floor);
+    std::optional<UnifiedToken> nextNonEolToken(int floor);
+
+    PDefine lookupDefine(QStringView name);
+    bool isPainted(const Define *define) const;
+    UnifiedToken withPendingWs(const UnifiedToken &token, QString &pendingWhitespace);
+
+    void processToken(const UnifiedToken &token, QVector<UnifiedToken> &out,
+                      QString &pendingWhitespace, int floor);
+    void expandFunctionLike(const UnifiedToken &openParen,
+                            const UnifiedToken &nameToken,
+                            const PDefine &define,
+                            QVector<UnifiedToken> &out,
+                            QString &pendingWhitespace, int floor);
+    bool collectArgs(QVector<UnifiedToken> &collected,
+                     QVector<QVector<UnifiedToken>> &args,
+                     int &firstEolIndex, int floor);
+    bool argumentCountMatches(const PDefine &define,
+                              const QVector<QVector<UnifiedToken>> &args) const;
+    QVector<UnifiedToken> substitute(const PDefine &define,
+                                     const QVector<QVector<UnifiedToken>> &args,
+                                     int callLogicalLine,
+                                     const UnifiedSourceLocation &callEffectiveLocation);
+    UnifiedToken mergeTokens(const UnifiedToken &first, const UnifiedToken &second);
+    QString stringize(const QVector<UnifiedToken> &tokens) const;
+
+    UnifiedToken makeNumberToken(bool one, QStringView ws);
+    void handleDefined(QVector<UnifiedToken> &out, QStringView whitespace, int floor);
+    void handleHasInclude(QVector<UnifiedToken> &out, QStringView whitespace, bool includeNext, int floor);
+    void handleHasBuiltin(QVector<UnifiedToken> &out, QStringView whitespace, int floor);
+    void handleZeroConditionFunction(QVector<UnifiedToken> &out, QStringView whitespace, int floor);
+
+    SourceManager *mSyntheticTexts;
+    DefineLookup mLookup;
+    HasIncludeOperand mHasIncludeHandler;
+    QVector<Frame> mFrames;
+    QHash<const Define *, int> mActiveCounts;
+    CppCompilerType mCompilerType = CppCompilerType::GCC;
+    bool mConditionMode = false;
+    bool mConditionArgumentExpansion = false;
+};
+
+class UnifiedConditionTokenCursor
+{
+public:
+    UnifiedConditionTokenCursor(UnifiedMacroEngine &engine,
+                                QVector<UnifiedToken> input);
+    ~UnifiedConditionTokenCursor();
+    UnifiedConditionTokenCursor(const UnifiedConditionTokenCursor &) = delete;
+    UnifiedConditionTokenCursor &operator=(const UnifiedConditionTokenCursor &) = delete;
+
+    std::optional<UnifiedToken> next();
+    bool atEnd() const;
+
+private:
+    void pumpUntilBuffered() const;
+
+    UnifiedMacroEngine *mEngine;
+    int mFloor = 0;
+    bool mSavedConditionMode = false;
+    mutable QVector<UnifiedToken> mOut;
+    mutable int mOutPos = 0;
+    mutable QString mPendingWs;
+};
+
+#endif // UNIFIEDMACROENGINE_H

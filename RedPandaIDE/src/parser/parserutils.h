@@ -27,6 +27,7 @@
 #include "pptoken.h"
 #include "cpptypes.h"
 #include "cppscopes.h"
+#include "unifiedtoken.h"
 
 using GetFileStreamFunc = std::function<bool (const QString&, QStringList&, int &)>;
 using GetFileVersionFunc = std::function<int (const QString&)>;
@@ -56,6 +57,8 @@ struct Define {
     QVector<PpToken> valueTokens; // tokenized body of an object-like macro
     QStringList paramNames; // parameter names in order ("..." for variadics)
     ReplTokenList replacementList; // precompiled replacement list
+    UnifiedReplacementList unifiedReplacement; // views into value
+    SourcePosition sourcePosition;
 };
 
 using PDefine = std::shared_ptr<Define>;

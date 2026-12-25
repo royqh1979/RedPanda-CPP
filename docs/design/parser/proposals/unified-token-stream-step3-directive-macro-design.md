@@ -1,6 +1,6 @@
 # 统一 Token 流步骤 3：Directive/MacroEngine 与完整 TokenBatch 生成
 
-状态：可编码详细设计，尚未实施。步骤 1/2 已实现；本文固定步骤 3 的公开接口、算法、兼容口径和测试落点。总体约束见 `unified-token-stream-design.md`，算法不变量见 `unified-token-stream-core-algorithms.md`，固定 P-BUF/P-MACRO/P-COND 预期见 `unified-token-stream-test-migration.md`。
+状态：已实现（步骤 3）。步骤 1/2 已实现；本文固定步骤 3 的公开接口、算法、兼容口径和测试落点。总体约束见 `unified-token-stream-design.md`，算法不变量见 `unified-token-stream-core-algorithms.md`，固定 P-BUF/P-MACRO/P-COND 预期见 `unified-token-stream-test-migration.md`。
 
 ## 1. 目标、非目标与命名
 
@@ -464,6 +464,7 @@ for each layout row i:
 
 - Legacy 每个 `#include <path>:N` 边界行统一替换为空串 `""`；新 fromUnifiedBatch 的 Boundary 行本来就是 `""`。
 - 非边界行不做 trim、空白规范化或 raw 重排，Code/Directive/Blank 文本逐字比较。
+- 已知 SourceCursor 尾部空白位置契约（步骤 3 复审明确记录）：`UnifiedLayoutLine.trailingWhitespace` 取自 SourceCursor `lineLayouts()` 在实际离开该物理行时延迟提交（flush）的尾部空白。对于被拼接吞掉的物理行（例如含双反斜杠行尾拼接的字符串续行上再跟多行块注释），SourceCursor 按自身物理行规则把延迟空白 flush 到离开的物理行；Legacy `result` 则先 `combineLinesEndingWithBackslash` 再 `replaceCommentsBySpaceChar`，把注释分隔空格放到合并后的逻辑行尾。因此两条路径在这些纯注释/拼接吞行的**行尾空白所在行**可能相差空格位置，而普通代码行、指令行与无空格空白行逐字一致；`toContractView` 自身不为此做任何 trim（上述非边界行逐字规则保持不变）。相应地，`test_existing_golden_matrix` 对 `preprocessor-backslashes-1` 在测试侧额外比较去行尾空白的非空内容行序列、完整非边界 Token 流、边界行/Token 数量以及关键代码行与 `PUTS` 的 `displayText`；其余矩阵用例继续全布局行逐字比较。步骤 4 切换消费方按 Token/边界语义消费，不依赖这些纯空白注释行的空格落点。
 - 同时校验 Boundary 布局行的 payloadIndex 按 0..N-1 顺序对应 Buffer boundaries，且 tokenIndex 递增；Enter/Return、targetFileId/targetLine 与 Token 边界侧表一一对应。
 - 旧 FileBoundary Token 与新 Whitespace Token 仍统一为 text `" "`、fileName、boundaryKind、boundaryTargetLine 和重映射 matchIndex。
 
@@ -480,7 +481,7 @@ for each layout row i:
 3. `__has_builtin`。
 4. Clang 的 `__has_feature`、`__building_module` 消费平衡括号并产生 0。
 5. alternative tokens 全表：`and,and_eq,bitand,bitor,compl,not,not_eq,or,or_eq,xor,xor_eq`。
-6. 普通宏展开；展开后未定义标识符变 0，true 变 1，false 变 0。现有实现不按语言区分 true/false 或 alternative tokens，本步不暗改。
+6. 普通宏展开；宏替换结束后仍未展开的标识符（未定义、自引用/互递归蓝漆或携带 `noExpand` 的标识符）变 0，`true` 变 1，`false` 变 0（参数预展开 `mConditionArgumentExpansion` 期间不提前变 0，与旧行为一致）。现有实现不按语言区分 true/false 或 alternative tokens，本步不暗改。
 7. `elifdef/elifndef` 继续只在现有 `supportsCppStandard(Cpp23)` 时启用。
 
 `__has_builtin` 支持表固定：
@@ -583,7 +584,7 @@ static int macroLookupKeyStringAllocationsForTest();
 | `test_layout_contract_view` | 固定重建 `R"(multi\nline)"` 两行 `R"(multi` / `line)"` 及闭引号后的后续 Token；`"  int\t x  =  1;  "` 逐字相等；多行宏吞行补 Blank、非活动分支 Blank、root/嵌套 Enter/Return 均为 `""` 且顺序与边界侧表一致；toContractView 对旧侧转换幂等。 |
 | `test_cancel_and_resource_limits` | stop、深度 cap、INCLUDE_SCAN 上限；停止不返回半冻结 Batch |
 | `test_legacy_text_isolation` | Unified root、嵌套 include、Replay hit 和 mismatch/removed-occurrence 重启后均 `QVERIFY(session.result.isEmpty())`；文件回调在每次读取时也检查为空。相同夹具再跑 Legacy preprocess，result 与既有 golden/HEAD 基线逐字节一致，现有 62/78 槽位不修改。 |
-| `test_existing_golden_matrix` | 现有 macros 1–4、conditional1 两版本、backslashes/comments 和基本 include golden 以新 Batch 全量比较，不修改旧测试取数路径 |
+| `test_existing_golden_matrix` | 现有 macros 1–4、conditional1 两版本、backslashes、comments 和基本 include 共 9 个用例以新 Batch 全量比较，不修改旧测试取数路径。其中 8 个用例经 `toContractView` 全布局行逐字相等；backslashes 按 §7.4 记录的 SourceCursor 尾部空白物理行归属契约，比较测试侧去行尾空白的非空内容行序列、完整非边界 Token 流、边界数量、关键代码行及 `PUTS` `displayText` 精确相等 |
 
 `TestPreprocessorSnapshot` 另增 `test_unified_contract_view` 与 `test_from_unified_batch_layout` 两个自测，覆盖 N=-1→Enter/0、N=0→Return/1、边界行统一空串、上述多行 raw/多空格 Tab 精确重建、跨行/跨边界整行查询负例及字段变异；辅助器仍与被测生成器独立。
 

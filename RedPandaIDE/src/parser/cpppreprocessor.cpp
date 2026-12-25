@@ -16,6 +16,8 @@
  */
 #include "cpppreprocessor.h"
 #include "ppexpander.h"
+#include "unifiedmacroengine.h"
+#include "unifieddirectiveengine.h"
 
 #include <QFile>
 #include <QFileInfo>
@@ -632,7 +634,7 @@ void CppPreprocessor::clearEventCounts()
 }
 #endif
 
-void CppPreprocessor::addDefineByParts(Session *session, const QString &fileName, const QString &name, const QString &args, const QString &value, bool hardCoded)
+void CppPreprocessor::addDefineByParts(Session *session, const QString &fileName, const QString &name, const QString &args, const QString &value, bool hardCoded, SourcePosition sourcePosition)
 {
     // Check for duplicates
     PDefine define = std::make_shared<Define>();
@@ -641,6 +643,7 @@ void CppPreprocessor::addDefineByParts(Session *session, const QString &fileName
     define->value = value;
     define->filename = fileName;
     define->hardCoded = hardCoded;
+    define->sourcePosition = sourcePosition;
     if (args.isEmpty()) {
         define->valueTokens = tokenizeMacroValue(value);
     } else {
@@ -675,6 +678,7 @@ void CppPreprocessor::addDefineByParts(Session *session, const QString &fileName
         }
         session->defines.insert(name,define);
     }
+    UnifiedMacroEngine::compileDefine(define);
 }
 
 void CppPreprocessor::getDefineParts(const QString &input, QString &name, QString &args, QString &value)
@@ -748,6 +752,29 @@ void CppPreprocessor::addDefineByLine(const QString &line, bool hardCoded)
 
 void CppPreprocessor::preprocess(Session &session, const QString &fileName)
 {
+    runGeneration(session, fileName, GenerationKind::LegacyText, nullptr);
+}
+
+std::unique_ptr<UnifiedTokenBatch> CppPreprocessor::generateUnifiedBatch(
+        Session &session, const QString &fileName)
+{
+    std::unique_ptr<UnifiedTokenBatch> batch;
+    runGeneration(session, fileName, GenerationKind::UnifiedTokens, &batch);
+    return batch;
+}
+
+void CppPreprocessor::generateUnifiedBuffer(Session &session)
+{
+    if (!session.unifiedBatch)
+        return;
+    UnifiedDirectiveEngine engine(*this, session, *session.unifiedBatch);
+    engine.run();
+}
+
+void CppPreprocessor::runGeneration(Session &session, const QString &fileName,
+                                    GenerationKind kind,
+                                    std::unique_ptr<UnifiedTokenBatch> *unifiedOutput)
+{
     PParsedFileInfo oldRootInfo = findFileInfo(fileName);
     QHash<QString, PReplayRecord> previousRecords = mRegistry.replayRecords;
     QSet<QString> previousRootRecords;
@@ -763,18 +790,29 @@ void CppPreprocessor::preprocess(Session &session, const QString &fileName)
     while (true) {
         QHash<QString, PParsedFileInfo> previousFileInfos = std::move(session.previousFileInfos);
         session = Session{};
+        session.generationKind = kind;
         session.previousFileInfos = std::move(previousFileInfos);
         session.previousReplayRecords = previousRecords;
         session.previousRootRecords = previousRootRecords;
         mStopPreprocessing = false;
-        if (stopRequested())
+        if (stopRequested()) {
+            if (unifiedOutput)
+                unifiedOutput->reset();
             return;
+        }
         QSet<QString> pendingInvalidations = mRegistry.pendingInvalidations;
         mRegistry.pendingInvalidations.clear();
         for (const QString &pendingFile : pendingInvalidations)
             invalidateFileAndDependents(session, pendingFile);
         session.defines = mHardDefines;
         session.fileName = fileName;
+        std::unique_ptr<UnifiedTokenBatch> batch;
+        if (kind == GenerationKind::UnifiedTokens) {
+            if (unifiedOutput)
+                unifiedOutput->reset();
+            batch = std::make_unique<UnifiedTokenBatch>();
+            session.unifiedBatch = batch.get();
+        }
         PParsedFileInfo rootInfoBeforePass = findFileInfo(fileName);
         if (rootInfoBeforePass
                 && hasChangedFiles(rootInfoBeforePass->fileName(), rootInfoBeforePass->includes()))
@@ -782,7 +820,12 @@ void CppPreprocessor::preprocess(Session &session, const QString &fileName)
         else
             removeReplayRecord(fileName);
         openInclude(session, fileName);
-        preprocessBuffer(session);
+        if (kind == GenerationKind::UnifiedTokens) {
+            generateUnifiedBuffer(session);
+        } else {
+            preprocessBuffer(session);
+        }
+        session.unifiedBatch = nullptr;
 
         if (!session.restartRequested && !stopRequested()) {
             for (const QString &previousFile : session.previousRootRecords) {
@@ -795,8 +838,17 @@ void CppPreprocessor::preprocess(Session &session, const QString &fileName)
                 }
             }
         }
-        if (!session.restartRequested || stopRequested())
+        if (!session.restartRequested || stopRequested()) {
+            if (kind == GenerationKind::UnifiedTokens && unifiedOutput) {
+                if (!session.restartRequested && !stopRequested() && batch) {
+                    batch->freeze();
+                    *unifiedOutput = std::move(batch);
+                } else {
+                    unifiedOutput->reset();
+                }
+            }
             break;
+        }
 
         PParsedFileInfo currentRootInfo = findFileInfo(fileName);
         invalidateForReplayRestart(fileName, oldRootInfo, currentRootInfo);
@@ -871,7 +923,13 @@ void CppPreprocessor::handleDefine(Session &session, const QString &tokens)
         if (name == current->includeGuardToken)
             current->includeGuardDefined = true;
         // Add to the list
-        addDefineByParts(&session, session.fileName, name, args, value, false);
+        const QString lineText = session.buffer.value(session.index);
+        int hashCh = 0;
+        while (hashCh < lineText.size()
+               && (lineText.at(hashCh) == QLatin1Char(' ') || lineText.at(hashCh) == QLatin1Char('\t')))
+            ++hashCh;
+        addDefineByParts(&session, session.fileName, name, args, value, false,
+                         SourcePosition{session.index, hashCh});
         session.result[session.preProcIndex] = "#define " + tokens; // add define to result file so the parser can handle it
     }
 }
@@ -1119,7 +1177,7 @@ void CppPreprocessor::removeGCCAttribute(const QString &line, QString &newLine, 
     }
 }
 
-void CppPreprocessor::openInclude(Session &session, QString fileName)
+void CppPreprocessor::openInclude(Session &session, QString fileName, int unifiedIncludeStartLine)
 {
     PreprocessorProfileScope profileScope(preprocessorProfile.openIncludeNs,
                                           preprocessorProfile.openIncludeCalls);
@@ -1177,7 +1235,8 @@ void CppPreprocessor::openInclude(Session &session, QString fileName)
         }
         PParsedFile innerMostFile = session.includeStack.back();
         innerMostFile->fileInfo->addDirectInclude(fileName);
-        innerMostFile->index = session.index;
+        innerMostFile->index = (session.generationKind == GenerationKind::UnifiedTokens)
+                ? unifiedIncludeStartLine : session.index;
         innerMostFile->branches = session.branchResults.count();
     }
 
@@ -1251,6 +1310,7 @@ void CppPreprocessor::openInclude(Session &session, QString fileName)
     parsedFile->fileInfo = fileInfo;
     parsedFile->boundaryEntry = boundaryEntry;
     parsedFile->boundaryAncestor = boundaryAncestor;
+    parsedFile->occurrenceIndex = occurrenceIndex;
     if (boundaryEntry)
         parsedFile->userMacros = userMacroSnapshot(session);
     parsedFile->boundaryPrefix = session.boundaryPrefix;
@@ -1294,7 +1354,27 @@ void CppPreprocessor::openInclude(Session &session, QString fileName)
     session.processed.insert(fileName);
     session.boundaryAncestors[fileName].append(boundaryAncestor);
 
-    if (session.fileCache.contains(fileName)) {
+    if (session.generationKind == GenerationKind::UnifiedTokens) {
+        QStringList rawLines;
+        int contentVersion = 0;
+        if (session.fileCache.contains(fileName)) {
+            rawLines = session.fileCache.value(fileName);
+        } else if (scanContent) {
+            if (mOnGetFileStream && mOnGetFileStream(fileName, rawLines, contentVersion)) {
+                fileInfo->setContentVersion(contentVersion);
+            } else {
+                PreprocessorProfileScope readScope(preprocessorProfile.readFileNs,
+                                                   preprocessorProfile.readFileCalls);
+                rawLines = readFileToLines(fileName);
+                QFileInfo diskInfo(fileName);
+                fileInfo->setFileMetadata(diskInfo.lastModified(), diskInfo.size());
+                fileInfo->setContentVersion(0);
+            }
+        }
+        parsedFile->buffer = rawLines;
+        parsedFile->sourceFileId = session.unifiedBatch->sources().addFile(
+                    fileName, scanContent ? rawLines : QStringList(), fileInfo->contentVersion());
+    } else if (session.fileCache.contains(fileName)) {
         parsedFile->buffer = session.fileCache.value(fileName);
     } else if (scanContent) {
         QStringList bufferedText;
@@ -1315,16 +1395,21 @@ void CppPreprocessor::openInclude(Session &session, QString fileName)
     }
     session.includeStack.append(parsedFile);
 
-    session.index = parsedFile->index;
-    session.fileName = parsedFile->fileName;
-    session.buffer = parsedFile->buffer;
+    if (session.generationKind == GenerationKind::LegacyText) {
+        session.index = parsedFile->index;
+        session.fileName = parsedFile->fileName;
+        session.buffer = parsedFile->buffer;
 
-    QString includeLine = "#include " + fileName + ":-1";
-    if (session.includeStack.count() > 1) {
-        session.result[session.preProcIndex] = includeLine;
-        session.index = -1;
+        QString includeLine = "#include " + fileName + ":-1";
+        if (session.includeStack.count() > 1) {
+            session.result[session.preProcIndex] = includeLine;
+            session.index = -1;
+        } else {
+            session.result.append(includeLine);
+        }
     } else {
-        session.result.append(includeLine);
+        session.index = 0;
+        session.fileName = parsedFile->fileName;
     }
     if (boundaryEntry)
         session.boundaryPrefix.append(fileName);
@@ -1360,24 +1445,25 @@ void CppPreprocessor::closeInclude(Session &session)
         return;
     PParsedFile parsedFile = session.includeStack.back();
 
-    // Continue where we left off
-    session.index = parsedFile->index+1;
-    session.fileName = parsedFile->fileName;
-    // Point to previous buffer and start past the include we walked into
-    session.buffer = parsedFile->buffer;
     while (session.branchResults.count()>parsedFile->branches) {
         session.branchResults.pop_back();
     }
 
-
     // Start augmenting previous include list again
     session.currentFileInfo = parsedFile->fileInfo;
-
-    // Update result file (we've left the previous file)
-    session.result.append(
-                QString("#include %1:%2").arg(parsedFile->fileName)
-                .arg(parsedFile->index));
+    session.fileName = parsedFile->fileName;
     session.boundaryAncestors[parsedFile->fileName].append(parsedFile->boundaryAncestor);
+
+    if (session.generationKind == GenerationKind::LegacyText) {
+        // Continue where we left off
+        session.index = parsedFile->index+1;
+        // Point to previous buffer and start past the include we walked into
+        session.buffer = parsedFile->buffer;
+        // Update result file (we've left the previous file)
+        session.result.append(
+                    QString("#include %1:%2").arg(parsedFile->fileName)
+                    .arg(parsedFile->index));
+    }
 }
 
 CppPreprocessor::BranchResult CppPreprocessor::calcElseBranchResult(BranchResult oldResult)
@@ -1396,8 +1482,11 @@ void CppPreprocessor::applyReplayOccurrence(Session &session, const QString &fil
                                             const PReplayOccurrence &occurrence)
 {
     session.processed.insert(fileName);
-    for (const QString &includedFile : occurrence->includes())
+    session.replayedFiles.insert(fileName);
+    for (const QString &includedFile : occurrence->includes()) {
         session.processed.insert(includedFile);
+        session.replayedFiles.insert(includedFile);
+    }
 
     PDefineMap defineList = occurrence->defines();
     if (defineList) {
