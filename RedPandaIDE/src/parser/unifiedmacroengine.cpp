@@ -16,6 +16,7 @@
  */
 #include "unifiedmacroengine.h"
 
+#include <cstring>
 #include <utility>
 
 #include "unifiedconditionevaluator.h"
@@ -378,6 +379,16 @@ bool UnifiedMacroEngine::isPainted(const Define *define) const
     return define && mActiveCounts.value(define, 0) > 0;
 }
 
+static QStringView concatIntoArena(SourceManager &pool, QStringView a, QStringView b)
+{
+    const qsizetype n1 = a.size();
+    const qsizetype n2 = b.size();
+    QChar *dst = pool.allocate(n1 + n2);
+    std::memcpy(dst, a.data(), static_cast<size_t>(n1) * sizeof(QChar));
+    std::memcpy(dst + n1, b.data(), static_cast<size_t>(n2) * sizeof(QChar));
+    return QStringView(dst, n1 + n2);
+}
+
 void UnifiedMacroEngine::appendWithPendingWs(QVector<UnifiedToken> &out,
                                              const UnifiedToken &token,
                                              QString &pendingWhitespace, int posChShift)
@@ -387,7 +398,7 @@ void UnifiedMacroEngine::appendWithPendingWs(QVector<UnifiedToken> &out,
     if (posChShift != 0)
         dst.pos.ch = qMax(0, dst.pos.ch + posChShift);
     if (!pendingWhitespace.isEmpty()) {
-        dst.leadingSpace = mPool->storeSyntheticText(pendingWhitespace + dst.leadingSpace.toString());
+        dst.leadingSpace = concatIntoArena(*mPool, pendingWhitespace, dst.leadingSpace);
         pendingWhitespace.clear();
     }
 }
@@ -507,9 +518,8 @@ void UnifiedMacroEngine::processToken(const UnifiedToken &token,
                 if (pendingWhitespace.isEmpty()) {
                     replacement[0].leadingSpace = token.leadingSpace;
                 } else {
-                    QString mergedWs = pendingWhitespace;
-                    mergedWs.append(token.leadingSpace);
-                    replacement[0].leadingSpace = mPool->storeSyntheticText(std::move(mergedWs));
+                    replacement[0].leadingSpace = concatIntoArena(*mPool, pendingWhitespace,
+                                                                   token.leadingSpace);
                     pendingWhitespace.clear();
                 }
 #ifdef REDPANDA_PARSER_TEST
@@ -612,9 +622,8 @@ void UnifiedMacroEngine::expandFunctionLike(const UnifiedToken &openParen,
         if (pendingWhitespace.isEmpty()) {
             replacement[0].leadingSpace = nameToken.leadingSpace;
         } else {
-            QString mergedWs = pendingWhitespace;
-            mergedWs.append(nameToken.leadingSpace);
-            replacement[0].leadingSpace = mPool->storeSyntheticText(std::move(mergedWs));
+            replacement[0].leadingSpace = concatIntoArena(*mPool, pendingWhitespace,
+                                                           nameToken.leadingSpace);
             pendingWhitespace.clear();
         }
 #ifdef REDPANDA_PARSER_TEST
@@ -819,10 +828,12 @@ QVector<UnifiedToken> UnifiedMacroEngine::substitute(
 UnifiedToken UnifiedMacroEngine::mergeTokens(const UnifiedToken &first,
                                              const UnifiedToken &second)
 {
-    const QString merged = first.text.toString() + second.text.toString();
-    SourceManager tempPool;
+    QString merged;
+    merged.reserve(first.text.size() + second.text.size());
+    merged.append(first.text);
+    merged.append(second.text);
     const QStringList lines{merged};
-    UnifiedSourceCursor cursor(tempPool, lines, QString());
+    UnifiedSourceCursor cursor(*mPool, lines, QString());
     CppTokenizer::TokenKind firstKind = CppTokenizer::TokenKind::FileEnd;
     QStringView firstText;
     bool hasFirst = false;
@@ -839,7 +850,7 @@ UnifiedToken UnifiedMacroEngine::mergeTokens(const UnifiedToken &first,
     token.pos = first.pos;
     if (hasFirst && !hasAfter) {
         token.kind = firstKind;
-        token.text = mPool->storeSyntheticText(firstText.toString());
+        token.text = mPool->storeSyntheticText(firstText);
     } else {
         token.kind = CppTokenizer::TokenKind::Operator;
         token.text = mPool->storeSyntheticText(merged);
