@@ -105,7 +105,7 @@ private:
                                      const SourcePosition &callPosition);
     const UnifiedReplacementList &replacementFor(const PDefine &define);
     UnifiedToken mergeTokens(const UnifiedToken &first, const UnifiedToken &second);
-    QString stringize(const QVector<UnifiedToken> &tokens) const;
+    QStringView stringizeToArena(const QVector<UnifiedToken> &tokens) const;
 
     UnifiedToken makeNumberToken(bool one, QStringView ws);
     void handleDefined(QVector<UnifiedToken> &out, QStringView whitespace, int floor);

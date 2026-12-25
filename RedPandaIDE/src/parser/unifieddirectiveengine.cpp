@@ -17,6 +17,7 @@
 #include "unifieddirectiveengine.h"
 
 #include <algorithm>
+#include <cstring>
 #include <utility>
 
 #include <qt_utils/utils.h>
@@ -36,6 +37,35 @@ const QString &spaceString()
 bool isOp(const UnifiedToken &t, QLatin1String text)
 {
     return t.kind == Kind::Operator && t.text == text;
+}
+
+QStringView concatTokenRangeArena(SourceManager &pool, const QVector<UnifiedToken> &ops,
+                                  int from, int to, bool skipFirstLeading)
+{
+    qsizetype total = 0;
+    for (int i = from; i < to; ++i) {
+        if (i != from || !skipFirstLeading)
+            total += ops.at(i).leadingSpace.size();
+        total += ops.at(i).text.size();
+    }
+    if (total <= 0)
+        return QStringView();
+    QChar *dst = pool.allocate(total);
+    qsizetype pos = 0;
+    for (int i = from; i < to; ++i) {
+        const QStringView ws = (i == from && skipFirstLeading) ? QStringView()
+                                                               : ops.at(i).leadingSpace;
+        const QStringView txt = ops.at(i).text;
+        if (!ws.isEmpty()) {
+            std::memcpy(dst + pos, ws.data(), static_cast<size_t>(ws.size()) * sizeof(QChar));
+            pos += ws.size();
+        }
+        if (!txt.isEmpty()) {
+            std::memcpy(dst + pos, txt.data(), static_cast<size_t>(txt.size()) * sizeof(QChar));
+            pos += txt.size();
+        }
+    }
+    return QStringView(dst, total);
 }
 
 bool startsWithAngleOrQuote(const QVector<UnifiedToken> &tokens)
@@ -113,7 +143,12 @@ std::optional<UnifiedHeaderName> readHeaderNameOperand(
         }
     }
     if (ltIndex >= 0) {
+        qsizetype cap = 0;
+        for (int i = ltIndex + 1; i < operand.size(); ++i) {
+            cap += operand.at(i).leadingSpace.size() + operand.at(i).text.size();
+        }
         QString name;
+        name.reserve(cap);
         for (int i = ltIndex + 1; i < operand.size(); ++i) {
             name.append(operand.at(i).leadingSpace);
             if (isOp(operand.at(i), QLatin1String(">"))) {
@@ -511,31 +546,13 @@ void UnifiedDirectiveEngine::runActiveDefine(const QVector<UnifiedToken> &operan
         }
         if (closeIdx < 0)
             closeIdx = operands.size() - 1;
-        QString argText;
-        for (int i = idx; i <= closeIdx; ++i) {
-            if (i > idx)
-                argText.append(operands.at(i).leadingSpace);
-            argText.append(operands.at(i).text);
-        }
-        args = argText;
-        args.squeeze();
+        args = concatTokenRangeArena(mSession.tokenPool, operands, idx, closeIdx + 1, true).toString();
         idx = closeIdx + 1;
     }
 
-    QString valueText;
-    for (int i = idx; i < operands.size(); ++i) {
-        valueText.append(operands.at(i).leadingSpace);
-        valueText.append(operands.at(i).text);
-    }
-    QString value = valueText.trimmed();
-    value.squeeze();
-
-    QString operandText = operands.first().text.toString();
-    for (int i = 1; i < operands.size(); ++i) {
-        operandText.append(operands.at(i).leadingSpace);
-        operandText.append(operands.at(i).text);
-    }
-    const QString displayText = QStringLiteral("#define ") + operandText;
+    const QStringView valueView = concatTokenRangeArena(mSession.tokenPool, operands,
+                                                        idx, operands.size(), false);
+    const QString value = valueView.trimmed().toString();
 
     PParsedFile current = mSession.includeStack.back();
     if (name == current->includeGuardToken)
@@ -544,9 +561,32 @@ void UnifiedDirectiveEngine::runActiveDefine(const QVector<UnifiedToken> &operan
     mOwner.addDefineByParts(&mSession, current->fileName, name, args, value, false,
                             hashToken.pos);
 
+    qsizetype dispLen = 8;
+    for (int i = 0; i < operands.size(); ++i) {
+        if (i > 0)
+            dispLen += operands.at(i).leadingSpace.size();
+        dispLen += operands.at(i).text.size();
+    }
+    QChar *dispBuf = mSession.tokenPool.allocate(dispLen);
+    for (int k = 0; k < 8; ++k)
+        dispBuf[k] = QLatin1Char("#define "[k]);
+    qsizetype at = 8;
+    for (int i = 0; i < operands.size(); ++i) {
+        const QStringView ws = i > 0 ? operands.at(i).leadingSpace : QStringView();
+        const QStringView txt = operands.at(i).text;
+        if (!ws.isEmpty()) {
+            std::memcpy(dispBuf + at, ws.data(), static_cast<size_t>(ws.size()) * sizeof(QChar));
+            at += ws.size();
+        }
+        if (!txt.isEmpty()) {
+            std::memcpy(dispBuf + at, txt.data(), static_cast<size_t>(txt.size()) * sizeof(QChar));
+            at += txt.size();
+        }
+    }
+
     UnifiedToken token;
     token.kind = Kind::Preprocessor;
-    token.text = mSession.tokenPool.storeSyntheticText(displayText);
+    token.text = QStringView(dispBuf, dispLen);
     token.fileName = hashToken.fileName;
     token.pos = hashToken.pos;
     token.leadingSpace = hashToken.leadingSpace;
@@ -574,9 +614,12 @@ void UnifiedDirectiveEngine::runActiveUndef(const QVector<UnifiedToken> &operand
 
     UnifiedToken token;
     token.kind = Kind::Preprocessor;
-    QString text = QStringLiteral("#undef ");
-    text.append(nameView);
-    token.text = mSession.tokenPool.storeSyntheticText(std::move(text));
+    QChar *buf = mSession.tokenPool.allocate(7 + nameView.size());
+    for (int k = 0; k < 7; ++k)
+        buf[k] = QLatin1Char("#undef "[k]);
+    if (!nameView.isEmpty())
+        std::memcpy(buf + 7, nameView.data(), static_cast<size_t>(nameView.size()) * sizeof(QChar));
+    token.text = QStringView(buf, 7 + nameView.size());
     token.fileName = hashToken.fileName;
     token.pos = hashToken.pos;
     token.leadingSpace = hashToken.leadingSpace;

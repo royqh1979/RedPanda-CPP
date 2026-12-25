@@ -265,7 +265,12 @@ void UnifiedMacroEngine::compileDefine(const PDefine &define)
 
         int argIndex = -1;
         if (raw.kind == CppTokenizer::TokenKind::Identifier) {
-            argIndex = define->paramNames.indexOf(spellingView.toString());
+            for (int pi = 0; pi < define->paramNames.size(); ++pi) {
+                if (spellingView == QStringView(define->paramNames.at(pi))) {
+                    argIndex = pi;
+                    break;
+                }
+            }
             if (argIndex < 0 && raw.text == QLatin1String("__VA_ARGS__"))
                 argIndex = define->paramNames.indexOf(QStringLiteral("..."));
         }
@@ -694,21 +699,21 @@ bool UnifiedMacroEngine::collectArgs(QVector<UnifiedToken> &collected,
         }
         if (token.kind == CppTokenizer::TokenKind::StringLiteral
                 && token.text.contains(QLatin1Char('\n'))) {
-            QString normalized;
             const QStringView view = token.text;
-            normalized.reserve(view.size());
+            QChar *buf = mPool->allocate(view.size());
+            qsizetype written = 0;
             int i = 0;
             while (i < view.size()) {
                 if (view.at(i) == QLatin1Char('\n')) {
-                    normalized.append(QLatin1Char(' '));
+                    buf[written++] = QLatin1Char(' ');
                     while (i < view.size() && view.at(i) == QLatin1Char('\n'))
                         ++i;
                 } else {
-                    normalized.append(view.at(i));
+                    buf[written++] = view.at(i);
                     ++i;
                 }
             }
-            token.text = mPool->storeSyntheticText(normalized);
+            token.text = QStringView(buf, written);
         }
         collected.append(token);
         if (token.kind == CppTokenizer::TokenKind::Operator) {
@@ -795,7 +800,7 @@ QVector<UnifiedToken> UnifiedMacroEngine::substitute(
             if (entry.stringize) {
                 UnifiedToken token;
                 token.kind = CppTokenizer::TokenKind::StringLiteral;
-                token.text = mPool->storeSyntheticText(stringize(argTokens));
+                token.text = stringizeToArena(argTokens);
                 token.leadingSpace = entry.whitespaceBefore;
                 token.fileName = callFileName;
                 token.pos = callPosition;
@@ -881,21 +886,38 @@ UnifiedToken UnifiedMacroEngine::mergeTokens(const UnifiedToken &first,
     return token;
 }
 
-QString UnifiedMacroEngine::stringize(const QVector<UnifiedToken> &tokens) const
+QStringView UnifiedMacroEngine::stringizeToArena(const QVector<UnifiedToken> &tokens) const
 {
-    QString content;
+    qsizetype chars = 0;
+    qsizetype escapes = 0;
+    auto countPiece = [&](QStringView piece) {
+        chars += piece.size();
+        for (const QChar ch : piece) {
+            if (ch == QLatin1Char('\\') || ch == QLatin1Char('"'))
+                ++escapes;
+        }
+    };
     for (const UnifiedToken &token : tokens) {
-        content += token.leadingSpace;
-        content += token.text;
+        countPiece(token.leadingSpace);
+        countPiece(token.text);
     }
-    QString result = QStringLiteral("\"");
-    for (const QChar &ch : content) {
-        if (ch == QLatin1Char('\\') || ch == QLatin1Char('"'))
-            result += QLatin1Char('\\');
-        result += ch;
+    const qsizetype total = 2 + chars + escapes;
+    QChar *dst = mPool->allocate(total);
+    qsizetype at = 0;
+    dst[at++] = QLatin1Char('"');
+    auto writePiece = [&](QStringView piece) {
+        for (const QChar ch : piece) {
+            if (ch == QLatin1Char('\\') || ch == QLatin1Char('"'))
+                dst[at++] = QLatin1Char('\\');
+            dst[at++] = ch;
+        }
+    };
+    for (const UnifiedToken &token : tokens) {
+        writePiece(token.leadingSpace);
+        writePiece(token.text);
     }
-    result += QLatin1Char('"');
-    return result;
+    dst[at++] = QLatin1Char('"');
+    return QStringView(dst, total);
 }
 
 UnifiedToken UnifiedMacroEngine::makeNumberToken(bool one, QStringView ws)
