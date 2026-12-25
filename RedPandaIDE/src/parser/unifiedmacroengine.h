@@ -62,25 +62,23 @@ public:
 private:
     friend class UnifiedConditionTokenCursor;
 
-    struct Item {
-        UnifiedToken token;
-        bool eol = false;
-        bool fromMacro = false;
-    };
     struct Frame {
-        const Item *items = nullptr;
+        const UnifiedToken *items = nullptr;
         int count = 0;
         int pos = 0;
+        bool fromMacro = false;
+        bool inputLines = false;
         const Define *paint = nullptr;
     };
 
-    static QVector<Item> makeInputItems(QVector<UnifiedToken> tokens);
     QVector<UnifiedToken> expandSequence(QVector<UnifiedToken> tokens);
 
-    void pushFrame(QVector<Item> items, const Define *paint);
+    void pushRefFrame(const QVector<UnifiedToken> &tokens, bool inputLines, bool fromMacro,
+                      const Define *paint = nullptr);
+    void pushOwnedFrame(QVector<UnifiedToken> items, bool fromMacro, const Define *paint);
     void popFrame();
     void popFramesTo(int floor);
-    const Item *nextItem(int floor);
+    const UnifiedToken *nextItem(int floor, bool *crossedEol = nullptr, bool *itemFromMacro = nullptr);
     const UnifiedToken *nextNonEolToken(int floor);
 
     PDefine lookupDefine(QStringView name);
@@ -119,7 +117,7 @@ private:
     DefineLookup mLookup;
     HasIncludeOperand mHasIncludeHandler;
     QVector<Frame> mFrames;
-    std::deque<QVector<Item>> mItemArena;
+    std::deque<QVector<UnifiedToken>> mTokenArena;
     int mPublicCallDepth = 0;
     QHash<const Define *, int> mActiveCounts;
     struct PooledReplacement {
@@ -152,6 +150,7 @@ private:
     UnifiedMacroEngine *mEngine;
     int mFloor = 0;
     bool mSavedConditionMode = false;
+    QVector<UnifiedToken> mInputTokens;
     mutable QVector<UnifiedToken> mOut;
     mutable int mOutPos = 0;
     mutable QString mPendingWs;
