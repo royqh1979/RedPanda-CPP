@@ -15,7 +15,6 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "cpppreprocessor.h"
-#include "ppexpander.h"
 #include "unifiedmacroengine.h"
 #include "unifieddirectiveengine.h"
 
@@ -104,364 +103,10 @@ struct PreprocessorProfileScope {
     QElapsedTimer timer;
 };
 
-class PpConditionEvaluator {
-public:
-    explicit PpConditionEvaluator(const QVector<PpToken> &tokens) : mTokens(tokens) {}
-
-    bool evaluate(qlonglong &result)
-    {
-        return parseExpression(result, true) && mPos == mTokens.count();
-    }
-
-private:
-    bool parseNumber(const QString &text, qlonglong &result)
-    {
-        QString value = text;
-        bool ok = false;
-        if (value.endsWith(QLatin1String("ULL"), Qt::CaseInsensitive)) {
-            value.chop(3);
-            result = value.toULongLong(&ok, 0);
-        } else if (value.endsWith(QLatin1String("UL"), Qt::CaseInsensitive)) {
-            value.chop(2);
-            result = value.toULong(&ok, 0);
-        } else if (value.endsWith(QLatin1String("LL"), Qt::CaseInsensitive)) {
-            value.chop(2);
-            result = value.toLongLong(&ok, 0);
-        } else if (value.endsWith(QLatin1String("L"), Qt::CaseInsensitive)) {
-            value.chop(1);
-            result = value.toLong(&ok, 0);
-        } else if (value.endsWith(QLatin1String("U"), Qt::CaseInsensitive)) {
-            value.chop(1);
-            result = value.toUInt(&ok, 0);
-        } else {
-            result = value.toInt(&ok, 0);
-        }
-        return ok;
-    }
-
-    bool parseCharacter(const QString &text, qlonglong &result)
-    {
-        int pos = 1;
-        if (pos >= text.length())
-            return false;
-        if (text[pos] == '\\') {
-            ++pos;
-            if (pos >= text.length())
-                return false;
-            switch (text[pos].unicode()) {
-            case 'n': result = '\n'; break;
-            case 't': result = '\t'; break;
-            case 'r': result = '\r'; break;
-            case '0': result = 0; break;
-            case 'a': result = '\a'; break;
-            case 'b': result = '\b'; break;
-            case 'f': result = '\f'; break;
-            case 'v': result = '\v'; break;
-            default: result = text[pos].unicode(); break;
-            }
-            ++pos;
-        } else {
-            result = text[pos].unicode();
-            ++pos;
-        }
-        while (pos < text.length() && text[pos] != '\'') {
-            result = (result << 8) | text[pos].unicode();
-            ++pos;
-        }
-        return pos + 1 == text.length() && text[pos] == '\'';
-    }
-
-    bool parsePrimary(qlonglong &result, bool evaluate)
-    {
-        if (consume("(")) {
-            return parseExpression(result, evaluate) && consume(")");
-        }
-        if (atEnd())
-            return false;
-        const PpToken &token = mTokens[mPos++];
-        if (token.kind == PpTokenKind::Number)
-            return parseNumber(token.text, result);
-        if (token.kind == PpTokenKind::CharLiteral)
-            return parseCharacter(token.text, result);
-        return false;
-    }
-
-    bool parseUnary(qlonglong &result, bool evaluate)
-    {
-        if (consume("+"))
-            return parsePrimary(result, evaluate);
-        if (consume("-")) {
-            if (!parsePrimary(result, evaluate))
-                return false;
-            if (evaluate)
-                result = -result;
-            return true;
-        }
-        if (consume("~")) {
-            if (!parsePrimary(result, evaluate))
-                return false;
-            if (evaluate)
-                result = ~result;
-            return true;
-        }
-        if (consume("!")) {
-            if (!parsePrimary(result, evaluate))
-                return false;
-            if (evaluate)
-                result = !result;
-            return true;
-        }
-        return parsePrimary(result, evaluate);
-    }
-
-    bool parseMul(qlonglong &result, bool evaluate)
-    {
-        if (!parseUnary(result, evaluate))
-            return false;
-        while (true) {
-            enum class Operation { Multiply, Divide, Modulo };
-            Operation operation;
-            if (consume("*"))
-                operation = Operation::Multiply;
-            else if (consume("/"))
-                operation = Operation::Divide;
-            else if (consume("%"))
-                operation = Operation::Modulo;
-            else
-                return true;
-            qlonglong right = 0;
-            if (!parseUnary(right, evaluate))
-                return false;
-            if (evaluate) {
-                switch (operation) {
-                case Operation::Multiply:
-                    result *= right;
-                    break;
-                case Operation::Divide:
-                    result = right != 0 ? result / right : 0;
-                    break;
-                case Operation::Modulo:
-                    result = right != 0 ? result % right : 0;
-                    break;
-                }
-            }
-        }
-    }
-
-    bool parseAdd(qlonglong &result, bool evaluate)
-    {
-        if (!parseMul(result, evaluate))
-            return false;
-        while (true) {
-            bool subtract = false;
-            if (!consume("+")) {
-                if (!consume("-"))
-                    return true;
-                subtract = true;
-            }
-            qlonglong right = 0;
-            if (!parseMul(right, evaluate))
-                return false;
-            if (evaluate)
-                result = subtract ? result - right : result + right;
-        }
-    }
-
-    bool parseShift(qlonglong &result, bool evaluate)
-    {
-        if (!parseAdd(result, evaluate))
-            return false;
-        while (true) {
-            bool rightShift = false;
-            if (!consume("<<")) {
-                if (!consume(">>"))
-                    return true;
-                rightShift = true;
-            }
-            qlonglong right = 0;
-            if (!parseAdd(right, evaluate))
-                return false;
-            if (evaluate)
-                result = rightShift ? result >> right : result << right;
-        }
-    }
-
-    bool parseRelation(qlonglong &result, bool evaluate)
-    {
-        if (!parseShift(result, evaluate))
-            return false;
-        while (true) {
-            enum class Operation { LessEqual, GreaterEqual, Less, Greater };
-            Operation operation;
-            if (consume("<="))
-                operation = Operation::LessEqual;
-            else if (consume(">="))
-                operation = Operation::GreaterEqual;
-            else if (consume("<"))
-                operation = Operation::Less;
-            else if (consume(">"))
-                operation = Operation::Greater;
-            else
-                return true;
-            qlonglong right = 0;
-            if (!parseShift(right, evaluate))
-                return false;
-            if (evaluate) {
-                switch (operation) {
-                case Operation::LessEqual:
-                    result = result <= right;
-                    break;
-                case Operation::GreaterEqual:
-                    result = result >= right;
-                    break;
-                case Operation::Less:
-                    result = result < right;
-                    break;
-                case Operation::Greater:
-                    result = result > right;
-                    break;
-                }
-            }
-        }
-    }
-
-    bool parseEquality(qlonglong &result, bool evaluate)
-    {
-        if (!parseRelation(result, evaluate))
-            return false;
-        while (true) {
-            bool unequal = false;
-            if (!consume("==")) {
-                if (!consume("!="))
-                    return true;
-                unequal = true;
-            }
-            qlonglong right = 0;
-            if (!parseRelation(right, evaluate))
-                return false;
-            if (evaluate)
-                result = unequal ? result != right : result == right;
-        }
-    }
-
-    bool parseBitAnd(qlonglong &result, bool evaluate)
-    {
-        if (!parseEquality(result, evaluate))
-            return false;
-        while (consume("&")) {
-            qlonglong right = 0;
-            if (!parseEquality(right, evaluate))
-                return false;
-            if (evaluate)
-                result &= right;
-        }
-        return true;
-    }
-
-    bool parseBitXor(qlonglong &result, bool evaluate)
-    {
-        if (!parseBitAnd(result, evaluate))
-            return false;
-        while (consume("^")) {
-            qlonglong right = 0;
-            if (!parseBitAnd(right, evaluate))
-                return false;
-            if (evaluate)
-                result ^= right;
-        }
-        return true;
-    }
-
-    bool parseBitOr(qlonglong &result, bool evaluate)
-    {
-        if (!parseBitXor(result, evaluate))
-            return false;
-        while (consume("|")) {
-            qlonglong right = 0;
-            if (!parseBitXor(right, evaluate))
-                return false;
-            if (evaluate)
-                result |= right;
-        }
-        return true;
-    }
-
-    bool parseLogicAnd(qlonglong &result, bool evaluate)
-    {
-        if (!parseBitOr(result, evaluate))
-            return false;
-        while (consume("&&")) {
-            qlonglong right = 0;
-            if (!parseBitOr(right, evaluate && result))
-                return false;
-            if (evaluate)
-                result = result && right;
-        }
-        return true;
-    }
-
-    bool parseLogicOr(qlonglong &result, bool evaluate)
-    {
-        if (!parseLogicAnd(result, evaluate))
-            return false;
-        while (consume("||")) {
-            qlonglong right = 0;
-            if (!parseLogicAnd(right, evaluate && !result))
-                return false;
-            if (evaluate)
-                result = result || right;
-        }
-        return true;
-    }
-
-    bool parseExpression(qlonglong &result, bool evaluate)
-    {
-        if (!parseLogicOr(result, evaluate))
-            return false;
-        if (!consume("?"))
-            return true;
-        bool condition = result != 0;
-        qlonglong whenTrue = 0;
-        if (!parseExpression(whenTrue, evaluate && condition) || !consume(":"))
-            return false;
-        qlonglong whenFalse = 0;
-        if (!parseExpression(whenFalse, evaluate && !condition))
-            return false;
-        if (evaluate)
-            result = condition ? whenTrue : whenFalse;
-        return true;
-    }
-
-    bool consume(const char *text)
-    {
-        if (atEnd() || mTokens[mPos].text != QLatin1String(text))
-            return false;
-        ++mPos;
-        return true;
-    }
-
-    bool atEnd() const { return mPos >= mTokens.count(); }
-
-    const QVector<PpToken> &mTokens;
-    int mPos = 0;
-};
 }
 
 CppPreprocessor::CppPreprocessor()
 {
-    mPreprocessorHandlers.insert("if",[this](Session &session, const QString& tokens){ handleIf(session, tokens);});
-    mPreprocessorHandlers.insert("ifdef",[this](Session &session, const QString& tokens){ handleIfdef(session, tokens);});
-    mPreprocessorHandlers.insert("ifndef",[this](Session &session, const QString& tokens){ handleIfndef(session, tokens);});
-    mPreprocessorHandlers.insert("elif",[this](Session &session, const QString& tokens){ handleElif(session, tokens);});
-    mPreprocessorHandlers.insert("elifdef",[this](Session &session, const QString& tokens){ handleElifdef(session, tokens);});
-    mPreprocessorHandlers.insert("elifndef",[this](Session &session, const QString& tokens){ handleElifndef(session, tokens);});
-    mPreprocessorHandlers.insert("else",[this](Session &session, const QString& tokens){ handleElse(session, tokens);});
-    mPreprocessorHandlers.insert("endif",[this](Session &session, const QString& tokens){ handleEndif(session, tokens);});
-    mPreprocessorHandlers.insert("define",[this](Session &session, const QString& tokens){ handleDefine(session, tokens);});
-    mPreprocessorHandlers.insert("undef",[this](Session &session, const QString& tokens){ handleUndefine(session, tokens);});
-    mPreprocessorHandlers.insert("include",[this](Session &session, const QString& tokens){ handleInclude(session, tokens);});
-    mPreprocessorHandlers.insert("include_next",[this](Session &session, const QString& tokens){ handleIncludeNext(session, tokens);});
-    mPreprocessorHandlers.insert("pragma",[this](Session &session, const QString& tokens){ handlePragma(session, tokens);});
     mParseLocal = true;
     mParseSystem = true;
 }
@@ -644,15 +289,6 @@ void CppPreprocessor::addDefineByParts(Session *session, const QString &fileName
     define->filename = fileName;
     define->hardCoded = hardCoded;
     define->sourcePosition = sourcePosition;
-    if (args.isEmpty()) {
-        define->valueTokens = tokenizeMacroValue(value);
-    } else {
-        // precompile the replacement list for the pp-token engine
-        define->paramNames = splitMacroParams(
-                define->args.mid(1, define->args.length()-2));
-        define->replacementList = compileReplacementList(
-                define->value, define->paramNames);
-    }
     if (hardCoded) {
         mHardDefines.insert(name,define);
         if (session) {
@@ -753,19 +389,13 @@ void CppPreprocessor::addDefineByLine(const QString &line, bool hardCoded)
 }
 
 
-void CppPreprocessor::preprocess(Session &session, const QString &fileName)
-{
-    runGeneration(session, fileName, GenerationKind::LegacyText);
-}
-
 bool CppPreprocessor::preprocessUnified(Session &session, const QString &fileName)
 {
-    runGeneration(session, fileName, GenerationKind::UnifiedTokens);
+    runGeneration(session, fileName);
     return !session.restartRequested && !stopRequested();
 }
 
-void CppPreprocessor::runGeneration(Session &session, const QString &fileName,
-                                    GenerationKind kind)
+void CppPreprocessor::runGeneration(Session &session, const QString &fileName)
 {
     PParsedFileInfo oldRootInfo = findFileInfo(fileName);
     QHash<QString, PReplayRecord> previousRecords = mRegistry.replayRecords;
@@ -782,7 +412,6 @@ void CppPreprocessor::runGeneration(Session &session, const QString &fileName,
     while (true) {
         QHash<QString, PParsedFileInfo> previousFileInfos = std::move(session.previousFileInfos);
         session = Session{};
-        session.generationKind = kind;
         session.previousFileInfos = std::move(previousFileInfos);
         session.previousReplayRecords = previousRecords;
         session.previousRootRecords = previousRootRecords;
@@ -804,12 +433,8 @@ void CppPreprocessor::runGeneration(Session &session, const QString &fileName,
         else
             removeReplayRecord(fileName);
         openInclude(session, fileName);
-        if (kind == GenerationKind::UnifiedTokens) {
-            UnifiedDirectiveEngine engine(*this, session);
-            engine.run();
-        } else {
-            preprocessBuffer(session);
-        }
+        UnifiedDirectiveEngine engine(*this, session);
+        engine.run();
 
         if (!session.restartRequested && !stopRequested()) {
             for (const QString &previousFile : session.previousRootRecords) {
@@ -852,253 +477,11 @@ void CppPreprocessor::removeReplayRecord(const QString &filename)
     mRegistry.replayRecords.remove(filename);
 }
 
-QString CppPreprocessor::expandMacros(QString text) const
-{
-    Session session;
-    session.defines = mHardDefines;
-    return expandMacros(session, text);
-}
-
-QString CppPreprocessor::expandMacros(const Session &session, QString text) const
-{
-    QStringList lines{text};
-    PpTokenizer tokenizer(lines);
-    PpExpander expander([this, &session](const QString& name) {
-        return getDefine(session, name);
-    });
-    expander.setCompilerType(mParsingOptions.compilerType);
-    QString out;
-    expander.expandLine(tokenizer, out);
-    return out;
-}
-
-QString CppPreprocessor::getNextPreprocessor(Session &session)
-{
-    skipToPreprocessor(session); // skip until # at start of line
-    if (session.index >= session.buffer.count())
-        return ""; // we've gone past the final #preprocessor line. Yay
-
-    // Calculate index to insert defines in in result file
-    session.preProcIndex = (session.result.count() - 1) + 1; // offset by one for #include rootfile
-
-    // Assemble whole line, convert newlines to space
-    QString result = session.buffer[session.index];
-    session.result.append("");// defines resolve into empty files, except #define and #include
-    return result;
-}
-
-void CppPreprocessor::handleDefine(Session &session, const QString &tokens)
-{
-    PreprocessorProfileScope profileScope(preprocessorProfile.handleDefineNs,
-                                          preprocessorProfile.handleDefineCalls);
-    if (getCurrentBranch(session) == BranchResult::isTrue) {
-        QString name,args,value;
-        getDefineParts(tokens, name, args, value);
-        PParsedFile current = session.includeStack.back();
-        if (name == current->includeGuardToken)
-            current->includeGuardDefined = true;
-        // Add to the list
-        const QString lineText = session.buffer.value(session.index);
-        int hashCh = 0;
-        while (hashCh < lineText.size()
-               && (lineText.at(hashCh) == QLatin1Char(' ') || lineText.at(hashCh) == QLatin1Char('\t')))
-            ++hashCh;
-        addDefineByParts(&session, session.fileName, name, args, value, false,
-                         SourcePosition{session.index, hashCh});
-        session.result[session.preProcIndex] = "#define " + tokens; // add define to result file so the parser can handle it
-    }
-}
-
-void CppPreprocessor::handleInclude(Session &session, const QString &tokens, bool fromNext)
-{
-    PreprocessorProfileScope profileScope(preprocessorProfile.handleIncludeNs,
-                                          preprocessorProfile.handleIncludeCalls);
-    if (getCurrentBranch(session)!=BranchResult::isTrue) // we're skipping due to a branch failure
-        return;
-
-    PParsedFile file = session.includeStack.back();
-    QString fileName;
-    // Get full header file name
-    QStringList includes = mIncludePathList;
-    if (fromNext) {
-        QString currentDir = excludeTrailingPathDelimiter(extractFileDir(file->fileName));
-        int index = includes.indexOf(currentDir);
-        if (index >= 0)
-            includes = includes.mid(index + 1);
-    }
-
-    QString s=tokens;
-    if (!s.startsWith('<') && !s.startsWith('\"'))
-        s = expandMacros(session, s);
-
-    fileName = getHeaderFilename(file->fileName, s, includes);
-
-    if (fileName.isEmpty())
-        return;
-
-    PParsedFileInfo oldCurrentIncludes = session.currentFileInfo;
-    openInclude(session, fileName);
-}
-
-void CppPreprocessor::handlePreprocessor(Session &session, const QString& command, const QString& tokens)
-{
-    if (!session.includeStack.isEmpty()
-            && session.includeStack.back()->guardClosed)
-        session.includeStack.back()->contentAfterGuard = true;
-    PreprocessorHandler handler = mPreprocessorHandlers.value(command);
-    if (handler) {
-        handler(session, tokens);
-        if (!command.startsWith("include") && !command.startsWith("pragma")
-                && !command.startsWith("undef"))
-            session.fileJustOpenned = false;
-    }
-}
-
-void CppPreprocessor::handleUndefine(Session &session, const QString& tokens)
-{
-    if (getCurrentBranch(session) != BranchResult::isTrue)
-        return;
-    // Remove undef
-    QString name = tokens.trimmed();
-
-//    //may be defined many times
-//    while (true) {
-    PDefine define = getDefine(session, name);
-    if (define) {
-        //remove the define from defines set
-        session.defines.remove(name);
-        PReplayOccurrence occurrence = replayOccurrenceForFile(session);
-        if (occurrence) {
-            occurrence->defines()->remove(name);
-            occurrence->undefines()->insert(name, define);
-        }
-    }
-    session.result[session.preProcIndex] = "#undef " + name; // add define to result file so the parser can handle it
-
-}
-
-void CppPreprocessor::handleIf(Session &session, const QString &tokens)
-{
-    if (getCurrentBranch(session)!=BranchResult::isTrue) {// we are already inside an if that is NOT being taken
-        setCurrentBranch(session, BranchResult::parentIsFalse);// so don't take this one either
-    } else {
-        bool testResult = evaluateIf(session, tokens);
-        setCurrentBranch(session, testResult?(BranchResult::isTrue):(BranchResult::isFalse));
-    }
-}
-
 QString CppPreprocessor::signatureOfDefine(const PDefine &define)
 {
     if (!define)
         return QStringLiteral("\x02");
     return define->args + QStringLiteral("\x01") + define->value;
-}
-
-void CppPreprocessor::handleIfdef(Session &session, const QString &tokens)
-{
-        if (getCurrentBranch(session)!=BranchResult::isTrue) {
-            setCurrentBranch(session, BranchResult::parentIsFalse);
-        } else {
-            QString name = tokens.trimmed();
-            bool defined = getDefine(session, name)
-                    || PpExpander::supportsConditionBuiltin(mParsingOptions.compilerType, name);
-            setCurrentBranch(session,  defined?(BranchResult::isTrue):(BranchResult::isFalse) );
-        }
-}
-
-void CppPreprocessor::handleIfndef(Session &session, const QString &tokens)
-{
-    if (getCurrentBranch(session)!=BranchResult::isTrue) {
-        setCurrentBranch(session, BranchResult::parentIsFalse);
-    } else {
-        QString name = tokens.trimmed();
-
-        if (session.fileJustOpenned) {
-            session.includeStack.back()->guardBranchDepth = session.branchResults.count();
-            session.includeStack.back()->includeGuardToken = name;
-        }
-        bool defined = getDefine(session, name)
-                || PpExpander::supportsConditionBuiltin(mParsingOptions.compilerType, name);
-        setCurrentBranch(session,  !defined?(BranchResult::isTrue):(BranchResult::isFalse) );
-    }
-}
-
-void CppPreprocessor::handleElif(Session &session, const QString &tokens)
-{
-    BranchResult oldResult = getCurrentBranch(session); // take either if or else
-    removeCurrentBranch(session);
-    BranchResult elseResult = calcElseBranchResult(oldResult);
-    if (elseResult == BranchResult::isTrue) { // don't take this one, if  previous has been taken
-        bool testResult = evaluateIf(session, tokens);
-        setCurrentBranch(session, testResult?(BranchResult::isTrue):(BranchResult::isFalse));
-    } else {
-        setCurrentBranch(session, elseResult);
-    }
-}
-
-void CppPreprocessor::handleElifdef(Session &session, const QString &tokens)
-{
-    if (mParsingOptions.supportsCppStandard(CppVersion::Cpp23)) {
-        BranchResult oldResult = getCurrentBranch(session); // take either if or else
-        removeCurrentBranch(session);
-        BranchResult elseResult = calcElseBranchResult(oldResult);
-        if (elseResult == BranchResult::isTrue) { // don't take this one, if  previous has been taken
-            QString name = tokens.trimmed();
-
-            setCurrentBranch(session,  getDefine(session, name)!=nullptr?(BranchResult::isTrue):(BranchResult::isFalse) );
-        } else {
-            setCurrentBranch(session, elseResult);
-        }
-    }
-}
-
-void CppPreprocessor::handleElifndef(Session &session, const QString &tokens)
-{
-    if (mParsingOptions.supportsCppStandard(CppVersion::Cpp23)) {
-        BranchResult oldResult = getCurrentBranch(session); // take either if or else
-        removeCurrentBranch(session);
-        BranchResult elseResult = calcElseBranchResult(oldResult);
-        if (elseResult == BranchResult::isTrue) { // don't take this one, if  previous has been taken
-            QString name = tokens.trimmed();
-
-            setCurrentBranch(session,  getDefine(session, name)==nullptr?(BranchResult::isTrue):(BranchResult::isFalse) );
-        } else {
-            setCurrentBranch(session, elseResult);
-        }
-    }
-}
-
-void CppPreprocessor::handleElse(Session &session, const QString &tokens)
-{
-    BranchResult oldResult = getCurrentBranch(session); // take either if or else
-    removeCurrentBranch(session);
-    setCurrentBranch(session, calcElseBranchResult(oldResult));
-}
-
-void CppPreprocessor::handleEndif(Session &session, const QString &tokens)
-{
-    PParsedFile current = session.includeStack.back();
-    removeCurrentBranch(session);
-    if (current->guardBranchDepth >= 0
-            && session.branchResults.count() == current->guardBranchDepth
-            && current->includeGuardDefined)
-        current->guardClosed = true;
-}
-
-void CppPreprocessor::handleInclude(Session &session, const QString &tokens)
-{
-    handleInclude(session, tokens,false);
-}
-
-void CppPreprocessor::handleIncludeNext(Session &session, const QString &tokens)
-{
-    handleInclude(session, tokens,true);
-}
-
-void CppPreprocessor::handlePragma(Session &session, const QString &tokens)
-{
-    if (tokens.trimmed()=="once" && session.currentFileInfo)
-        session.currentFileInfo->setIncludeProtected(true);
 }
 
 QString CppPreprocessor::removeGCCAttributes(const QString &line)
@@ -1210,8 +593,7 @@ void CppPreprocessor::openInclude(Session &session, QString fileName, int unifie
         }
         PParsedFile innerMostFile = session.includeStack.back();
         innerMostFile->fileInfo->addDirectInclude(fileName);
-        innerMostFile->index = (session.generationKind == GenerationKind::UnifiedTokens)
-                ? unifiedIncludeStartLine : session.index;
+        innerMostFile->index = unifiedIncludeStartLine;
         innerMostFile->branches = session.branchResults.count();
     }
 
@@ -1313,7 +695,6 @@ void CppPreprocessor::openInclude(Session &session, QString fileName, int unifie
             qWarning() << "Too many files scanned during preprocessing; stopping at"
                        << session.scannedIncludeCount << fileName;
             mStopPreprocessing = true;
-            session.result.clear();
             Q_ASSERT_X(false, "openInclude", "Too many files scanned during preprocessing");
             return;
         }
@@ -1329,62 +710,28 @@ void CppPreprocessor::openInclude(Session &session, QString fileName, int unifie
     session.processed.insert(fileName);
     session.boundaryAncestors[fileName].append(boundaryAncestor);
 
-    if (session.generationKind == GenerationKind::UnifiedTokens) {
-        QStringList rawLines;
-        int contentVersion = 0;
-        if (session.fileCache.contains(fileName)) {
-            rawLines = session.fileCache.value(fileName);
-        } else if (scanContent) {
-            if (mOnGetFileStream && mOnGetFileStream(fileName, rawLines, contentVersion)) {
-                fileInfo->setContentVersion(contentVersion);
-            } else {
-                PreprocessorProfileScope readScope(preprocessorProfile.readFileNs,
-                                                   preprocessorProfile.readFileCalls);
-                rawLines = readFileToLines(fileName);
-                QFileInfo diskInfo(fileName);
-                fileInfo->setFileMetadata(diskInfo.lastModified(), diskInfo.size());
-                fileInfo->setContentVersion(0);
-            }
-        }
-        parsedFile->buffer = rawLines;
-        session.fileContents.append(rawLines);
-    } else if (session.fileCache.contains(fileName)) {
-        parsedFile->buffer = session.fileCache.value(fileName);
+    QStringList rawLines;
+    int contentVersion = 0;
+    if (session.fileCache.contains(fileName)) {
+        rawLines = session.fileCache.value(fileName);
     } else if (scanContent) {
-        QStringList bufferedText;
-        int contentVersion = 0;
-        if (mOnGetFileStream && mOnGetFileStream(fileName, bufferedText, contentVersion)) {
-            parsedFile->buffer = bufferedText;
+        if (mOnGetFileStream && mOnGetFileStream(fileName, rawLines, contentVersion)) {
             fileInfo->setContentVersion(contentVersion);
         } else {
             PreprocessorProfileScope readScope(preprocessorProfile.readFileNs,
                                                preprocessorProfile.readFileCalls);
-            parsedFile->buffer = readFileToLines(fileName);
+            rawLines = readFileToLines(fileName);
             QFileInfo diskInfo(fileName);
             fileInfo->setFileMetadata(diskInfo.lastModified(), diskInfo.size());
             fileInfo->setContentVersion(0);
         }
-        combineLinesEndingWithBackslash(parsedFile->buffer);
-        replaceCommentsBySpaceChar(parsedFile->buffer);
     }
+    parsedFile->buffer = rawLines;
+    session.fileContents.append(rawLines);
     session.includeStack.append(parsedFile);
 
-    if (session.generationKind == GenerationKind::LegacyText) {
-        session.index = parsedFile->index;
-        session.fileName = parsedFile->fileName;
-        session.buffer = parsedFile->buffer;
-
-        QString includeLine = "#include " + fileName + ":-1";
-        if (session.includeStack.count() > 1) {
-            session.result[session.preProcIndex] = includeLine;
-            session.index = -1;
-        } else {
-            session.result.append(includeLine);
-        }
-    } else {
-        session.index = 0;
-        session.fileName = parsedFile->fileName;
-    }
+    session.index = 0;
+    session.fileName = parsedFile->fileName;
     if (boundaryEntry)
         session.boundaryPrefix.append(fileName);
     session.fileJustOpenned = true;
@@ -1428,16 +775,6 @@ void CppPreprocessor::closeInclude(Session &session)
     session.fileName = parsedFile->fileName;
     session.boundaryAncestors[parsedFile->fileName].append(parsedFile->boundaryAncestor);
 
-    if (session.generationKind == GenerationKind::LegacyText) {
-        // Continue where we left off
-        session.index = parsedFile->index+1;
-        // Point to previous buffer and start past the include we walked into
-        session.buffer = parsedFile->buffer;
-        // Update result file (we've left the previous file)
-        session.result.append(
-                    QString("#include %1:%2").arg(parsedFile->fileName)
-                    .arg(parsedFile->index));
-    }
 }
 
 CppPreprocessor::BranchResult CppPreprocessor::calcElseBranchResult(BranchResult oldResult)
@@ -1475,24 +812,6 @@ void CppPreprocessor::applyReplayOccurrence(Session &session, const QString &fil
             session.defines.remove(define->name);
             session.macroIndex.remove(define->name);
         }
-    }
-}
-
-void CppPreprocessor::combineLinesEndingWithBackslash(QStringList &text)
-{
-    if (text.isEmpty())
-        return;
-    int i = text.length()-1;
-    while (i>0) {
-        const QString& prevLineText = text[i-1];
-        int lastI=prevLineText.length()-1;
-        while (lastI>=0 && isSpaceChar(prevLineText[lastI]))
-            lastI--;
-        if (lastI>=0 && prevLineText[lastI]=='\\') {
-            text[i-1] = prevLineText.left(lastI)+text[i];
-            text[i]="";
-        }
-        i--;
     }
 }
 
@@ -1626,184 +945,3 @@ void CppPreprocessor::replaceCommentsBySpaceChar(QStringList &text)
             text[lineIdx].clear();
     }
 }
-
-// Whitespace before '#' is allowed: a line whose first non-blank
-// character is '#' is a preprocessor directive line.
-static bool isDirectiveLine(const QString& line)
-{
-    for (const QChar& ch : line) {
-        if (ch == ' ' || ch == '\t')
-            continue;
-        return ch == '#';
-    }
-    return false;
-}
-
-void CppPreprocessor::preprocessBuffer(Session &session)
-{
-    while (session.includeStack.count() > 0 && !session.restartRequested) {
-        QString s;
-        do {
-            if (stopRequested() || session.restartRequested) {
-                session.buffer.clear();
-                return;
-            }
-            s = getNextPreprocessor(session);
-            if (isDirectiveLine(s)) {
-                int pos = 0;
-                while (pos < s.length() && (s[pos] == ' ' || s[pos] == '\t'))
-                    ++pos;
-                ++pos;
-                while (pos < s.length() && (s[pos] == ' ' || s[pos] == '\t'))
-                    ++pos;
-                int commandStart = pos;
-                while (pos < s.length()
-                       && ((s[pos] >= 'a' && s[pos] <= 'z') || s[pos] == '_'))
-                    ++pos;
-                QString command = s.mid(commandStart, pos - commandStart);
-                while (pos < s.length() && (s[pos] == ' ' || s[pos] == '\t'))
-                    ++pos;
-                QString tokens = s.mid(pos);
-                if (!command.isEmpty()) {
-                    handlePreprocessor(session, command, tokens);
-                }
-            }
-            // Step over
-            session.index++;
-        } while (!s.isEmpty() && !session.restartRequested);
-        if (session.restartRequested)
-            return;
-        closeInclude(session);
-    }
-}
-
-void CppPreprocessor::skipToPreprocessor(Session &session)
-{
-    int bufferCount = session.buffer.count();
-// Increment until a line begins with a #
-    while ((session.index < bufferCount) && !isDirectiveLine(session.buffer[session.index])) {
-        if (session.includeStack.back()->guardClosed
-                && !session.buffer[session.index].trimmed().isEmpty())
-            session.includeStack.back()->contentAfterGuard = true;
-        if (getCurrentBranch(session)==BranchResult::isTrue) { // if not skipping, expand current macros
-            QString expanded;
-            int consumed = expandLineWithEngine(session, session.buffer, session.index, expanded);
-            session.result.append(expanded);
-            // lines consumed by multi-line macro invocations become
-            // empty lines to keep the result aligned with the source
-            for (int i = 1; i < consumed; i++) {
-                session.result.append("");
-            }
-            session.index += consumed;
-        } else { // If skipping due to a failed branch, clear line
-            session.result.append("");
-            session.index++;
-        }
-    }
-}
-
-int CppPreprocessor::expandLineWithEngine(Session &session, const QStringList &buffer, int startLine, QString &out)
-{
-    PreprocessorProfileScope profileScope(preprocessorProfile.expandLineNs,
-                                          preprocessorProfile.expandLineCalls);
-    PpTokenizer tokenizer(buffer, startLine);
-    PpExpander expander([this, &session](const QString& name) {
-        return getDefine(session, name);
-    });
-    expander.setCompilerType(mParsingOptions.compilerType);
-    return expander.expandLine(tokenizer, out);
-}
-
-bool CppPreprocessor::evaluateIf(const QString &line) const
-{
-    Session session;
-    session.defines = mHardDefines;
-    return evaluateIf(session, line);
-}
-
-bool CppPreprocessor::evaluateIf(const Session &session, const QString &line) const
-{
-    PreprocessorProfileScope profileScope(preprocessorProfile.evaluateIfNs,
-                                          preprocessorProfile.evaluateIfCalls);
-    QElapsedTimer conditionTimer;
-    if (preprocessorProfile.enabled)
-        conditionTimer.start();
-    QVector<PpToken> tokens = expandConditionTokens(session, line);
-    qint64 expansionNs = 0;
-    if (preprocessorProfile.enabled) {
-        expansionNs = conditionTimer.nsecsElapsed();
-        preprocessorProfile.expandConditionNs += expansionNs;
-    }
-    qlonglong result = 0;
-    PpConditionEvaluator evaluator(tokens);
-    bool valid = evaluator.evaluate(result);
-    if (preprocessorProfile.enabled)
-        preprocessorProfile.evaluateConditionNs += conditionTimer.nsecsElapsed() - expansionNs;
-    return valid && result != 0;
-}
-
-QVector<PpToken> CppPreprocessor::expandConditionTokens(const Session &session, const QString &line) const
-{
-    // #if/#elif expressions are expanded by the same pp-token engine in
-    // condition mode (defined/__has_include as operators, undefined
-    // identifiers evaluate to 0, references are recorded for the
-    // environment-dependency check).
-    QStringList lines{line};
-    PpTokenizer tokenizer(lines);
-    PpExpander expander([this, &session](const QString& name) {
-        return getDefine(session, name);
-    });
-    expander.setCompilerType(mParsingOptions.compilerType);
-    expander.setHasIncludeNext([this, &session](const QString &args) {
-        QString header = args;
-        if (!header.startsWith('<') && !header.startsWith('\"')) {
-            QStringList argLines{header};
-            PpTokenizer argTokenizer(argLines);
-            PpExpander argExpander([this, &session](const QString& name) {
-                return getDefine(session, name);
-            });
-            argExpander.setCompilerType(mParsingOptions.compilerType);
-            argExpander.expandLine(argTokenizer, header);
-        }
-        if (!session.currentFileInfo)
-            return false;
-        QStringList includes = mIncludePathList;
-        QString currentDir = excludeTrailingPathDelimiter(
-                    extractFileDir(session.currentFileInfo->fileName()));
-        int index = includes.indexOf(currentDir);
-        if (index >= 0)
-            includes = includes.mid(index + 1);
-        return !getHeaderFilename(session.currentFileInfo->fileName(), header,
-                                  includes).isEmpty();
-    });
-    expander.setConditionMode(true,
-        [this, &session](const QString& args) {
-            QString header = args;
-            if (!header.startsWith('<') && !header.startsWith('\"')) {
-                QStringList argLines{header};
-                PpTokenizer argTokenizer(argLines);
-                PpExpander argExpander([this, &session](const QString& name) {
-                    return getDefine(session, name);
-                });
-                argExpander.setCompilerType(mParsingOptions.compilerType);
-                argExpander.expandLine(argTokenizer, header);
-            }
-            if (!session.currentFileInfo)
-                return false;
-            QString fileName = getHeaderFilename(
-                    session.currentFileInfo->fileName(), header, mIncludePathList);
-            return !fileName.isEmpty();
-        },
-        [this, &session](const QString& name) {
-
-        });
-    QVector<PpToken> inputTokens;
-    while (true) {
-        PpToken token = tokenizer.next();
-        if (token.kind == PpTokenKind::EndOfInput || token.kind == PpTokenKind::EndOfLine)
-            break;
-        inputTokens.append(token);
-    }
-    return expander.expandTokens(inputTokens);
-}
-
