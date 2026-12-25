@@ -58,7 +58,8 @@ bool isCodeToken(const TokenItem &token)
 {
     return token.kind != CppTokenizer::TokenKind::Preprocessor
             && token.kind != CppTokenizer::TokenKind::FileBoundary
-            && token.kind != CppTokenizer::TokenKind::FileEnd;
+            && token.kind != CppTokenizer::TokenKind::FileEnd
+            && token.kind != CppTokenizer::TokenKind::Whitespace;
 }
 
 const char *kindName(CppTokenizer::TokenKind kind)
@@ -73,6 +74,7 @@ const char *kindName(CppTokenizer::TokenKind kind)
     case CppTokenizer::TokenKind::Preprocessor: return "Preprocessor";
     case CppTokenizer::TokenKind::FileBoundary: return "FileBoundary";
     case CppTokenizer::TokenKind::FileEnd: return "FileEnd";
+    case CppTokenizer::TokenKind::Whitespace: return "Whitespace";
     }
     return "?";
 }

@@ -26,6 +26,9 @@ target_qt_plain_cpp(RedPandaIDE
     src/parser/cpptokenizer
     src/parser/cpptokencursor
     src/parser/cpptypes
+    src/parser/unifiedtoken
+    src/parser/unifiedsourcemanager
+    src/parser/unifiedtokenbuffer
     src/parser/cppdeclarationparser
     src/parser/cppsyntaxparser
     src/parser/cppstatementbuilder
@@ -696,6 +699,9 @@ target_qt_plain_cpp(test-cppparser
     src/parser/cpptokenizer
     src/parser/cpptokencursor
     src/parser/cpptypes
+    src/parser/unifiedtoken
+    src/parser/unifiedsourcemanager
+    src/parser/unifiedtokenbuffer
     src/parser/cppdeclarationparser
     src/parser/cppsyntaxparser
     src/parser/cppstatementbuilder
@@ -712,6 +718,7 @@ target_qt_plain_cpp(test-cppparser
 
 target_moc_classes(test-cppparser
     test/test_preprocessor_snapshot
+    test/test_unifiedtokenmodel
     test/test_cppparser
     test/test_cppparserinvalidation
     test/test_cppparsertyntax

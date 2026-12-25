@@ -1,0 +1,21 @@
+#ifndef TEST_UNIFIEDTOKENMODEL_H
+#define TEST_UNIFIEDTOKENMODEL_H
+
+#include <QObject>
+
+class TestUnifiedTokenModel : public QObject
+{
+    Q_OBJECT
+private slots:
+    void test_token_kind_and_snapshot_compatibility();
+    void test_source_and_define_text_ownership();
+    void test_append_freeze_and_file_end();
+    void test_cursor_consume_and_checkpoint();
+    void test_greater_split_checkpoint_and_range();
+    void test_balanced_and_mismatched_pairs();
+    void test_unmatched_pairs_use_file_end();
+    void test_boundary_pairing_and_cursor_stop();
+    void test_boundary_metadata_and_whitespace_uniqueness();
+};
+
+#endif // TEST_UNIFIEDTOKENMODEL_H

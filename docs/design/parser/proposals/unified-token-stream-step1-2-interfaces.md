@@ -300,7 +300,7 @@ private:
 - `freeze()` 先解析未配对，再置只读；Batch::freeze 只调用 Buffer::freeze，Batch::isFrozen 直接委托 Buffer::isFrozen，不保存第二份可能分歧的状态。冻结后无非 const Token 访问、无 append，也没有生成器回调。
 - `current()`/`peek()` 越界返回静态 FileEnd 哨兵，`currentText()` 返回空 QStringView。半消费时返回的 `>` view 必须指向函数级静态 QString，不得引用临时 QString。`atEnd()` 只看 `mIndex >= size()`。
 - `peek(offset)` 是相对当前下标的纯整数访问，offset 0 为 current，默认 1 与 Legacy 一致；负下标同样返回 FileEnd。
-- 两个 consume 重载共用同一实现：`consume(const char *text)` 先构造 QLatin1String，`consume(QStringView text)` 与它都在请求文本为 `">"` 时直接委托 consumeGreater；因此初始 `>>` 上连续两次 `consume(">")` 与两次 consumeGreater 完全等价。其它文本仅在 currentText 精确相等时 advance，失败不得移动 index 或改变 greaterConsumed。字面量 `">"` 走 const char* 重载，避免 Qt 5.15 下依赖不存在的 const char* → QStringView 隐式转换，语义对应 `cpptokencursor.cpp:58-76`。
+- 两个 consume 重载共用同一模板私有实现 `consumeImpl<TextLike>`（接受 `QLatin1String` 或 `QStringView`；Qt 5.15 中二者均无双向隐式互转，用模板比较可避免分配或转换失败）：请求文本为 `">"` 时直接委托 consumeGreater；因此初始 `>>` 上连续两次 `consume(">")` 与两次 consumeGreater 完全等价。其它文本仅在 currentText 精确相等时 advance，失败不得移动 index 或改变 greaterConsumed。字面量 `">"` 走 const char* 重载，避免 Qt 5.15 下依赖不存在的 const char* → QStringView 隐式转换，语义对应 `cpptokencursor.cpp:58-76`。
 - `consumeGreater()` 第一次把 `>>` 的 greaterConsumed 从 0 改为 1，下标不变，currentText 为 `>`；第二次才 advance。普通单个 `>` 直接 advance。checkpoint/restore 同时保存两个字段；restore 的前置条件是 checkpoint 来自同一冻结 Buffer。
 - `matchStatus()`：无配对或目标大于 size 为 Unmatched；目标等于 size 或指向边界为 FileEnd；两端 effective fileId 相同为 SameFile，否则 CrossFile。
 - `skipToMatch()`：SameFile/FileEnd 移到 matchIndex；CrossFile 调 `advanceToFileEnd()`；Unmatched 不动。`advanceToFileEnd()` 找当前下标之后第一个 Whitespace 边界，找不到则 size；两者都清零 greaterConsumed。
