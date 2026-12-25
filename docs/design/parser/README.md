@@ -82,6 +82,7 @@
 - `proposals/unified-token-stream-core-algorithms.md`：UTF-16 SourceCursor、精确空白与位置契约、临时/最终 TokenBuffer、宏实参收集与重扫、条件求值及 Replay 协作的核心算法和不变量。
 - `proposals/unified-token-stream-test-migration.md`：测试先行的生产消费者审计、语义字段矩阵、旧测试到新快照/Token 断言的逐槽位映射与新内部组件固定测试预期。
 - `proposals/unified-token-stream-step1-2-interfaces.md`：步骤 1 基础模型与步骤 2 UnifiedSourceCursor 的头文件级声明、构建登记、P-SC/P-BUF 逐 Token 测试预期、旧词法测试退役映射和两次提交门禁。
+- `proposals/unified-token-stream-step3-directive-macro-design.md`：步骤 3 在 CppPreprocessor 内共享 Session/Define/Registry/Replay 的统一生成入口、宏编译与事件泵、header-name、条件求值、结构化 Directive、过滤/布局/冻结、纯增量测试及步骤 5 后续退役批次。
 - `history/macro-argument-preexpansion-reuse-2026-12-24.md`：函数宏实参在单次调用内最多预展开一次、各普通替换位置复用结果的已实施方案及性能限制。
 - `history/preprocessor-lazy-tokenization-2026-12-24.md`：普通行只扫描位置、标识符以 `fromRawData` 查宏、命中后才物化 Token 的已实施方案及验收。
 - `history/statement-ownership-tree-2026-12-23.md`：删除全局扁平 Statement 容器，由作用域树持有实体，并按 FileInfo 快照执行两阶段 occurrence 失效；含 bits 重建验收。

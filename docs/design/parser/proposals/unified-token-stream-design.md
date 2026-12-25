@@ -1,6 +1,6 @@
 # 统一 Token 流设计
 
-状态：设计待评审，尚未实施。核心算法见 `unified-token-stream-core-algorithms.md`；步骤 1–2 的头文件级声明与逐 Token 测试预期见 `unified-token-stream-step1-2-interfaces.md`。
+状态：设计待评审，步骤 1/2 已实现。核心算法见 `unified-token-stream-core-algorithms.md`；步骤 1–2 接口见 `unified-token-stream-step1-2-interfaces.md`；步骤 3 生成器、宏与 Replay 接口见 `unified-token-stream-step3-directive-macro-design.md`。
 
 ## 0. 已确认设计约束
 
@@ -130,7 +130,7 @@ SourceManager 的不可变 QStringList/spelling view、UnifiedTokenBuffer 和结
 
 - 步骤 1 的公开类型为 `SourceFileId`、`UnifiedSourceLocation`、`SourceFile`、`SourceManager`；SourceManager 以 `std::deque<SourceFile>` 和 `std::deque<QString>` 分别保持文件与合成文本引用稳定，`storeSyntheticText()` 返回 QStringView；
 - **普通源码 Token**：引用 SourceFile 持有的不可变行文本；
-- **宏 replacement Token**：引用新 `UnifiedDefine` 自己拥有的 replacement 文本，Replay 后不依赖旧 Session；步骤 1 只建立文本所有者，不修改旧生产 Define；
+- **宏 replacement Token**：引用唯一 `Define/PDefine` 自己拥有的不可变 value 文本；步骤 3 扩展旧 Define 增加 unifiedReplacement，删除极简 UnifiedDefine。硬 Define、Session 和 Replay 共用同一宏对象，不引用旧 Session 文本；
 - **合成 Token**：跨行拼接、字符串化、粘贴等无法直接引用原始行的文本，由 Session 持有 QString；
 - **跨 Session 语义 Token**：选择性物化为自持 QString TokenList。
 
@@ -223,7 +223,7 @@ SourceCursor 的公开类型名为 `UnifiedSourceCursor`，是单文件底层源
 DirectiveEngine 从 SourceCursor 消费逻辑行：
 
 - 识别 define/undef/include/if/elif/else/endif/pragma 等指令；
-- 直接解析 `<...>` 和 `"..."` header-name，不把普通 Token 的显示拼接当作 include 路径算法；
+- 直接解析 `<...>` 和 `"..."` header-name；唯一起点/宏展开共用 `readHeaderNameOperand()`，按 Token spelling 和 Token 间精确 leadingWhitespace 读取操作数，不调用显示拼接，也不回读另一套原始行区间；
 - 对宏形式的 include 操作数先按宏规则展开，再按既有 header-name 规则解析；`__has_include*` 复用同一路径解析接口；
 - 管理 include 栈、header guard 和 once-only 文件；
 - 维护宏环境、条件栈和 include occurrence；
@@ -342,9 +342,9 @@ ReplayRecord 继续保持现有职责，不增加 Token 范围或预处理输出
    - 把现有 expanded QStringList、PpTokenizer/PpExpander、CppParser 查询、位置、失效、独立 Tokenizer 和 Evaluator 测试完整迁移或补充到稳定测试契约；
    - 补齐本方案 8.2–8.5 的新增场景、输入和预期；旧实现能够执行的表征测试必须全部通过，只有新内部结构才能执行的用例必须先固定测试契约和预期，不得等实现后再反推断言；
    - Release、Debug 全量 CTest 通过，确认没有删除、跳过或放宽旧断言。上述工作未完成，不进入步骤 1。
-1. **基础模型实现**：SourceManager、不可变 SourceFile、QStringView spelling、UnifiedDefine 自持 replacement 文本、UnifiedToken、UnifiedTokenBuffer、冻结 UnifiedTokenBatch、UnifiedTokenRange 和 UnifiedTokenCursor；只实现已有测试要求的接口。临时宏参数在步骤 3 使用独立 UnifiedTokenBuffer 实例，TokenSequence、持久物化和显示拼接在步骤 4 实现。
+1. **基础模型实现**：SourceManager、不可变 SourceFile、QStringView spelling、UnifiedToken、UnifiedTokenBuffer、冻结 UnifiedTokenBatch、UnifiedTokenRange 和 UnifiedTokenCursor。步骤 1 的极简 UnifiedDefine 只作当时文本所有权原型，步骤 3 已明确删除并扩展共享 Define/PDefine。临时宏参数在步骤 3 使用独立 UnifiedTokenBuffer 实例，TokenSequence、持久物化和显示拼接在步骤 4 实现。
 2. **SourceCursor 实现**：`UnifiedSourceCursor` 完成行拼接、注释、字面量、raw string、Unicode、精确空白、合成文本、逐行 trailingWhitespace 和位置映射。BOL `#` 及指令操作数由同一词法流输出，DirectiveEngine 后续按 logicalLine 消费；通过 P-SC-01..16 和取消测试。
-3. **Directive/MacroEngine 实现**：header-name、include、条件、宏、Replay、结构化 Directive 和 CppCompatibilityFilter，生成完整 TokenBatch 并冻结，通过预先落地的预处理测试。
+3. **Directive/MacroEngine 实现**：header-name、include、条件、宏、Replay、结构化 Directive 和 CppCompatibilityFilter，生成完整 TokenBatch 并冻结，通过预先落地的预处理测试。新测试纯增量加入，旧槽位零退役；旧 PpTokenizer/PpExpander 与 expandMacros 测试保护到步骤 5。
 4. **Parser/Replay/失效统一切换**：先冻结最终 Batch，再清理旧 Statement；CppParser 消费 TokenBatch，DeclarationParser 使用 UnifiedTokenRange，持久字段按矩阵物化，Builder/Evaluator 使用只读 TokenSequence。多 occurrence、失效、Statement 保留和无全扫验证与本步骤同时完成。
 5. **删除旧主路径**：全部新测试及 Release、Debug 全量 CTest 通过后，删除 expanded Session.result 和完整 TU 的 CppTokenizer 二次扫描，不引入运行时功能开关。独立 CppTokenizer 完整保留；PpTokenizer/PpExpander 只有在生产消费复核和测试迁移完成后才能删除。
 
@@ -375,7 +375,7 @@ LayoutSnapshot:
 
 - 旧实现的 TokenSnapshot 由 Legacy TokenList 生成（旧表征适配器保留原始 Token 形式）；在最终与新契约比较时通过契约比较视图把旧 FileBoundary 映射为边界 Whitespace Token（新侧从 UnifiedFileBoundary 侧表映射 fileName/boundaryTargetLine）；字面量 Token 在新旧两侧同为原始 spelling，直接比较精确 text、kind 与位置；
 - 旧实现的 LayoutSnapshot 由测试适配器读取旧 expanded QStringList/golden 布局生成，不能假装从 Legacy Token 恢复空白；
-- 新实现的 TokenSnapshot 和 LayoutSnapshot 分别由 UnifiedTokenBuffer、精确 whitespace view、逻辑行及必要布局侧表生成；边界行不再以 `#include path:line` 字符串表示，而以边界 `Whitespace` Token 属性断言（Layout 中边界行使用固定占位文本如空串）；空行和行尾空白不能只靠 Token 前导空白推导，也不需要重新生成完整 expanded QStringList；
+- 新实现的 TokenSnapshot 和 LayoutSnapshot 分别由 UnifiedTokenBuffer、精确 whitespace view、逻辑行及必要布局侧表生成；边界行不再以 `#include path:line` 字符串表示，而以边界 Whitespace Token 属性断言，**Legacy toContractView 与新 fromUnifiedBatch 的 Boundary 布局行统一为固定空串 `""`**；空行和行尾空白不能只靠 Token 前导空白推导，也不需要重新生成完整 expanded QStringList；
 - 私有 PpToken/PpExpander Frame 不作为跨实现测试契约。
 
 迁移方式：

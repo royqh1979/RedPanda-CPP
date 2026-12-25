@@ -1,6 +1,6 @@
 # 统一 Token 流测试迁移与消费者审计清单
 
-状态：测试先行阶段（阶段 0）已完成；步骤 1–2 的可编码接口与逐 Token 预期见 `unified-token-stream-step1-2-interfaces.md`。本文件继续记录生产消费者审计、语义字段迁移矩阵、旧测试到新断言的逐用例映射和新组件固定测试编号。总体门禁见 `unified-token-stream-design.md` 第 7、8 节。
+状态：阶段 0、步骤 1/2 已完成；步骤 3 的可编码接口、**纯增量测试与后续退役批次**见 `unified-token-stream-step3-directive-macro-design.md`。本文件继续记录生产消费者审计、语义字段迁移矩阵、旧测试到新断言的逐用例映射和新组件固定测试编号。总体门禁见 `unified-token-stream-design.md` 第 7、8 节。
 
 ## 0. 阶段 0 边界与当前验证状态
 
@@ -12,7 +12,7 @@
   - `TestCppPreprocessorInclude`：78 槽位全部通过（含数据驱动 `direct`/`indirect` 分支和新增跨 Session Replay 槽位）；
   - `TestCppParser::test_macro_generated_declaration_location` 与 `test_macro_location_in_system_header_ancestor`（均新增/扩充）通过；
   - `test-cppparser` 整个 CTest 目标全量通过（未删减其它套件）。
-- 阶段 0 完成时断言规模未减少：当时所有原测试槽位均在运行（步骤 2 起的私有槽位等价退役按 §4 与接口文档 §8 执行）。仍引用旧静态/私有接口或 PpTokenizer/PpExpander 私有结构的旧断言按第 4 节映射表保留到对应新组件测试就绪，再按表替换并移除旧断言；映射关系在本阶段先行固定，不在实现后反推。
+- 阶段 0 完成时断言规模未减少：当时所有原测试槽位均在运行。步骤 2 已执行的私有词法槽位等价退役是历史事实，保持不变；**步骤 3 不删除或修改旧槽位/断言**，TestCppPreprocessor 62、Include 78、TestPpTokenizer 2、TestPpExpander 27 均继续运行。其余映射用于步骤 5 同生产旧代码清理时逐行勾销，不在实现后反推。
 
 ## 1. 生产消费者审计（代码核实）
 
@@ -20,7 +20,7 @@
 > 1. 统一主路径最终 TokenBuffer 不再产生 `#include ...` 文本 Token，文件边界改为新增的 `Whitespace` Token：Token 为空白分隔语义（spelling 为空白如 `" "`），`UnifiedToken.boundaryIndex` 指向 Buffer/Batch 侧表 `UnifiedFileBoundary{targetFileId,targetLine,kind,occurrence,boundaryAncestor}`；目标行 0-based，测试契约视图仍映射为 fileName/boundaryTargetLine。
 > 2. 字面量保留原值：最终 TokenBuffer 中的 `StringLiteral`（含 raw string）和 `CharacterLiteral` 的 Token 文本保留完整原始字面量 spelling，`kind` 不变；生成期内部、Parser 常量求值、显示拼接和持久 TokenList 都使用同一原始字面量文本，不设额外的字面值属性字段。
 >
-> 对阶段 0 测试适配器的影响（实施步骤 3–4 切换时执行，不在当前旧实现断言上预先改期望）：
+> 对阶段 0 测试适配器的影响：步骤 3 实现新 Batch 适配器及自测，步骤 4 才统一切换旧公开管线 helper；当前旧实现断言不预先改期望：
 > - `fromLegacyResult` 与 `referenceTokenize` 在阶段 0 继续表征旧实现的 `FileBoundary`（`#include ...` 文本）和字面量 Token；切换时通过统一的**契约比较视图**比较：旧 FileBoundary 与新侧 `UnifiedFileBoundary` 都映射为 Whitespace + fileName/boundaryTargetLine（Layout 的边界行不再比较 `#include` 文本，改比逻辑占位 + 边界属性序列）；字面量 Token 在两侧同为原始 spelling，直接比较精确 kind/text/位置/配对/空白，不做字面量文本替换。契约比较视图辅助函数在阶段 3 切换前先写单元测试。
 > - 字符串化精确空白断言（`"a  b"`、含注释分隔空白）直接断言最终 Buffer Token 的精确字符串 spelling（并可同时断言 MacroEngine 生成期内部 Token），不退化为只检查 `kind` 或存在性。
 > - 第 5 节中 P-BUF / P-MACRO 涉及 FileBoundary 与字符串 spelling 的条目以本条接口补充为准：`FileBoundary` 均读作 `Whitespace` 边界 Token（从 `UnifiedFileBoundary` 侧表读 targetFileId/targetLine，并映射到测试 fileName/boundaryTargetLine）；字符串/字符字面量在最终 Buffer 的 `text` 断言直接写完整原始 spelling。
@@ -28,8 +28,8 @@
 测试侧 `TokenItem` 边界字段与契约比较视图的具体规则（已在阶段 0 落实 DTO 与旧侧映射）：
 - `TokenItem.kind` 类型保持 `CppTokenizer::TokenKind`；实现步骤给该枚举末尾追加 `Whitespace` 后，新侧统一 Buffer 的边界 Token 直接对应 `kind == Whitespace`（不另造测试专用 kind 枚举）。结构化指令 Token 的 `kind` 为 `Preprocessor`，测试比较时按结构化指令 payload 断言或检查其行列/位置属性。
 - `TokenItem` 新增 `BoundaryKind boundaryKind`（`None`/`Enter`/`Return`）和 `int boundaryTargetLine`（普通 Token 为 `-1`），已纳入 `operator==`、`compareTokenSnapshots` 及失败摘要。旧侧 `fromLegacyResult`/`referenceTokenize` 经 `fillLegacyBoundaryFields` 从 `#include <file>:N` 填充：`N == -1`（Enter）→ `boundaryKind = Enter`、`boundaryTargetLine = 0`；`N >= 0`（Return）→ `boundaryKind = Return`、`boundaryTargetLine = N + 1`；`TokenItem.line` 保持旧边界 Token 的扫描起点位置行（`CppTokenizer` 先把当前 `mCurrentPosition` 存给 Token，再执行 `readFileBoundary` 回跳，见 `cpptokenizer.cpp:176,250-260`；例如根边界 `N=-1` 而其 `line` 为 `0`），它不是编码值 `N`，也不与新侧 `UnifiedFileBoundary.targetLine` 同源，契约比较视图不直接比该字段，只比 `boundaryTargetLine`。`boundaryTargetLine` 与新侧 Return `targetLine`（逻辑指令起始物理行 + 1）定义一致。
-- `fromUnifiedBatch(batch)`（步骤 3–4 实现）对 `kind == Whitespace` 的边界 Token：经 `token.boundaryIndex` 读取 `UnifiedFileBoundary`，填 `boundaryKind = boundary.kind`、`boundaryTargetLine = boundary.targetLine`、`fileName = sources.file(boundary.targetFileId).canonicalPath()`；occurrence 与 boundaryAncestor 也从同一侧表读取。`isCodeToken` 在步骤 1 即补充排除 `kind == Whitespace`。
-- 契约比较视图（`toContractView`，步骤 3 实现并在切换断言前先写自测）的精确转换规则：旧快照的 `FileBoundary` 与新快照的 `Whitespace` 统一映射为 `kind = CppTokenizer::TokenKind::Whitespace`；边界 `text` 统一为 `" "`；边界的 `line` 位置字段在两侧统一由 `boundaryTargetLine` 替代（即比较 `fileName`、`boundaryKind`、`boundaryTargetLine`、`matchIndex`（映射后下标）与锚点性质，不比旧编码的 `N` 位置行）；普通 Token 的 `kind`/`text`（含字面量原始 spelling）/`fileName`/`line`/`ch`/`logicalLine`/`leadingWhitespace`/`atBol` 及映射后的 `matchIndex` 全部精确比较。`LayoutSnapshot` 边界行在契约比较视图中同样由边界属性生成统一占位而不比较 `#include` 文本。
+- `fromUnifiedBatch(batch)`（步骤 3 实现，步骤 4 接入旧公开 helper）对 `kind == Whitespace` 的边界 Token：经 `token.boundaryIndex` 读取 `UnifiedFileBoundary`，填 `boundaryKind = boundary.kind`、`boundaryTargetLine = boundary.targetLine`、`fileName = sources.file(boundary.targetFileId).canonicalPath()`；occurrence 与 boundaryAncestor 也从同一侧表读取。`isCodeToken` 在步骤 1 即补充排除 `kind == Whitespace`。
+- 契约比较视图（`toContractView`，步骤 3 实现并在切换断言前先写自测）的精确转换规则：旧快照的 `FileBoundary` 与新快照的 `Whitespace` 统一映射为 `kind = CppTokenizer::TokenKind::Whitespace`；边界 `text` 统一为 `" "`；边界的 `line` 位置字段在两侧统一由 `boundaryTargetLine` 替代（即比较 `fileName`、`boundaryKind`、`boundaryTargetLine`、`matchIndex`（映射后下标）与锚点性质，不比旧编码的 `N` 位置行）；普通 Token 的 `kind`/`text`（含字面量原始 spelling）/`fileName`/`line`/`ch`/`logicalLine`/`leadingWhitespace`/`atBol` 及映射后的 `matchIndex` 全部精确比较。`LayoutSnapshot` 边界行在契约比较视图中统一为固定空串 `""`：Legacy 每个 `#include <path>:N` 行由 toContractView 替换为空串，新 fromUnifiedBatch 的 Boundary 行直接产生空串；两侧 Enter/Return 顺序再与边界 Token 侧表逐项校验，不比较 `#include` 文本。
 
 ### 1.1 PpTokenizer / PpExpander
 
@@ -109,7 +109,7 @@
 - `fromLegacyResult(resultLines)`：使用 `CppTokenizer` 扫描生成 Token，用独立的行偏移几何公式计算 `logicalLine`/`atBol`/`leadingWhitespace`（不依赖 `readFileBoundary` 后的位置回跳），空白与空行不试图从 Token 恢复，而由原始行文本给出。
 - `referenceTokenize(resultLines)`：测试辅助层内独立实现的最小参考词法器（不调用 `CppTokenizer` 扫描），独立计算 Token、位置、前导空白与括号配对栈，并独立执行 attribute/`__extension__` 过滤规则。
 - `expectPreprocessLines(actualLines, expectedLines)` 同时比较 `LayoutSnapshot.lines == expectedLines` 与 `TokenSnapshot == referenceTokenize(expectedLines)`；失败信息给出首个不同 Token 的全部字段。手写期望自测（10 槽位）固定了辅助层本身的位置、边界（含 `boundaryKind`/`boundaryTargetLine`）、配对、raw string、attribute 跳过、整行精确计数（含跨行/跨边界/跨指令不匹配负例）以及比较器故障注入检出能力（`test_compare_detects_mutations` 对 text/kind/fileName/line/ch/logicalLine/atBol/leadingWhitespace/matchIndex/boundaryKind/boundaryTargetLine 各字段变异及 Token 增删均要求报错且含首个不同下标）。
-- 新实现接入方式：实现 `fromUnifiedBatch(batch)` 输出同样的 `PreprocessSnapshot`，替换两个测试侧适配入口（`TestCppPreprocessor::runMacroPipeline`/`preprocessContent` 断言处及 `TestCppPreprocessorInclude` 的 `expectLines`/`countTokens` 等辅助函数）的取数来源；测试期望不改动。切换发生在步骤 3–4，届时 `fromLegacyResult` 随之退役（`LayoutSnapshot` 空行/行尾空白在新侧由布局侧表 + Token 前导空白生成）。
+- 新实现接入方式：步骤 3 实现 `fromUnifiedBatch(batch)` 与 `toContractView()` 并先做自测，但旧公开管线 helper 仍走 Legacy；步骤 4 才统一切换 `TestCppPreprocessor::runMacroPipeline/preprocessContent` 和 `TestCppPreprocessorInclude::expectLines/countTokens` 的取数来源，测试期望不改动。步骤 4 切换完成后 `fromLegacyResult` 退役，`referenceTokenize` 继续作为独立预期来源。
 
 ## 4. 旧测试到新断言的映射
 
@@ -123,11 +123,11 @@
 
 **B 组：永久保留的公开契约槽位（13 个）**
 
-`test_replace_macros_in_constant_expression_1`、`test_evaluate_constant_expression_1`、`test_evaluate_constant_expression_2`、`test_compare_cpp_version`、`test_cpp_version_value`、`test_c_version_value`、`test_parsing_options`、`test_macro_not_expanded_in_string`（后半管线断言已覆盖字符串内宏不展开，前半 `expandMacros` 断言见 C 组映射）、`test_if_undefined_identifier`、`test_and_or_keywords`、`test_char_constant_in_if`、`test_elif_chain`（`getDefine` 检查）以及 `test_elifdef_cpp23_detection` 中的 `evaluateIf` 断言。`evaluateIf`、`addHardDefineByLine`、`parsingOptions` 均为 `CppPreprocessor` 公开接口，完整保留。
+`test_replace_macros_in_constant_expression_1`、`test_evaluate_constant_expression_1`、`test_evaluate_constant_expression_2`、`test_compare_cpp_version`、`test_cpp_version_value`、`test_c_version_value`、`test_parsing_options`、`test_macro_not_expanded_in_string`（仅含三个 expandMacros 断言，见 C 组映射）、`test_if_undefined_identifier`、`test_and_or_keywords`、`test_char_constant_in_if`、`test_elif_chain`（`getDefine` 检查）以及 `test_elifdef_cpp23_detection` 中的 `evaluateIf` 断言。`evaluateIf`、`addHardDefineByLine`、`parsingOptions` 均为 `CppPreprocessor` 公开接口，完整保留。
 
 **C 组：暂保留旧静态/私有辅助接口断言，但已具备等价的新契约断言的槽位（映射在旧实现已全部通过）**
 
-下表右侧的新契约槽位**当前已在运行并通过**。步骤 2/3 完成对应新组件单元测试后，左侧旧断言退役（左侧槽位若只包含旧接口断言则整个槽位移除，右侧槽位永久保留）：
+下表右侧的新契约槽位已在旧实现运行通过。步骤 2 已执行的静态辅助退役记录不变；**步骤 3 对本表所有现存槽位零改动**，旧 expandMacros 包装及其 20 个专属表征槽位统一在步骤 5 与旧文本生产路径清理同批处理：
 
 | 左侧保留中的旧接口断言槽位 | 已运行的稳定契约等价覆盖（右侧） | 新组件专属补充（第 5 节编号） |
 | --- | --- | --- |
@@ -138,12 +138,12 @@
 | `test_combine_backslash_in_block_comment` | `test_token_line_splicing` + `test_token_comment_markers_in_literals` | P-SC-04（跨反斜杠换行块注释后 BOL 与空行对齐） |
 | `test_comment_markers_inside_string`、`test_escaped_quote_in_string`、`test_char_literals`、`test_quote_inside_comment` | `test_token_comment_markers_in_literals`（精确字面量 token spelling 断言） | 已覆盖，步骤 2 退役静态断言 |
 | `test_raw_string_basic`、`test_raw_string_delimiter`、`test_raw_string_with_comment_markers`、`test_raw_string_multiline`、`test_raw_string_after_identifier` | `test_token_raw_strings_single_token`（单 Token 精确 spelling，含多行 raw string） | P-SC-05（`COLORR"(y)"` 标识符后 raw 起始规则） |
-| `test_macro_not_expanded_in_string` | `test_macro_engine_contract_basics` 中的 `macroInString` 断言 | 已覆盖，步骤 3 退役 `expandMacros` 断言 |
-| `test_macro_replace_2`–`5` | `test_macro_engine_contract_rescan_and_recursion`（EXAMPLE 重扫链、F/G 互递归、N/TEST 环、NNN→123 链） | 已覆盖，步骤 3 退役 |
-| `test_stringize_with_spaces`、`test_stringize_escaping` | `test_macro_engine_contract_stringize_paste`（双空格、`\b` 转义、引号转义、`S(a"b)` 不展开） | 已覆盖，步骤 3 退役 |
-| `test_token_paste_edges`、`test_token_paste_chain` | `test_macro_engine_contract_stringize_paste`（`P`/`Q` 首尾 `##` 退化、`C(x,y,z)` 粘贴链） | 已覆盖，步骤 3 退役 |
-| `test_named_args_with_varargs`、`test_args_comma_in_parens`、`test_args_comma_in_braces_and_brackets`、`test_args_comma_in_template_angle`、`test_zero_param_macro`、`test_empty_args`、`test_empty_varargs` | `test_macro_engine_contract_varargs_and_args`（同名输入逐一对应，包括 `SECOND({1,2})`→`2}` 与 `SECOND([1,2])`→`2]` 的既有分参行为） | 已覆盖，步骤 3 退役 |
-| `test_chain_rescan_object_to_function`、`test_mutual_recursion_function_macros`、`test_redefine_overwrites`、`test_empty_body_macro`、`test_macro_word_boundaries` | `test_macro_engine_contract_basics` / `test_macro_engine_contract_rescan_and_recursion` | 已覆盖，步骤 3 退役 |
+| `test_macro_not_expanded_in_string` | `test_macro_engine_contract_basics` 中的 `macroInString` 断言 | 步骤 3 原样保留三个旧断言；该槽位无独立管线断言，步骤 5 按映射等价迁移或与其余旧包装槽位同批处理 |
+| `test_macro_replace_2`–`5` | `test_macro_engine_contract_rescan_and_recursion`（EXAMPLE 重扫链、F/G 互递归、N/TEST 环、NNN→123 链） | 已覆盖，步骤 5 退役 |
+| `test_stringize_with_spaces`、`test_stringize_escaping` | `test_macro_engine_contract_stringize_paste`（双空格、`\b` 转义、引号转义、`S(a"b)` 不展开） | 已覆盖，步骤 5 退役 |
+| `test_token_paste_edges`、`test_token_paste_chain` | `test_macro_engine_contract_stringize_paste`（`P`/`Q` 首尾 `##` 退化、`C(x,y,z)` 粘贴链） | 已覆盖，步骤 5 退役 |
+| `test_named_args_with_varargs`、`test_args_comma_in_parens`、`test_args_comma_in_braces_and_brackets`、`test_args_comma_in_template_angle`、`test_zero_param_macro`、`test_empty_args`、`test_empty_varargs` | `test_macro_engine_contract_varargs_and_args`（同名输入逐一对应，包括 `SECOND({1,2})`→`2}` 与 `SECOND([1,2])`→`2]` 的既有分参行为） | 已覆盖，步骤 5 退役 |
+| `test_chain_rescan_object_to_function`、`test_mutual_recursion_function_macros`、`test_redefine_overwrites`、`test_empty_body_macro`、`test_macro_word_boundaries` | `test_macro_engine_contract_basics` / `test_macro_engine_contract_rescan_and_recursion` | 已覆盖，步骤 5 退役 |
 
 ### 4.2 `TestCppPreprocessorInclude`（原 77 槽位 + 新增 1 槽位 = 78）
 
@@ -162,7 +162,7 @@
 
 `test_pptoken.cpp` 在阶段 0 保留并全部通过；右侧映射断言已存在或在第 5 节固定。删除 PpTokenizer 前必须逐行勾销并运行右侧测试：
 
-> 步骤 2 更新：下表中 25 个纯词法槽位已由 `TestUnifiedSourceCursor`（P-SC）等价替代并退役；`TestPpTokenizer` 当前保留 `test_split_macro_params`、`test_compile_replacement_list` **2 槽位**（含 `dumpRepl` 辅助）至步骤 3 P-MACRO-01 就绪后处理。
+> 步骤 2 更新：下表中 25 个纯词法槽位已由 `TestUnifiedSourceCursor`（P-SC）等价替代并退役；`TestPpTokenizer` 当前保留 `test_split_macro_params`、`test_compile_replacement_list` **2 槽位**。步骤 3 仍原样运行，步骤 5 删除生产 pptoken 时再同批退役。
 
 | PpTokenizer 槽位 | 映射到稳定契约（已运行或第 5 节固定） |
 | --- | --- |
@@ -201,7 +201,7 @@
 
 ### 4.4 `TestPpExpander`（27 槽位）逐槽位映射
 
-`test_ppexpander.cpp` 在阶段 0 保留并全部通过。映射如下：
+`test_ppexpander.cpp` 在阶段 0 保留并全部通过；**步骤 3 的 27 槽位仍全部原样运行**，下表映射只用于确认新覆盖完整，步骤 5 删除生产 ppexpander 时才同批移除旧槽位：
 
 | PpExpander 槽位 | 已运行的等价契约槽位（在 `TestCppPreprocessor` 内通过公开管线断言） | 补充固定预期 |
 | --- | --- | --- |
@@ -210,7 +210,7 @@
 | `test_multiline_invocation` | `test_macro_engine_contract_basics`（精确行布局 `int a = 2+1;`, `""`, `int b;` 断言消费 2 行） | — |
 | `test_stringize`、`test_stringize_escaping`、`test_paste`、`test_paste_does_not_preexpand_arguments`、`test_paste_chain` | `test_macro_engine_contract_stringize_paste` / `test_macro_engine_contract_rescan_and_recursion` | — |
 | `test_varargs`、`test_gnu_comma_paste_idiom`、`test_va_opt`、`test_count_mismatch`、`test_zero_param_macro`、`test_unterminated_invocation`、`test_not_invoked`、`test_arg_pre_expansion`、`test_word_boundaries`、`test_empty_args` | `test_macro_engine_contract_varargs_and_args` / `rescan_and_recursion` | — |
-| `test_argument_preexpansion_reuse`、`test_argument_preexpansion_raw_modes` | 输出 Token 序列部分已分别在上述槽位断言（`2*2+2*2`、`E()→+`、`M(G(1),2)`、`S(G(2))`、`P(A,y)`、`CAT(A,y)`） | 旧预展开计数断言保留运行至步骤 3；新计数器与数值固定于 P-MACRO-03 |
+| `test_argument_preexpansion_reuse`、`test_argument_preexpansion_raw_modes` | 输出 Token 序列部分已分别在上述槽位断言（`2*2+2*2`、`E()→+`、`M(G(1),2)`、`S(G(2))`、`P(A,y)`、`CAT(A,y)`） | 旧预展开计数断言在步骤 3 继续运行；新计数器与数值固定于 P-MACRO-03，步骤 5 同 PpExpander 移除旧断言 |
 | `test_condition_mode`、`test_condition_macro_rescan` | `test_macro_engine_condition_contract`（`evaluateIf` 布尔结果）+ `test_macro_engine_contract_rescan_and_recursion` 的 `EXAMPLE` 重扫 Token 序列 | 条件模式展开后的**整数运算 Token 流**精确预期固定于 P-COND-01..03 |
 | `test_lazy_token_materialization` | 无宏行与含宏行输出 Token 语义已覆盖；`lookups.count("N") == 1` 的查宏次数语义保留 | 新查宏/物化计数器预期固定于 P-MACRO-04 |
 
@@ -249,7 +249,7 @@
 
 ### 5.2 UnifiedTokenBuffer / Cursor / 物化（P-BUF）
 
-- **P-BUF-01 冻结无副作用**：步骤 1 先用手工 Token/边界验证冻结 Buffer 大小不变、SourceManager 文件数不变、`peek(n)`（含超尾）、checkpoint/restore、consumeGreater、SameFile/CrossFile/FileEnd/Unmatched 的 matchStatus/skipToMatch，以及末尾 FileEnd 哨兵和空 currentText；此阶段没有文件读取、宏或 Replay 引擎，不伪造计数器。步骤 3 加入文件读取/宏展开计数，步骤 4 加入 Replay 计数后，对同一只读操作序列补齐“所有计数不变”断言。
+- **P-BUF-01 冻结无副作用**：步骤 3 完整生成器落地后，记录 SourceManager 文件数/测试文件读取回调、macroExpansion、现有 Replay EventCounts 和 Buffer 大小；任意 peek、checkpoint/restore、consumeGreater、SameFile/CrossFile/FileEnd/Unmatched 的 matchStatus/skipToMatch 后全部不变，末尾 FileEnd 哨兵 currentText 为空。步骤 4 再在 CppParser 只读消费和 Replay/Statement 清理集成中运行同一断言。
 - **P-BUF-02 `>>` 半消费与持久物化**：
   - 固定输入冻结 Token 序列 `vector < vector < int >> x ;`，Cursor 消费至 `>>` 后执行一次 consumeGreater；范围从半消费的 `>` 起点到后续 `>` 之后。
   - 步骤 1 只验证 `>>` 两次 consumeGreater、checkpoint/restore 和 `UnifiedTokenRange{start,end}` 保存起止 greaterConsumed；`materializeTokenList` 及下列物化断言固定在步骤 4 实现。
@@ -276,13 +276,13 @@
   - `"a, void(*b)(int)"` → 按括号深度为 0 的逗号切分得到 **2** 个单元（`a` 与 `void(*b)(int)`，括号内逗号不拆）。至此覆盖 `test_pptoken.cpp:360-370` 原 `test_split_macro_params` 的全部 8 个 `QCOMPARE`；合法宏参数名只接受标识符或 `...`，非法参数单元不参与正文参数替换匹配。
 - **P-MACRO-02 raw string 内宏不展开**：`#define N 12` 与源码 `auto s = R"(N)"; N`：代码 Token 中 StringLiteral spelling 精确为 `R"(N)"`（不含 `12`），紧随其后的独立 Token 为 `num:12`（前导空白为 `"; "` 后的一个空格——精确 `leadingWhitespace` 为 `" "`）。
 - **P-MACRO-03 参数预展开计数器**：新 MacroEngine 测试计数器 `argumentPreExpansionCount`（定义：函数宏调用中，任一实参因非 `#`/`##` 用途首次触发预展开时 +1；嵌套宏调用各自独立计数；同一实参在同一次调用内多处普通替换只计首次）：
-  - `F(G(2))`（`F(x)=x+x`、`G(x)=x*2`）→ 输出代码 Token 为 `2 * 2 + 2 * 2`，计数为 `2`（外层 `G(2)` 预展开 1 次，内层 G 实参 `2` 预展开 1 次）；
+  - `F(G(2))`（`F(x)=x+x`、`G(x)=x*2`）→ 输出代码 Token 为 `2 * 2 + 2 * 2`，计数为 `2`（F 的实参 `G(2)` 普通预展开 1 次，嵌套 G 的实参 `2` 再预展开 1 次）；
   - 条件上下文 `F(G(2))` 同样 → 计数 `2`；
   - `E()`（`E(x)=x+x`）→ 输出仅 `+`，计数 `1`（空参数普通替换也执行一次预展开）；
   - `M(G(1),2)`（`M(...)=f(__VA_ARGS__, __VA_ARGS__)`）→ 计数 `2`（variadic 合并实参预展开 1 次 + 内层 `G(1)` 实参 `1` 预展开 1 次）；
   - `S(G(2))`（`S(x)=#x + x`）→ 计数 `2`；
   - `P(A,y)`（`P(a,b)=a##b`）→ 计数 `0`；
-  - `CAT(A,y)`（经 `CAT_IMPL` 二层）→ 计数 `2`（`CAT` 与 `CAT_IMPL` 各对参数做一次普通位置预展开）。
+  - `CAT(A,y)`（经 CAT_IMPL 二层）→ 计数 `2`；两次都发生在外层 CAT 对 a、b 的普通位置预展开，CAT_IMPL 的两个参数均邻接 `##`、贡献 0。旧 `test_ppexpander.cpp:280-282` 的数值也是 2。
   这些数值与现有 `test_argument_preexpansion_reuse` / `test_argument_preexpansion_raw_modes` 完全对齐。若新实现的计数器粒度定义只统计“顶层参数预展开调用”而不含内层子调用，则需在测试计数器说明中固定为同一口径后再写数值，禁止两种口径混用。
 - **P-MACRO-04** 查宏与 QString 物化计数：新测试计数器定义固定如下：
   - `macroLookupCount`：宏判断阶段对 MacroEnv 哈希表执行查找的次数（每个进入宏判断的标识符 Token 计 1 次）。输入 `int before = 1; N int after;`（仅 `N` 为宏）源码标识符为 `int`、`before`、`N`、`int`、`after` 共 5 个，宏表查找次数固定为 `5`；名字 `"N"` 的宏命中展开只发生一次。
@@ -296,7 +296,7 @@
 - **P-COND-01** 条件 Token 流（`#define X 1`、`#define MIN(a,b) ((a)<(b)?(a):(b))`）：
   - `defined(X)` → Token 序列 `{1}`；`defined(Y)` → `{0}`；`defined X` → `{1}`；`defined Y` → `{0}`；
   - `UNDEFINED` → `{0}`；`UNDEFINED == 0` → `{0, ==, 0}`；`true` → `{1}`；
-  - `X && MIN(1,2)` → 宏展开 Token 序列为 `1 && ( ( 1 ) < ( 2 ) ? ( 1 ) : ( 2 ) )`（`MIN` 展开括号内为 17 个 Token），求值结果 `evaluateIf` 为 `true`。
+  - `X && MIN(1,2)` → 宏展开 Token 序列为 `1 && ( ( 1 ) < ( 2 ) ? ( 1 ) : ( 2 ) )`：MIN 自身 17 个 Token，加前缀 `1`、`&&` 后完整表达式共 **19** 个 Token，求值结果 `evaluateIf` 为 true。
 - **P-COND-02**：iso646 alternative tokens：`1 and 1` → Token 序列 `{1, &&, 1}`；`1 not_eq 0` → `{1, !=, 0}`；`compl 0` → `{~, 0}`（与 `ppexpander.cpp:211-216` 映射表一致）。
 - **P-COND-03**：短路中的 Token 消费：`0 && (1/0)`、`1 || (1/0)`、`1 ? 1 : (1/0)` 求值结果分别为 `false`、`true`、`1`，且求值过程中 rhs Token 全部被消费（Cursor 到达条件表达式末尾），除零不报错、不改变结果。
 
@@ -307,13 +307,13 @@
 - `test_evaluate_constant_expression_1`（约 60 条 `QCOMPARE`）、`test_replace_macros_in_constant_expression_1`（约 25 条 `QVERIFY`）全部未动。
 - `test_elifdef` 三组、`test_conditional1_resource` 两组 golden 全部未动。
 - 性能计数类断言处理汇总：
-  - `PpExpander::argumentPreExpansionCountForTest`（5 组数值）→ P-MACRO-03（步骤 3 接入新计数器并移除旧断言）。
-  - `PpTokenizer::materializationCountForTest` → P-MACRO-04（按新架构转化为“非宏查找零临时 QString 分配 + N 单次展开”断言，步骤 2–3 接入后移除旧断言）。
+  - `PpExpander::argumentPreExpansionCountForTest`（5 组数值）→ P-MACRO-03；步骤 3 接入新计数器但保留旧断言，步骤 5 同旧生产代码移除。
+  - `PpTokenizer::materializationCountForTest` → P-MACRO-04；步骤 3 新增非 owning 查找计数且旧 lazy 槽位继续运行，步骤 5 随 PpTokenizer/PpExpander 测试同批移除旧计数断言。
   - Preprocessor 的 `eventCounts(header)` scan/replay/skip 与 Parser 失效/Replay 计数断言为稳定架构行为契约，全部保留不动。
 
 ## 7. 阶段 0 完成门禁核对（设计 8.5）
 
-1. 旧用例、数据分支、golden 映射：本文件第 4 节逐项给出；未解释减少数为 0。当前保留中的旧私有接口断言均指定了**已运行通过**的等价右侧槽位或第 5 节固定预期，退役时间点固定为步骤 2/3 对应新组件测试就绪且全量通过后。
+1. 旧用例、数据分支、golden 映射：本文件第 4 节逐项给出；未解释减少数为 0。步骤 2 已执行的退役保持历史记录；步骤 3 零旧槽位退役，其余旧断言均在步骤 5 对应生产代码清理时按表勾销。
 2. 所有旧实现可执行的迁移测试和新增生产行为测试在旧实现通过：已在 Qt 5.15.19 Release 静态与 Qt 5.15.19 Debug 动态上分别完成全量构建与全量 CTest 验证（见第 5 项）。
 3. 仅新内部结构可执行的用例：第 5 节固定输入、输出 Token、位置、生命周期和错误恢复预期。
 4. 测试辅助器自身测试：`TestPreprocessorSnapshot` 10 槽位测试（含故障注入负例）全部通过，`fromLegacyResult`（CppTokenizer）与 `referenceTokenize`（独立参考词法器）相互独立验证，不共享扫描代码。

@@ -1,6 +1,6 @@
 # 统一 Token 流步骤 1–2：基础模型与 SourceCursor 接口、测试落点
 
-状态：可编码详细设计，尚未实施。总体约束见 `unified-token-stream-design.md`，算法不变量见 `unified-token-stream-core-algorithms.md`，固定测试编号见 `unified-token-stream-test-migration.md`。本文只覆盖步骤 1 和步骤 2，不接入旧预处理或 Parser 主路径。
+状态：步骤 1/2 已实现。步骤 3 将极简 UnifiedDefine 演进决策修订为共享旧 Define/PDefine，见 `unified-token-stream-step3-directive-macro-design.md`；SourceManager/Buffer/SourceCursor 接口以实际代码为准。
 
 ## 1. 目标、非目标与命名
 
@@ -34,7 +34,7 @@
 | `UnifiedTokenCursor` | 冻结 Buffer 的只读 Cursor |
 | `UnifiedSourceCursor` | 单文件源码词法拉取 Cursor |
 | `UnifiedSourceLineLayout` | SourceCursor 的逐物理行尾部空白侧表 |
-| `UnifiedDefine` | 步骤 1 仅验证自持 replacement 文本的新模型，不接入旧 `Define` |
+| `Define/PDefine` | 步骤 3 起为唯一宏结构；扩展旧 Define 并删除步骤 1 的极简 UnifiedDefine |
 
 `UnifiedSourceCursor` 和 `UnifiedTokenCursor` 是两种不同组件，任何测试、文档或接口不得简写成同一个 `Cursor`。
 
@@ -147,16 +147,6 @@ struct UnifiedTokenRange {
     bool isValid() const;
 };
 
-class UnifiedDefine {
-public:
-    UnifiedDefine(QString name, QString replacementText);
-    const QString &name() const;
-    const QString &replacementText() const;
-    QStringView replacementView() const;
-private:
-    QString mName;
-    QString mReplacementText;
-};
 ```
 
 固定语义：
@@ -168,7 +158,7 @@ private:
 - `boundaryIndex` 只对 `kind == Whitespace` 的边界 Token 指向 Buffer 侧表；普通 Token 为 -1。普通空白绝不发 `Whitespace` Token。
 - `targetLine` 是独立字段，不复用 Token 的物理 `position.line`。`occurrence` 和 `boundaryAncestor` 也在侧表；`boundaryAncestor` 与现有 QString 语义一致，见 `cpppreprocessor.h:33,182`。
 - `UnifiedTokenRange` 使用 `[start,end)` 的 checkpoint 对，保留起止 `greaterConsumed`。isValid 要求两个 index 非负、end.index >= start.index、两个 greaterConsumed 都只能为 0/1；index 相等时 start.greaterConsumed 不得大于 end.greaterConsumed。旧 `TokenRange` 不变。
-- `UnifiedDefine` 步骤 1 只持有名字和 replacement 原文；参数、replacement Token 编译和 Replay 指针生命周期在步骤 3 增加。它不修改、不替换 `parserutils.h:49-61` 的旧 `Define`。
+- 步骤 1 的极简 UnifiedDefine 已在步骤 3 设计中退役；共享 `Define/PDefine` 增加 UnifiedReplacementList，Text/Argument view 指向 Define::value。硬 Define、Session 和 Replay 不再存在第二套宏身份，详见步骤 3 文档。
 
 `CppTokenizer::TokenKind` 只在 `FileEnd` 后追加 `Whitespace`。独立 CppTokenizer 的扫描和 `fileEndToken()` 不变，也绝不发出 Whitespace。`preprocessor_snapshot.cpp` 同步：
 
@@ -216,7 +206,7 @@ private:
 - `addFile()` 移动/隐式共享 QStringList，返回从 0 递增的 FileId；载入后只暴露 const lines。
 - 起始 `line/ch` 不属于 SourceFile，属于 `UnifiedSourceCursor` 构造参数。
 - `std::deque` 在两端插入不会使既有元素引用失效，适合保存被 QStringView 引用的合成 QString。存入后不再修改字符串；空字符串可直接返回空 view。这里不为所有源码复制 arena。
-- 普通源码 view 指向 SourceFile 行；跨行拼接、跨行 raw string、非连续空白等才调用 `storeSyntheticText()`。Define replacement 用 `UnifiedDefine::replacementView()`，不进入 SourceManager。
+- 普通源码 view 指向 SourceFile 行；跨行拼接、跨行 raw string、非连续空白等才调用 `storeSyntheticText()`。步骤 3 起 Define replacement 用共享 `Define::value/unifiedReplacement` 自持，不进入 SourceManager。
 - SourceManager、SourceFile 和合成文本的寿命必须覆盖 Buffer、Cursor 和整个 Parse Session；禁止把它们存入 Statement、FileInfo、Registry 或 ReplayRecord。
 
 ### 4.3 `unifiedtokenbuffer.h`
@@ -402,7 +392,7 @@ SourceCursor 对活跃源码中的所有 Token 一视同仁：
 | 槽位 | 固定输入与断言 | 映射 |
 | --- | --- | --- |
 | `test_token_kind_and_snapshot_compatibility` | Identifier..FileEnd 的整数值仍依次为 0..8，Whitespace 为 9；构造 Whitespace `TokenItem`，`codeTokenTexts()` 不含它；与一个 kind 变异快照比较时失败摘要含 `Whitespace`。独立 `TestCppTokenizer` 全套仍通过。 | P-BUF-06 的枚举部分 |
-| `test_source_and_define_text_ownership` | 添加 `/virtual/a.cpp`、两行文本、version 7，检查 id/path/version/lines；保存一个合成 view 后再追加 100 个合成字符串，首 view 仍逐字相同。`UnifiedDefine("X","1 + 2")` 的 replacementView 在局部 SourceManager 销毁后仍为 `1 + 2`。 | SourceManager/Define 生命周期 |
+| `test_source_text_ownership` | 添加 `/virtual/a.cpp`、两行文本、version 7，检查 id/path/version/lines；保存一个合成 view 后再追加 100 个合成字符串，首 view 仍逐字相同。原极简 UnifiedDefine 断言迁移到步骤 3 的共享 Define 跨 Replay 生命周期测试。 | SourceManager 生命周期 |
 | `test_append_freeze_and_file_end` | 在 UnifiedTokenBatch 中手工 append `int value ;`，logicalLine 0，Batch::freeze 后 Buffer isFrozen 且 Batch isFrozen，size 3。Cursor 到尾后 current/peek 都 FileEnd、currentText 空；再次 advance 不变。peek 超尾、负下标、checkpoint/restore 后 size 和 SourceManager fileCount 不变。 | P-BUF-01 无宏/Replay 子集 |
 | `test_cursor_consume_and_checkpoint` | `value+1`：consume value 后为 +；保存 checkpoint，advance 到 1，restore 后为 +；依次 consume +、1 后 atEnd。错误 consume 不移动。 | P-BUF-01 |
 | `test_greater_split_checkpoint_and_range` | `vector < vector < int >> x ;`：到 `>>`，第一次 consumeGreater 后 index 不变、greaterConsumed 1、text `>`；第二次到 x。restore 初态恢复 `>>/0`，再连续调用两次字面量 `consume(">")`：第一次 index 不变且 text `>`，第二次前进到 x。构造 range `{start.index=>>下标,start.greaterConsumed=1}` 到 `{end.index=x下标,end.greaterConsumed=0}`，isValid；只验证范围状态，不做物化。 | P-BUF-01、P-BUF-02 的 Cursor 子集 |
@@ -411,7 +401,7 @@ SourceCursor 对活跃源码中的所有 Token 一视同仁：
 | `test_boundary_pairing_and_cursor_stop` | 手工构造 root Enter、A Enter、A 的 `{`、root Return、root `}`：真正关闭符存在时两端互指且 CrossFile，skipToMatch 落在 root Return 下标。去掉 `}` 后 `{` 指向 Return，skipToMatch 返回 FileEnd 并停在 Return；执行“skipToMatch 后若非边界才 advance”的 skipBalancedToken 等价路径，index 不多前进。 | P-BUF-04、P-BUF-06 的游标子集 |
 | `test_boundary_metadata_and_whitespace_uniqueness` | Enter target A、targetLine 0、occurrence 2、ancestor `/virtual/root.cpp`；Return target root、targetLine 3。两者 spelling `" "`、独立下标、boundaryIndex 正确，boundaryForToken 返回上述字段；普通 Token 的 leadingWhitespace 为 `" \t"`，但全文除两个边界外无 Whitespace。 | P-BUF-06 元数据子集 |
 
-步骤 1 不断言文件读取、宏展开、Replay 计数，不伪造这些引擎；它们加入 P-BUF-01 的时间分别是步骤 3–4。P-BUF-02 物化、P-BUF-03 过滤、P-BUF-05 Replay、多行 include 也全部后移。
+步骤 1 不断言文件读取、宏展开、Replay 计数，不伪造这些引擎；这些计数在步骤 3 完整生成器中加入，步骤 4 做 Parser/Statement 集成断言。P-BUF-02 物化仍留步骤 4。
 
 ## 7. 步骤 2 测试槽位与 P-SC 固定预期
 
@@ -667,8 +657,8 @@ stop handler 首次即 true 时 nextToken/peekToken 均为 nullopt、stopped=tru
 ### 8.1 永久保留
 
 - `TestCppTokenizer` 所有槽位继续守护独立 CppTokenizer/CppTokenCursor，不用 Unified 测试替代。
-- 阶段 0 的 `test_token_line_splicing`、`test_token_comment_markers_in_literals`、`test_token_raw_strings_single_token` 和所有 `test_macro_engine_contract_*` 继续运行；步骤 3–4 只切换快照取数来源。
-- `TestPpTokenizer::test_split_macro_params` 与 `test_compile_replacement_list` 保留到步骤 3 的 P-MACRO-01 和 replacement 编译断言通过后再退役。
+- 阶段 0 的 `test_token_line_splicing`、`test_token_comment_markers_in_literals`、`test_token_raw_strings_single_token` 和所有 `test_macro_engine_contract_*` 继续运行；步骤 3 增加新 Batch 适配器，步骤 4 统一切换旧 helper 取数来源。
+- `TestPpTokenizer::test_split_macro_params` 与 `test_compile_replacement_list` 在步骤 3 继续运行；步骤 5 删除生产 pptoken 且新 Define 编译测试全绿后同批退役。
 
 ### 8.2 步骤 2 退役的旧 CppPreprocessor 静态辅助断言
 
@@ -725,7 +715,7 @@ test_location_materialization                     -> P-SC-06/14/16 + 步骤 1 vi
 test_end_of_input_is_stable_and_predicates        -> P-SC-06/10 + P-BUF-01
 ```
 
-步骤 2 后 `TestPpTokenizer` 只剩宏参数切分/replacement 编译所需槽位及辅助函数；步骤 3 再按迁移表完成最终退役。场景数量不减少，旧 EOL Token 断言等价迁移为 logicalLine、atBol 和 lineLayouts。
+步骤 2 后 `TestPpTokenizer` 只剩宏参数切分/replacement 编译所需槽位及辅助函数；步骤 3 保留这 2 槽位，步骤 5 再按迁移表同生产 pptoken 完成最终退役。场景数量不减少，旧 EOL Token 断言等价迁移为 logicalLine、atBol 和 lineLayouts。
 
 ## 9. 提交切分与门禁
 
@@ -765,6 +755,6 @@ test_end_of_input_is_stable_and_predicates        -> P-SC-06/10 + P-BUF-01
 
 ## 12. 未决问题与已核实修正说明
 
-步骤 1–2 没有需要实现时再决定的接口悬空项。步骤 3 需另行固定非活动分支扫描接口、Directive payload、include checkpoint、Define 参数/replacement 编译及 Replay 元数据；这些不属于本设计提交的前置条件。
+步骤 1–2 没有遗留接口悬空项；步骤 3 的非活动分支、Directive payload、include 帧、Define 编译及 Replay 元数据已在 `unified-token-stream-step3-directive-macro-design.md` 固定。
 
 P-SC-02 原文的 `{1,+,2,4}` 与旧结果资源及 handleDefine 的单逻辑行行为不符，本文修正为指令 replacement `{1,+}`、后续 `2/4` 为普通代码。两位独立审核者均已核实该修正有 `preprocessor-comments-1-result.cpp:1-4` 和 `cpppreprocessor.cpp:863-877` 依据，属于纠正原文笔误而非改变旧语义；主 Agent 在汇报中说明即可，不再作为阻塞设计复审的用户拍板项。其余 P-SC-01/04/05/06/12/13 修改属于物理位置、UTF-16 计数、表项数量或拼接前置条件纠错，也不改变既定语义方向。

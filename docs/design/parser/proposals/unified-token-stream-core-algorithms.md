@@ -1,6 +1,6 @@
 # 统一 Token 流核心算法详细设计
 
-状态：设计待评审，尚未实施。总体目标、接口决策和测试迁移要求见 `unified-token-stream-design.md`；步骤 1–2 的头文件级接口和精确测试表见 `unified-token-stream-step1-2-interfaces.md`。
+状态：步骤 1/2 已实现，其余设计待实施。总体目标、接口决策和测试迁移要求见 `unified-token-stream-design.md`；步骤 1–2 接口见 `unified-token-stream-step1-2-interfaces.md`；步骤 3 可编码接口见 `unified-token-stream-step3-directive-macro-design.md`。
 
 ## 1. 算法边界与已核实约束
 
@@ -56,7 +56,7 @@ include metadata
 
 - 普通源码 Token 保存 `QStringView`，通过 `UnifiedSourceLocation{SourceFileId,SourcePosition}` 定位，不构造独立 QString。
 - SourceManager 以 `std::deque<SourceFile>` 持有不可变文件，以 `std::deque<QString>` 持有合成文本；两端插入不使既有元素引用失效，`storeSyntheticText()` 返回稳定 QStringView。这里不是全量字符 arena。
-- 宏 replacement Token 引用步骤 1 新 `UnifiedDefine` 自己拥有的 replacement 文本；步骤 1 只建立自持文本模型，步骤 3 编译 replacement Token，不修改旧生产 Define。
+- 宏 replacement Token 引用唯一旧 `Define/PDefine` 自己拥有的不可变 value 文本；步骤 3 给 Define 增加 UnifiedReplacementList，删除极简 UnifiedDefine。硬 Define、Session 与 ReplayRecord 继续共享 PDefine，不建立第二份宏表。
 - 跨行拼接的标识符/宏名、字符串化和粘贴等无法直接引用单行的生成期 spelling，由 Session 持有 QString。raw string 在扫描时定位起止 delimiter 并推进物理位置，其 Token spelling 保留完整原始字面量文本：单行 raw string 可直接引用源行视图，跨行 raw string 以 `\n` 连接各行后由 Session 持有 QString。
 - 前导空白同样优先引用原始行；只有合成空白才需要 Session 所有文本。空白 view 必须保留精确长度和内容。`UnifiedSourceCursor` 另为每个访问过的物理行记录 `UnifiedSourceLineLayout{physicalLine,trailingWhitespace}`；空白-only 行的全部空白和没有行尾空白段的拼接后续行由此表达，不生成完整清理后 QStringList。
 - 空白段采用延迟提交：从上个 Token 后按源顺序暂存真实空格/Tab 和每个块注释的一个分隔空格；同一 logicalLine 遇到下一 Token 时全部按序成为其 leadingWhitespace，遇未拼接换行或 EOF 时成为对应物理行 trailingWhitespace。注释与下一 Token 同逻辑行时不重复记 trailing；跨未拼接换行或到 EOF 时，注释空格随暂存空白提交到该逻辑行在未拼接换行/EOF 处结束所在的物理行 trailing（未跨拼接时该行即 `/*` 起始行；若注释内部先拼接再跨未拼接换行，则为实际提交离开的那一物理行），后随 Token leading 只含闭合后本逻辑行新暂存的真实空格/Tab。
@@ -146,6 +146,8 @@ Replay 整体重启发生在这一阶段：重启时丢弃本次尚未完成的 
 
 Parser 阶段的 `atEnd()` 仅表示只读下标到达冻结 Buffer 末尾，不再判断源码或宏 context 是否耗尽。
 
+Batch 布局的 Boundary 行契约固定为空串 `""`：Legacy toContractView 把每个旧 `#include <path>:N` 布局行替换为 `""`，新 fromUnifiedBatch 直接生成 `""`；两侧 Enter/Return 布局顺序必须与 Whitespace Token 及 UnifiedFileBoundary 侧表顺序一致。非边界行不做 trim 或空白规范化，多行 Token 按 `\n` 片段写入单调不减的连续布局行，再统一归类：有输出片段行 > Directive > Boundary > Blank，片段占据的原 Blank 吞行最终为 Code；详见步骤 3 文档 §7.4。
+
 ### 5.2 回溯
 
 Checkpoint 的公开类型为 `UnifiedTokenCheckpoint`，`UnifiedTokenCursor::Checkpoint` 是其别名：
@@ -218,7 +220,7 @@ matchIndex
 
 1. SourceCursor 使用 QSynEdit code point 接口确定标识符长度，只记录 QChar spelling view，不为驻留额外插入 Pool。
 2. MacroEnv 直接以标识符文本为 key 查 Define；查表时可用 `QString::fromRawData()` 包装 view，避免先复制一份文本。
-3. Define 自身持有名字、replacement Token、参数、精确空白和来源；replacement 文本不得只是 SourceFile/Session view。MacroEnv 保存文本到 Define 的当前映射。
+3. Define 自身持有名字、不可变 value、参数、精确空白和来源；UnifiedReplacementEntry 的 Text/Argument view 指向 Define::value，replacement 文本不得只是 SourceFile/Session view。MacroEnv 保存文本到同一 PDefine 的当前映射。
 4. Statement 创建时从 spelling 取得自持 QString，StatementMap 继续以 QString 为 key。
 
 ASCII 与 Unicode 路径必须得到同一 UTF-16 文本；code point 长度由 QSynEdit 接口给出，不另做代理对解析。
@@ -376,7 +378,7 @@ Expanded(range)
 
 参数在粘贴前不预展开，因此 `P(A,y)→Ay`；外层普通参数预展开后，两层 `CAT(A,y)` 可得到 `Xy`。粘贴结果进入重扫，若 `Ay` 是宏则继续展开。
 
-无效粘贴不得把拼接 QChar 序列伪装成合法 Token；错误恢复需先由兼容性测试固定当前可观察行为，再编码，不能临时选择一个补丁。
+无效粘贴不得把拼接 QChar 序列伪装成合法 Token。旧 `PpExpander::mergeTokens()` 在重扫不恰好一个 Token 时保留合并文本为 opaque Punct（`ppexpander.cpp:509-529`）；步骤 3 固定映射为 `kind == Operator`、spelling 为合并文本，并由新测试直接断言，不新增错误码或诊断框架。
 
 ## 11. 可变参数
 
@@ -419,7 +421,7 @@ evaluateExpression(emitValue=true/false)
 
 例如 `0 && rhs`、`1 || rhs` 仍读取并按宏规则展开 rhs，但不执行 rhs 的除零等求值错误。条件表达式 `?:` 同理，两个分支的语法和 Token 都必须消费。
 
-整数运算使用既有有符号/无符号宽度与字符常量规则；不能因流式化改变溢出、除零或无效表达式结果。
+整数运算使用旧 PpConditionEvaluator 的 qlonglong、数字后缀转换、字符转义/多字符累积和除零为 0 口径（`cpppreprocessor.cpp:105-170,215-247`）；不能因流式化改变溢出、无效表达式或字符常量结果。完整内建表与兼容细节见步骤 3 文档第 8 节。
 
 ## 13. include 与 Replay 协作
 
@@ -427,8 +429,8 @@ evaluateExpression(emitValue=true/false)
 
 include 操作数先按指令语境处理：
 
-1. 直接 `<...>`/`"..."` 形式按 header-name 规则取得完整操作数。
-2. 其它形式先进行宏展开，再把结果解析为 header-name；不能使用面向显示的 `joinTokens()` 代替该算法。
+1. 直接 `<...>`/`"..."` 形式与宏展开后的操作数都调用唯一 `readHeaderNameOperand()`：按 Token spelling 和 Token 间精确 leadingWhitespace 取得完整 header-name，保留角括号内空格，不调用面向显示的 joinTokens，也不另设原始行截取路径。
+2. 其它形式先进行宏展开，再把结果交给同一个 readHeaderNameOperand；不能使用面向显示的 `joinTokens()` 代替该算法。
 3. `#include`、`#include_next` 和 `__has_include*` 使用既有路径搜索规则，其中 include_next 从当前搜索目录之后继续。
 
 进入实际 include：
@@ -450,7 +452,7 @@ header guard/once-only no-op 不追加 Replay 前缀。
 - 有序 boundaryPrefix；
 - occurrence 数量与栈上重入限制。
 
-命中后：
+命中后（旧代码证据：`openInclude()` 在 `cpppreprocessor.cpp:1230-1232` 返回，早于 `:1316-1328` 的压栈/Enter，故不会执行 closeInclude 发 Return）：
 
 1. 先插入聚合 defines，再按聚合 undefines 删除 Session 宏；恢复的 Define replacement 完全自持，不引用旧 Session。
 2. 把 occurrence 及其 include 闭包标记为本轮逻辑生效文件。
