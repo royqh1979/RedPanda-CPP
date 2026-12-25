@@ -29,6 +29,7 @@ private slots:
     void test_multiline_include_boundaries();
     void test_conditional_branches_and_elifdef();
     void test_inactive_nested_directives_and_layout();
+    void test_inactive_splice_and_directive_skip();
     void test_include_guards_and_pragma_once();
     void test_include_next_and_has_include();
     void test_compatibility_filter_and_pairing();

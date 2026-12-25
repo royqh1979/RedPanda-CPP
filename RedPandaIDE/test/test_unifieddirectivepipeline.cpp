@@ -492,6 +492,26 @@ void TestUnifiedDirectivePipeline::test_inactive_nested_directives_and_layout()
     QVERIFY(!p.getDefine(s, QStringLiteral("INACTIVE_DEF")));
 }
 
+void TestUnifiedDirectivePipeline::test_inactive_splice_and_directive_skip()
+{
+    VirtualProject vp;
+    QVERIFY(vp.init());
+    QVERIFY(vp.put(QStringLiteral("main.cpp"), {
+        QStringLiteral("#if 0"),
+        QStringLiteral("foo bar \\"),
+        QStringLiteral("   baz \\  "),
+        QStringLiteral("   #endif"),
+        QStringLiteral("int leaked_into_dead_branch;"),
+        QStringLiteral("#endif"),
+        QStringLiteral("int real_code;")
+    }));
+    CppPreprocessor p;
+    CppPreprocessor::Session s;
+    QVERIFY(p.preprocessUnified(s, vp.path(QStringLiteral("main.cpp"))));
+    QCOMPARE(codeTexts(s.tokens), QStringList({"int", "real_code", ";"}));
+    QVERIFY(s.branchResults.isEmpty());
+}
+
 void TestUnifiedDirectivePipeline::test_include_guards_and_pragma_once()
 {
     VirtualProject vp;

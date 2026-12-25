@@ -142,8 +142,13 @@ bool UnifiedSourceCursor::skipToDirective()
         const QString &line = (*mLines)[mLine];
         if (mCol < line.size() && line.at(mCol) == QLatin1Char('#') && mLogicalLine == mLine)
             return true;
-        // Discard remainder of this physical line without lexing tokens.
-        mCol = line.size();
+        int end = line.size();
+        while (end > 0 && (line.at(end - 1) == QLatin1Char(' ')
+                           || line.at(end - 1) == QLatin1Char('\t')))
+            --end;
+        mCol = (end > 0 && mLine + 1 < mLines->size()
+                && line.at(end - 1) == QLatin1Char('\\'))
+                ? end - 1 : line.size();
     }
     return false;
 }
