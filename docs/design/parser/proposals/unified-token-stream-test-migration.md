@@ -1,6 +1,6 @@
 # 统一 Token 流测试迁移与消费者审计清单
 
-状态：测试先行阶段（阶段 0）进行中。本文件记录生产消费者审计、语义字段迁移矩阵、旧测试到新断言的逐用例映射，以及只能由新内部结构执行的测试的固定预期。总体门禁见 `unified-token-stream-design.md` 第 7、8 节。
+状态：测试先行阶段（阶段 0）已完成；步骤 1–2 的可编码接口与逐 Token 预期见 `unified-token-stream-step1-2-interfaces.md`。本文件继续记录生产消费者审计、语义字段迁移矩阵、旧测试到新断言的逐用例映射和新组件固定测试编号。总体门禁见 `unified-token-stream-design.md` 第 7、8 节。
 
 ## 0. 阶段 0 边界与当前验证状态
 
@@ -17,18 +17,18 @@
 ## 1. 生产消费者审计（代码核实）
 
 > 阶段 0 提交后的接口补充（已并入两份设计文档）：
-> 1. 统一主路径最终 TokenBuffer 不再产生 `#include ...` 文本 Token，文件边界改为新增的 `Whitespace` Token：Token 为空白分隔语义（spelling 为空白如 `" "`），include 的目标文件和起始行保存在 Token 的 `fileName` 和 `line` 属性中（0-based 目标行号），Enter/Return 等由结构化边界 payload/侧表提供。
+> 1. 统一主路径最终 TokenBuffer 不再产生 `#include ...` 文本 Token，文件边界改为新增的 `Whitespace` Token：Token 为空白分隔语义（spelling 为空白如 `" "`），`UnifiedToken.boundaryIndex` 指向 Buffer/Batch 侧表 `UnifiedFileBoundary{targetFileId,targetLine,kind,occurrence,boundaryAncestor}`；目标行 0-based，测试契约视图仍映射为 fileName/boundaryTargetLine。
 > 2. 字面量保留原值：最终 TokenBuffer 中的 `StringLiteral`（含 raw string）和 `CharacterLiteral` 的 Token 文本保留完整原始字面量 spelling，`kind` 不变；生成期内部、Parser 常量求值、显示拼接和持久 TokenList 都使用同一原始字面量文本，不设额外的字面值属性字段。
 >
 > 对阶段 0 测试适配器的影响（实施步骤 3–4 切换时执行，不在当前旧实现断言上预先改期望）：
-> - `fromLegacyResult` 与 `referenceTokenize` 在阶段 0 继续表征旧实现的 `FileBoundary`（`#include ...` 文本）和字面量 Token；切换时通过统一的**契约比较视图**比较：旧 `FileBoundary` 映射为 `Whitespace` 边界 Token 并以其 `fileName`/`line` 属性比较（Layout 的边界行不再比较 `#include` 文本，改比逻辑占位 + 边界属性序列）；字面量 Token 在两侧同为原始 spelling，直接比较精确 `kind`/`text`/位置/配对/空白，不做字面量文本替换。契约比较视图辅助函数在阶段 3 切换前先写单元测试。
+> - `fromLegacyResult` 与 `referenceTokenize` 在阶段 0 继续表征旧实现的 `FileBoundary`（`#include ...` 文本）和字面量 Token；切换时通过统一的**契约比较视图**比较：旧 FileBoundary 与新侧 `UnifiedFileBoundary` 都映射为 Whitespace + fileName/boundaryTargetLine（Layout 的边界行不再比较 `#include` 文本，改比逻辑占位 + 边界属性序列）；字面量 Token 在两侧同为原始 spelling，直接比较精确 kind/text/位置/配对/空白，不做字面量文本替换。契约比较视图辅助函数在阶段 3 切换前先写单元测试。
 > - 字符串化精确空白断言（`"a  b"`、含注释分隔空白）直接断言最终 Buffer Token 的精确字符串 spelling（并可同时断言 MacroEngine 生成期内部 Token），不退化为只检查 `kind` 或存在性。
-> - 第 5 节中 P-BUF / P-MACRO 涉及 FileBoundary 与字符串 spelling 的条目以本条接口补充为准：`FileBoundary` 均读作 `Whitespace` 边界 Token（从属性读 `fileName`/`line`）；字符串/字符字面量在最终 Buffer 的 `text` 断言直接写完整原始 spelling。
+> - 第 5 节中 P-BUF / P-MACRO 涉及 FileBoundary 与字符串 spelling 的条目以本条接口补充为准：`FileBoundary` 均读作 `Whitespace` 边界 Token（从 `UnifiedFileBoundary` 侧表读 targetFileId/targetLine，并映射到测试 fileName/boundaryTargetLine）；字符串/字符字面量在最终 Buffer 的 `text` 断言直接写完整原始 spelling。
 
 测试侧 `TokenItem` 边界字段与契约比较视图的具体规则（已在阶段 0 落实 DTO 与旧侧映射）：
 - `TokenItem.kind` 类型保持 `CppTokenizer::TokenKind`；实现步骤给该枚举末尾追加 `Whitespace` 后，新侧统一 Buffer 的边界 Token 直接对应 `kind == Whitespace`（不另造测试专用 kind 枚举）。结构化指令 Token 的 `kind` 为 `Preprocessor`，测试比较时按结构化指令 payload 断言或检查其行列/位置属性。
-- `TokenItem` 新增 `BoundaryKind boundaryKind`（`None`/`Enter`/`Return`）和 `int boundaryTargetLine`（普通 Token 为 `-1`），已纳入 `operator==`、`compareTokenSnapshots` 及失败摘要。旧侧 `fromLegacyResult`/`referenceTokenize` 经 `fillLegacyBoundaryFields` 从 `#include <file>:N` 填充：`N == -1`（Enter）→ `boundaryKind = Enter`、`boundaryTargetLine = 0`；`N >= 0`（Return）→ `boundaryKind = Return`、`boundaryTargetLine = N + 1`；`TokenItem.line` 保持旧边界 Token 的扫描起点位置行（`CppTokenizer` 先把当前 `mCurrentPosition` 存给 Token，再执行 `readFileBoundary` 回跳，见 `cpptokenizer.cpp:176,250-260`；例如根边界 `N=-1` 而其 `line` 为 `0`），它不是编码值 `N`，也不与新侧边界属性 `line` 同源，契约比较视图不直接比该字段，只比 `boundaryTargetLine`。`boundaryTargetLine` 与新侧 Return `line`（逻辑指令起始物理行 + 1）定义一致。
-- `fromUnifiedBatch(batch)`（步骤 3–4 实现）对 `kind == Whitespace` 的边界 Token：填 `boundaryKind`（读 Enter/Return payload）、`boundaryTargetLine = token.line 属性`、`fileName = token.fileName 属性`；`isCodeToken` 在切换时补充排除 `kind == Whitespace`。
+- `TokenItem` 新增 `BoundaryKind boundaryKind`（`None`/`Enter`/`Return`）和 `int boundaryTargetLine`（普通 Token 为 `-1`），已纳入 `operator==`、`compareTokenSnapshots` 及失败摘要。旧侧 `fromLegacyResult`/`referenceTokenize` 经 `fillLegacyBoundaryFields` 从 `#include <file>:N` 填充：`N == -1`（Enter）→ `boundaryKind = Enter`、`boundaryTargetLine = 0`；`N >= 0`（Return）→ `boundaryKind = Return`、`boundaryTargetLine = N + 1`；`TokenItem.line` 保持旧边界 Token 的扫描起点位置行（`CppTokenizer` 先把当前 `mCurrentPosition` 存给 Token，再执行 `readFileBoundary` 回跳，见 `cpptokenizer.cpp:176,250-260`；例如根边界 `N=-1` 而其 `line` 为 `0`），它不是编码值 `N`，也不与新侧 `UnifiedFileBoundary.targetLine` 同源，契约比较视图不直接比该字段，只比 `boundaryTargetLine`。`boundaryTargetLine` 与新侧 Return `targetLine`（逻辑指令起始物理行 + 1）定义一致。
+- `fromUnifiedBatch(batch)`（步骤 3–4 实现）对 `kind == Whitespace` 的边界 Token：经 `token.boundaryIndex` 读取 `UnifiedFileBoundary`，填 `boundaryKind = boundary.kind`、`boundaryTargetLine = boundary.targetLine`、`fileName = sources.file(boundary.targetFileId).canonicalPath()`；occurrence 与 boundaryAncestor 也从同一侧表读取。`isCodeToken` 在步骤 1 即补充排除 `kind == Whitespace`。
 - 契约比较视图（`toContractView`，步骤 3 实现并在切换断言前先写自测）的精确转换规则：旧快照的 `FileBoundary` 与新快照的 `Whitespace` 统一映射为 `kind = CppTokenizer::TokenKind::Whitespace`；边界 `text` 统一为 `" "`；边界的 `line` 位置字段在两侧统一由 `boundaryTargetLine` 替代（即比较 `fileName`、`boundaryKind`、`boundaryTargetLine`、`matchIndex`（映射后下标）与锚点性质，不比旧编码的 `N` 位置行）；普通 Token 的 `kind`/`text`（含字面量原始 spelling）/`fileName`/`line`/`ch`/`logicalLine`/`leadingWhitespace`/`atBol` 及映射后的 `matchIndex` 全部精确比较。`LayoutSnapshot` 边界行在契约比较视图中同样由边界属性生成统一占位而不比较 `#include` 文本。
 
 ### 1.1 PpTokenizer / PpExpander
@@ -86,7 +86,7 @@
 | `DeclarationInfo::baseClasses` | `QStringList` | 2/1 结构化类型与规范名 | 基类在解析期形成类型结构；类名列表仅作规范名字 |
 | `Define` replacement / Preprocessor Statement 的 `value`、`args` | `QString` | Define 自持 replacement Token + 规范文本 | 持久 Define 自持 replacement Token 文本（不引用 SourceFile/Session）；Preprocessor Statement 的 `value`/`args` 显示文本由规范化 Token 拼接产生 |
 
-`TokenRange`（`cpptypes.h:243-248` 当前只有 `start/end`）迁移时需扩展为带起止 `greaterConsumed` 的 checkpoint 范围（或独立的 Session 范围结构），与算法设计 3.5、14.2 一致。
+`TokenRange`（`cpptypes.h:243-248` 当前只有 `start/end`）保持 Legacy 结构不变；统一路径新增 `UnifiedTokenRange`，其 `start/end` 均为 `UnifiedTokenCheckpoint{index,greaterConsumed}`，与算法设计 3.5、14.2 一致。步骤 1–2 的具体声明见 `unified-token-stream-step1-2-interfaces.md`。
 
 ## 3. 快照辅助层契约与新实现接入点
 
@@ -94,7 +94,7 @@
 
 `TokenItem`（`preprocessor_snapshot.h`）字段：
 
-- `kind`：沿用稳定的 `CppTokenizer::TokenKind`（`Identifier`、`IntegerLiteral`、`FloatingLiteral`、`StringLiteral`、`CharacterLiteral`、`Operator`、`Preprocessor`、`FileBoundary`、`FileEnd`）；新 Token 的 Punct 映射为 `Operator`，宏生成的 Directive 映射为 `Preprocessor`。
+- `kind`：沿用稳定的 `CppTokenizer::TokenKind`（`Identifier`、`IntegerLiteral`、`FloatingLiteral`、`StringLiteral`、`CharacterLiteral`、`Operator`、`Preprocessor`、`FileBoundary`、`FileEnd`，步骤 1 末尾追加 `Whitespace`）；新 Token 的标点映射为 `Operator`，宏生成的 Directive 映射为 `Preprocessor`。
 - `text`：精确 Token spelling（字符串化结果、raw string 整体文本均逐字符比较）。
 - `fileName`：当前文件上下文；FileBoundary Token 为其边界目标文件。
 - `line` / `ch`：文件内物理（或 effective）0-based 位置，UTF-16 code unit 列。
@@ -130,7 +130,7 @@
 | 左侧保留中的旧接口断言槽位 | 已运行的稳定契约等价覆盖（右侧） | 新组件专属补充（第 5 节编号） |
 | --- | --- | --- |
 | `test_combine_lines_ending_with_backslash`（资源 `preprocessor-backslashes-1`） | `test_token_line_splicing`（尾空格拼接、多行拼接） | P-SC-01（含原资源中的拼接字符串与 `PUTS` 场景 token/layout 预期） |
-| `test_replace_comments_with_space_char`（资源 `preprocessor-comments-1`） | `test_token_comment_markers_in_literals`、`test_macro_engine_contract_basics` | P-SC-02（跨行块注释中宏体与 `0xE`/`+foo` 分隔） |
+| `test_replace_comments_with_space_char`（资源 `preprocessor-comments-1`） | `test_token_comment_markers_in_literals`、`test_macro_engine_contract_basics` | P-SC-02（指令行 replacement 为 `{1,+}`；跨行块注释后的 `2`/`4` 是普通代码，另覆盖 `0xE`/`+foo` 分隔） |
 | `test_combine_backslash_trailing_space`、`test_combine_backslash_multiple` | `test_token_line_splicing`（通过完整管线断言精确行布局） | 已覆盖，步骤 2 随静态断言一起退役 |
 | `test_combine_backslash_last_line` | —（纯行拼接末行边界） | P-SC-03 |
 | `test_combine_backslash_in_block_comment` | `test_token_line_splicing` + `test_token_comment_markers_in_literals` | P-SC-04（跨反斜杠换行块注释后 BOL 与空行对齐） |
@@ -164,9 +164,9 @@
 | --- | --- |
 | `test_words_and_punct` | 已运行：`expectResultSnapshot` 各用例（`kind`/`text`/`leadingWhitespace`） |
 | `test_unicode_and_dollar_identifiers` | 已运行：`test_unicode_and_dollar_macros`（含 `$`、中文、Deseret）+ `TestPreprocessorSnapshot` 标识符用例；SourceCursor 的 U+2118/U+0301/U+00B7/非法起点/非 BMP 后缀等边界由扩充后的 P-SC-06 固定（独立 `TestCppTokenizer` 套件继续保留运行以守护独立 `CppTokenizer`，不作为 Unified SourceCursor 覆盖计数） |
-| `test_space_before_flags` | 已运行：`TokenItem::leadingWhitespace`/`atBol`（`TestPreprocessorSnapshot::test_whitespace_and_bol`） |
-| `test_numbers` | 已运行：`expectPreprocessLines` 数值 token 分类 + P-SC-06 覆盖数字与标识符相邻 |
-| `test_strings`、`test_char_literals` | 已运行：`test_token_comment_markers_in_literals`、`test_token_raw_strings_single_token` |
+| `test_space_before_flags` | 已运行：`TokenItem::leadingWhitespace`/`atBol`（`TestPreprocessorSnapshot::test_whitespace_and_bol`）+ P-SC-10 原样断言 `a  b\tc` 的 ch=0/3/5 与 Tab leadingWhitespace |
+| `test_numbers` | 已运行：`expectPreprocessLines` 数值 token 分类 + P-SC-06 覆盖数字与标识符相邻 + P-SC-11 原样断言 `0x10UL 3.14e-10 1.5f 010` 的 kind/ch |
+| `test_strings`、`test_char_literals` | 已运行：`test_token_comment_markers_in_literals`、`test_token_raw_strings_single_token` + P-SC-07 原样断言 `'\'' 'ab' '\n'` 三个 CharacterLiteral 的 spelling/ch |
 | `test_unterminated_string` | P-SC-07（`"abc` 行内未闭合 StringLiteral spelling 为 `"\"abc"`，下一行 `int` 正常起始） |
 | `test_sharp_tokens` | 已运行：宏字符串化/粘贴用例；非指令语境 `#`/`##` Punct 见 P-SC-08 |
 | `test_raw_string_single_line`、`test_raw_string_delimiter`、`test_raw_string_multiline` | 已运行：`test_token_raw_strings_single_token`（新契约是**单个** StringLiteral Token 而非 PpTokenizer 的逐行 fragment；多行 spelling 用 `\n` 连接已断言） |
@@ -175,7 +175,7 @@
 | `test_exact_whitespace` | 已运行：`TestPreprocessorSnapshot::test_whitespace_and_bol`（`" \t "`、`"  "` 精确 `leadingWhitespace`）+ P-SC-10（行尾空白归属 Layout 侧表） |
 | `test_number_exponents_and_separators` | 已运行：`TestPreprocessorSnapshot::test_literals_and_operators`（`1e+2`、`0x1p-2`、`42_km`）+ P-SC-11（`1+2` 不被数字吞并） |
 | `test_identifiers_and_punctuation`、`test_multi_character_operators` | 已运行：`TestPreprocessorSnapshot` 标点/运算符用例；SourceCursor 的多字符运算符与切分优先级由扩充后的 P-SC-12 固定（独立 `TestCppTokenizer` 套件继续保留运行，但不充当 SourceCursor 覆盖） |
-| `test_unterminated_escape` | P-SC-13（`"abc\` 与 `'x\` 各自在行尾结束且不吃掉下一行） |
+| `test_unterminated_escape` | P-SC-13（`"abc\` 与 `'x\` 分别以**单物理行 EOF** 输入保留原场景；另用 `{"\"abc\\x","'x\\y"}` 验证非拼接转义后不跨行） |
 | `test_raw_string_empty_and_unterminated` | P-SC-14（`R"()"` 单 Token、跨空行 raw string 单 Token、EOF 未闭合 raw string spelling） |
 | `test_start_position_and_line_text` | P-SC-15（从第 2 行开始扫描时 `line/ch` 物理坐标和 `atBol`；替代 `lineText` 对私有缓冲的访问） |
 | `test_prefix_before` | 已运行：`TokenItem::leadingWhitespace`（`TestPreprocessorSnapshot`）+ 前置 Token 序列由 TokenSnapshot 前缀给出 |
@@ -222,47 +222,44 @@
 
 ### 5.1 SourceCursor（P-SC）
 
-- **P-SC-01** 输入 `preprocessor-backslashes-1.cpp` 的等价内联源（含 `#define PUTS p\`/`u\`/`t\`/`s`、`PUT\`/`S\`/`("Output ends here\\`/`0Not printed"...`）：宏名 Token spelling 为 `"PUTS"` 单标识符（不引用跨行原始行段，Session 合成文本）；字符串 Token spelling 精确为 `"\"Output ends here\\0Not printed\""`（含 `\0` 两字符转义）；被拼接掉的物理行在 Layout 中各对应一个空行，`int main` 起始 `line` 保持物理行号。同时覆盖 `abc\  ` 尾空格拼接后 `def` → 单标识符 `abcdef` 且位置在拼接行。
-- **P-SC-02** 输入 `preprocessor-comments-1.cpp`：源码 define `TEST` 的 replacement Token 序列为 `{1, +, 2, 4}`（不混入注释字符）；代码行 `int bar = 0xE/*...*/+foo;` 的代码 Token 序列为 `{int, bar, =, 0xE, +, foo, ;}`，`0xE` 与 `+` 之间逻辑分隔空白来自块注释合成空白（`kind` 上 `0xE` 为 IntegerLiteral，不能粘成 `0xE+foo`）。
-- **P-SC-03** 输入 `{"int abc\\"}`（最后一行以裸反斜杠结尾）：不产生拼接，代码 Token 为 `id:"int"(0,0)`、`id:"abc"(0,4)`、`pun:"\\"(0,7)`，EOF 前不再多生成 Token。
-- **P-SC-04** 输入 `{"/* com\\", "ment */ int x;"}`：拼接后块注释结束在同一逻辑行，Layout 行序列（含根边界行）精确为 `["#include /virtual/main.cpp:-1", "  int x;", ""]`（已在 `test_token_line_splicing` 于旧实现验证）。代码 Token 为 `int`、`x`、`;`；`int` 的 `logicalLine == 1`、`atBol == true`、`line == 0`（0-based 首行代码行），`x`、`;` 紧随 `int` 且 `line == 0`。
-- **P-SC-05** 输入 `const char* b = COLORR"(y)";`：`COLORR` 是 Identifier（不触发 raw string），其后 `"(y)"` 是独立 StringLiteral Token。
-- **P-SC-06** 输入 `{"$name na$me 变量"}` → 三个 Identifier Token `$name`、`na$me`、`变量`：`$name` 长度 5，位于 `(0,0)`；`na$me` 长度 5，位于 `(0,6)`（前导空格 1 列）；`变量` 位于 `(0,12)`（`6 + 5 + 1 = 12`）。`atBol` 依次为 `true/false/false`，`leadingWhitespace` 依次为 `""`、`" "`、`" "`。输入 `"\U00010400value x"`（Deseret 代理对 2 列 + `value` 5 列 = 7 列）→ 第一个 Identifier 完整 spelling 为 `\U00010400value`（`ch = 0`），`x` 为独立 Identifier（`ch = 8`）。另完整承接 Unified SourceCursor 的词法边界输入（固定预期供步骤 2 SourceCursor 测试直接实现）：
-  - 组合标识符与非法起点：`$name`、`na$me`、`name$1`、`变量`、`℘value`（U+2118 属 XID_Start）、`a`+`U+0301`（`a` 后接 U+0301 组合附加符，XID_Continue 合法）、`a·`（`a` 后接 U+00B7）、`𐐀value`（Deseret U+10400 开头）空格分隔时各为一个 `kind == Identifier` Token，spelling 精确等于完整字符串。U+0301 单独作首字符时（非 XID_Start）回退为 `kind == Operator`、spelling 为单个 U+0301 字符（`QChar(0x0301)`）的 Token（`line=0, ch=0`），后接独立 Identifier `abc`（`ch=1`）。非标识符符号 U+00A9 同理回退为单字符 Operator：输入 `a©b` 精确得到三个 Token：`id:a` `(0,0)`、`op:©` `(0,1)`、`id:b` `(0,2)`。
-  - 后缀与非 BMP 后缀：输入 `auto value = "text"$suffix; auto number=42变量;` → StringLiteral Token spelling 精确为 `"text"$suffix`（含 `$suffix` 后缀），数字 Token spelling 为 `42变量`。另输入 `"text"`+Deseret+` 42`+Deseret（首 Token 为 `"text"` 紧接 Deseret U+10400，测试代码用 QString 拼接构造）→ 恰好两个 Token：StringLiteral Token（`kind == StringLiteral`）的 spelling 精确为 `"text"𐐀`（起始 `line=0, ch=0`，UTF-16 长度 `5+2=7`），第二个 Token 为数字字面量 `kind`（IntegerLiteral），spelling 为 `42𐐀`（起始 `line=0, ch=8`），非 BMP 代理对整体并入后缀而不拆断代理对。
-- **P-SC-07** 输入 `{"\"abc", "int x;"}`：StringLiteral Token spelling `"\"abc"`（无右引号），下一个 Token 是第 2 物理行 `(1,0)` 的 `id:"int"`。
-- **P-SC-08** 非行首 `#` 与 `##`：输入 `a # b ## c`（行首是 `a` 不是指令）→ Token `id:a`、`pun:#`、`id:b`、`pun:##`、`id:c`。
-- **P-SC-09** raw delimiter 校验：
-  - `R"abcdefghijklmnop(x)abcdefghijklmnop"`（16 字符 delimiter）→ 单个 `str` Token，spelling 为完整原文。
-  - `R"abcdefghijklmnopq(x)abcdefghijklmnopq"`（17 字符）→ `id:R` `(0,0)` + `str:"\"abcdefghijklmnopq(x)abcdefghijklmnopq\""`（起始 `ch=1`）。
-  - `R"a b(x)a b"`（含空格）→ `id:R` `(0,0)` + `str:"\"a b(x)a b\""`（`ch=1`）。
-  - `LR"(x)"`、`uR"(y)"`、`UR"(z)"`、`u8R"(w)"` 各为单个 `str` Token，spelling 含完整前缀与后缀；带 UDL 的 `R"(x)"sv` spelling 为 `R"(x)"sv`。
-- **P-SC-10** 输入 `{" \t ", " \t a  b \t", ""}`：第一行无代码 Token，`LayoutSnapshot` 对应行保留 `" \t "`；第二行 `a` 的 `leadingWhitespace == " \t "` 且 `atBol == true`，`b` 的 `leadingWhitespace == "  "`，`b` 后行尾空白 `" \t"` 保留在该行 `LayoutSnapshot` 文本末尾；空行保留。EOF 后没有伪造的 `FileEnd` Token 出现在 `codeTokenTexts` 中（`FileEnd` 只作为 Cursor 只读边界哨兵语义存在）。
-- **P-SC-11** 输入 `1e+2 0x1p-2 1+2 1'e+3`：Token 文本依次为 `1e+2`、`0x1p-2`、`1`、`+`、`2`、`1'e+3`。
-- **P-SC-12** 单字符标点集合 `+ - * / % ^ & | ~ ! = < > [ ] ( ) { } , ; : . ?` 各成独立 Operator Token；`_x x1 中文` 为三个 Identifier。多字符运算符全表（27 个）`<<= >>= <=> ... ->* :: ++ -- += -= *= /= %= == != <= >= && || &= |= ^= << >> -> .*` 空格分隔时各为单个 Operator Token（`kind == Operator`，spelling 精确相等）；`<== >>==` → `<=`、`=`, `>>=`, `=` 四个 Operator；`value>>=1;` → `value`、`>>=`、`1`、`;`。
-- **P-SC-13** 不含反斜杠换行拼接的未闭合转义字面量：输入 `{"\"abc\x", "'x\y"}`（行内分别为 `"abc\x` 与 `'x\y`，反斜杠后字符不是换行）→ 第一行产生未闭合 StringLiteral Token（spelling 精确为 `"abc\x`，即从 `"` 到行尾不含换行），第二行 `(1,0)` 起始产生 CharacterLiteral Token（spelling 精确为 `'x\y`，到行尾结束），两个字面量都不跨行吞掉下一行。
-- **P-SC-14** 输入 `R"()"`、`R"(a\n\nb)"`、`R"(abc\ndef`（EOF 未闭合）：分别产生单 Token `R"()" `（精确文本 `R"()"`，spelling 不含多余空格）、含两个 `\n` 的单 StringLiteral `R"(a\n\nb)"`、未闭合 StringLiteral `R"(abc\ndef"`（spelling 保留到 EOF 的精确文本）。
-- **P-SC-15** 从第 2 行开始的游标输入（对应旧 `PpTokenizer(lines, 1, 2)`）：`{"skip", "  int x"}` 从行 1 偏移 2 扫描，首 Token `id:"int"` 物理位置 `(1,2)`，其后 `id:"x"` 位置 `(1,6)`，随后 EOF，不回读第 0 行文本。
-- **P-SC-16** 非 BMP 标识符后接标点的列号：输入 `\U00010400value`（UTF-16 长度 7：代理对 2 + `value` 5）后空格再写 `x`，`x` 的 `ch` 为 `8`（`7 + 1`）；raw string 与多行字面量之后 Token 的 `line/ch` 按实际消费字符精确累加。
+步骤 2 使用 `TestUnifiedSourceCursor`，每个编号对应一个同名职责槽位；完整内联输入、逐 Token `(kind,spelling,line,ch,logicalLine,leadingWhitespace,atBol)` 表和布局断言见 `unified-token-stream-step1-2-interfaces.md` 第 7 节。SourceCursor 对 BOL `#` 只发普通 Operator，并继续发同一指令行的词法 Token；步骤 3 DirectiveEngine 以 `logicalLine + peekToken()` 消费，不做第二次文本扫描。SourceCursor 不发文件边界、不展开宏、不产生根边界 Layout 行。
 
-> 注：P-SC-04、P-SC-06、P-SC-13 中涉及既有宽松拼接或物理/逻辑行映射的文字已给出算法规则，步骤 2 编写测试时先用 SourceCursor 单元测试固定 token kind/spellings/positions；如文字存在笔误（例如多算一列），按代码规则与 QSynEdit 0-based 约定纠正文字描述并在提交说明中记录，不得放宽为“运行结果是什么就写什么”。
+- **P-SC-01** 内联输入与 `preprocessor-backslashes-1.cpp` 21 行完全相同，完整预期为 23 个 Token。`#include <stdio.h>` 的 `<、stdio、.、h、>` 位于 `(0,9)/(0,10)/(0,15)/(0,16)/(0,17)`。`#define` 的名字 PUTS 未跨行；跨行合成的是 replacement `puts(2,13)` 和调用点 `PUTS(13,38)`，调用点前导空白为三个空格。调用 `(` 在 `(15,0)`，字符串在 `(15,1)`，logicalLine 都为 13；字符串 spelling 为 `"\"Output ends here\\0Not printed\""`，`\0` 是两个字符。trailing 全表见详细接口文档：第 1、6、10 行均为 `" "`，第 16 行为 `"  "`（ch=13 真实空格 + ch=14 开始的跨行注释空格），第 13、17、18 行均为 `""`，其它行均为空。`int main` 从物理行 11 开始。另测 `{"int abc\\  ","def;"}`：`abcdef(0,4)`、`;(1,3)`，logicalLine 均为 0；三行样例 `{"int a\\","b\\","c;"}` 的 `abc(0,4)`、`;(2,1)`，logicalLine 也均为 0。
+- **P-SC-02** 内联输入与 `preprocessor-comments-1.cpp` 14 行完全相同。`#define TEST` 在 logicalLine 0 结束，指令 replacement 为 `{1,+}`；`num:2(1,6)`、`num:4(3,2)` 是普通代码 Token，原文 `{1,+,2,4}` 已按 `preprocessor-comments-1-result.cpp:1-4` 和 `cpppreprocessor.cpp:863-877` 纠正。`2`、`4`、`+(8,13)` 的 leadingWhitespace 均为空、atBol 均为 true。trailing 第 0、1、7 行各为一个跨行注释分隔空格；第 2、3、4、5、6、12 行为空；第 8、9、10、11、13 行各为 `;` 后、`//` 前的一个真实空格。第 1 行 trailing 来自 `2` 后立即开始并跨到第 3 行的第二个块注释。第 13 行同行注释空格只进入第二个 `++` leading，不重复进 trailing。`0xE` 为 IntegerLiteral，完整普通代码序列及全部 trailing 表见详细接口文档；本用例不做宏展开断言。
+- **P-SC-03** 输入 `{"int abc\\"}`：`id:int(0,0)`、`id:abc(0,4)`、`pun:"\\"(0,7)`，重复 EOF 不多发 Token，EOF position 为 `(0,8)`。
+- **P-SC-04** 输入 `{"/* com\\","ment */ int x;"}`：`int`、`x`、`;` 的物理位置依次为 `(1,8)`、`(1,12)`、`(1,13)`，logicalLine 全为 0；int 的 leadingWhitespace 为两个空格、atBol=true。反斜杠拼接使注释与 int 同逻辑行，所以注释空格只进 int leading，两行 trailing 均为 `""`。原文字 `logicalLine==1`、`line==0` 混淆了逻辑行与物理位置，已纠正。含根边界的完整 Layout 断言归步骤 3，新契约以结构化边界占位代替 `#include` 文本。
+- **P-SC-05** 输入 `const char* b = COLORR"(y)";`：`COLORR@(0,16)` 是 Identifier，`"(y)"@(0,22)` 是独立 StringLiteral，`";"@27`。
+- **P-SC-06** `$name na$me 变量` 的 ch 为 0/6/12；Deseret U+10400 加 `value x` 时两个 Identifier 的 ch 为 0/8。完整八标识符输入 `$name na$me name$1 变量 ℘value a+U+0301 a+U+00B7 U+10400+value` 的 ch 依次为 0、6、12、19、22、29、32、35，全部 Identifier；独立 U+0301 和 U+00A9 回退为单字符 Operator。`"text"$suffix` 与 `42变量` 保持单 Token。`"text"+Deseret+" 42"+Deseret` 的 StringLiteral UTF-16 长度是 **8**，第二个数字 Token 起点是 **ch=9**；原文 `5+2=7/ch=8` 少算了结束引号，已按 `cpptokenizer.cpp:460-467` 和 UTF-16 位置规则纠正。
+- **P-SC-07** 普通字符串输入 `"a\"b" "x"` 的 ch 为 0/7；原样字符输入 `'\'' 'ab' '\n'` 的三个 CharacterLiteral 位于 ch 0/5/10，ws 为 `""、" "`、`" "`。再测 `{"\"abc","int x;"}`：未闭合 str 为 `"abc`，后续 Token 为 `int(1,0)`、`x(1,4)`、`;(1,5)`。
+- **P-SC-08** 输入 `a # b ## c`：`a@0`、`#@2`、`b@4`、`##@6`、`c@9`；另测 BOL `#` 行仍为 Operator + 普通词法 Token，不是 Preprocessor kind。
+- **P-SC-09** 16 字符 raw delimiter 为单 StringLiteral；17 字符、含空格或无 `(` 的 `R"abc"` 回退为 `id:R@0` + 普通字符串 `@1`。`R"(//x/*y*/)"` 中注释标记不生效；`LR/uR/UR/u8R` 前缀及 `R"(x)"sv` UDL 均保留完整 spelling。
+- **P-SC-10** 输入 `{" \t "," \t a  b \t",""}`：仅 `a(1,3)`、`b(1,6)`，leadingWhitespace 分别为 `" \t "`、`"  "`；lineLayouts 精确为 `{0," \t "}`、`{1," \t"}`、`{2,""}`。另断言空 QStringList、`{""}`、`{"a","","b"}` 的 EOF/空行/logicalLine 契约；原样加入 `a  b\tc`，a/b/c 位于 `(0,0)/(0,3)/(0,5)`，ws 为 `""、"  "`、`"\t"`，BOL 为 true/false/false。EOF 稳定 nullopt，无 Whitespace/FileEnd 输出。
+- **P-SC-11** 输入 `1e+2 0x1p-2 1+2 1'e+3`：kind/text/ch 精确为 `fnum:1e+2@0`、`fnum:0x1p-2@5`、`num:1@12`、`pun:+@13`、`num:2@14`、`fnum:1'e+3@16`。SourceCursor 与 `CppTokenizer::readNumber` 一样无条件纳入 `'`（`cpptokenizer.cpp:404-429`）。原样加入 `0x10UL 3.14e-10 1.5f 010`：kind/ch 为 `num@0`、`fnum@7`、`fnum@16`、`num@21`，ws 依次为 `""、" "`、`" "`、`" "`。
+- **P-SC-12** 单字符表各为 Operator；多字符表经代码点计数为 **26** 项，不是 27：`<<=、>>=、<=>、...、->*、::、++、--、+=、-=、*=、/=、%=、==、!=、<=、>=、&&、||、&=、|=、^=、<<、>>、->、.*`。`<== >>==` 为 `<=、=、>>=、=`；`value>>=1;` 为 `value、>>=、1、;`。
+- **P-SC-13** `{"\"abc\\x","'x\\y"}` 分别产生不跨行的 str/chr；为承接旧 `test_unterminated_escape`，再以单物理行 `"abc\` 和 `'x\` 分别扫描到 EOF，spelling 包含末尾反斜杠。两个末尾反斜杠输入不得放成相邻两行，否则按统一阶段 2 规则必须先拼接。
+- **P-SC-14** `R"()"`、`{"R\"(a","","b)\""}`、`{"R\"(abc","def"}` 各产生一个 StringLiteral，spelling 分别为 `R"()"`、`R"(a\n\nb)"`、`R"(abc\ndef"`；后两者 EOF position 分别为 `(2,3)`、`(1,3)`。
+- **P-SC-15** 从 `(1,2)` 扫描 `{"skip","  int x"}`：`int(1,2)` 的 leadingWhitespace 为空、atBol=true，`x(1,6)` 的 leadingWhitespace 为一个空格、atBol=false；不回读第 0 行，EOF position 为 `(1,7)`。atBol 从指定扫描偏移所开始的逻辑扫描行计算。
+- **P-SC-16** Deseret 后空格再写 `x` 时 x 的 ch=3；Deseret+`value` 后 x 的 ch=8。`{"R\"tag(first","second)tag\"; int after;"}` 中 raw spelling 以 `\n` 连接，`;`、`int`、`after` 分别位于 `(1,11)`、`(1,13)`、`(1,17)`。
+
+> 本节编号与详细接口文档第 7 节一一对应。步骤 2 不再保留“实现时再核对”的悬空预期；退役槽位与映射见详细接口文档第 8 节。
 
 ### 5.2 UnifiedTokenBuffer / Cursor / 物化（P-BUF）
 
-- **P-BUF-01 冻结无副作用**：生成结束后冻结 Batch；记录 SourceManager 读文件计数、宏展开计数、Replay 计数。Parser 用例执行任意序列 `peek(n)`（含超尾）、`checkpoint`/`restore`、`consumeGreater`、`skipToMatch()`（SameFile/CrossFile/FileEnd/Unmatched）后，上述计数全部不变，Buffer 大小不变，`atEnd()` 仅由下标决定，末尾返回 `FileEnd` 哨兵且 `currentText()` 为空。
+- **P-BUF-01 冻结无副作用**：步骤 1 先用手工 Token/边界验证冻结 Buffer 大小不变、SourceManager 文件数不变、`peek(n)`（含超尾）、checkpoint/restore、consumeGreater、SameFile/CrossFile/FileEnd/Unmatched 的 matchStatus/skipToMatch，以及末尾 FileEnd 哨兵和空 currentText；此阶段没有文件读取、宏或 Replay 引擎，不伪造计数器。步骤 3 加入文件读取/宏展开计数，步骤 4 加入 Replay 计数后，对同一只读操作序列补齐“所有计数不变”断言。
 - **P-BUF-02 `>>` 半消费与持久物化**：
-  - 输入冻结 Token 序列 `vector < vector < int >> x ;`，Cursor 消费至 `>>` 后执行一次 `consumeGreater()`（`greaterConsumed == 1`），建立子范围 `[">" 消费起点, 后续 ">" 之后)` 做 `materializeTokenList`：
+  - 固定输入冻结 Token 序列 `vector < vector < int >> x ;`，Cursor 消费至 `>>` 后执行一次 consumeGreater；范围从半消费的 `>` 起点到后续 `>` 之后。
+  - 步骤 1 只验证 `>>` 两次 consumeGreater、checkpoint/restore 和 `UnifiedTokenRange{start,end}` 保存起止 greaterConsumed；`materializeTokenList` 及下列物化断言固定在步骤 4 实现。
   - 物化结果中每个 `>` 都是独立 `Token`（`text == ">"`，`kind == Operator`），不存在残留的 `greaterConsumed` 临时状态；起点半消费的 `>>` 只产生一个 `>`，完整范围则产生两个 `>`；所有 `>` 的 `position`/`fileName` 继承原 `>>` Token 的 effective location。
   - 物化列表内部若出现配对括号（例如 `[ ( int >> ) ]` 截取内部子段），内部配对重映射为新下标；指向子段外部的配对按既有 FileEnd/Unmatched 规则处理（`matchIndex` 不保留旧 Buffer 下标）。
 - **P-BUF-03 CppCompatibilityFilter 与配对顺序**：源码经宏展开后出现 `[[maybe_unused]] int a; __attribute__((x)) int b; alignas(4) int c; __extension__ typedef int T; _Pragma("p") int d;`。过滤后进入最终 Buffer 的代码 Token 恰为 `{int, a, ;, int, b, ;, int, c, ;, typedef, int, T, ;, int, d, ;}`，且 `(`、`[` 配对中不包含被过滤 attribute 的括号；被过滤 Token 的必要前导空白传给下一个可见 Token（布局侧表保留必要行对齐）。
 - **P-BUF-04 CrossFile 与 FileEnd 配对**：
-  - 头文件 A 内有未闭合 `{` 且正常闭合返回主文件后无 `}`（场景模板取自 `TestCppTokenizer::test_include_end_match_skip`，步骤 3 须在统一 Buffer 上另建对应断言用例）：`{` 的配对连接到返回 FileBoundary Token，`skipToMatch()` 返回 `FileEnd` 并停在边界位置。
-  - 头文件 A 内 `{` 在主文件后续闭合（场景模板取自 `TestCppTokenizer::test_cross_file_match_skip`，步骤 3 须在统一 Buffer 上另建对应断言用例）：两端 `matchIndex` 互相指向对方 Token，`skipToMatch()` 状态为 `CrossFile`。
-- **P-BUF-05 Replay 命中与跨子树未配对括号**：构造 replay 子树中含未配对 `{` 的场景（子树被 replay 跳过后 Buffer 中无该子树的 `{` 与 Return FileBoundary）：如果前一个已发出打开符在逻辑上跨过被 replay 区域，按 5.4 规则连接到其后第一个已生成 FileBoundary；若后面没有边界则连到 EOF（FileEnd），不得连接到一个不存在的 replayed Token。用两个相邻头文件构造断言并用 `TestCppParserInvalidation` 回归确认与旧行为一致。
+  - 步骤 1 先用手工 root/A 边界和 Token 建立同场景：头文件 A 内未闭合 `{` 且返回主文件后无 `}` 时，`{` 连接返回 Whitespace 边界，skipToMatch 返回 FileEnd 并停在边界；`skipBalancedToken` 等价路径不多前进。步骤 3 再由真实 include 生成器重建同一断言。
+  - 步骤 1 先用手工边界验证：头文件 A 内 `{` 在主文件后续闭合时两端 matchIndex 互指，matchStatus 为 CrossFile，skipToMatch 经 advanceToFileEnd 落在其后第一个 Whitespace 边界。步骤 3 再由真实 include 生成器重建同一断言。
+- **P-BUF-05 Replay 命中与跨子树未配对括号**：构造 replay 子树中含未配对 `{` 的场景（子树被 replay 跳过后 Buffer 中无该子树的 `{` 与 Return Whitespace 边界）：如果前一个已发出打开符在逻辑上跨过被 replay 区域，按 5.4 规则连接到其后第一个已生成 Whitespace 边界；若后面没有边界则连到 EOF（FileEnd），不得连接到一个不存在的 replayed Token。用两个相邻头文件构造断言并用 `TestCppParserInvalidation` 回归确认与旧行为一致。
 - **P-BUF-06 文件边界 `Whitespace` 唯一性与多行续行 include**：
   - 最终 Buffer 中所有普通代码空白仅体现在 `leadingWhitespace`/`atBol`；扫描全文断言不存在 `kind == Whitespace` 且不在边界序列中的 Token，`TokenKind` 只新增 `Whitespace` 一个枚举值（原 `Identifier..FileEnd` 枚举整数值不变）。
-  - 普通 include：Enter `line` 属性为 `0`，`boundaryKind == Enter`；Return `line` 属性为父文件逻辑指令起始物理行 + 1，`boundaryKind == Return`；边界 `spelling` 为 `" "` 并占独立下标、承担 `matchIndex` 锚点。
-  - 续行 include A：源物理行（0-based）0 为 `#include \`，行 1 为 `"inc.h"`，行 2 为 `int after_inc;`：Enter `line == 0`；Return `line` 属性为 `1`（起始行 0 + 1），`boundaryTargetLine == 1`；`int`、`after_inc`、`;` 的 `line` 均为 `2` 且逻辑行 Token 序列整行等于 `{int, after_inc, ;}`；续行 `"inc.h"` 不出现在普通 StringLiteral 代码 Token 中。续行 include B（宏操作数）：行 0 为 `#define H "inc.h"`，行 1 为 `#include \`，行 2 为 `H`，行 3 为 `int after_inc;`：Return `line` 属性为 `2`（起始行 1 + 1），`int` 所在 `line` 为 `3`，宏名 `H` 及其展开得到的 `"inc.h"` 均作为 include 操作数消费、不作为普通代码 Token 出现在 Buffer 中，SourceCursor 游标恢复在物理行 3 行首。另含 `toContractView` 自测：`N == -1` 映射 `Enter`/`boundaryTargetLine == 0`、`N == 0` 映射 `Return`/`boundaryTargetLine == 1`、以及跨行 Token 序列不得通过 `countWholeLineTokens` 匹配；游标谓词 `isFileBoundaryToken()` 与 §1.3 的 `skipBalancedToken` 边界停驻、`matchStatus()` FileEnd、`advanceToFileEnd` 边界落点断言一并纳入步骤 3–4 边界验收。
+  - 步骤 1 手工边界即验证：Enter 的 `UnifiedFileBoundary.targetLine == 0`、kind 为 Enter；Return 的 targetLine 为父文件逻辑指令起始物理行 + 1、kind 为 Return。目标文件为 targetFileId，occurrence/boundaryAncestor 同在该侧表；Token 只存 boundaryIndex。边界 spelling 为 `" "` 并占独立下标、承担 matchIndex 锚点。测试 `TokenItem.fileName/boundaryTargetLine` 由侧表适配得到。
+  - 续行 include A：源物理行（0-based）0 为 `#include \`，行 1 为 `"inc.h"`，行 2 为 `int after_inc;`：Enter targetLine == 0；Return targetLine == 1（起始行 0 + 1），`boundaryTargetLine == 1`；`int`、`after_inc`、`;` 的物理 line 均为 2 且逻辑行 Token 序列整行等于 `{int, after_inc, ;}`；续行 `"inc.h"` 不出现在普通 StringLiteral 代码 Token 中。续行 include B（宏操作数）：行 0 为 `#define H "inc.h"`，行 1 为 `#include \`，行 2 为 `H`，行 3 为 `int after_inc;`：Return targetLine == 2（起始行 1 + 1），`int` 所在物理 line 为 3，宏名 `H` 及其展开得到的 `"inc.h"` 均作为 include 操作数消费、不作为普通代码 Token 出现在 Buffer 中，SourceCursor 游标恢复在物理行 3 行首。另含 `toContractView` 自测：`N == -1` 映射 `Enter`/`boundaryTargetLine == 0`、`N == 0` 映射 `Return`/`boundaryTargetLine == 1`、以及跨行 Token 序列不得通过 `countWholeLineTokens` 匹配；游标谓词 `isFileBoundaryToken()` 与 §1.3 的 `skipBalancedToken` 边界停驻、`matchStatus()` FileEnd、`advanceToFileEnd` 边界落点断言一并纳入步骤 3–4 边界验收。
 
 ### 5.3 MacroEngine 计数器、参数切分与 NoExpand（P-MACRO）
 

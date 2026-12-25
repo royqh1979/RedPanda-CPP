@@ -1,6 +1,6 @@
 # 统一 Token 流核心算法详细设计
 
-状态：设计待评审，尚未实施。总体目标、接口决策和测试迁移要求见 `unified-token-stream-design.md`。
+状态：设计待评审，尚未实施。总体目标、接口决策和测试迁移要求见 `unified-token-stream-design.md`；步骤 1–2 的头文件级接口和精确测试表见 `unified-token-stream-step1-2-interfaces.md`。
 
 ## 1. 算法边界与已核实约束
 
@@ -22,22 +22,22 @@
 
 1. **源码只扫描一次**：SourceCursor 不产生待二次扫描的完整展开文本。
 2. **生成与解析分阶段**：生成阶段向 append-only TokenBuffer 产生 Token，完成 Replay 重启、边界元数据和括号配对后冻结 Batch；Parser 只读消费冻结 Batch，回溯只移动逻辑 Cursor，不能触发或回滚宏、include、Replay 和文件状态。
-3. **索引即身份**：TokenRange、matchIndex 和 checkpoint 使用整数索引；vector 扩容不得使外部保存的索引失效。
-4. **不持久化 Session 引用**：SourceFile、持久 Define 或 Session 合成文本所有者持有文本，Buffer 持有 Token；扩容不改变 TokenRange 索引。跨 Session 只保存自持 QString TokenList/语义键和 Define 自有 replacement，不保存 SourceFile、合成文本所有者、TokenBuffer、TokenRange、spelling view 或 Session 指针。
+3. **索引即身份**：UnifiedTokenRange、matchIndex 和 checkpoint 使用整数索引；vector 扩容不得使外部保存的索引失效。
+4. **不持久化 Session 引用**：SourceFile、持久 Define 或 Session 合成文本所有者持有文本，Buffer 持有 Token；扩容不改变 UnifiedTokenRange 索引。跨 Session 只保存自持 QString TokenList/语义键和 Define 自有 replacement，不保存 SourceFile、合成文本所有者、TokenBuffer、UnifiedTokenRange、spelling view 或 Session 指针。
 5. **宏实参按用途处理**：`#`/`##` 使用 raw，普通替换使用 expanded；同一调用同一参数最多预展开一次。
 6. **重扫不可重入当前宏**：活动宏计数提供 O(1) 判断，受阻 Token 标记 NoExpand，避免稍后被再次展开。
 7. **Replay 不重放内容**：命中只恢复宏与生效文件集合，Statement 保留，TokenBuffer 不补写该子树声明。
 8. **独立 CppTokenizer 保留**：完整 TU 主路径不调用它，但 Editor/Refactor/Resolver 等独立分词行为不变。
-9. **边界与字面量最终形态**：最终 TokenBuffer 中不出现 `#include ...` 文本 Token；文件边界是 `kind == Whitespace` 的 Token（spelling 为空白如 `" "`），其 `fileName`、`line` 属性给出目标文件和 0-based 起始行（Enter 为 `0`，Return 为父文件 include 逻辑指令起始物理行 + 1）。最终 TokenBuffer 中 `StringLiteral`/`CharacterLiteral` 保留完整原始字面量 spelling（kind 不变），与生成期内部及 Legacy TokenList 的字面量文本一致。
+9. **边界与字面量最终形态**：最终 TokenBuffer 中不出现 `#include ...` 文本 Token；文件边界是 `kind == Whitespace` 的 Token（spelling 为空白如 `" "`），`boundaryIndex` 指向 `UnifiedFileBoundary` 侧表，`targetFileId` 和独立 `targetLine` 给出目标文件和 0-based 起始行（Enter 为 0，Return 为父文件 include 逻辑指令起始物理行 + 1），Enter/Return、occurrence、boundaryAncestor 也在该侧表。最终 TokenBuffer 中 StringLiteral/CharacterLiteral 保留完整原始字面量 spelling（kind 不变），与生成期内部及 Legacy TokenList 的字面量文本一致。
 
 ## 3. SourceManager 与文本存储
 
 ### 3.1 文件和行映射
 
-每个 SourceFile 保存：
+每个 SourceFile 保存以下公开数据（步骤 1 类型名为 `SourceFileId` / `SourceFile` / `SourceManager`）：
 
 ```text
-FileId
+SourceFileId
 canonicalPath / contentVersion
 载入后不可变的 QStringList UTF-16 lines
 逻辑行与物理行映射元数据
@@ -54,14 +54,17 @@ include metadata
 
 ### 3.2 Spelling View 与合成文本
 
-- 普通源码 Token 保存非 owning `{const QChar *data, length}`，或等价的 `{FileId,line,ch,length}` 视图，不构造独立 QString。
-- 宏 replacement Token 引用持久 Define 自己拥有的 Token 文本；Define 不得引用 SourceFile 或 Session 合成文本。
+- 普通源码 Token 保存 `QStringView`，通过 `UnifiedSourceLocation{SourceFileId,SourcePosition}` 定位，不构造独立 QString。
+- SourceManager 以 `std::deque<SourceFile>` 持有不可变文件，以 `std::deque<QString>` 持有合成文本；两端插入不使既有元素引用失效，`storeSyntheticText()` 返回稳定 QStringView。这里不是全量字符 arena。
+- 宏 replacement Token 引用步骤 1 新 `UnifiedDefine` 自己拥有的 replacement 文本；步骤 1 只建立自持文本模型，步骤 3 编译 replacement Token，不修改旧生产 Define。
 - 跨行拼接的标识符/宏名、字符串化和粘贴等无法直接引用单行的生成期 spelling，由 Session 持有 QString。raw string 在扫描时定位起止 delimiter 并推进物理位置，其 Token spelling 保留完整原始字面量文本：单行 raw string 可直接引用源行视图，跨行 raw string 以 `\n` 连接各行后由 Session 持有 QString。
-- 前导空白同样优先引用原始行；只有合成空白才需要 Session 所有文本。空白 view 必须保留精确长度和内容。
+- 前导空白同样优先引用原始行；只有合成空白才需要 Session 所有文本。空白 view 必须保留精确长度和内容。`UnifiedSourceCursor` 另为每个访问过的物理行记录 `UnifiedSourceLineLayout{physicalLine,trailingWhitespace}`；空白-only 行的全部空白和没有行尾空白段的拼接后续行由此表达，不生成完整清理后 QStringList。
+- 空白段采用延迟提交：从上个 Token 后按源顺序暂存真实空格/Tab 和每个块注释的一个分隔空格；同一 logicalLine 遇到下一 Token 时全部按序成为其 leadingWhitespace，遇未拼接换行或 EOF 时成为对应物理行 trailingWhitespace。注释与下一 Token 同逻辑行时不重复记 trailing；跨未拼接换行或到 EOF 时，注释空格记在 `/*` 起始物理行 trailing，后随 Token leading 只含闭合后本行真实空格/Tab。
+- 同一物理行的多个 trailing 段按出现顺序拼接，已归入后随 Token leading 的段不再进入 trailing，保证每段只记录一次。Token 后真实空格再开跨行注释时二者累计；`//` 不增加空格，但其前真实空格保留。
 - 凡因注释或行拼接导致前导空白在原始行中不连续的，该空白视为合成文本由 Session 持有，不得引用跨越注释文本或换行的原始行范围。例如 `S(a /* c */ b)` 中 `b` 的前导空白来自注释产生的逻辑分隔空白，是合成文本。
 - Statement 创建时从 Token spelling 按值取得自己的 QString，不保存 SourceFile/Define/Session 视图。
-- SourceFile、Session 合成文本所有者、TokenBuffer 和 TokenRange 只在 Parse Session 内存在，不放入 Registry/ReplayRecord。
-- 持久 Statement/FileInfo 需要语义 Token 时，选择性物化自持 QString TokenList；Session 结束后不得引用任何 spelling view 或 TokenRange。
+- SourceFile、Session 合成文本所有者、TokenBuffer 和 UnifiedTokenRange 只在 Parse Session 内存在，不放入 Registry/ReplayRecord。
+- 持久 Statement/FileInfo 需要语义 Token 时，选择性物化自持 QString TokenList；Session 结束后不得引用任何 spelling view 或 UnifiedTokenRange。
 - 初版不使用全量 QChar arena。只有 profile 证明合成文本分配是显著热点时，才可单独提出合成文本 arena，不得借此重新引入完整源文件复制。
 
 ## 4. SourceCursor 算法
@@ -77,7 +80,7 @@ RawStringPrefix
 RawString
 ```
 
-另保存当前物理位置、逻辑 BOL、raw delimiter、include 文件栈和 stop 状态。
+另保存当前物理位置、逻辑 BOL、raw delimiter 和 stop 状态。include 文件栈属于步骤 3 DirectiveEngine，不放进单文件 `UnifiedSourceCursor`。
 
 字符串/字符字面量的转义只在对应状态解释；注释标记在字符串、字符和 raw string 中不产生注释。
 
@@ -95,22 +98,24 @@ RawString
 
 多行块注释后的 BOL 按物理换行恢复；不能因注释跨行而丢失后续 `#` 的 BOL 身份。若 Token spelling 因行拼接而在原始文件中不连续，只把该 Token 的 spelling 合成到 Session 持有 QString，不能直接用包含反斜杠/换行的原始范围查宏或显示。
 
-### 4.3 指令识别
+### 4.3 指令识别与单遍消费
 
-只有满足以下条件才把 `#` 交给 DirectiveEngine：
+只有满足以下条件才把 `#` 识别为逻辑指令起点：
 
 - 当前为 Normal；
 - 位于逻辑行首，之前只有空白/注释分隔；
 - 不在宏实参收集或字符串/raw string 中。
 
-非活动分支使用同一状态机，但只读取指令和必要行边界，不产生普通代码 Token。这样注释中的伪指令与非活动分支的嵌套条件仍正确处理。
+`UnifiedSourceCursor` 不另发 Directive 事件：该 `#` 是 `kind == Operator`、`atBol == true` 的普通词法 Token，指令名和全部操作数继续由同一游标输出。步骤 3 DirectiveEngine 记录 `#` 的 logicalLine，通过 `peekToken()` 消费所有相同 logicalLine 的后续 Token；遇到不同 logicalLine 或 EOF 即结束指令。这样 define replacement 的拼接、注释空白和物理位置无需第二次扫描。非 BOL `#`/`##` 仍是普通 Operator。
+
+非活动分支在步骤 3 复用同一状态机，但只读取指令和必要行边界，不产生普通代码 Token；inactive 模式、条件栈和 include 栈不是步骤 2 接口。注释中的伪指令与非活动分支的嵌套条件仍必须正确处理。
 
 ### 4.4 普通 Token 扫描
 
 - 标识符：首字符直接调用 QSynEdit `cppIdStartCodePointLen(current)`，后续字符调用 `cppIdPartCodePointLen(current)`；返回 0 结束扫描，否则按返回的 UTF-16 code unit 数前进并保存 spelling view。非 BMP 和 XID 不在 Parser 中重新实现，`$` 等扩展继续由同一接口决定；宏查找在需要时按文本进行，不额外驻留。
-- pp-number：按预处理数字规则一次扫描，C++ 数字分类可在兼容视图或 Eval 需要时补充。
+- pp-number：完全沿用 `CppTokenizer::readNumber` 当前规则一次扫描，包括无条件 digit separator `'`、指数后的符号和 Unicode id-part；扫描时同步给出 Integer/Floating kind，不为分类构造临时 QString。
 - 字符串/字符/raw string：扫描阶段保留精确原始 spelling（含前缀、分隔符和用户定义后缀），在生成期内部、条件表达式、宏运算以及最终 Buffer 中均使用该同一 spelling；跨行 raw string 扫描必须准确记录结束后的物理 `line/ch` 供后续 Token 定位。
-- 标点：最长匹配，结果为 PunctKind；`>>` 保持一个 Token，由 Cursor 拆分。无法匹配标点表、又不是标识符/数字起始的字符回退为单个 UTF-16 code unit 的 Operator Token（`kind == Operator`，spelling 为该 code unit，与 `CppTokenizer::readOperator` 的默认 `length = 1` 回退一致，`cpptokenizer.cpp:219,495`）。
+- 标点：最长匹配，`kind == Operator`，spelling 为精确 QStringView，不另建 PunctKind；`>>` 保持一个 Token，由 UnifiedTokenCursor 拆分。无法匹配标点表、又不是标识符/数字起始的字符回退为单个 UTF-16 code unit 的 Operator Token（`kind == Operator`，spelling 为该 code unit，与 `CppTokenizer::readOperator` 的默认 `length = 1` 回退一致，`cpptokenizer.cpp:219,495`）。
 - 前导空白保存精确 view，不能用布尔标志代替；宏字符串化必须能够重建既有空白内容，BOL 等状态另存 flags。
 
 ### 4.5 位置契约
@@ -127,7 +132,7 @@ RawString
 
 ### 5.1 生成阶段与冻结
 
-统一 Preprocess/Tokenize 在生成阶段反复执行 `emitNextTokenEvent()`，直到源码输入、include 栈和宏 context 栈全部耗尽。一个事件可以是普通 Token、`Whitespace` 边界 Token（带 `fileName`/`line` 属性与边界 payload）、结构化 Directive、宏 replacement context 或 EOF。进入最终 Buffer 的普通代码 Token 在登记前完成 CppCompatibilityFilter。
+统一 Preprocess/Tokenize 在生成阶段反复执行 `emitNextTokenEvent()`，直到源码输入、include 栈和宏 context 栈全部耗尽。一个事件可以是普通 Token、Whitespace 边界 Token（带 boundaryIndex 和 UnifiedFileBoundary 侧表项）、结构化 Directive、宏 replacement context 或 EOF。进入最终 Buffer 的普通代码 Token 在登记前完成 CppCompatibilityFilter。
 
 Replay 整体重启发生在这一阶段：重启时丢弃本次尚未完成的 TokenBuffer 和对应轮次元数据，再按既有规则重新生成。Parser 不会观察到被丢弃的轮次，也不会提前清理或构建 Statement。
 
@@ -135,7 +140,7 @@ Replay 整体重启发生在这一阶段：重启时丢弃本次尚未完成的 
 
 - 宏、include、条件分支和 Replay 已处理完成；
 - 普通代码 Token 已在进入最终 Buffer 前通过 CppCompatibilityFilter，字面量 Token 文本为原始字面量 spelling；
-- `Whitespace` 边界 Token（含 `fileName`/`line` 属性）、Directive、occurrence、boundary ancestor 和失效元数据已确定；
+- Whitespace 边界 Token 的 boundaryIndex 与 UnifiedFileBoundary 侧表（含 targetFileId/targetLine/kind/occurrence/boundaryAncestor）、Directive 和失效元数据已确定；
 - 括号配对及 FileEnd/Unmatched 状态已完成；
 - TokenBuffer 冻结为只读，不再持有可由 Parser 触发的生成行为。
 
@@ -143,16 +148,16 @@ Parser 阶段的 `atEnd()` 仅表示只读下标到达冻结 Buffer 末尾，不
 
 ### 5.2 回溯
 
-Checkpoint：
+Checkpoint 的公开类型为 `UnifiedTokenCheckpoint`，`UnifiedTokenCursor::Checkpoint` 是其别名：
 
 ```text
-tokenIndex
+index
 greaterConsumed
 ```
 
 `peek(n)` 只读取冻结 Buffer 中的 `index+n`，不调用生成器。`restore(checkpoint)` 只恢复上述两个字段。Parser 任意 lookahead、回溯和 skipToMatch 都不会产生宏、include、Replay 或文件读取副作用。
 
-Declaration 所需的文件、行号、occurrence 和祖先信息来自冻结的 `Whitespace` 边界 Token 属性（`fileName`、`line`）与 Batch 元数据，不依赖已经退出的生成引擎状态，也不解析 `#include` 字符串。Token `kind` 的类型为 `CppTokenizer::TokenKind`（实现时在该枚举末尾追加 `Whitespace`，既有枚举值数值不变；独立 `CppTokenizer` 不发出它）。**不变量**：最终 Buffer 的普通空白只记录在普通 Token 的 `leadingWhitespace`/`atBol` 中，绝不单独产生 `Whitespace` Token，故 `kind == Whitespace` 在最终 Buffer 中唯一标识文件边界 Token。`Whitespace` 边界 Token 在冻结 Buffer 中占独立下标（与旧 FileBoundary 位置作用相同）：Parser 原有的 `kind == FileBoundary` 分支改为识别 `kind == Whitespace` 并读取其属性，`current()`/`peek()` 不会把它当普通代码 Token 返回给表达式解析，`skipToMatch()` 下标语义和 `matchIndex` 锚点不变。结构化指令 Token（文中 Directive Token）的 `kind` 为现有 `CppTokenizer::TokenKind::Preprocessor`，Parser 原 `Preprocessor` 分支改为读其 Directive payload，不再解析指令 `text`；通用 TokenSequence 查找/子序列统计/表达式求值跳过 `kind == Whitespace` 与 `kind == Preprocessor` 的 Token（与此前跳过 FileBoundary/Preprocessor 一致）。
+Declaration 所需的文件、行号、occurrence 和祖先信息来自冻结 Whitespace 边界 Token 的 `boundaryIndex` 及 `UnifiedFileBoundary{targetFileId,targetLine,kind,occurrence,boundaryAncestor}` 侧表，不依赖已经退出的生成引擎状态，也不解析 `#include` 字符串。Token `kind` 的类型为 `CppTokenizer::TokenKind`（实现时在该枚举末尾追加 `Whitespace`，既有枚举值数值不变；独立 `CppTokenizer` 不发出它）。**不变量**：最终 Buffer 的普通空白只记录在普通 Token 的 `leadingWhitespace`/`atBol` 中，绝不单独产生 `Whitespace` Token，故 `kind == Whitespace` 在最终 Buffer 中唯一标识文件边界 Token。`Whitespace` 边界 Token 在冻结 Buffer 中占独立下标（与旧 FileBoundary 位置作用相同）：Parser 原有的 FileBoundary 分支改为经 `isFileBoundaryToken()` 识别并读取 boundaryIndex 侧表；current()/peek() 仍按独立下标返回边界 Token，但通用表达式视图跳过它，skipToMatch 下标语义和 matchIndex 锚点不变。结构化指令 Token（文中 Directive Token）的 `kind` 为现有 `CppTokenizer::TokenKind::Preprocessor`，Parser 原 `Preprocessor` 分支改为读其 Directive payload，不再解析指令 `text`；通用 TokenSequence 查找/子序列统计/表达式求值跳过 `kind == Whitespace` 与 `kind == Preprocessor` 的 Token（与此前跳过 FileBoundary/Preprocessor 一致）。
 
 边界判别不分散在 Parser 各处裸写 `kind == FileBoundary`：游标接口统一提供边界谓词 `isFileBoundaryToken()`（Legacy `CppTokenCursor` 判 `kind == FileBoundary`，统一流游标判 `kind == Whitespace`），`CppSyntaxParser`、`CppDeclarationParser`、`CppTokenCursor` 的 `matchStatus()`/`advanceToFileEnd()`/`skipToMatch()` 以及 `CppParser` 的主循环和 `collectPreprocessorStatements` 循环全部经该谓词判断边界；切换过渡期的 Legacy 游标仍走原 `FileBoundary` 分支，统一游标走 `Whitespace` 分支，语义一一对应。完整 15 处消费者清单与对应测试要求见迁移文档 §1.3。
 
@@ -160,18 +165,18 @@ Declaration 所需的文件、行号、occurrence 和祖先信息来自冻结的
 
 当前 Token 为 `>>` 且 `greaterConsumed=0` 时：
 
-- `consumeGreater()` 把状态改为 1，不增加 tokenIndex；
+- `consumeGreater()` 把状态改为 1，不增加 index；
 - 当前文本表现为 `>`；
 - 再次消费才前进到下一个 Token 并清零。
 
-Checkpoint/restore 必须同时恢复状态。TokenRange 拼接按起止 checkpoint 计算实际输出的 `>` 数量，不能简单按 Token 个数复制。
+Checkpoint/restore 必须同时恢复状态。UnifiedTokenRange 拼接按起止 checkpoint 计算实际输出的 `>` 数量，不能简单按 Token 个数复制。
 
 ### 5.4 括号配对
 
 生成阶段为整个 TokenBuffer 维护 `{ }`、`[ ]`、`( )` 三类打开 Token 栈，与当前 CppTokenizer 的全局栈行为一致，不按文件隔离：
 
-1. 发出打开符时记录 tokenIndex。
-2. 发出匹配关闭符时，同时填写打开符和关闭符的 matchIndex；配对两端文件不同则表现为 CrossFile。
+1. 发出打开符时记录 index。
+2. 发出匹配关闭符且对应类型栈非空时，同时填写打开符和关闭符的 matchIndex；栈空的关闭符保持 -1，不清空或弹出其它类型栈。配对两端文件不同则表现为 CrossFile。
 3. 冻结时仍未配对的打开符连接到其后第一个 `Whitespace` 边界 Token；没有后续边界则连接到 EOF，并保留 Unmatched/FileEnd 状态。`Whitespace` 边界 Token 替代旧 FileBoundary 承担跨文件配对锚点角色，Parser 的 `skipToMatch()` 遇到边界锚点按其边界属性返回 FileEnd/CrossFile 语义。
 4. SameFile、CrossFile、FileEnd 根据配对两端的文件身份和边界类型判断，不根据同名文本猜测。
 
@@ -205,7 +210,7 @@ flags
 matchIndex
 ```
 
-不得把 TokenRef 持久存入 DeclarationInfo/Statement。Session 内的后续解析使用 TokenRange，即 `[start,end)` 整数下标及必要的 greaterConsumed；跨 Session 的 Statement/FileInfo 使用自持 QString TokenList，不保存 Batch、TokenBuffer、TokenRange 或 spelling view。
+不得把 TokenRef 持久存入 DeclarationInfo/Statement。Session 内的后续解析使用 UnifiedTokenRange，即 `[start,end)` 整数下标及必要的 greaterConsumed；跨 Session 的 Statement/FileInfo 使用自持 QString TokenList，不保存 Batch、TokenBuffer、UnifiedTokenRange 或 spelling view。
 
 ## 6. 标识符文本与 Define 身份（IdentifierPool 暂缓）
 
@@ -266,7 +271,7 @@ VarOptBegin / VarOptEnd
 ### 8.1 Context
 
 ```text
-BufferId + TokenRange，或 Define-owned 稳定 Token 序列
+BufferId + UnifiedTokenRange，或 Define-owned 稳定 Token 序列
 当前位置
 拥有者（宏 replacement / 参数展开 / push-back / substitution）
 可选 disabled Define 指针
@@ -274,7 +279,7 @@ BufferId + TokenRange，或 Define-owned 稳定 Token 序列
 
 事件泵优先读取栈顶 context，再读 SourceCursor。耗尽的 context 出栈并恢复活动宏计数。BufferId 防止把临时参数 Range 误解释为最终输出 Buffer 的下标。
 
-对象宏直接引用 Define replacement，不复制 TokenList。raw argument、参数预展开和 substitution 使用独立的临时 MacroTokenBuffer；最终输出 TokenBuffer append-only，二者不得混用，也不能从最终 Buffer 释放中间参数 Range。
+对象宏直接引用 Define replacement，不复制 TokenList。raw argument、参数预展开和 substitution 使用各自独立的临时 UnifiedTokenBuffer；最终输出也是 UnifiedTokenBuffer，但属于 Batch、append-only，二者不得混用，也不能从最终 Buffer 释放中间参数 Range。
 
 ### 8.2 活动宏与 NoExpand
 
@@ -305,7 +310,7 @@ BufferId + TokenRange，或 Define-owned 稳定 Token 序列
 
 ```text
 rawTokens: Token[]
-arguments: TokenRange[]
+arguments: UnifiedTokenRange[]
 ```
 
 收集规则：
@@ -429,9 +434,9 @@ include 操作数先按指令语境处理：
 进入实际 include：
 
 1. 记录父文件依赖和 occurrence。
-2. 发出 `Whitespace` Enter 边界 Token（spelling 为空白，`fileName` 属性为目标子文件路径，`line` 属性为 `0`，边界 payload 标记 Enter 及 occurrence/ancestor），不再拼接或输出 `#include path:-1` 字符串。
+2. 发出 Whitespace Enter 边界 Token（spelling 为空白），并追加 UnifiedFileBoundary{kind=Enter,targetFileId=子文件,targetLine=0,occurrence,boundaryAncestor} 侧表项，不再拼接或输出 `#include path:-1` 字符串。
 3. 扫描子文件，聚合该 occurrence 最终 define/undef。
-4. 返回时发出 Return `Whitespace` 边界 Token（spelling 为空白，`fileName` 属性为父文件，`line` 属性为父文件 include 逻辑指令**起始物理行 + 1** 的 0-based 行号——与旧实现 `parsedFile->index + 1` 传给位置追踪器的口径一致，见 `cpppreprocessor.cpp:1364,1377-1379`），同时把父文件 SourceCursor 恢复到保存的 checkpoint。checkpoint 必须定位在**整个 include 逻辑指令最后一个物理行的末尾之后**（直接源形式跳过全部反斜杠续行；宏展开形式（如 `#include MACRO` 或 `#include` 指令行带反斜杠续行再接宏名）的父文件源游标同样恢复到父文件原逻辑指令最后一个物理行末尾之后），绝不能从 Return Token 的 `line` 属性反推游标位置。后续代码 Token 的物理 `line` 由 SourceCursor 当前位置直接给出，不依赖 Return `line` 累加。
+4. 返回时发出 Return Whitespace 边界 Token（spelling 为空白），侧表 targetFileId 为父文件，targetLine 为父文件 include 逻辑指令**起始物理行 + 1** 的 0-based 行号——与旧实现 `parsedFile->index + 1` 传给位置追踪器的口径一致，见 `cpppreprocessor.cpp:1364,1377-1379`；同时把父文件 SourceCursor 恢复到保存的 checkpoint。checkpoint 必须定位在**整个 include 逻辑指令最后一个物理行的末尾之后**（直接源形式跳过全部反斜杠续行；宏展开形式（如 `#include MACRO` 或 `#include` 指令行带反斜杠续行再接宏名）的父文件源游标同样恢复到父文件原逻辑指令最后一个物理行末尾之后），绝不能从 Return targetLine 反推游标位置。后续代码 Token 的物理 line 由 SourceCursor 当前位置直接给出，不依赖 Return targetLine 累加。
 5. 把 occurrence 的路径追加到本轮 boundaryPrefix。
 
 header guard/once-only no-op 不追加 Replay 前缀。
@@ -465,8 +470,8 @@ DeclarationParser 消费冻结 TokenBuffer 时，不再调用 `readConsumedText(
 
 - 模板类型实参、`TypeInfo`、`templatePattern`、trailing return 和 base clause 直接建立结构；
 - `fullName/qualifiedName/normalizedArgs` 继续生成规范语义 QString，`normalizedArgs` 由结构化参数生成，本次不改成另一套结构化签名体系；
-- 函数/模板默认实参、requires/noexcept、未求值 constexpr 初始化器、非类型模板实参和参与推导的数组边界保留 TokenRange，并在 Statement 建立时物化为持久 TokenList；
-- auto、range-for、lambda return、普通初始化器和 enum 构建期表达式只保留 Session TokenRange，构建完成后不持久保存。
+- 函数/模板默认实参、requires/noexcept、未求值 constexpr 初始化器、非类型模板实参和参与推导的数组边界保留 UnifiedTokenRange，并在 Statement 建立时物化为持久 TokenList；
+- auto、range-for、lambda return、普通初始化器和 enum 构建期表达式只保留 Session UnifiedTokenRange，构建完成后不持久保存。
 
 `qualifiedNameText` 等仍作为规范语义输入使用的 QString 可以保留，但不得因此再次经过“拼显示文本→重新 Tokenize”。规范语义字符串、待求值 TokenList 和显示文本分别建模。
 
@@ -474,7 +479,7 @@ DeclarationParser 消费冻结 TokenBuffer 时，不再调用 `readConsumedText(
 
 只有上述持久待求值字段执行 `materializeTokenList(range)`：
 
-1. Range 的起止都包含 tokenIndex 和 greaterConsumed；为子范围分配 TokenList，并建立旧 tokenIndex → 新 tokenIndex 映射。
+1. Range 的起止都是 `UnifiedTokenCheckpoint{index,greaterConsumed}`；为子范围分配 TokenList，并建立旧 index → 新 index 映射。
 2. 每个 Token 按值取得自己的 QString spelling（字面量为完整原始字面量 spelling）、effective fileName 和 SourcePosition；不保存 SourceFile、Define、合成文本所有者或 Session 指针。
 3. matchIndex 指向子范围内部时重设为新下标；指向外部时按既有 FileEnd/Unmatched 规则处理，不能保留旧 Buffer 下标。
 4. 起止 checkpoint 半消费的 `>>` 按实际消费情况生成一个或两个 `>` Token，再重设配对；这些 `>` Token 的 spelling/effective location 继承自原 `>>` Token，Legacy Token 不保存 greaterConsumed 临时状态。
@@ -487,7 +492,7 @@ DeclarationParser 消费冻结 TokenBuffer 时，不再调用 `readConsumedText(
 
 `spellTokensForDisplay(tokens)` 只服务 pretty print、parser hint、function tip、class browser 等显示路径：
 
-1. 遍历 TokenList，或 Session 内直接遍历 TokenRange；字符串/字符字面量直接拼接原始字面量 spelling，跳过边界 `Whitespace` Token 的边界属性。
+1. 遍历 TokenList，或 Session 内直接遍历 UnifiedTokenRange；字符串/字符字面量直接拼接原始字面量 spelling，跳过边界 `Whitespace` Token 的边界属性。
 2. 正确处理 `>>` 拆分。
 3. 前一文本尾字符与下一文本首字符均为 word-like 时插入一个空格。
 4. 其它情况使用规范化显示空白，不读取 sourceLines。
@@ -541,8 +546,8 @@ DeclarationParser 消费冻结 TokenBuffer 时，不再调用 `readConsumedText(
 
 - 冻结后的任意 lookahead 和 restore；
 - `>>` 两次 consumeGreater 和 checkpoint；
-- 边界 `Whitespace` Token 的 `fileName`/`line` 属性与 Enter/Return 行为（无 `#include` 文本 Token）；普通空白只进 `leadingWhitespace`，不出现非边界的 `Whitespace` Token；`TokenKind` 仅新增 `Whitespace` 枚举值；
-- 多行续行 include（0-based 物理行号）：行 `0` 为 `#include \`，行 `1` 为 `"inc.h"`，行 `2` 为 `int after_inc;`。Enter 到 `inc.h` 的 `line` 为 `0`；返回父文件的 Return `line` 属性为 `1`（逻辑指令起始行 0 + 1），SourceCursor 恢复到物理行 `2` 行首，`int after_inc;` 各 Token 的 `line == 2` 且整行 Token 序列精确为 `{int, after_inc, ;}`，续行中的 `"inc.h"` 不进入普通代码 Token。
+- 边界 Whitespace Token 的 boundaryIndex、UnifiedFileBoundary targetFileId/targetLine/kind/occurrence/boundaryAncestor（无 `#include` 文本 Token）；普通空白只进 leadingWhitespace，不出现非边界 Whitespace Token；TokenKind 仅新增 Whitespace 枚举值；
+- 多行续行 include（0-based 物理行号）：行 0 为 `#include \`，行 1 为 `"inc.h"`，行 2 为 `int after_inc;`。Enter 侧表 targetLine 为 0；Return 侧表 targetLine 为 1（逻辑指令起始行 0 + 1），SourceCursor 恢复到物理行 2 行首，`int after_inc;` 各 Token 的 line == 2 且整行 Token 序列精确为 `{int, after_inc, ;}`，续行中的 `"inc.h"` 不进入普通代码 Token。
 - 字符串/raw string/字符字面量在最终 Buffer 保留完整原始 spelling、`kind` 不变，跨行 raw string 后位置正确，`sizeof` 与字符常量求值结果与旧实现一致；
 - 半消费 `>>` 的持久 TokenList 物化及 matchIndex 重映射；
 - CppCompatibilityFilter 在配对前过滤 attribute；
