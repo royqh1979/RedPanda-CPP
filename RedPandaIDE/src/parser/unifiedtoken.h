@@ -66,14 +66,19 @@ public:
     enum class MatchStatus { SameFile, FileEnd, CrossFile, Unmatched };
 
     explicit UnifiedTokenCursor(const QVector<UnifiedToken> &tokens);
-    bool atEnd() const { return mIndex >= mTokens->size(); }
+    bool atEnd() const
+    {
+        return mIndex > mEndIndex
+                || (mIndex == mEndIndex && mGreaterConsumed >= mEndGreaterConsumed);
+    }
     int index() const { return mIndex; }
     int greaterConsumed() const { return mGreaterConsumed; }
+    UnifiedTokenCursor subCursor(Checkpoint start, Checkpoint end) const;
     const UnifiedToken &current() const { return (mIndex < 0 || atEnd()) ? fileEndToken() : mTokens->at(mIndex); }
     const UnifiedToken &peek(int offset = 1) const
     {
         const int target = mIndex + offset;
-        return (target < 0 || target >= mTokens->size()) ? fileEndToken() : mTokens->at(target);
+        return (target < 0 || target >= mEndIndex) ? fileEndToken() : mTokens->at(target);
     }
     QStringView currentText() const
     {
@@ -121,6 +126,8 @@ private:
     const QVector<UnifiedToken> *mTokens;
     int mIndex = 0;
     int mGreaterConsumed = 0;
+    int mEndIndex = 0;
+    int mEndGreaterConsumed = 0;
 };
 
 inline QVector<UnifiedToken> toUnifiedTokenViews(const CppTokenizer::TokenList &tokens)

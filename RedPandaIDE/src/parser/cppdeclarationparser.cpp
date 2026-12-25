@@ -1068,15 +1068,10 @@ bool CppDeclarationParser::parseTemplateArguments(TypeInfo &result)
     if (!mCursor.consume("<"))
         return false;
 
-    auto appendArgument = [&result, options = mOptions](QString text) {
-        text = text.trimmed();
-        if (text.isEmpty())
-            return;
-        CppTokenizer tokenizer;
-        tokenizer.tokenize({text});
-        QVector<UnifiedToken> unifiedViews = toUnifiedTokenViews(tokenizer.tokens());
-        UnifiedTokenCursor cursor(unifiedViews);
-        CppDeclarationParser parser(cursor, options);
+    auto appendArgument = [this, &result](UnifiedTokenCursor::Checkpoint argStart,
+                                         UnifiedTokenCursor::Checkpoint argEnd) {
+        UnifiedTokenCursor cursor = mCursor.subCursor(argStart, argEnd);
+        CppDeclarationParser parser(cursor, mOptions);
         DeclSpecifierInfo specifiers;
         if (parser.parseDeclSpecifierSeq(specifiers)) {
             if (cursor.currentText() == QLatin1String("(")) {
@@ -1095,43 +1090,49 @@ bool CppDeclarationParser::parseTemplateArguments(TypeInfo &result)
                 return;
             }
         }
-        result.templateArguments.append(TemplateArgument::fromConstant(text));
+        UnifiedTokenCursor textCursor = mCursor.subCursor(argStart, argEnd);
+        QString text;
+        while (!textCursor.atEnd()) {
+            appendToken(text, textCursor.currentText());
+            textCursor.advance();
+        }
+        text = text.trimmed();
+        if (!text.isEmpty())
+            result.templateArguments.append(TemplateArgument::fromConstant(text));
     };
 
-    QString argument;
+    UnifiedTokenCursor::Checkpoint argStart = mCursor.checkpoint();
     int level = 1;
     while (!mCursor.atEnd()) {
         const QStringView text = mCursor.currentText();
         if (mCursor.current().matchIndex > mCursor.index()) {
-            appendToken(argument, readBalancedToken(
-                    text.toString(), text == QLatin1String("(") ? ")" : text == QLatin1String("[") ? "]" : "}"));
+            readBalancedToken(
+                    text.toString(), text == QLatin1String("(") ? ")" : text == QLatin1String("[") ? "]" : "}");
             continue;
         }
         if (mCursor.current().kind == CppTokenizer::TokenKind::Operator) {
             if (text == QLatin1String("<")) {
                 ++level;
-                appendToken(argument, text);
                 mCursor.advance();
                 continue;
             }
             if (text == QLatin1String(">") || text == QLatin1String(">>")) {
+                const UnifiedTokenCursor::Checkpoint beforeGreater = mCursor.checkpoint();
                 mCursor.consumeGreater();
                 --level;
                 if (level == 0) {
-                    appendArgument(argument);
+                    appendArgument(argStart, beforeGreater);
                     return true;
                 }
-                appendToken(argument, ">");
                 continue;
             }
         }
         if (text == QLatin1String(",") && level == 1) {
-            appendArgument(argument);
-            argument.clear();
+            appendArgument(argStart, mCursor.checkpoint());
             mCursor.advance();
+            argStart = mCursor.checkpoint();
             continue;
         }
-        appendToken(argument, text);
         mCursor.advance();
     }
     mCursor.restore(start);

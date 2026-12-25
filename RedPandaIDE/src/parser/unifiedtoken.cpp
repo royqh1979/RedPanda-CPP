@@ -31,8 +31,18 @@ bool UnifiedTokenRange::isValid() const
 }
 
 UnifiedTokenCursor::UnifiedTokenCursor(const QVector<UnifiedToken> &tokens)
-    : mTokens(&tokens)
+    : mTokens(&tokens), mEndIndex(tokens.size())
 {
+}
+
+UnifiedTokenCursor UnifiedTokenCursor::subCursor(Checkpoint start, Checkpoint end) const
+{
+    UnifiedTokenCursor cursor(*mTokens);
+    cursor.mIndex = start.index;
+    cursor.mGreaterConsumed = start.greaterConsumed;
+    cursor.mEndIndex = end.index;
+    cursor.mEndGreaterConsumed = end.greaterConsumed;
+    return cursor;
 }
 
 void UnifiedTokenCursor::advance()
