@@ -81,14 +81,6 @@ bool UnifiedConditionEvaluator::peek()
     return mLookahead != nullptr;
 }
 
-bool UnifiedConditionEvaluator::consumeLatin(const char *text)
-{
-    if (!peek() || mLookahead->text != QLatin1String(text))
-        return false;
-    mLookahead = nullptr;
-    return true;
-}
-
 bool UnifiedConditionEvaluator::parseNumber(QStringView text, qlonglong &result)
 {
     qsizetype end = text.size();
@@ -181,28 +173,25 @@ bool UnifiedConditionEvaluator::parsePrimary(qlonglong &result, bool evaluate)
 
 bool UnifiedConditionEvaluator::parseUnary(qlonglong &result, bool evaluate)
     {
-        if (consumeLatin("+"))
-            return parsePrimary(result, evaluate);
-        if (consumeLatin("-")) {
-            if (!parsePrimary(result, evaluate))
-                return false;
-            if (evaluate)
-                result = -result;
-            return true;
-        }
-        if (consumeLatin("~")) {
-            if (!parsePrimary(result, evaluate))
-                return false;
-            if (evaluate)
-                result = ~result;
-            return true;
-        }
-        if (consumeLatin("!")) {
-            if (!parsePrimary(result, evaluate))
-                return false;
-            if (evaluate)
-                result = !result;
-            return true;
+        if (peek() && mLookahead->text.size() == 1) {
+            const QChar c = mLookahead->text.at(0);
+            if (c == QLatin1Char('+') || c == QLatin1Char('-')
+                    || c == QLatin1Char('~') || c == QLatin1Char('!')) {
+                mLookahead = nullptr;
+                if (c == QLatin1Char('+'))
+                    return parsePrimary(result, evaluate);
+                if (!parsePrimary(result, evaluate))
+                    return false;
+                if (evaluate) {
+                    if (c == QLatin1Char('-'))
+                        result = -result;
+                    else if (c == QLatin1Char('~'))
+                        result = ~result;
+                    else
+                        result = !result;
+                }
+                return true;
+            }
         }
         return parsePrimary(result, evaluate);
     }

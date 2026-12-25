@@ -54,7 +54,14 @@ private:
     bool parseExpression(qlonglong &result, bool evaluate);
 
     bool peek();
-    bool consumeLatin(const char *text);
+    template <int N>
+    bool consumeLatin(const char (&text)[N])
+    {
+        if (!peek() || mLookahead->text != QLatin1String(text, N - 1))
+            return false;
+        mLookahead = nullptr;
+        return true;
+    }
 
     UnifiedConditionTokenCursor *mInput;
     const UnifiedToken *mLookahead = nullptr;

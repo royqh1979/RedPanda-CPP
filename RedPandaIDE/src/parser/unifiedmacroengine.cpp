@@ -462,6 +462,7 @@ QVector<UnifiedToken> UnifiedMacroEngine::expandSequence(QVector<UnifiedToken> t
     QVector<UnifiedToken> result;
     if (tokens.isEmpty())
         return result;
+    result.reserve(tokens.size());
 
     const int floor = mFrames.size();
     pushRefFrame(tokens, true, false, nullptr);
