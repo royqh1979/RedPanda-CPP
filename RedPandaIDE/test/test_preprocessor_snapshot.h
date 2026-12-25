@@ -16,6 +16,7 @@ private slots:
     void test_preprocessor_tokens();
     void test_sequence_queries();
     void test_legacy_and_reference_equivalence();
+    void test_compare_detects_mutations();
 };
 
 #endif // TEST_PREPROCESSOR_SNAPSHOT_H

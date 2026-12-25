@@ -8,6 +8,12 @@
 
 namespace PreprocessorTest {
 
+enum class BoundaryKind {
+    None,
+    Enter,
+    Return
+};
+
 struct TokenItem {
     CppTokenizer::TokenKind kind = CppTokenizer::TokenKind::Operator;
     QString text;
@@ -18,6 +24,8 @@ struct TokenItem {
     int matchIndex = -1;
     bool atBol = false;
     QString leadingWhitespace;
+    BoundaryKind boundaryKind = BoundaryKind::None;
+    int boundaryTargetLine = -1;
 
     bool operator==(const TokenItem &other) const;
     bool operator!=(const TokenItem &other) const { return !(*this == other); }
@@ -40,10 +48,12 @@ struct PreprocessSnapshot {
 PreprocessSnapshot fromLegacyResult(const QStringList &resultLines);
 TokenSnapshot referenceTokenize(const QStringList &resultLines);
 
-int countCodeTokenSequence(const TokenSnapshot &tokens,
-                           const QStringList &tokenTexts);
-bool hasCodeTokenSequence(const TokenSnapshot &tokens,
-                          const QStringList &tokenTexts);
+void fillLegacyBoundaryFields(TokenItem &item);
+
+int countWholeLineTokens(const TokenSnapshot &tokens,
+                         const QStringList &tokenTexts);
+bool hasWholeLineTokens(const TokenSnapshot &tokens,
+                        const QStringList &tokenTexts);
 QStringList codeTokenTexts(const TokenSnapshot &tokens);
 
 QString compareTokenSnapshots(const TokenSnapshot &actual,

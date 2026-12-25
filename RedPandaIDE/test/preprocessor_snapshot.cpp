@@ -18,7 +18,9 @@ bool TokenItem::operator==(const TokenItem &other) const
             && logicalLine == other.logicalLine
             && matchIndex == other.matchIndex
             && atBol == other.atBol
-            && leadingWhitespace == other.leadingWhitespace;
+            && leadingWhitespace == other.leadingWhitespace
+            && boundaryKind == other.boundaryKind
+            && boundaryTargetLine == other.boundaryTargetLine;
 }
 
 namespace {
@@ -77,12 +79,13 @@ const char *kindName(CppTokenizer::TokenKind kind)
 
 QString itemSummary(const TokenItem &t)
 {
-    return QStringLiteral("kind=%1 text=%2 file=%3 pos=(%4,%5) logicalLine=%6 match=%7 bol=%8 ws=%9")
+    return QStringLiteral("kind=%1 text=%2 file=%3 pos=(%4,%5) logicalLine=%6 match=%7 bol=%8 ws=%9 boundary=%10/%11")
             .arg(QLatin1String(kindName(t.kind)))
             .arg(QStringLiteral("'%1'").arg(t.text))
             .arg(QStringLiteral("'%1'").arg(t.fileName))
             .arg(t.line).arg(t.ch).arg(t.logicalLine).arg(t.matchIndex)
-            .arg(t.atBol).arg(QStringLiteral("'%1'").arg(t.leadingWhitespace));
+            .arg(t.atBol).arg(QStringLiteral("'%1'").arg(t.leadingWhitespace))
+            .arg(static_cast<int>(t.boundaryKind)).arg(t.boundaryTargetLine);
 }
 
 class ReferenceLexer {
@@ -508,6 +511,7 @@ private:
         item.ch = startFileCh;
         item.matchIndex = opening;
         fillGeometry(mBuffer, mLineStarts, startOffset, item);
+        fillLegacyBoundaryFields(item);
         mResult.append(item);
 
         if (kind == CppTokenizer::TokenKind::FileBoundary)
@@ -548,6 +552,23 @@ private:
 
 } // namespace
 
+void fillLegacyBoundaryFields(TokenItem &item)
+{
+    item.boundaryKind = BoundaryKind::None;
+    item.boundaryTargetLine = -1;
+    if (item.kind != CppTokenizer::TokenKind::FileBoundary)
+        return;
+    const int delimiter = item.text.lastIndexOf(QLatin1Char(':'));
+    if (delimiter < 0)
+        return;
+    bool ok = false;
+    const int line = item.text.mid(delimiter + 1).toInt(&ok);
+    if (!ok)
+        return;
+    item.boundaryKind = line < 0 ? BoundaryKind::Enter : BoundaryKind::Return;
+    item.boundaryTargetLine = line + 1;
+}
+
 PreprocessSnapshot fromLegacyResult(const QStringList &resultLines)
 {
     PreprocessSnapshot snapshot;
@@ -575,6 +596,7 @@ PreprocessSnapshot fromLegacyResult(const QStringList &resultLines)
         Q_ASSERT(found >= 0);
         const int startOffset = found >= 0 ? found : bufferPos;
         fillGeometry(buffer, lineStarts, startOffset, item);
+        fillLegacyBoundaryFields(item);
         bufferPos = startOffset + token.text.size();
         snapshot.tokens.append(item);
     }
@@ -586,35 +608,44 @@ TokenSnapshot referenceTokenize(const QStringList &resultLines)
     return ReferenceLexer(resultLines).run();
 }
 
-int countCodeTokenSequence(const TokenSnapshot &tokens,
-                           const QStringList &tokenTexts)
+int countWholeLineTokens(const TokenSnapshot &tokens,
+                         const QStringList &tokenTexts)
 {
     if (tokenTexts.isEmpty())
         return 0;
-    QVector<QString> codeTexts;
-    for (const TokenItem &token : tokens) {
-        if (isCodeToken(token))
-            codeTexts.append(token.text);
-    }
     int count = 0;
-    for (int i = 0; i + tokenTexts.size() <= codeTexts.size(); ++i) {
-        bool match = true;
-        for (int j = 0; j < tokenTexts.size(); ++j) {
-            if (codeTexts.at(i + j) != tokenTexts.at(j)) {
-                match = false;
+    int i = 0;
+    while (i < tokens.size()) {
+        int end = i + 1;
+        while (end < tokens.size() && tokens.at(end).logicalLine == tokens.at(i).logicalLine)
+            ++end;
+        bool allCode = true;
+        for (int k = i; k < end; ++k) {
+            if (!isCodeToken(tokens.at(k))) {
+                allCode = false;
                 break;
             }
         }
-        if (match)
-            ++count;
+        if (allCode && end - i == tokenTexts.size()) {
+            bool match = true;
+            for (int k = 0; k < tokenTexts.size(); ++k) {
+                if (tokens.at(i + k).text != tokenTexts.at(k)) {
+                    match = false;
+                    break;
+                }
+            }
+            if (match)
+                ++count;
+        }
+        i = end;
     }
     return count;
 }
 
-bool hasCodeTokenSequence(const TokenSnapshot &tokens,
-                          const QStringList &tokenTexts)
+bool hasWholeLineTokens(const TokenSnapshot &tokens,
+                        const QStringList &tokenTexts)
 {
-    return countCodeTokenSequence(tokens, tokenTexts) > 0;
+    return countWholeLineTokens(tokens, tokenTexts) > 0;
 }
 
 QStringList codeTokenTexts(const TokenSnapshot &tokens)

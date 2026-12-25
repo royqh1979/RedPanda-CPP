@@ -22,6 +22,7 @@ TokenItem makeItem(CppTokenizer::TokenKind kind, const QString &text,
     item.matchIndex = matchIndex;
     item.atBol = atBol;
     item.leadingWhitespace = ws;
+    fillLegacyBoundaryFields(item);
     return item;
 }
 
@@ -97,6 +98,27 @@ void TestPreprocessorSnapshot::test_boundaries_and_positions()
         makeItem(CppTokenizer::TokenKind::Operator, ";", "/tmp/main.cpp", 2, 9, 5, -1, false, ""),
     };
     checkBoth(lines, expected);
+
+    const QList<TokenSnapshot> actualSnapshots{
+        fromLegacyResult(lines).tokens,
+        referenceTokenize(lines)
+    };
+    for (const TokenSnapshot &tokens : actualSnapshots) {
+        QCOMPARE(tokens.size(), expected.size());
+        QCOMPARE(tokens.at(0).boundaryKind, BoundaryKind::Enter);
+        QCOMPARE(tokens.at(0).boundaryTargetLine, 0);
+        QCOMPARE(tokens.at(4).boundaryKind, BoundaryKind::Enter);
+        QCOMPARE(tokens.at(4).boundaryTargetLine, 0);
+        QCOMPARE(tokens.at(8).boundaryKind, BoundaryKind::Return);
+        QCOMPARE(tokens.at(8).boundaryTargetLine, 2);
+    }
+
+    const TokenSnapshot zeroReturn = fromLegacyResult({
+        "#include /tmp/main.cpp:-1",
+        "#include /tmp/a.h:0"
+    }).tokens;
+    QCOMPARE(zeroReturn.at(1).boundaryKind, BoundaryKind::Return);
+    QCOMPARE(zeroReturn.at(1).boundaryTargetLine, 1);
 }
 
 void TestPreprocessorSnapshot::test_match_indices_and_unmatched()
@@ -225,20 +247,31 @@ void TestPreprocessorSnapshot::test_sequence_queries()
         "#include /tmp/main.cpp:-1",
         "int a; myint a; int a;",
         "#define int a;",
-        "int a; int b;"
+        "int a;",
+        "int b;"
     }).tokens;
-    QCOMPARE(countCodeTokenSequence(snap, {"int", "a", ";"}), 3);
-    QCOMPARE(countCodeTokenSequence(snap, {"int", "a"}), 3);
-    QVERIFY(hasCodeTokenSequence(snap, {"int", "b", ";"}));
-    QVERIFY(!hasCodeTokenSequence(snap, {"myint", "b"}));
-    QCOMPARE(countCodeTokenSequence(snap, {}), 0);
+    QCOMPARE(countWholeLineTokens(snap, {"int", "a", ";"}), 1);
+    QCOMPARE(countWholeLineTokens(snap, {"int", "a"}), 0);
+    QVERIFY(hasWholeLineTokens(snap, {"int", "b", ";"}));
+    QVERIFY(!hasWholeLineTokens(snap, {"myint", "b"}));
+    QCOMPARE(countWholeLineTokens(snap, {}), 0);
+
+    const TokenSnapshot crossLine = fromLegacyResult({
+        "int", "a", ";"
+    }).tokens;
+    QCOMPARE(countWholeLineTokens(crossLine, {"int", "a", ";"}), 0);
+    QCOMPARE(codeTokenTexts(crossLine), QStringList({"int", "a", ";"}));
 
     const TokenSnapshot crossBoundary = fromLegacyResult({
         "int", "#include /tmp/a.h:-1", "a", ";"
     }).tokens;
-    // Subsequence counts consecutive code tokens even across directive/boundary markers;
-    // verify codeTokenTexts view explicitly.
+    QCOMPARE(countWholeLineTokens(crossBoundary, {"int", "a", ";"}), 0);
     QCOMPARE(codeTokenTexts(crossBoundary), QStringList({"int", "a", ";"}));
+
+    const TokenSnapshot crossDirective = fromLegacyResult({
+        "int", "#define A 1", "a", ";"
+    }).tokens;
+    QCOMPARE(countWholeLineTokens(crossDirective, {"int", "a", ";"}), 0);
 }
 
 void TestPreprocessorSnapshot::test_legacy_and_reference_equivalence()
@@ -253,4 +286,57 @@ void TestPreprocessorSnapshot::test_legacy_and_reference_equivalence()
         "template <typename T> struct S<T*> { void f() {} };"
     });
     checkAgreement({"/* none */", "    ", "\tint\tx;", ""});
+}
+
+void TestPreprocessorSnapshot::test_compare_detects_mutations()
+{
+    const QStringList lines{
+        "#include /tmp/main.cpp:-1",
+        "int x = {1};",
+        "#include /tmp/main.cpp:0"
+    };
+    const TokenSnapshot base = fromLegacyResult(lines).tokens;
+    QVERIFY(compareTokenSnapshots(base, referenceTokenize(lines)).isEmpty());
+    QVERIFY(base.size() > 8);
+    QVERIFY(base.at(0).kind == CppTokenizer::TokenKind::FileBoundary);
+    QCOMPARE(base.at(0).boundaryKind, BoundaryKind::Enter);
+    QCOMPARE(base.at(0).boundaryTargetLine, 0);
+    QVERIFY(base.at(1).boundaryKind == BoundaryKind::None);
+    QCOMPARE(base.at(1).boundaryTargetLine, -1);
+
+    auto expectTokenMismatch = [&](int index, auto mutator) {
+        TokenSnapshot mutated = base;
+        mutator(mutated[index]);
+        const QString diff = compareTokenSnapshots(mutated, base);
+        QVERIFY2(!diff.isEmpty(), "mutation was not detected");
+        QVERIFY2(diff.contains(QStringLiteral("token %1 differs").arg(index)), qPrintable(diff));
+    };
+
+    expectTokenMismatch(1, [](TokenItem &t) { t.text = QStringLiteral("other"); });
+    expectTokenMismatch(1, [](TokenItem &t) { t.kind = CppTokenizer::TokenKind::Operator; });
+    expectTokenMismatch(1, [](TokenItem &t) { t.fileName += QStringLiteral("_other"); });
+    expectTokenMismatch(1, [](TokenItem &t) { t.line += 5; });
+    expectTokenMismatch(1, [](TokenItem &t) { t.ch += 3; });
+    expectTokenMismatch(1, [](TokenItem &t) { t.logicalLine += 1; });
+    expectTokenMismatch(1, [](TokenItem &t) { t.atBol = !t.atBol; });
+    expectTokenMismatch(1, [](TokenItem &t) { t.leadingWhitespace += QLatin1Char(' '); });
+    expectTokenMismatch(0, [](TokenItem &t) { t.boundaryKind = BoundaryKind::Return; });
+    expectTokenMismatch(0, [](TokenItem &t) { t.boundaryTargetLine += 1; });
+
+    int pairIndex = -1;
+    for (int i = 0; i < base.size(); ++i) {
+        if (base.at(i).matchIndex >= 0) {
+            pairIndex = i;
+            break;
+        }
+    }
+    QVERIFY(pairIndex >= 0);
+    expectTokenMismatch(pairIndex, [](TokenItem &t) { t.matchIndex = -1; });
+
+    TokenSnapshot fewer = base;
+    fewer.removeLast();
+    QVERIFY(compareTokenSnapshots(fewer, base).contains(QStringLiteral("token count mismatch")));
+    TokenSnapshot more = base;
+    more.append(base.first());
+    QVERIFY(compareTokenSnapshots(more, base).contains(QStringLiteral("token count mismatch")));
 }

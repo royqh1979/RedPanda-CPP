@@ -42,6 +42,7 @@ private slots:
     void test_deleted_function_statements();
     void test_preprocessor_statements();
     void test_macro_generated_declaration_location();
+    void test_macro_location_in_system_header_ancestor();
     void test_scoped_preprocessor_statements();
     void test_preprocessor_condition_with_unknown_special_macros();
     void test_label_statements();

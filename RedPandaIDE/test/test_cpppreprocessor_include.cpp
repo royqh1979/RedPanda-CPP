@@ -26,7 +26,7 @@ void expectLines(const QStringList &actual, const QStringList &expected)
 
 int countTokens(const QStringList &resultLines, const QStringList &tokenTexts)
 {
-    return PreprocessorTest::countCodeTokenSequence(
+    return PreprocessorTest::countWholeLineTokens(
                 PreprocessorTest::fromLegacyResult(resultLines).tokens, tokenTexts);
 }
 
@@ -2056,5 +2056,5 @@ void TestCppPreprocessorInclude::test_replay_into_fresh_session()
     PDefine restored = p.getDefine(secondSession, "INTERNAL_OUT");
     QVERIFY(restored);
     QCOMPARE(restored->value, QStringLiteral("1"));
-    QCOMPARE(PreprocessorTest::fromLegacyResult(secondSession.result).layout.lines.isEmpty(), false);
+    QCOMPARE(countTokens(secondSession.result, {"int", "replayed", "=", "1", ";"}), 1);
 }
