@@ -54,7 +54,6 @@ private:
         std::unique_ptr<UnifiedSourceCursor> cursor;
     };
 
-    struct CppCompatibilityFilterState;
 
     void pushFrameState(const PParsedFile &parsedFile);
     void emitRootEnter();
@@ -62,19 +61,15 @@ private:
 
 
     bool isDirectiveStart(const UnifiedToken &token) const;
-    bool isKnownCommand(QStringView command) const;
     void processDirective(UnifiedToken hashToken, int localLine);
     void processCodeRun();
     void runActiveDefine(const QVector<UnifiedToken> &operands, const UnifiedToken &hashToken);
     void runActiveUndef(const QVector<UnifiedToken> &operands, const UnifiedToken &hashToken);
     void runInclude(const QVector<UnifiedToken> &operands, bool fromNext, int startLocalLine);
-    bool handleConditionDirective(QStringView command, const QVector<UnifiedToken> &operands,
-                                  FrameState &fs, int startLocalLine);
 
     bool evaluateCondition(const QVector<UnifiedToken> &operands);
     QString resolveHeaderPath(const UnifiedHeaderName &header, bool fromNext,
                               const QString &relativeTo) const;
-    void emitFilteredCode(const QVector<UnifiedToken> &tokens, bool flush);
     void appendBoundaryToken(const QString &targetFileName,
                              int targetLine);
     int appendToken(const UnifiedToken &token);
@@ -84,7 +79,6 @@ private:
     CppPreprocessor::Session &mSession;
     UnifiedMacroEngine mMacroEngine;
     std::vector<std::unique_ptr<FrameState>> mFrames;
-    std::unique_ptr<CppCompatibilityFilterState> mFilter;
     QVector<int> mUnmatchedBraces;
     QVector<int> mUnmatchedBrackets;
     QVector<int> mUnmatchedParentheses;
