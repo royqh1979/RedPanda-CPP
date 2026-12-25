@@ -395,7 +395,7 @@ void UnifiedDirectiveEngine::processDirective(const UnifiedToken &hashToken, int
             runInclude(operands, command == QLatin1String("include_next"),
                        localLine);
         } else if (command == QLatin1String("pragma")) {
-            if (reconstructTokensText(operands, true).trimmed() == QLatin1String("once")
+            if (reconstructTokensText(operands, true) == QLatin1String("once")
                     && mSession.currentFileInfo)
                 mSession.currentFileInfo->setIncludeProtected(true);
         }
@@ -411,8 +411,9 @@ void UnifiedDirectiveEngine::processCodeRun()
 {
     FrameState &fs = *mFrames.back();
     QVector<UnifiedToken> chunk;
-    auto emitChunk = [this](QVector<UnifiedToken> &c) {
-        if (c.isEmpty() || mOwner.getCurrentBranch(mSession) != CppPreprocessor::BranchResult::isTrue)
+    const bool branchTrue = mOwner.getCurrentBranch(mSession) == CppPreprocessor::BranchResult::isTrue;
+    auto emitChunk = [this, branchTrue](QVector<UnifiedToken> &c) {
+        if (c.isEmpty() || !branchTrue)
             return;
         PParsedFile current = mSession.includeStack.back();
         if (current->guardClosed)
@@ -439,9 +440,8 @@ void UnifiedDirectiveEngine::processCodeRun()
             processDirective(*tok, hashLine);
             return;
         }
-        chunk.append(std::move(*tok));
-        if (mOwner.stopRequested() || mSession.restartRequested)
-            return;
+        if (branchTrue)
+            chunk.append(std::move(*tok));
     }
 }
 
@@ -576,7 +576,7 @@ void UnifiedDirectiveEngine::runActiveDefine(const QVector<UnifiedToken> &operan
 void UnifiedDirectiveEngine::runActiveUndef(const QVector<UnifiedToken> &operands,
                                             const UnifiedToken &hashToken)
 {
-    const QString name = reconstructTokensText(operands, true).trimmed();
+    const QString name = reconstructTokensText(operands, true);
     PDefine define = mOwner.getDefine(mSession, name);
     if (define) {
         mSession.defines.remove(name);
@@ -652,7 +652,7 @@ bool UnifiedDirectiveEngine::handleConditionDirective(
         if (mOwner.getCurrentBranch(mSession) != BR::isTrue) {
             mOwner.setCurrentBranch(mSession, BR::parentIsFalse);
         } else {
-            const QString name = reconstructTokensText(operands, true).trimmed();
+            const QString name = reconstructTokensText(operands, true);
             if (command == QLatin1String("ifndef") && mSession.fileJustOpenned) {
                 mSession.includeStack.back()->guardBranchDepth = mSession.branchResults.count();
                 mSession.includeStack.back()->includeGuardToken = name;
@@ -684,7 +684,7 @@ bool UnifiedDirectiveEngine::handleConditionDirective(
             mOwner.removeCurrentBranch(mSession);
             const BR elseResult = mOwner.calcElseBranchResult(oldResult);
             if (elseResult == BR::isTrue) {
-                const QString name = reconstructTokensText(operands, true).trimmed();
+                const QString name = reconstructTokensText(operands, true);
                 bool defined = mOwner.getDefine(mSession, name) != nullptr;
                 if (command == QLatin1String("elifndef"))
                     defined = !defined;

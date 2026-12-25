@@ -97,6 +97,7 @@ private:
     int mLastTokenLogicalLine = -1;
     bool mEof = false;
     bool mStopped = false;
+    int mStopCheckCountdown = 0;
 
     QString mPendingText;
     bool mPendingCanView = true;

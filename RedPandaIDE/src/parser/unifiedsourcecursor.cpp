@@ -385,7 +385,14 @@ bool UnifiedSourceCursor::checkStopped()
 {
     if (mStopped)
         return true;
-    if (mStopRequested && mStopRequested()) {
+    if (!mStopRequested)
+        return false;
+    if (mStopCheckCountdown > 0) {
+        --mStopCheckCountdown;
+        return false;
+    }
+    mStopCheckCountdown = 31;
+    if (mStopRequested()) {
         mStopped = true;
         return true;
     }
