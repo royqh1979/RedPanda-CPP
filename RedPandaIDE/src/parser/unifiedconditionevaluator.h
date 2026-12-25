@@ -57,7 +57,7 @@ private:
     bool consumeLatin(const char *text);
 
     UnifiedConditionTokenCursor *mInput;
-    std::optional<UnifiedToken> mLookahead;
+    const UnifiedToken *mLookahead = nullptr;
 };
 
 #endif // UNIFIEDCONDITIONEVALUATOR_H

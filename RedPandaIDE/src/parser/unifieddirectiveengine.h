@@ -74,7 +74,6 @@ private:
     bool evaluateCondition(const QVector<UnifiedToken> &operands);
     QString resolveHeaderPath(const UnifiedHeaderName &header, bool fromNext,
                               const QString &relativeTo) const;
-    QString reconstructTokensText(const QVector<UnifiedToken> &tokens, bool skipFirstWs) const;
     void emitFilteredCode(const QVector<UnifiedToken> &tokens, bool flush);
     void appendBoundaryToken(const QString &targetFileName,
                              int targetLine);

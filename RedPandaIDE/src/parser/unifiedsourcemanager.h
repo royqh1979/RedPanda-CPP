@@ -17,7 +17,8 @@
 #ifndef UNIFIEDSOURCEMANAGER_H
 #define UNIFIEDSOURCEMANAGER_H
 
-#include <deque>
+#include <memory>
+#include <vector>
 
 #include <QString>
 #include <QStringView>
@@ -31,10 +32,13 @@ public:
     SourceManager(SourceManager &&) noexcept = default;
     SourceManager &operator=(SourceManager &&) noexcept = default;
 
-    QStringView storeSyntheticText(QString text);
+    QChar *allocate(qsizetype count);
+    QStringView storeSyntheticText(QStringView text);
 
 private:
-    std::deque<QString> mSyntheticTexts;
+    std::vector<std::unique_ptr<QChar[]>> mBlocks;
+    QChar *mCur = nullptr;
+    qsizetype mRemaining = 0;
 };
 
 #endif // UNIFIEDSOURCEMANAGER_H

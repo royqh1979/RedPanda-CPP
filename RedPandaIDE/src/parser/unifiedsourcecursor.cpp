@@ -16,6 +16,7 @@
  */
 #include "unifiedsourcecursor.h"
 
+#include <cstring>
 #include <utility>
 
 #include <qsynedit/cppidentifier.h>
@@ -82,11 +83,12 @@ private:
 
 UnifiedSourceCursor::UnifiedSourceCursor(SourceManager &syntheticTexts, const QStringList &lines,
                                          const QString &fileName, SourcePosition start,
-                                         StopRequestedHandler stopRequested)
+                                         StopRequestedHandler stopRequested, bool directiveHeads)
     : mSources(&syntheticTexts),
       mLines(&lines),
       mFileName(fileName),
       mStopRequested(std::move(stopRequested)),
+      mDirectiveHeads(directiveHeads),
       mLine(start.line),
       mCol(start.ch),
       mLogicalLine(start.line)
@@ -117,6 +119,33 @@ const UnifiedToken *UnifiedSourceCursor::peekToken()
         mHasPeeked = true;
     }
     return &mCurrentToken;
+}
+
+bool UnifiedSourceCursor::skipToDirective()
+{
+    if (mHasPeeked) {
+        // Keep an already-peeked BOL '#' so the caller processes that directive next.
+        if (mCurrentToken.kind == CppTokenizer::TokenKind::Preprocessor
+                && mCurrentToken.atBol)
+            return true;
+        mHasPeeked = false;
+    }
+    while (!mStopped && !mEof) {
+        // Drop pending whitespace from previously skipped lines so it never leaks to next token.
+        flushPendingToTrailing(mLine);
+        if (checkStopped())
+            return false;
+        if (!skipInterTokenTrivia())
+            return false;
+        if (mLine >= mLines->size() || mEof)
+            return false;
+        const QString &line = (*mLines)[mLine];
+        if (mCol < line.size() && line.at(mCol) == QLatin1Char('#') && mLogicalLine == mLine)
+            return true;
+        // Discard remainder of this physical line without lexing tokens.
+        mCol = line.size();
+    }
+    return false;
 }
 
 SourcePosition UnifiedSourceCursor::position() const
@@ -159,6 +188,8 @@ bool UnifiedSourceCursor::nextTokenImpl()
         return scanStringOrCharLiteral(quoteOffset, ts);
 
     const QString &line = (*mLines)[mLine];
+    if (mDirectiveHeads && line.at(mCol) == QLatin1Char('#') && ts.logicalLine != mLastTokenLogicalLine)
+        return scanDirectiveHead(ts);
     if (cppIdStartCodePointLen(line.constData() + mCol) > 0)
         return scanIdentifier(ts);
 
@@ -752,6 +783,71 @@ bool UnifiedSourceCursor::scanNumber(const TokenStart &ts)
             : CppTokenizer::TokenKind::IntegerLiteral;
     const QStringView spelling = acc.finish(mCol);
     return finishToken(kind, spelling, ts);
+}
+
+bool UnifiedSourceCursor::scanDirectiveHead(const TokenStart &ts)
+{
+    using Kind = CppTokenizer::TokenKind;
+    const int startLine = mLine;
+    const int startCh = mCol;
+    const QString &startLineText = (*mLines)[startLine];
+    mCol = startCh + 1;
+
+    while (true) {
+        skipSplices();
+        if (mLine >= mLines->size())
+            break;
+        const QString &l = (*mLines)[mLine];
+        if (mCol < l.size() && (l.at(mCol) == QLatin1Char(' ') || l.at(mCol) == QLatin1Char('\t'))) {
+            ++mCol;
+            continue;
+        }
+        break;
+    }
+
+    const int kwLine = mLine, kwCh = mCol;
+    QChar chars[128];
+    int n = 0;
+    if (mLine < mLines->size() && mCol < (*mLines)[mLine].size()
+            && cppIdStartCodePointLen((*mLines)[mLine].constData() + mCol) > 0) {
+        while (mLine < mLines->size() && n < 128) {
+            skipSplices();
+            if (mLine >= mLines->size())
+                break;
+            const QString &l = (*mLines)[mLine];
+            if (mCol >= l.size())
+                break;
+            const int partLen = cppIdPartCodePointLen(l.constData() + mCol);
+            if (partLen <= 0) {
+                if (isSpliceBackslashAt(mLine, mCol)) {
+                    skipSplices();
+                    continue;
+                }
+                break;
+            }
+            for (int j = 0; j < partLen && n < 128; ++j)
+                chars[n++] = l.at(mCol + j);
+            mCol += partLen;
+        }
+    }
+
+    if (n > 0) {
+        if (kwLine == startLine && kwCh == startCh + 1 && mLine == startLine)
+            return finishToken(Kind::Preprocessor,
+                               QStringView(startLineText.constData() + startCh, mCol - startCh), ts);
+        QChar *buf = mSources->allocate(n + 1);
+        buf[0] = QLatin1Char('#');
+        std::memcpy(buf + 1, chars, static_cast<size_t>(n) * sizeof(QChar));
+        return finishToken(Kind::Preprocessor, QStringView(buf, n + 1), ts);
+    }
+
+    mLine = startLine;
+    mCol = startCh;
+    mLogicalLine = ts.logicalLine;
+    if (startCh + 1 < startLineText.size() && startLineText.at(startCh + 1) == QLatin1Char('#'))
+        return scanOperator(ts);
+    mCol = startCh + 1;
+    return finishToken(Kind::Preprocessor, QStringView(startLineText.constData() + startCh, 1), ts);
 }
 
 bool UnifiedSourceCursor::scanOperator(const TokenStart &ts)

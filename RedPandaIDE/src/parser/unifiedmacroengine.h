@@ -141,7 +141,7 @@ public:
     UnifiedConditionTokenCursor(const UnifiedConditionTokenCursor &) = delete;
     UnifiedConditionTokenCursor &operator=(const UnifiedConditionTokenCursor &) = delete;
 
-    std::optional<UnifiedToken> next();
+    const UnifiedToken *next();
     bool atEnd() const;
 
 private:

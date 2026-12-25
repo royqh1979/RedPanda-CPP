@@ -16,12 +16,30 @@
  */
 #include "unifiedsourcemanager.h"
 
-#include <utility>
+#include <cstring>
 
-QStringView SourceManager::storeSyntheticText(QString text)
+QChar *SourceManager::allocate(qsizetype count)
+{
+    if (count <= 0)
+        return nullptr;
+    constexpr qsizetype BLOCK_CHARS = 65536;
+    if (mRemaining < count) {
+        const qsizetype blockChars = qMax(count, BLOCK_CHARS);
+        mBlocks.emplace_back(std::make_unique<QChar[]>(static_cast<size_t>(blockChars)));
+        mCur = mBlocks.back().get();
+        mRemaining = blockChars;
+    }
+    QChar *p = mCur;
+    mCur += count;
+    mRemaining -= count;
+    return p;
+}
+
+QStringView SourceManager::storeSyntheticText(QStringView text)
 {
     if (text.isEmpty())
         return QStringView();
-    mSyntheticTexts.push_back(std::move(text));
-    return QStringView(mSyntheticTexts.back());
+    QChar *dst = allocate(text.size());
+    std::memcpy(dst, text.data(), static_cast<size_t>(text.size()) * sizeof(QChar));
+    return QStringView(dst, text.size());
 }

@@ -35,12 +35,13 @@ public:
 
     UnifiedSourceCursor(SourceManager &syntheticTexts, const QStringList &lines, const QString &fileName,
                         SourcePosition start = SourcePosition{0, 0},
-                        StopRequestedHandler stopRequested = {});
+                        StopRequestedHandler stopRequested = {}, bool directiveHeads = false);
     UnifiedSourceCursor(const UnifiedSourceCursor &) = delete;
     UnifiedSourceCursor &operator=(const UnifiedSourceCursor &) = delete;
 
     const UnifiedToken *nextToken();
     const UnifiedToken *peekToken();
+    bool skipToDirective();
     SourcePosition position() const;
     bool stopped() const;
     int tokenLogicalLine() const { return mLastTokenLogicalLine; }
@@ -83,6 +84,7 @@ private:
     bool scanIdentifier(const TokenStart &ts);
     bool scanNumber(const TokenStart &ts);
     bool scanOperator(const TokenStart &ts);
+    bool scanDirectiveHead(const TokenStart &ts);
     bool finishToken(CppTokenizer::TokenKind kind, const QStringView &text,
                      const TokenStart &ts);
 
@@ -90,6 +92,7 @@ private:
     const QStringList *mLines;
     QString mFileName;
     StopRequestedHandler mStopRequested;
+    bool mDirectiveHeads = false;
 
     int mLine = 0;
     int mCol = 0;

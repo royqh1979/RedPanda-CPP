@@ -32,25 +32,27 @@ bool UnifiedConditionEvaluator::supportsConditionBuiltin(CppCompilerType type, Q
 
 bool UnifiedConditionEvaluator::supportsBuiltinName(CppCompilerType type, QStringView name)
 {
-    static const QSet<QString> clangSupported{
-        QStringLiteral("__is_array"), QStringLiteral("__is_trivially_destructible"),
-        QStringLiteral("__is_trivially_constructible"), QStringLiteral("__is_trivially_assignable"),
-        QStringLiteral("__is_trivially_copyable"), QStringLiteral("__add_lvalue_reference"),
-        QStringLiteral("__add_rvalue_reference"), QStringLiteral("__add_pointer"),
-        QStringLiteral("__remove_extent"), QStringLiteral("__remove_reference_t"),
-        QStringLiteral("__remove_cv"), QStringLiteral("__remove_cv_t"),
-        QStringLiteral("__is_aggregate"), QStringLiteral("__has_unique_object_representations"),
-        QStringLiteral("__builtin_launder")
+    static const char *const clangSupported[] = {
+        "__is_array", "__is_trivially_destructible", "__is_trivially_constructible",
+        "__is_trivially_assignable", "__is_trivially_copyable", "__add_lvalue_reference",
+        "__add_rvalue_reference", "__add_pointer", "__remove_extent", "__remove_reference_t",
+        "__remove_cv", "__remove_cv_t", "__is_aggregate",
+        "__has_unique_object_representations", "__builtin_launder"
     };
-    static const QSet<QString> gccSupported{
-        QStringLiteral("__is_aggregate"), QStringLiteral("__has_unique_object_representations"),
-        QStringLiteral("__builtin_launder")
+    static const char *const gccSupported[] = {
+        "__is_aggregate", "__has_unique_object_representations", "__builtin_launder"
     };
-    const QString key = name.toString();
+    auto contains = [name](const char *const *list, int count) {
+        for (int i = 0; i < count; ++i) {
+            if (name == QLatin1String(list[i]))
+                return true;
+        }
+        return false;
+    };
     if (type == CppCompilerType::Clang)
-        return clangSupported.contains(key);
+        return contains(clangSupported, int(sizeof(clangSupported) / sizeof(clangSupported[0])));
     if (type == CppCompilerType::GCC)
-        return gccSupported.contains(key);
+        return contains(gccSupported, int(sizeof(gccSupported) / sizeof(gccSupported[0])));
     return false;
 }
 
@@ -66,24 +68,24 @@ bool UnifiedConditionEvaluator::evaluate(qlonglong &result)
 
 bool UnifiedConditionEvaluator::atEnd() const
 {
-    if (mLookahead.has_value())
+    if (mLookahead != nullptr)
         return false;
     return mInput->atEnd();
 }
 
 bool UnifiedConditionEvaluator::peek()
 {
-    if (mLookahead.has_value())
+    if (mLookahead != nullptr)
         return true;
     mLookahead = mInput->next();
-    return mLookahead.has_value();
+    return mLookahead != nullptr;
 }
 
 bool UnifiedConditionEvaluator::consumeLatin(const char *text)
 {
     if (!peek() || mLookahead->text != QLatin1String(text))
         return false;
-    mLookahead.reset();
+    mLookahead = nullptr;
     return true;
 }
 
@@ -151,12 +153,12 @@ bool UnifiedConditionEvaluator::parsePrimary(qlonglong &result, bool evaluate)
         }
         if (!peek())
             return false;
-        const UnifiedToken token = *mLookahead;
-        mLookahead.reset();
-        if (token.kind == CppTokenizer::TokenKind::IntegerLiteral)
-            return parseNumber(token.text.toString(), result);
-        if (token.kind == CppTokenizer::TokenKind::CharacterLiteral)
-            return parseCharacter(token.text.toString(), result);
+        const UnifiedToken *token = mLookahead;
+        mLookahead = nullptr;
+        if (token->kind == CppTokenizer::TokenKind::IntegerLiteral)
+            return parseNumber(token->text.toString(), result);
+        if (token->kind == CppTokenizer::TokenKind::CharacterLiteral)
+            return parseCharacter(token->text.toString(), result);
         return false;
     }
 

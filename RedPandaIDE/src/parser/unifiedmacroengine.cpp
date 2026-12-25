@@ -1026,12 +1026,12 @@ void UnifiedConditionTokenCursor::pumpUntilBuffered() const
     }
 }
 
-std::optional<UnifiedToken> UnifiedConditionTokenCursor::next()
+const UnifiedToken *UnifiedConditionTokenCursor::next()
 {
     pumpUntilBuffered();
     if (mOutPos >= mOut.size())
-        return std::nullopt;
-    return mOut.at(mOutPos++);
+        return nullptr;
+    return &mOut[mOutPos++];
 }
 
 bool UnifiedConditionTokenCursor::atEnd() const
