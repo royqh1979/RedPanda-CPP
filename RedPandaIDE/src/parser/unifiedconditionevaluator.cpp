@@ -89,32 +89,49 @@ bool UnifiedConditionEvaluator::consumeLatin(const char *text)
     return true;
 }
 
-bool UnifiedConditionEvaluator::parseNumber(const QString &text, qlonglong &result)
-    {
-        QString value = text;
-        bool ok = false;
-        if (value.endsWith(QLatin1String("ULL"), Qt::CaseInsensitive)) {
-            value.chop(3);
-            result = value.toULongLong(&ok, 0);
-        } else if (value.endsWith(QLatin1String("UL"), Qt::CaseInsensitive)) {
-            value.chop(2);
-            result = value.toULong(&ok, 0);
-        } else if (value.endsWith(QLatin1String("LL"), Qt::CaseInsensitive)) {
-            value.chop(2);
-            result = value.toLongLong(&ok, 0);
-        } else if (value.endsWith(QLatin1String("L"), Qt::CaseInsensitive)) {
-            value.chop(1);
-            result = value.toLong(&ok, 0);
-        } else if (value.endsWith(QLatin1String("U"), Qt::CaseInsensitive)) {
-            value.chop(1);
-            result = value.toUInt(&ok, 0);
-        } else {
-            result = value.toInt(&ok, 0);
-        }
-        return ok;
+bool UnifiedConditionEvaluator::parseNumber(QStringView text, qlonglong &result)
+{
+    qsizetype end = text.size();
+    for (int suffix = 0; suffix < 3 && end > 0; ++suffix) {
+        const QChar c = text.at(end - 1);
+        if (c != QLatin1Char('u') && c != QLatin1Char('U')
+                && c != QLatin1Char('l') && c != QLatin1Char('L'))
+            break;
+        --end;
     }
 
-bool UnifiedConditionEvaluator::parseCharacter(const QString &text, qlonglong &result)
+    int base = 10;
+    qsizetype pos = 0;
+    if (end >= 2 && text.at(0) == QLatin1Char('0')
+            && (text.at(1) == QLatin1Char('x') || text.at(1) == QLatin1Char('X'))) {
+        base = 16;
+        pos = 2;
+    } else if (end >= 2 && text.at(0) == QLatin1Char('0')) {
+        base = 8;
+        pos = 1;
+    }
+    if (pos >= end)
+        return false;
+
+    qulonglong value = 0;
+    for (; pos < end; ++pos) {
+        const QChar ch = text.at(pos);
+        int digit = -1;
+        if (ch >= QLatin1Char('0') && ch <= QLatin1Char('9'))
+            digit = ch.unicode() - '0';
+        else if (ch >= QLatin1Char('a') && ch <= QLatin1Char('f'))
+            digit = ch.unicode() - 'a' + 10;
+        else if (ch >= QLatin1Char('A') && ch <= QLatin1Char('F'))
+            digit = ch.unicode() - 'A' + 10;
+        if (digit < 0 || digit >= base)
+            return false;
+        value = value * static_cast<qulonglong>(base) + static_cast<qulonglong>(digit);
+    }
+    result = static_cast<qlonglong>(value);
+    return true;
+}
+
+bool UnifiedConditionEvaluator::parseCharacter(QStringView text, qlonglong &result)
     {
         int pos = 1;
         if (pos >= text.length())
@@ -156,9 +173,9 @@ bool UnifiedConditionEvaluator::parsePrimary(qlonglong &result, bool evaluate)
         const UnifiedToken *token = mLookahead;
         mLookahead = nullptr;
         if (token->kind == CppTokenizer::TokenKind::IntegerLiteral)
-            return parseNumber(token->text.toString(), result);
+            return parseNumber(token->text, result);
         if (token->kind == CppTokenizer::TokenKind::CharacterLiteral)
-            return parseCharacter(token->text.toString(), result);
+            return parseCharacter(token->text, result);
         return false;
     }
 

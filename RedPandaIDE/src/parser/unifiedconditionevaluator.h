@@ -37,8 +37,8 @@ public:
     static bool supportsBuiltinName(CppCompilerType type, QStringView name);
 
 private:
-    bool parseNumber(const QString &text, qlonglong &result);
-    bool parseCharacter(const QString &text, qlonglong &result);
+    bool parseNumber(QStringView text, qlonglong &result);
+    bool parseCharacter(QStringView text, qlonglong &result);
     bool parsePrimary(qlonglong &result, bool evaluate);
     bool parseUnary(qlonglong &result, bool evaluate);
     bool parseMul(qlonglong &result, bool evaluate);
