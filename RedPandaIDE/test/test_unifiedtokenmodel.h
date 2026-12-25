@@ -16,6 +16,7 @@ private slots:
     void test_unmatched_pairs_use_file_end();
     void test_boundary_pairing_and_cursor_stop();
     void test_boundary_metadata_and_whitespace_uniqueness();
+    void test_string_view_hash_map();
 };
 
 #endif // TEST_UNIFIEDTOKENMODEL_H

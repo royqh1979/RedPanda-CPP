@@ -429,3 +429,46 @@ void TestUnifiedTokenModel::test_boundary_metadata_and_whitespace_uniqueness()
     }
     QCOMPARE(boundaryCount, 3);
 }
+
+void TestUnifiedTokenModel::test_string_view_hash_map()
+{
+    QStringViewHashMap<int> map;
+    QVERIFY(map.isEmpty());
+    map.insert(QStringLiteral("alpha"), 1);
+    map.insert(QStringLiteral("beta"), 2);
+    QVERIFY(map.contains(QStringLiteral("alpha")));
+    QVERIFY(map.contains(QStringView(QStringLiteral("beta"))));
+    QCOMPARE(map.value(QStringLiteral("alpha")), 1);
+    QCOMPARE(map.value(QStringView(QStringLiteral("beta")), -1), 2);
+    QCOMPARE(map.value(QStringView(QStringLiteral("missing")), -1), -1);
+    QVERIFY(!map.contains(QStringView(QStringLiteral("missing"))));
+
+    map.insert(QStringLiteral("alpha"), 10);
+    QCOMPARE(map.size(), 2);
+    QCOMPARE(map.value(QStringView(QStringLiteral("alpha"))), 10);
+
+    for (int i = 0; i < 500; ++i)
+        map.insert(QStringLiteral("key_%1").arg(i), i * 3);
+    QCOMPARE(map.size(), 502);
+    for (int i = 0; i < 500; ++i) {
+        const QString key = QStringLiteral("key_%1").arg(i);
+        QCOMPARE(map.value(QStringView(key.data(), key.size()), -1), i * 3);
+    }
+
+    QVERIFY(map.remove(QStringLiteral("beta")));
+    QVERIFY(!map.remove(QStringView(QStringLiteral("beta"))));
+    QVERIFY(!map.contains(QStringView(QStringLiteral("beta"))));
+    map.insert(QStringLiteral("beta"), 42);
+    QCOMPARE(map.value(QStringLiteral("beta")), 42);
+
+    for (int i = 0; i < 300; ++i)
+        QVERIFY(map.remove(QStringLiteral("key_%1").arg(i)));
+    for (int i = 300; i < 500; ++i) {
+        const QString key = QStringLiteral("key_%1").arg(i);
+        QCOMPARE(map.value(QStringView(key), -1), i * 3);
+    }
+
+    map.clear();
+    QVERIFY(map.isEmpty());
+    QCOMPARE(map.value(QStringLiteral("alpha"), -5), -5);
+}

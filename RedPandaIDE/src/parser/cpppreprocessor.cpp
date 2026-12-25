@@ -655,8 +655,10 @@ void CppPreprocessor::addDefineByParts(Session *session, const QString &fileName
     }
     if (hardCoded) {
         mHardDefines.insert(name,define);
-        if (session)
+        if (session) {
             session->defines.insert(name,define);
+            session->macroIndex.insert(define->name, define);
+        }
         if (name == "__cplusplus" || name == "__STDC_VERSION__") {
             QString v = value.trimmed();
             while (v.endsWith('U') || v.endsWith('u')
@@ -677,6 +679,7 @@ void CppPreprocessor::addDefineByParts(Session *session, const QString &fileName
             occurrence->undefines()->remove(name);
         }
         session->defines.insert(name,define);
+        session->macroIndex.insert(define->name, define);
     }
     UnifiedMacroEngine::compileDefine(define);
 }
@@ -791,6 +794,8 @@ void CppPreprocessor::runGeneration(Session &session, const QString &fileName,
         for (const QString &pendingFile : pendingInvalidations)
             invalidateFileAndDependents(session, pendingFile);
         session.defines = mHardDefines;
+        for (const PDefine &d : session.defines)
+            session.macroIndex.insert(d->name, d);
         session.fileName = fileName;
         PParsedFileInfo rootInfoBeforePass = findFileInfo(fileName);
         if (rootInfoBeforePass
@@ -1459,13 +1464,17 @@ void CppPreprocessor::applyReplayOccurrence(Session &session, const QString &fil
 
     PDefineMap defineList = occurrence->defines();
     if (defineList) {
-        foreach (const PDefine& define, defineList->values())
+        foreach (const PDefine& define, defineList->values()) {
             session.defines.insert(define->name,define);
+            session.macroIndex.insert(define->name, define);
+        }
     }
     PDefineMap undefineList = occurrence->undefines();
     if (undefineList) {
-        foreach (const PDefine& define, undefineList->values())
+        foreach (const PDefine& define, undefineList->values()) {
             session.defines.remove(define->name);
+            session.macroIndex.remove(define->name);
+        }
     }
 }
 

@@ -235,8 +235,7 @@ UnifiedDirectiveEngine::UnifiedDirectiveEngine(CppPreprocessor &owner,
     : mOwner(owner),
       mSession(session),
       mMacroEngine(session.tokenPool, [this](QStringView name) -> PDefine {
-          return mSession.defines.value(
-                      QString::fromRawData(name.data(), name.size()), PDefine());
+          return mSession.macroIndex.value(name, PDefine());
       }),
       mFilter(std::make_unique<CppCompatibilityFilterState>())
 {
@@ -583,10 +582,13 @@ void UnifiedDirectiveEngine::runActiveUndef(const QVector<UnifiedToken> &operand
     PDefine define = mSession.defines.value(nameKey, PDefine());
     if (define) {
         mSession.defines.remove(nameKey);
+        mSession.macroIndex.remove(nameView);
         PReplayOccurrence occurrence = mOwner.replayOccurrenceForFile(mSession);
         if (occurrence) {
             occurrence->defines()->remove(nameKey);
-            occurrence->undefines()->insert(nameKey, define);
+            // QHash::insert stores an implicitly shared key pointer, so the key
+            // must own its characters beyond this Session.
+            occurrence->undefines()->insert(nameView.toString(), define);
         }
     }
 
