@@ -287,12 +287,20 @@ void MacroEngine::compileReplacementList(const PDefine &define)
     define->replacementEntries = result;
 }
 
+void MacroEngine::pushRefFrame(const PreprocessedToken *items, int count, bool inputLines,
+                                      bool fromMacro, Define *expandingMacro)
+{
+    if (count <= 0)
+        return;
+    if (expandingMacro)
+        ++expandingMacro->activeExpansionDepth;
+    mFrames.append(Frame{items, count, 0, fromMacro, inputLines, expandingMacro});
+}
+
 void MacroEngine::pushRefFrame(const QVector<PreprocessedToken> &tokens, bool inputLines,
                                       bool fromMacro, Define *expandingMacro)
 {
-    if (expandingMacro)
-        ++expandingMacro->activeExpansionDepth;
-    mFrames.append(Frame{tokens.constData(), tokens.size(), 0, fromMacro, inputLines, expandingMacro});
+    pushRefFrame(tokens.constData(), tokens.size(), inputLines, fromMacro, expandingMacro);
 }
 
 void MacroEngine::pushArenaFrame(const ArenaBuilder &b, bool fromMacro, Define *expandingMacro)
@@ -548,7 +556,7 @@ QVector<PreprocessedToken> MacroEngine::expandTokens(QVector<PreprocessedToken> 
     ++mPublicCallDepth;
     const bool savedConditionMode = mConditionMode;
     mConditionMode = false;
-    QVector<PreprocessedToken> result = expandSequence(std::move(tokens));
+    QVector<PreprocessedToken> result = expandSequence(tokens.constData(), tokens.size());
     mConditionMode = savedConditionMode;
     --mPublicCallDepth;
     if (mPublicCallDepth == 0 && mFrames.isEmpty())
@@ -561,7 +569,7 @@ QVector<PreprocessedToken> MacroEngine::expandConditionTokens(const QVector<Prep
     ++mPublicCallDepth;
     const bool savedConditionMode = mConditionMode;
     mConditionMode = true;
-    QVector<PreprocessedToken> result = expandSequence(tokens);
+    QVector<PreprocessedToken> result = expandSequence(tokens.constData(), tokens.size());
     mConditionMode = savedConditionMode;
     --mPublicCallDepth;
     if (mPublicCallDepth == 0 && mFrames.isEmpty())
@@ -569,15 +577,15 @@ QVector<PreprocessedToken> MacroEngine::expandConditionTokens(const QVector<Prep
     return result;
 }
 
-QVector<PreprocessedToken> MacroEngine::expandSequence(QVector<PreprocessedToken> tokens)
+QVector<PreprocessedToken> MacroEngine::expandSequence(const PreprocessedToken *items, int count)
 {
     QVector<PreprocessedToken> result;
-    if (tokens.isEmpty())
+    if (count <= 0)
         return result;
-    result.reserve(tokens.size());
+    result.reserve(count);
 
     const int baseFrameDepth = mFrames.size();
-    pushRefFrame(tokens, true, false, nullptr);
+    pushRefFrame(items, count, true, false, nullptr);
 
     QString pendingLeadingSpace;
     mLineChShift = 0;
@@ -931,7 +939,7 @@ MacroEngine::ArenaBuilder MacroEngine::buildFunctionReplacement(
 #ifdef REDPANDA_PARSER_TEST
                     ++sArgumentPreExpansionCount;
 #endif
-                    argCaches[argumentIndex].expanded = expandSequence(src->mid(from, to - from));
+                    argCaches[argumentIndex].expanded = expandSequence(src->constData() + from, to - from);
                     argCaches[argumentIndex].hasExpanded = true;
                     mExpandingConditionArgument = previousArgumentExpansion;
                 }

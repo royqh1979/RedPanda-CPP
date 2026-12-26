@@ -103,8 +103,10 @@ private:
         int blockPos = 0;
     };
 
-    QVector<PreprocessedToken> expandSequence(QVector<PreprocessedToken> tokens);
+    QVector<PreprocessedToken> expandSequence(const PreprocessedToken *items, int count);
 
+    void pushRefFrame(const PreprocessedToken *items, int count, bool inputLines, bool fromMacro,
+                      Define *expandingMacro = nullptr);
     void pushRefFrame(const QVector<PreprocessedToken> &tokens, bool inputLines, bool fromMacro,
                       Define *expandingMacro = nullptr);
     void pushArenaFrame(const ArenaBuilder &b, bool fromMacro, Define *expandingMacro);
