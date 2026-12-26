@@ -214,8 +214,8 @@ bool isClangTypeBuiltin(QStringView text)
 }
 
 bool supportsDeclarationName(CppCompilerType compilerType, QStringView text,
-                             Latin1Keywords standard, Latin1Keywords gcc,
-                             Latin1Keywords clang)
+                             const Latin1Keywords &standard, const Latin1Keywords &gcc,
+                             const Latin1Keywords &clang)
 {
     if (standard.contains(text))
         return true;
@@ -1034,7 +1034,7 @@ bool CppDeclarationParser::parseTypeName(TypeInfo &result)
             break;
         name += text;
         mCursor.advance();
-        if (isClangTypeBuiltin(name) && mCursor.currentText() == QLatin1String("("))
+        if (mCursor.currentText() == QLatin1String("(") && isClangTypeBuiltin(name))
             name += readBalancedToken("(", ")");
         if (mCursor.currentText() == QLatin1String("<")) {
             if (readBalancedToken("<", ">", true).isEmpty()) {
@@ -1289,7 +1289,7 @@ QString CppDeclarationParser::readConsumedText(const TokenCursor::Checkpoint &st
     while (mCursor.index() < end.index
             || (mCursor.index() == end.index
                 && mCursor.gtHalfConsumed() < end.gtHalfConsumed)) {
-        QString text = mCursor.currentText().toString();
+        const QStringView text = mCursor.currentText();
         if (text == QLatin1String(">") || text == QLatin1String(">>")) {
             appendToken(result, ">");
             mCursor.consumeGreater();
