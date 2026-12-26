@@ -353,7 +353,7 @@ void DirectiveEngine::closeCurrentFileFrame()
 
 bool DirectiveEngine::isDirectiveStart(const PreprocessedToken &token) const
 {
-    return token.kind == Kind::Preprocessor && token.atBol;
+    return token.kind == Kind::DirectiveHead && token.atBol;
 }
 
 void DirectiveEngine::processDirective(PreprocessedToken directiveHead, int directiveLogicalLine)

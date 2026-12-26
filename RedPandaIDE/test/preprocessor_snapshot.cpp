@@ -71,6 +71,7 @@ const char *kindName(CppTokenizer::TokenKind kind)
     case CppTokenizer::TokenKind::CharacterLiteral: return "CharacterLiteral";
     case CppTokenizer::TokenKind::Operator: return "Operator";
     case CppTokenizer::TokenKind::Preprocessor: return "Preprocessor";
+    case CppTokenizer::TokenKind::DirectiveHead: return "DirectiveHead";
     case CppTokenizer::TokenKind::FileBoundary: return "FileBoundary";
     case CppTokenizer::TokenKind::FileEnd: return "FileEnd";
     }

@@ -150,7 +150,7 @@ bool SourceTokenCursor::skipToBranchDirective()
     // Skips non-active lines to logical line ends without emitting tokens into a stream;
     // stops only at BOL conditional directives (#if/#ifdef/#ifndef/#elif/#else/#endif...).
     if (mHasPeeked) {
-        if (mCurrentToken.kind == CppTokenizer::TokenKind::Preprocessor
+        if (mCurrentToken.kind == CppTokenizer::TokenKind::DirectiveHead
                 && mCurrentToken.atBol
                 && isBranchDirectiveText(mCurrentToken.text.mid(1)))
             return true;
@@ -880,12 +880,12 @@ bool SourceTokenCursor::scanDirectiveHead(const TokenStart &ts)
 
     if (n > 0) {
         if (kwLine == startLine && kwCh == startCh + 1 && mLine == startLine)
-            return finishToken(Kind::Preprocessor,
+            return finishToken(Kind::DirectiveHead,
                                QStringView(startLineText.constData() + startCh, mCol - startCh), ts);
         QChar *buf = mTextArena->allocateChars(n + 1);
         buf[0] = QLatin1Char('#');
         std::memcpy(buf + 1, chars, static_cast<size_t>(n) * sizeof(QChar));
-        return finishToken(Kind::Preprocessor, QStringView(buf, n + 1), ts);
+        return finishToken(Kind::DirectiveHead, QStringView(buf, n + 1), ts);
     }
 
     mLine = startLine;
@@ -894,7 +894,7 @@ bool SourceTokenCursor::scanDirectiveHead(const TokenStart &ts)
     if (startCh + 1 < startLineText.size() && startLineText.at(startCh + 1) == QLatin1Char('#'))
         return scanOperator(ts);
     mCol = startCh + 1;
-    return finishToken(Kind::Preprocessor, QStringView(startLineText.constData() + startCh, 1), ts);
+    return finishToken(Kind::DirectiveHead, QStringView(startLineText.constData() + startCh, 1), ts);
 }
 
 bool SourceTokenCursor::scanOperator(const TokenStart &ts)

@@ -705,7 +705,7 @@ void TestSourceTokenCursor::test_multiline_comment_keeps_logical_line()
         SourceTokenCursor c(pool, lines, QString(), SourcePosition{0, 0}, {}, true);
         const PreprocessedToken *head = c.nextToken();
         QVERIFY(head != nullptr);
-        QVERIFY(head->kind == CppTokenizer::TokenKind::Preprocessor);
+        QVERIFY(head->kind == CppTokenizer::TokenKind::DirectiveHead);
         const PreprocessedToken *name = c.nextToken();
         QVERIFY(name != nullptr);
         QCOMPARE(name->text.toString(), QStringLiteral("M"));
@@ -726,7 +726,7 @@ void TestSourceTokenCursor::test_multiline_comment_keeps_logical_line()
         SourceTokenCursor c(pool, lines, QString(), SourcePosition{0, 0}, {}, true);
         const PreprocessedToken *hash = c.nextToken();
         QVERIFY(hash != nullptr);
-        QVERIFY(hash->kind == CppTokenizer::TokenKind::Preprocessor);
+        QVERIFY(hash->kind == CppTokenizer::TokenKind::DirectiveHead);
         QVERIFY(hash->atBol); // comment-only prefix replaced by one space: '#' is BOL
         QCOMPARE(hash->text.toString(), QStringLiteral("#define"));
     }
@@ -735,9 +735,19 @@ void TestSourceTokenCursor::test_multiline_comment_keeps_logical_line()
         SourceTokenCursor c(pool, lines, QString(), SourcePosition{0, 0}, {}, true);
         while (const PreprocessedToken *t = c.nextToken()) {
             if (t->text == QLatin1String("#")) {
-                QVERIFY(t->kind != CppTokenizer::TokenKind::Preprocessor || !t->atBol);
+                QVERIFY(t->kind != CppTokenizer::TokenKind::DirectiveHead || !t->atBol);
             }
         }
+    }
+    {
+        const QStringList lines{QStringLiteral("#define Z 1")};
+        SourceTokenCursor c(pool, lines, QString(), SourcePosition{0, 0}, {}, true);
+        const PreprocessedToken *h = c.nextToken();
+        QVERIFY(h != nullptr && h->kind == CppTokenizer::TokenKind::DirectiveHead);
+        QCOMPARE(h->text.toString(), QStringLiteral("#define"));
+        const PreprocessedToken *n = c.nextToken();
+        QVERIFY(n != nullptr && n->kind == CppTokenizer::TokenKind::Identifier);
+        QCOMPARE(n->text.toString(), QStringLiteral("Z"));
     }
 }
 

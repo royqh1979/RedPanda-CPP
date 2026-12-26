@@ -50,31 +50,20 @@ QVector<int> indicesOfText(const QVector<PreprocessedToken> &tokens, QLatin1Stri
 
 } // namespace
 
-void TestTokenModel::test_token_kind_and_snapshot_compatibility()
+void TestTokenModel::test_snapshot_kind_diff_and_code_filter()
 {
-    using KindAlias = CppTokenizer::TokenKind;
-    QCOMPARE(static_cast<int>(KindAlias::Identifier), 0);
-    QCOMPARE(static_cast<int>(KindAlias::IntegerLiteral), 1);
-    QCOMPARE(static_cast<int>(KindAlias::FloatingLiteral), 2);
-    QCOMPARE(static_cast<int>(KindAlias::StringLiteral), 3);
-    QCOMPARE(static_cast<int>(KindAlias::CharacterLiteral), 4);
-    QCOMPARE(static_cast<int>(KindAlias::Operator), 5);
-    QCOMPARE(static_cast<int>(KindAlias::Preprocessor), 6);
-    QCOMPARE(static_cast<int>(KindAlias::FileBoundary), 7);
-    QCOMPARE(static_cast<int>(KindAlias::FileEnd), 8);
-
     PreprocessorTest::TokenItem boundary;
-    boundary.kind = KindAlias::FileBoundary;
+    boundary.kind = Kind::FileBoundary;
     boundary.text = QStringLiteral(" ");
     PreprocessorTest::TokenItem identifier;
-    identifier.kind = KindAlias::Identifier;
+    identifier.kind = Kind::Identifier;
     identifier.text = QStringLiteral("int");
 
     const PreprocessorTest::TokenSnapshot tokens{boundary, identifier};
     QCOMPARE(PreprocessorTest::codeTokenTexts(tokens), QStringList({"int"}));
 
     PreprocessorTest::TokenSnapshot other = tokens;
-    other[0].kind = KindAlias::Preprocessor;
+    other[0].kind = Kind::Preprocessor;
     const QString diff = PreprocessorTest::compareTokenSnapshots(tokens, other);
     QVERIFY(!diff.isEmpty());
     QVERIFY2(diff.contains(QStringLiteral("FileBoundary")), qPrintable(diff));

@@ -7,7 +7,7 @@ class TestTokenModel : public QObject
 {
     Q_OBJECT
 private slots:
-    void test_token_kind_and_snapshot_compatibility();
+    void test_snapshot_kind_diff_and_code_filter();
     void test_source_text_ownership();
     void test_token_list_and_file_end();
     void test_cursor_consume_and_checkpoint();

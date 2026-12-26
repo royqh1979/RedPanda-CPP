@@ -35,7 +35,8 @@ public:
         StringLiteral,
         CharacterLiteral,
         Operator,
-        Preprocessor,
+        Preprocessor, // full directive line (CppTokenizer) or macro directive statement token (session tokens)
+        DirectiveHead, // '#' or '#name' directive head token from SourceTokenCursor in directive mode
         FileBoundary,
         FileEnd
     };
