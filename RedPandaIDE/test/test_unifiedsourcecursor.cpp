@@ -171,8 +171,8 @@ void TestUnifiedSourceCursor::test_comments_resource()
         makeE(K::Identifier, QStringLiteral("TEST"), 0, 8, 0, QStringLiteral(" ")),
         makeE(K::IntegerLiteral, QStringLiteral("1"), 0, 13, 0, QStringLiteral(" ")),
         makeE(K::Operator, QStringLiteral("+"), 0, 14, 0),
-        makeE(K::IntegerLiteral, QStringLiteral("2"), 1, 6, 1, QString(), true),
-        makeE(K::IntegerLiteral, QStringLiteral("4"), 3, 2, 3, QString(), true),
+        makeE(K::IntegerLiteral, QStringLiteral("2"), 1, 6, 0, QString(), false), // same logical line as #define (block comment is one space)
+        makeE(K::IntegerLiteral, QStringLiteral("4"), 3, 2, 0, QString(), false),
         makeE(K::Identifier, QStringLiteral("int"), 5, 0, 5, QString(), true),
         makeE(K::Identifier, QStringLiteral("foo"), 5, 4, 5, QStringLiteral(" ")),
         makeE(K::Operator, QStringLiteral("="), 5, 8, 5, QStringLiteral(" ")),
@@ -182,9 +182,9 @@ void TestUnifiedSourceCursor::test_comments_resource()
         makeE(K::Identifier, QStringLiteral("bar"), 7, 4, 7, QStringLiteral(" ")),
         makeE(K::Operator, QStringLiteral("="), 7, 8, 7, QStringLiteral(" ")),
         makeE(K::IntegerLiteral, QStringLiteral("0xE"), 7, 10, 7, QStringLiteral(" ")),
-        makeE(K::Operator, QStringLiteral("+"), 8, 13, 8, QString(), true),
-        makeE(K::Identifier, QStringLiteral("foo"), 8, 14, 8),
-        makeE(K::Operator, QStringLiteral(";"), 8, 17, 8),
+        makeE(K::Operator, QStringLiteral("+"), 8, 13, 7, QString(), false),
+        makeE(K::Identifier, QStringLiteral("foo"), 8, 14, 7),
+        makeE(K::Operator, QStringLiteral(";"), 8, 17, 7),
         makeE(K::Identifier, QStringLiteral("int"), 9, 0, 9, QString(), true),
         makeE(K::Identifier, QStringLiteral("baz"), 9, 4, 9, QStringLiteral(" ")),
         makeE(K::Operator, QStringLiteral("="), 9, 8, 9, QStringLiteral(" ")),
@@ -672,7 +672,8 @@ void TestUnifiedSourceCursor::test_skip_logical_line_peek_and_idempotent()
     QCOMPARE(t1->pos.line, 1);
 
     // Peeked token on current logical line is skipped past; cursor already beyond it.
-    UnifiedSourceCursor c2(pool, QStringList{QStringLiteral("a b"), QStringLiteral("c d")}, QString());
+    const QStringList lines2{QStringLiteral("a b"), QStringLiteral("c d")};
+    UnifiedSourceCursor c2(pool, lines2, QString());
     QVERIFY(c2.peekToken() != nullptr); // peeked 'a'
     c2.skipLogicalLine(0);
     const UnifiedToken *cToken = c2.nextToken();
@@ -681,7 +682,8 @@ void TestUnifiedSourceCursor::test_skip_logical_line_peek_and_idempotent()
     QCOMPARE(cToken->pos.line, 1);
 
     // Peeked token already on next logical line is preserved without being dropped or duplicated.
-    UnifiedSourceCursor c3(pool, QStringList{QStringLiteral("x"), QStringLiteral("y z")}, QString());
+    const QStringList lines3{QStringLiteral("x"), QStringLiteral("y z")};
+    UnifiedSourceCursor c3(pool, lines3, QString());
     QCOMPARE(c3.nextToken()->text.toString(), QStringLiteral("x"));
     const UnifiedToken *peeked = c3.peekToken();
     QVERIFY(peeked != nullptr);
@@ -691,6 +693,52 @@ void TestUnifiedSourceCursor::test_skip_logical_line_peek_and_idempotent()
     QVERIFY(gotY != nullptr);
     QCOMPARE(gotY->text.toString(), QStringLiteral("y"));
     QCOMPARE(gotY->pos.line, 1);
+}
+
+void TestUnifiedSourceCursor::test_multiline_comment_keeps_logical_line()
+{
+    SourceManager pool;
+    {
+        const QStringList lines{QStringLiteral("#define M /* a"),
+                                QStringLiteral("b */ 42"),
+                                QStringLiteral("int after;")};
+        UnifiedSourceCursor c(pool, lines, QString(), SourcePosition{0, 0}, {}, true);
+        const UnifiedToken *head = c.nextToken();
+        QVERIFY(head != nullptr);
+        QVERIFY(head->kind == CppTokenizer::TokenKind::Preprocessor);
+        const UnifiedToken *name = c.nextToken();
+        QVERIFY(name != nullptr);
+        QCOMPARE(name->text.toString(), QStringLiteral("M"));
+        const UnifiedToken *val = c.nextToken();
+        QVERIFY(val != nullptr);
+        QCOMPARE(val->text.toString(), QStringLiteral("42"));
+        QCOMPARE(val->pos.line, 1); // physical position preserved
+        QCOMPARE(c.tokenLogicalLine(), 0);
+        const UnifiedToken *after = c.nextToken();
+        QVERIFY(after != nullptr);
+        QCOMPARE(after->text.toString(), QStringLiteral("int"));
+        QCOMPARE(after->pos.line, 2);
+        QCOMPARE(c.tokenLogicalLine(), 2);
+        QVERIFY(after->atBol);
+    }
+    {
+        const QStringList lines{QStringLiteral("/*"), QStringLiteral("*/ #define X 7")};
+        UnifiedSourceCursor c(pool, lines, QString(), SourcePosition{0, 0}, {}, true);
+        const UnifiedToken *hash = c.nextToken();
+        QVERIFY(hash != nullptr);
+        QVERIFY(hash->kind == CppTokenizer::TokenKind::Preprocessor);
+        QVERIFY(hash->atBol); // comment-only prefix replaced by one space: '#' is BOL
+        QCOMPARE(hash->text.toString(), QStringLiteral("#define"));
+    }
+    {
+        const QStringList lines{QStringLiteral("int before; /*"), QStringLiteral("*/ #define Y 9")};
+        UnifiedSourceCursor c(pool, lines, QString(), SourcePosition{0, 0}, {}, true);
+        while (const UnifiedToken *t = c.nextToken()) {
+            if (t->text == QLatin1String("#")) {
+                QVERIFY(t->kind != CppTokenizer::TokenKind::Preprocessor || !t->atBol);
+            }
+        }
+    }
 }
 
 void TestUnifiedSourceCursor::test_stop_requested()

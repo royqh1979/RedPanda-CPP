@@ -25,6 +25,7 @@ private slots:
     void test_utf16_positions_after_literals();
     void test_stop_requested();
     void test_skip_logical_line_peek_and_idempotent();
+    void test_multiline_comment_keeps_logical_line();
 };
 
 #endif // TEST_UNIFIEDSOURCECURSOR_H

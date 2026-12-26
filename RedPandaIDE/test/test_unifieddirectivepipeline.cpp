@@ -1013,6 +1013,53 @@ void TestUnifiedDirectivePipeline::test_first_only_operand_directives_skip_tail(
     }));
 }
 
+void TestUnifiedDirectivePipeline::test_multiline_comment_in_directive_matches_gcc()
+{
+    CppPreprocessor p;
+    VirtualProject vp;
+    QVERIFY(vp.init());
+    QVERIFY(vp.put(QStringLiteral("m.cpp"), {
+        QStringLiteral("#define FOO 1"),
+        QStringLiteral("#ifdef /* c1"),
+        QStringLiteral("c2 */ FOO"),
+        QStringLiteral("int branch2 = 111;"),
+        QStringLiteral("#endif"),
+        QStringLiteral("#ifdef FOO /* trailing comment"),
+        QStringLiteral("second line of trailing comment */"),
+        QStringLiteral("int branch3 = 333;"),
+        QStringLiteral("#endif"),
+        QStringLiteral("#ifdef /* c1"),
+        QStringLiteral("c2 */ NEVER_DEFINED_XYZ"),
+        QStringLiteral("int neverBranch = 444;"),
+        QStringLiteral("#else"),
+        QStringLiteral("int elseBranch = 222;"),
+        QStringLiteral("#endif"),
+        QStringLiteral("#define M /* body comment"),
+        QStringLiteral("more comment */ 42"),
+        QStringLiteral("int v = M;"),
+        QStringLiteral("/*"),
+        QStringLiteral("*/ #define X 7"),
+        QStringLiteral("int a = X;"),
+        QStringLiteral("int before; /* c"),
+        QStringLiteral("*/ #define Y 9"),
+        QStringLiteral("int b = Y;")
+    }));
+    CppPreprocessor::Session s;
+    QVERIFY(p.preprocessUnified(s, vp.path(QStringLiteral("m.cpp"))));
+    const PDefine mDef = p.getDefine(s, QStringLiteral("M"));
+    QVERIFY(mDef != nullptr);
+    QCOMPARE(mDef->value, QStringLiteral("42"));
+    QVERIFY(p.getDefine(s, QStringLiteral("X")) != nullptr);
+    QVERIFY(p.getDefine(s, QStringLiteral("Y")) == nullptr);
+    const QStringList ct = codeTexts(s.tokens);
+    QVERIFY(ct.contains(QStringLiteral("branch2")));
+    QVERIFY(ct.contains(QStringLiteral("branch3")));
+    QVERIFY(!ct.contains(QStringLiteral("neverBranch")));
+    QVERIFY(ct.contains(QStringLiteral("elseBranch")));
+    QVERIFY(ct.contains(QStringLiteral("42")));
+    QVERIFY(ct.contains(QStringLiteral("7")));
+}
+
 void TestUnifiedDirectivePipeline::test_cross_file_and_file_end_pairs()
 {
     VirtualProject vp;

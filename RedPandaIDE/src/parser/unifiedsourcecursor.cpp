@@ -163,7 +163,7 @@ bool UnifiedSourceCursor::skipToDirective()
         if (checkStopped() || !skipInterTokenTrivia() || mLine >= mLines->size() || mEof)
             return false;
         const QString &line = (*mLines)[mLine];
-        if (mCol < line.size() && line.at(mCol) == QLatin1Char('#') && mLogicalLine == mLine) {
+        if (mCol < line.size() && line.at(mCol) == QLatin1Char('#') && mLogicalLine != mLastTokenLogicalLine) {
             int p = mCol + 1;
             while (p < line.size() && (line.at(p) == QLatin1Char(' ') || line.at(p) == QLatin1Char('\t')))
                 ++p;
@@ -491,7 +491,11 @@ bool UnifiedSourceCursor::scanBlockComment()
                     mPendingText.append(QLatin1Char(' '));
                     spaceCommitted = true;
                 }
-                crossUnsplicedNewline();
+                // A block comment is replaced by one space (Phase 3): newlines inside
+                // the comment do not split a directive's logical line. Keep mLogicalLine.
+                flushPendingToTrailing(mLine);
+                ++mLine;
+                mCol = 0;
                 continue;
             }
             if (!spaceCommitted) {

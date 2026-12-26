@@ -35,6 +35,7 @@ private slots:
     void test_compatibility_filter_and_pairing();
     void test_directive_end_skip_and_inactive_noncond_skip();
     void test_first_only_operand_directives_skip_tail();
+    void test_multiline_comment_in_directive_matches_gcc();
     void test_directive_operands_not_extension_filtered();
     void test_code_extension_filter_rollback();
     void test_cross_file_and_file_end_pairs();
