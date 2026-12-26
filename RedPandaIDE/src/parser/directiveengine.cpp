@@ -907,17 +907,17 @@ QString DirectiveEngine::resolveHeaderPath(const IncludeHeaderName &header,
                                                   bool fromNext,
                                                   const QString &relativeTo) const
 {
-    QStringList includes = mOwner.mIncludePathList;
+    int fromIndex = 0;
     if (fromNext) {
         const QString currentDir = excludeTrailingPathDelimiter(extractFileDir(relativeTo));
-        const int index = includes.indexOf(currentDir);
+        const int index = mOwner.mIncludePathList.indexOf(currentDir);
         if (index >= 0)
-            includes = includes.mid(index + 1);
+            fromIndex = index + 1;
     }
     if (header.angleBrackets)
-        return getSystemHeaderFilename(header.fileName, includes);
+        return getSystemHeaderFilename(header.fileName, mOwner.mIncludePathList, fromIndex);
     QString local = getLocalHeaderFilename(relativeTo, header.fileName);
     if (local.isEmpty())
-        local = getSystemHeaderFilename(header.fileName, includes);
+        local = getSystemHeaderFilename(header.fileName, mOwner.mIncludePathList, fromIndex);
     return local;
 }

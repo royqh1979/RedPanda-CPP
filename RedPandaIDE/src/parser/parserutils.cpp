@@ -549,11 +549,13 @@ QString getLocalHeaderFilename(const QString &relativeTo, const QString &fileNam
     return "";
 }
 
-QString getSystemHeaderFilename(const QString &fileName, const QStringList& includePaths)
+QString getSystemHeaderFilename(const QString &fileName, const QStringList& includePaths,
+                               int fromIndex)
 {
 
-    // Search compiler include directories
-    for (const QString& path:includePaths) {
+    // Search compiler include directories starting at fromIndex (used by #include_next).
+    for (int i = fromIndex; i < includePaths.size(); ++i) {
+        const QString &path = includePaths.at(i);
         QDir dir(path);
         if (dir.exists(fileName)) {
             return cleanPath(dir.absoluteFilePath(fileName));

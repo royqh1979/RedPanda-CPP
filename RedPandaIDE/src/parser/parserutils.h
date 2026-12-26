@@ -835,7 +835,8 @@ QString getHeaderFilename(const QString& relativeTo, const QString& line,
 
 QString getLocalHeaderFilename(const QString& relativeTo, const QString& fileName);
 
-QString getSystemHeaderFilename(const QString& fileName, const QStringList& includePaths);
+QString getSystemHeaderFilename(const QString& fileName, const QStringList& includePaths,
+                               int fromIndex = 0);
 bool isSystemHeaderFile(const QString& fileName, const QSet<QString>& includePaths);
 bool isHFile(const QString& filename);
 bool isCFile(const QString& filename);
