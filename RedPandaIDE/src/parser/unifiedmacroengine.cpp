@@ -197,7 +197,7 @@ void UnifiedMacroEngine::compileDefine(const PDefine &define)
     UnifiedReplacementList result;
     SourceManager tempPool;
     const QStringList lines{define->value};
-    UnifiedSourceCursor cursor(tempPool, lines, QString(), SourcePosition{0, 0}, {}, false, true);
+    UnifiedSourceCursor cursor(tempPool, lines, QString());
 
     bool pendingStringize = false;
     QStringView stringizeWhitespace;

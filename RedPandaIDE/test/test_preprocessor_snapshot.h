@@ -27,7 +27,7 @@ private slots:
 private:
     QString mLastRootPath;
     static PreprocessorTest::PreprocessSnapshot snapshotFromSourceLines(
-            const QStringList &lines, bool skipExtensions = false);
+            const QStringList &lines);
     PreprocessorTest::PreprocessSnapshot snapshotFromVirtualFiles(
             const QHash<QString, QStringList> &files, const QString &root);
 };

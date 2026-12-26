@@ -224,6 +224,8 @@ void UnifiedDirectiveEngine::run()
             break;
         processCodeRun();
     }
+    for (auto &frame : mFrames)
+        settleFrameFilter(*frame);
     finishTokenPairing();
 }
 
@@ -234,7 +236,7 @@ void UnifiedDirectiveEngine::pushFrameState(const PParsedFile &parsedFile)
     state->cursor = std::make_unique<UnifiedSourceCursor>(
                 mSession.tokenPool, state->parsedFile->buffer, parsedFile->fileName,
                 SourcePosition{0, 0},
-                [this]() { return mOwner.stopRequested() || mSession.restartRequested; }, true, true);
+                [this]() { return mOwner.stopRequested() || mSession.restartRequested; }, true);
     mFrames.push_back(std::move(state));
 }
 
@@ -247,6 +249,8 @@ void UnifiedDirectiveEngine::emitRootEnter()
 void UnifiedDirectiveEngine::appendBoundaryToken(
         const QString &targetFileName, int targetLine)
 {
+    if (!mFrames.empty())
+        settleFrameFilter(*mFrames.back());
     UnifiedToken token;
     token.kind = Kind::FileBoundary;
     token.text = QStringView(spaceString());
@@ -259,6 +263,8 @@ void UnifiedDirectiveEngine::appendBoundaryToken(
 
 void UnifiedDirectiveEngine::closeCurrentFrame()
 {
+    if (!mFrames.empty())
+        settleFrameFilter(*mFrames.back());
     mFrames.pop_back();
     mOwner.closeInclude(mSession);
 
@@ -289,6 +295,7 @@ void UnifiedDirectiveEngine::processDirective(UnifiedToken hashToken, int localL
 {
 
     FrameState &fs = *mFrames.back();
+    settleFrameFilter(fs);
     mSession.index = localLine;
 
     mDirectiveOperands.clear();
@@ -441,7 +448,7 @@ void UnifiedDirectiveEngine::processCodeRun()
         mMacroEngine.setCompilerType(mOwner.mParsingOptions.compilerType);
         QVector<UnifiedToken> expanded = mMacroEngine.expandTokens(std::move(c));
         for (const UnifiedToken &t : expanded)
-            appendToken(t);
+            appendCodeToken(t);
     };
 
     while (true) {
@@ -503,6 +510,116 @@ int UnifiedDirectiveEngine::appendToken(const UnifiedToken &token)
         }
     }
     return index;
+}
+
+void UnifiedDirectiveEngine::applyPendingFilterWs(FrameState &fs, UnifiedToken &token)
+{
+    if (!fs.filterHasPendingWs)
+        return;
+    if (!fs.filterPendingWs.isEmpty()) {
+        QString merged(fs.filterPendingWs.toString());
+        merged.append(token.leadingSpace);
+        token.leadingSpace = mSession.tokenPool.storeSyntheticText(merged);
+    }
+    if (fs.filterPendingAtBol)
+        token.atBol = true;
+    fs.filterPendingWs = QStringView();
+    fs.filterHasPendingWs = false;
+    fs.filterPendingAtBol = false;
+}
+
+void UnifiedDirectiveEngine::settleFrameFilter(FrameState &fs)
+{
+    if (fs.filterSpanStart >= 0) {
+        const int start = fs.filterSpanStart;
+        if (start >= 0 && start < mSession.tokens.size()) {
+            const QStringView ws = mSession.tokens.at(start).leadingSpace;
+            const bool bol = mSession.tokens.at(start).atBol;
+            mSession.tokens.resize(start);
+            fs.filterPendingWs = ws;
+            fs.filterHasPendingWs = true;
+            fs.filterPendingAtBol = bol;
+        }
+    }
+    fs.filterSpanStart = -1;
+    fs.filterDepth = 0;
+    fs.filterCandidateIndex = -1;
+}
+
+void UnifiedDirectiveEngine::appendCodeToken(const UnifiedToken &token)
+{
+    FrameState &fs = *mFrames.back();
+
+    if (fs.filterSpanStart >= 0) {
+        UnifiedToken raw = token;
+        raw.matchIndex = -1;
+        mSession.tokens.append(raw);
+        if (token.kind == Kind::Operator && token.text.size() == 1) {
+            const QChar ch = token.text.at(0);
+            if (ch == fs.filterOpenChar)
+                ++fs.filterDepth;
+            else if (ch == fs.filterCloseChar)
+                --fs.filterDepth;
+        }
+        if (fs.filterDepth == 0)
+            settleFrameFilter(fs);
+        return;
+    }
+
+    if (fs.filterCandidateIndex >= 0) {
+        const bool bracketCandidate = fs.filterCandidateIsBracket;
+        const int candidateIdx = fs.filterCandidateIndex;
+        const bool opensSpan = token.kind == Kind::Operator
+                && ((bracketCandidate && token.text == QLatin1String("["))
+                    || (!bracketCandidate && token.text == QLatin1String("(")));
+        if (opensSpan) {
+            if (bracketCandidate && !mUnmatchedBrackets.isEmpty()
+                    && mUnmatchedBrackets.last() == candidateIdx) {
+                mUnmatchedBrackets.removeLast();
+            }
+            fs.filterSpanStart = candidateIdx;
+            fs.filterCandidateIndex = -1;
+            fs.filterOpenChar = bracketCandidate ? QLatin1Char('[') : QLatin1Char('(');
+            fs.filterCloseChar = bracketCandidate ? QLatin1Char(']') : QLatin1Char(')');
+            fs.filterDepth = bracketCandidate ? 1 : 0;
+            appendCodeToken(token);
+            return;
+        }
+        fs.filterCandidateIndex = -1;
+    }
+
+    if (token.kind == Kind::Operator && token.text == QLatin1String("[")) {
+        UnifiedToken vis = token;
+        applyPendingFilterWs(fs, vis);
+        const int idx = appendToken(vis);
+        fs.filterCandidateIndex = idx;
+        fs.filterCandidateIsBracket = true;
+        return;
+    }
+    if (token.kind == Kind::Identifier) {
+        if (token.text == QLatin1String("__extension__")) {
+            if (!fs.filterHasPendingWs) {
+                fs.filterPendingWs = token.leadingSpace;
+                fs.filterHasPendingWs = true;
+                fs.filterPendingAtBol = token.atBol;
+            }
+            return;
+        }
+        if (token.text == QLatin1String("__attribute__")
+                || token.text == QLatin1String("__attribute")
+                || token.text == QLatin1String("alignas")
+                || token.text == QLatin1String("_Pragma")) {
+            UnifiedToken vis = token;
+            applyPendingFilterWs(fs, vis);
+            const int idx = appendToken(vis);
+            fs.filterCandidateIndex = idx;
+            fs.filterCandidateIsBracket = false;
+            return;
+        }
+    }
+    UnifiedToken vis = token;
+    applyPendingFilterWs(fs, vis);
+    appendToken(vis);
 }
 
 void UnifiedDirectiveEngine::finishTokenPairing()

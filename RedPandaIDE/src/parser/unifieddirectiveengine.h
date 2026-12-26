@@ -52,6 +52,15 @@ private:
     struct FrameState {
         PParsedFile parsedFile;
         std::unique_ptr<UnifiedSourceCursor> cursor;
+        int filterSpanStart = -1;
+        int filterDepth = 0;
+        QChar filterOpenChar;
+        QChar filterCloseChar;
+        int filterCandidateIndex = -1;
+        bool filterCandidateIsBracket = false;
+        QStringView filterPendingWs;
+        bool filterHasPendingWs = false;
+        bool filterPendingAtBol = false;
     };
 
 
@@ -73,6 +82,9 @@ private:
     void appendBoundaryToken(const QString &targetFileName,
                              int targetLine);
     int appendToken(const UnifiedToken &token);
+    void appendCodeToken(const UnifiedToken &token);
+    void settleFrameFilter(FrameState &fs);
+    void applyPendingFilterWs(FrameState &fs, UnifiedToken &token);
     void finishTokenPairing();
 
     CppPreprocessor &mOwner;

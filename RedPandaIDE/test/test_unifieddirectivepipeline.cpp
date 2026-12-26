@@ -683,6 +683,229 @@ void TestUnifiedDirectivePipeline::test_compatibility_filter_and_pairing()
     QVERIFY(codeTexts(s2.tokens).contains(QStringLiteral("alignas")));
 }
 
+void TestUnifiedDirectivePipeline::test_directive_operands_not_extension_filtered()
+{
+    CppPreprocessor p;
+
+    const QStringList exactCases{
+        QStringLiteral("#define [["),
+        QStringLiteral("#define [[ XXX"),
+        QStringLiteral("#define [[ XXX ]]"),
+        QStringLiteral("#define [[XXX]] YYY")
+    };
+    const QStringList expectedAfter = {
+        QStringLiteral("int"), QStringLiteral("after"), QStringLiteral("["),
+        QStringLiteral("2"), QStringLiteral("]"), QStringLiteral(";"),
+        QStringLiteral("after"), QStringLiteral("["), QStringLiteral("0"),
+        QStringLiteral("]"), QStringLiteral("="), QStringLiteral("after"),
+        QStringLiteral("["), QStringLiteral("1"), QStringLiteral("]"),
+        QStringLiteral(";")
+    };
+    for (int i = 0; i < exactCases.size(); ++i) {
+        VirtualProject vp;
+        QVERIFY(vp.init());
+        const QString file = QStringLiteral("exact%1.cpp").arg(i);
+        QVERIFY(vp.put(file, {exactCases.at(i),
+                              QStringLiteral("int after[2];"),
+                              QStringLiteral("after[0] = after[1];")}));
+        CppPreprocessor::Session s;
+        QVERIFY(p.preprocessUnified(s, vp.path(file)));
+        QCOMPARE(codeTexts(s.tokens), expectedAfter);
+        QCOMPARE(preprocessorTokenCount(s.tokens), 1);
+        QVERIFY(p.getDefine(s, QStringLiteral("after")) == nullptr);
+        QVERIFY(p.getDefine(s, QStringLiteral("int")) == nullptr);
+    }
+
+    {
+        VirtualProject vp;
+        QVERIFY(vp.init());
+        QVERIFY(vp.put(QStringLiteral("named.cpp"), {
+            QStringLiteral("#define N1 [["),
+            QStringLiteral("#define N2 [[ XXX"),
+            QStringLiteral("#define N3 [[ XXX ]]"),
+            QStringLiteral("#define N4 [[XXX]] YYY"),
+            QStringLiteral("int namedAfter[5];")
+        }));
+        CppPreprocessor::Session s;
+        QVERIFY(p.preprocessUnified(s, vp.path(QStringLiteral("named.cpp"))));
+        QCOMPARE(codeTexts(s.tokens), QStringList({
+            QStringLiteral("int"), QStringLiteral("namedAfter"), QStringLiteral("["),
+            QStringLiteral("5"), QStringLiteral("]"), QStringLiteral(";")
+        }));
+        const PDefine n1 = p.getDefine(s, QStringLiteral("N1"));
+        const PDefine n2 = p.getDefine(s, QStringLiteral("N2"));
+        const PDefine n3 = p.getDefine(s, QStringLiteral("N3"));
+        const PDefine n4 = p.getDefine(s, QStringLiteral("N4"));
+        QVERIFY(n1 && n2 && n3 && n4);
+        QCOMPARE(n1->value, QStringLiteral("[["));
+        QCOMPARE(n2->value, QStringLiteral("[[ XXX"));
+        QCOMPARE(n3->value, QStringLiteral("[[ XXX ]]"));
+        QCOMPARE(n4->value, QStringLiteral("[[XXX]] YYY"));
+    }
+
+    {
+        VirtualProject vp;
+        QVERIFY(vp.init());
+        QVERIFY(vp.put(QStringLiteral("splice.cpp"), {
+            QStringLiteral("#define U [[ \\"),
+            QStringLiteral("    XXX"),
+            QStringLiteral("int afterSplice[3];"),
+            QStringLiteral("#define V [[ \\"),
+            QStringLiteral("    attr ]] TAIL"),
+            QStringLiteral("int afterClosedSplice[4];")
+        }));
+        CppPreprocessor::Session s;
+        QVERIFY(p.preprocessUnified(s, vp.path(QStringLiteral("splice.cpp"))));
+        QCOMPARE(codeTexts(s.tokens), QStringList({
+            QStringLiteral("int"), QStringLiteral("afterSplice"), QStringLiteral("["),
+            QStringLiteral("3"), QStringLiteral("]"), QStringLiteral(";"),
+            QStringLiteral("int"), QStringLiteral("afterClosedSplice"), QStringLiteral("["),
+            QStringLiteral("4"), QStringLiteral("]"), QStringLiteral(";")
+        }));
+        const PDefine u = p.getDefine(s, QStringLiteral("U"));
+        const PDefine v = p.getDefine(s, QStringLiteral("V"));
+        QVERIFY(u && v);
+        QVERIFY(u->value.startsWith(QStringLiteral("[[")));
+        QVERIFY(u->value.contains(QStringLiteral("XXX")));
+        QVERIFY(v->value.contains(QStringLiteral("attr")));
+        QVERIFY(v->value.contains(QStringLiteral("TAIL")));
+        QVERIFY(p.getDefine(s, QStringLiteral("TAIL")) == nullptr);
+    }
+
+    {
+        VirtualProject vp;
+        QVERIFY(vp.init());
+        QVERIFY(vp.put(QStringLiteral("others.cpp"), {
+            QStringLiteral("#define A __attribute__(unclosed"),
+            QStringLiteral("int afterAttr[6];"),
+            QStringLiteral("#define B alignas"),
+            QStringLiteral("(4) int afterAlignas;"),
+            QStringLiteral("#define C _Pragma"),
+            QStringLiteral("(\"x\") int afterPragma;"),
+            QStringLiteral("#define D __extension__"),
+            QStringLiteral("int afterExt;")
+        }));
+        CppPreprocessor::Session s;
+        QVERIFY(p.preprocessUnified(s, vp.path(QStringLiteral("others.cpp"))));
+        QCOMPARE(codeTexts(s.tokens), QStringList({
+            QStringLiteral("int"), QStringLiteral("afterAttr"), QStringLiteral("["),
+            QStringLiteral("6"), QStringLiteral("]"), QStringLiteral(";"),
+            QStringLiteral("("), QStringLiteral("4"), QStringLiteral(")"),
+            QStringLiteral("int"), QStringLiteral("afterAlignas"), QStringLiteral(";"),
+            QStringLiteral("("), QStringLiteral("\"x\""), QStringLiteral(")"),
+            QStringLiteral("int"), QStringLiteral("afterPragma"), QStringLiteral(";"),
+            QStringLiteral("int"), QStringLiteral("afterExt"), QStringLiteral(";")
+        }));
+        const PDefine a = p.getDefine(s, QStringLiteral("A"));
+        const PDefine b = p.getDefine(s, QStringLiteral("B"));
+        const PDefine c = p.getDefine(s, QStringLiteral("C"));
+        const PDefine d = p.getDefine(s, QStringLiteral("D"));
+        QVERIFY(a && b && c && d);
+        QCOMPARE(a->value, QStringLiteral("__attribute__(unclosed"));
+        QCOMPARE(b->value, QStringLiteral("alignas"));
+        QCOMPARE(c->value, QStringLiteral("_Pragma"));
+        QCOMPARE(d->value, QStringLiteral("__extension__"));
+    }
+}
+
+void TestUnifiedDirectivePipeline::test_code_extension_filter_rollback()
+{
+    CppPreprocessor p;
+    {
+        VirtualProject vp;
+        QVERIFY(vp.init());
+        QVERIFY(vp.put(QStringLiteral("code.cpp"), {
+            QStringLiteral("#define ATTR [[maybe_unused]]"),
+            QStringLiteral("[[maybe_unused]] int a;"),
+            QStringLiteral("int b __attribute__(("),
+            QStringLiteral("    x"),
+            QStringLiteral(")) [2];"),
+            QStringLiteral("alignas(4) int c;"),
+            QStringLiteral("__extension__ typedef int T;"),
+            QStringLiteral("_Pragma(\"p\") int d;"),
+            QStringLiteral("ATTR int m;"),
+            QStringLiteral("int arr[3]; arr[0] = 1;")
+        }));
+        CppPreprocessor::Session s;
+        QVERIFY(p.preprocessUnified(s, vp.path(QStringLiteral("code.cpp"))));
+        QCOMPARE(codeTexts(s.tokens), QStringList({
+            QStringLiteral("int"), QStringLiteral("a"), QStringLiteral(";"),
+            QStringLiteral("int"), QStringLiteral("b"), QStringLiteral("["),
+            QStringLiteral("2"), QStringLiteral("]"), QStringLiteral(";"),
+            QStringLiteral("int"), QStringLiteral("c"), QStringLiteral(";"),
+            QStringLiteral("typedef"), QStringLiteral("int"), QStringLiteral("T"),
+            QStringLiteral(";"), QStringLiteral("int"), QStringLiteral("d"),
+            QStringLiteral(";"), QStringLiteral("int"), QStringLiteral("m"),
+            QStringLiteral(";"), QStringLiteral("int"), QStringLiteral("arr"),
+            QStringLiteral("["), QStringLiteral("3"), QStringLiteral("]"),
+            QStringLiteral(";"), QStringLiteral("arr"), QStringLiteral("["),
+            QStringLiteral("0"), QStringLiteral("]"), QStringLiteral("="),
+            QStringLiteral("1"), QStringLiteral(";")
+        }));
+        const PDefine attr = p.getDefine(s, QStringLiteral("ATTR"));
+        QVERIFY(attr != nullptr);
+        QCOMPARE(attr->value, QStringLiteral("[[maybe_unused]]"));
+        bool checkedFirst = false;
+        for (int i = 0; i < s.tokens.size(); ++i) {
+            const UnifiedToken &t = s.tokens.at(i);
+            if (t.kind == Kind::FileBoundary || t.kind == Kind::Preprocessor)
+                continue;
+            if (!checkedFirst) {
+                QVERIFY(t.text == QLatin1String("int"));
+                QVERIFY(t.atBol);
+                checkedFirst = true;
+            }
+            if (t.kind == Kind::Operator
+                    && (t.text == QLatin1String("(") || t.text == QLatin1String("["))) {
+                QVERIFY(t.matchIndex > i && t.matchIndex < s.tokens.size());
+                QVERIFY(s.tokens.at(t.matchIndex).matchIndex == i);
+            }
+        }
+        QVERIFY(checkedFirst);
+    }
+
+    {
+        VirtualProject vp;
+        QVERIFY(vp.init());
+        QVERIFY(vp.put(QStringLiteral("h.h"), {
+            QStringLiteral("[[unclosed_attr"),
+            QStringLiteral("int swallowedInHeader;")
+        }));
+        QVERIFY(vp.put(QStringLiteral("main.cpp"), {
+            QStringLiteral("#include \"h.h\""),
+            QStringLiteral("int parentAfterInclude[7];")
+        }));
+        CppPreprocessor::Session s;
+        QVERIFY(p.preprocessUnified(s, vp.path(QStringLiteral("main.cpp"))));
+        QCOMPARE(codeTexts(s.tokens), QStringList({
+            QStringLiteral("int"), QStringLiteral("parentAfterInclude"), QStringLiteral("["),
+            QStringLiteral("7"), QStringLiteral("]"), QStringLiteral(";")
+        }));
+        for (int i = 0; i < s.tokens.size(); ++i) {
+            const UnifiedToken &t = s.tokens.at(i);
+            if (t.kind == Kind::Operator
+                    && (t.text == QLatin1String("[") || t.text == QLatin1String("("))) {
+                QVERIFY(t.matchIndex > i && t.matchIndex < s.tokens.size());
+            }
+        }
+    }
+
+    {
+        VirtualProject vp;
+        QVERIFY(vp.init());
+        QVERIFY(vp.put(QStringLiteral("unclosed_attr.cpp"), {
+            QStringLiteral("int before;"),
+            QStringLiteral("__attribute__(("),
+            QStringLiteral("int afterUnclosed;")
+        }));
+        CppPreprocessor::Session s;
+        QVERIFY(p.preprocessUnified(s, vp.path(QStringLiteral("unclosed_attr.cpp"))));
+        QCOMPARE(codeTexts(s.tokens), QStringList({
+            QStringLiteral("int"), QStringLiteral("before"), QStringLiteral(";")
+        }));
+    }
+}
+
 void TestUnifiedDirectivePipeline::test_cross_file_and_file_end_pairs()
 {
     VirtualProject vp;

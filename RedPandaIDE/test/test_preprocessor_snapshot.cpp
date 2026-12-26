@@ -66,11 +66,10 @@ void pairTokens(QVector<UnifiedToken> &tokens)
 } // namespace
 
 PreprocessSnapshot TestPreprocessorSnapshot::snapshotFromSourceLines(
-        const QStringList &lines, bool skipExtensions)
+        const QStringList &lines)
 {
     SourceManager pool;
-    UnifiedSourceCursor cursor(pool, lines, QString(), SourcePosition{0, 0},
-                               {}, false, skipExtensions);
+    UnifiedSourceCursor cursor(pool, lines, QString());
     QVector<UnifiedToken> tokens;
     while (const UnifiedToken *t = cursor.nextToken())
         tokens.append(*t);
@@ -227,7 +226,25 @@ void TestPreprocessorSnapshot::test_attribute_and_extension_filtering()
         "__extension__ typedef int T;",
         "_Pragma(\"GCC diagnostic push\") int p;"
     };
-    const TokenSnapshot actual = snapshotFromSourceLines(lines, true).tokens;
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = QDir(dir.path()).absoluteFilePath(QStringLiteral("ext.cpp"));
+    {
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(lines.join(QLatin1Char('\n')).toUtf8());
+    }
+    CppPreprocessor pp;
+    CppPreprocessor::Session s;
+    QVERIFY(pp.preprocessUnified(s, path));
+    QVector<UnifiedToken> codeTokens;
+    for (const UnifiedToken &t : s.tokens) {
+        if (t.kind != CppTokenizer::TokenKind::FileBoundary
+                && t.kind != CppTokenizer::TokenKind::Preprocessor)
+            codeTokens.append(t);
+    }
+    pairTokens(codeTokens);
+    const TokenSnapshot actual = fromUnifiedBatch(codeTokens).tokens;
     QCOMPARE(codeTokenTexts(actual), QStringList({
         "int", "value", ";", "inline", "int", "f", "(", ")", ";",
         "int", "a", ";", "typedef", "int", "T", ";", "int", "p", ";"

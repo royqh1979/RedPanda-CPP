@@ -83,14 +83,12 @@ private:
 
 UnifiedSourceCursor::UnifiedSourceCursor(SourceManager &syntheticTexts, const QStringList &lines,
                                          const QString &fileName, SourcePosition start,
-                                         StopRequestedHandler stopRequested, bool directiveHeads,
-                                         bool skipExtensions)
+                                         StopRequestedHandler stopRequested, bool directiveHeads)
     : mSources(&syntheticTexts),
       mLines(&lines),
       mFileName(fileName),
       mStopRequested(std::move(stopRequested)),
       mDirectiveHeads(directiveHeads),
-      mSkipExtensions(skipExtensions),
       mLine(start.line),
       mCol(start.ch),
       mLogicalLine(start.line)
@@ -108,7 +106,7 @@ const UnifiedToken *UnifiedSourceCursor::nextToken()
         mHasPeeked = false;
         return &mCurrentToken;
     }
-    return nextFilteredTokenImpl() ? &mCurrentToken : nullptr;
+    return nextTokenImpl() ? &mCurrentToken : nullptr;
 }
 
 const UnifiedToken *UnifiedSourceCursor::peekToken()
@@ -116,7 +114,7 @@ const UnifiedToken *UnifiedSourceCursor::peekToken()
     if (mStopped)
         return nullptr;
     if (!mHasPeeked) {
-        if (!nextFilteredTokenImpl())
+        if (!nextTokenImpl())
             return nullptr;
         mHasPeeked = true;
     }
@@ -176,81 +174,6 @@ SourcePosition UnifiedSourceCursor::position() const
 bool UnifiedSourceCursor::stopped() const
 {
     return mStopped;
-}
-
-bool UnifiedSourceCursor::nextFilteredTokenImpl()
-{
-    if (mStopped || mEof)
-        return false;
-    while (nextTokenImpl()) {
-        if (!mSkipExtensions || !skipCurrentExtension())
-            return true;
-    }
-    return false;
-}
-
-bool UnifiedSourceCursor::skipCurrentExtension()
-{
-    using Kind = CppTokenizer::TokenKind;
-    QChar openChar, closeChar;
-    int depth = 0;
-    if (mCurrentToken.kind == Kind::Identifier) {
-        const QStringView text = mCurrentToken.text;
-        if (text == QLatin1String("__extension__"))
-            return true;
-        if (text == QLatin1String("__attribute__") || text == QLatin1String("__attribute")
-                || text == QLatin1String("alignas") || text == QLatin1String("_Pragma")) {
-            openChar = QLatin1Char('(');
-            closeChar = QLatin1Char(')');
-        } else {
-            return false;
-        }
-    } else if (mCurrentToken.kind == Kind::Operator
-               && mCurrentToken.text == QLatin1String("[")) {
-        openChar = QLatin1Char('[');
-        closeChar = QLatin1Char(']');
-        depth = 1;
-    } else {
-        return false;
-    }
-
-    const int savedLine = mLine, savedCol = mCol, savedLogicalLine = mLogicalLine;
-    const int savedLastTokenLogicalLine = mLastTokenLogicalLine;
-    const QString savedPendingText = mPendingText;
-    const bool savedPendingCanView = mPendingCanView;
-    const int savedPendingViewLine = mPendingViewLine;
-    const int savedPendingViewStart = mPendingViewStart;
-    const int savedPendingViewLength = mPendingViewLength;
-    const bool savedEof = mEof;
-
-    if (!skipInterTokenTrivia() || mLine >= mLines->size() || mEof
-            || mCol >= (*mLines)[mLine].size()
-            || (*mLines)[mLine].at(mCol) != openChar) {
-        mLine = savedLine;
-        mCol = savedCol;
-        mLogicalLine = savedLogicalLine;
-        mLastTokenLogicalLine = savedLastTokenLogicalLine;
-        mPendingText = savedPendingText;
-        mPendingCanView = savedPendingCanView;
-        mPendingViewLine = savedPendingViewLine;
-        mPendingViewStart = savedPendingViewStart;
-        mPendingViewLength = savedPendingViewLength;
-        mEof = savedEof;
-        return false;
-    }
-
-    while (nextTokenImpl()) {
-        if (mCurrentToken.kind == Kind::Operator && mCurrentToken.text.size() == 1) {
-            const QChar ch = mCurrentToken.text.at(0);
-            if (ch == openChar)
-                ++depth;
-            else if (ch == closeChar)
-                --depth;
-        }
-        if (depth == 0)
-            break;
-    }
-    return true;
 }
 
 bool UnifiedSourceCursor::nextTokenImpl()

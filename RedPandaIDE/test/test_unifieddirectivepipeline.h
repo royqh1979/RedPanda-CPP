@@ -33,6 +33,8 @@ private slots:
     void test_include_guards_and_pragma_once();
     void test_include_next_and_has_include();
     void test_compatibility_filter_and_pairing();
+    void test_directive_operands_not_extension_filtered();
+    void test_code_extension_filter_rollback();
     void test_cross_file_and_file_end_pairs();
     void test_freeze_has_no_generation_side_effects();
     void test_replay_hit_omits_subtree_and_restores_define();

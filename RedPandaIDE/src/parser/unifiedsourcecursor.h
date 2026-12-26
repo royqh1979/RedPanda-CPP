@@ -35,8 +35,7 @@ public:
 
     UnifiedSourceCursor(SourceManager &syntheticTexts, const QStringList &lines, const QString &fileName,
                         SourcePosition start = SourcePosition{0, 0},
-                        StopRequestedHandler stopRequested = {}, bool directiveHeads = false,
-                        bool skipExtensions = false);
+                        StopRequestedHandler stopRequested = {}, bool directiveHeads = false);
     UnifiedSourceCursor(const UnifiedSourceCursor &) = delete;
     UnifiedSourceCursor &operator=(const UnifiedSourceCursor &) = delete;
 
@@ -64,8 +63,6 @@ private:
     };
 
     bool nextTokenImpl();
-    bool nextFilteredTokenImpl();
-    bool skipCurrentExtension();
     bool skipInterTokenTrivia();
     int readLogicalUnitsOnLine(int line, int col, LogicalUnit *out, int maxOut) const;
     void advancePhysicalToUnitEnd(const LogicalUnit &lastUnit);
@@ -97,7 +94,6 @@ private:
     QString mFileName;
     StopRequestedHandler mStopRequested;
     bool mDirectiveHeads = false;
-    bool mSkipExtensions = false;
 
     int mLine = 0;
     int mCol = 0;
