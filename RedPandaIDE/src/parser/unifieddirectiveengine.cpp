@@ -357,15 +357,16 @@ void UnifiedDirectiveEngine::processDirective(UnifiedToken hashToken, int localL
 {
 
     FrameState &fs = *mFrames.back();
+    UnifiedSourceCursor *const lineCursor = fs.cursor.get();
     settleFrameFilter(fs);
     mSession.index = localLine;
 
     mDirectiveOperands.clear();
     QVector<UnifiedToken> &operands = mDirectiveOperands;
     const DirectiveCommand cmd = classifyDirective(hashToken.text.mid(1));
-    const bool branchTrueBefore = mOwner.getCurrentBranch(mSession)
+    const bool branchTrue = mOwner.getCurrentBranch(mSession)
             == CppPreprocessor::BranchResult::isTrue;
-    const bool skipDeadOperands = !branchTrueBefore
+    const bool skipDeadOperands = !branchTrue
             && (cmd == DirectiveCommand::If || cmd == DirectiveCommand::Ifdef
                 || cmd == DirectiveCommand::Ifndef || cmd == DirectiveCommand::Define
                 || cmd == DirectiveCommand::Undef || cmd == DirectiveCommand::Include
@@ -385,11 +386,7 @@ void UnifiedDirectiveEngine::processDirective(UnifiedToken hashToken, int localL
     if (current->guardClosed)
         current->contentAfterGuard = true;
 
-    if (cmd == DirectiveCommand::Unknown)
-        return;
-
     using BR = CppPreprocessor::BranchResult;
-    const bool branchTrue = mOwner.getCurrentBranch(mSession) == BR::isTrue;
     switch (cmd) {
     case DirectiveCommand::If:
         if (!branchTrue) {
@@ -411,7 +408,8 @@ void UnifiedDirectiveEngine::processDirective(UnifiedToken hashToken, int localL
                 mSession.includeStack.back()->guardBranchDepth = mSession.branchResults.count();
                 mSession.includeStack.back()->includeGuardToken = nameView.toString();
             }
-            bool defined = mSession.macroIndex.value(nameView, PDefine()) != nullptr
+            const quint32 nameHash = operands.isEmpty() ? 0 : operands.first().hash;
+            bool defined = (!operands.isEmpty() && mSession.macroIndex.valuePtr(nameView, nameHash) != nullptr)
                     || UnifiedConditionEvaluator::supportsConditionBuiltin(
                         mOwner.mParsingOptions.compilerType, nameView);
             if (isIfndef)
@@ -438,7 +436,8 @@ void UnifiedDirectiveEngine::processDirective(UnifiedToken hashToken, int localL
         } else {
             const QStringView nameView = operands.isEmpty()
                     ? QStringView() : operands.first().text;
-            bool defined = mSession.macroIndex.value(nameView, PDefine()) != nullptr;
+            const quint32 nameHash = operands.isEmpty() ? 0 : operands.first().hash;
+            bool defined = !operands.isEmpty() && mSession.macroIndex.valuePtr(nameView, nameHash) != nullptr;
             if (cmd == DirectiveCommand::Elifndef)
                 defined = !defined;
             mOwner.setCurrentBranch(mSession, defined ? BR::isTrue : BR::isFalse);
@@ -482,8 +481,10 @@ void UnifiedDirectiveEngine::processDirective(UnifiedToken hashToken, int localL
     }
 
     if (cmd != DirectiveCommand::Include && cmd != DirectiveCommand::IncludeNext
-            && cmd != DirectiveCommand::Pragma && cmd != DirectiveCommand::Undef)
+            && cmd != DirectiveCommand::Pragma && cmd != DirectiveCommand::Undef
+            && cmd != DirectiveCommand::Unknown)
         mSession.fileJustOpenned = false;
+    lineCursor->skipLogicalLine(localLine);
 }
 
 
@@ -491,6 +492,9 @@ void UnifiedDirectiveEngine::processCodeRun()
 {
     FrameState &fs = *mFrames.back();
     if (mOwner.getCurrentBranch(mSession) != CppPreprocessor::BranchResult::isTrue) {
+        PParsedFile activeFile = mSession.includeStack.back();
+        if (activeFile->guardClosed)
+            activeFile->contentAfterGuard = true;
         if (!fs.cursor->skipToDirective()) {
             if (!mOwner.stopRequested() && !mSession.restartRequested)
                 closeCurrentFrame();
@@ -789,17 +793,16 @@ void UnifiedDirectiveEngine::runActiveUndef(const QVector<UnifiedToken> &operand
                                             const UnifiedToken &hashToken)
 {
     const QStringView nameView = operands.isEmpty() ? QStringView() : operands.first().text;
-    const QString nameKey = QString::fromRawData(nameView.data(), static_cast<int>(nameView.size()));
-    PDefine define = mSession.defines.value(nameKey, PDefine());
-    if (define) {
-        mSession.defines.remove(nameKey);
+    const QString name = nameView.toString();
+    auto it = mSession.defines.find(name);
+    if (it != mSession.defines.end()) {
+        const PDefine define = it.value();
+        mSession.defines.erase(it);
         mSession.macroIndex.remove(nameView);
         PReplayOccurrence occurrence = mOwner.replayOccurrenceForFile(mSession);
         if (occurrence) {
-            occurrence->defines()->remove(nameKey);
-            // QHash::insert stores an implicitly shared key pointer, so the key
-            // must own its characters beyond this Session.
-            occurrence->undefines()->insert(nameView.toString(), define);
+            occurrence->defines()->remove(name);
+            occurrence->undefines()->insert(name, define);
         }
     }
 

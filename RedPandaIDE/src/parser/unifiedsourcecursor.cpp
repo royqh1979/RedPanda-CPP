@@ -121,41 +121,67 @@ const UnifiedToken *UnifiedSourceCursor::peekToken()
     return &mCurrentToken;
 }
 
+namespace {
+
+bool isBranchDirectiveText(QStringView rest)
+{
+    auto cmdEq = [rest](QStringView word) {
+        if (!rest.startsWith(word))
+            return false;
+        if (rest.size() == word.size())
+            return true;
+        const QChar c = rest.at(word.size());
+        return !(c.isLetterOrNumber() || c == QLatin1Char('_'));
+    };
+    return cmdEq(QStringView(QStringLiteral("if")))
+            || cmdEq(QStringView(QStringLiteral("ifdef")))
+            || cmdEq(QStringView(QStringLiteral("ifndef")))
+            || cmdEq(QStringView(QStringLiteral("elif")))
+            || cmdEq(QStringView(QStringLiteral("elifdef")))
+            || cmdEq(QStringView(QStringLiteral("elifndef")))
+            || cmdEq(QStringView(QStringLiteral("else")))
+            || cmdEq(QStringView(QStringLiteral("endif")));
+}
+
+} // namespace
+
 bool UnifiedSourceCursor::skipToDirective()
 {
+    // Skips non-active lines to logical line ends without emitting tokens into a stream;
+    // stops only at BOL conditional directives (#if/#ifdef/#ifndef/#elif/#else/#endif...).
     if (mHasPeeked) {
-        // Keep an already-peeked BOL '#' so the caller processes that directive next.
         if (mCurrentToken.kind == CppTokenizer::TokenKind::Preprocessor
-                && mCurrentToken.atBol)
+                && mCurrentToken.atBol
+                && isBranchDirectiveText(mCurrentToken.text.mid(1)))
             return true;
         mHasPeeked = false;
+        if (mLine < mLines->size() && !mEof)
+            skipLogicalLine(mLogicalLine);
     }
     while (!mStopped && !mEof) {
-        // Drop pending whitespace from previously skipped lines so it never leaks to next token.
         flushPendingToTrailing(mLine);
-        if (checkStopped())
-            return false;
-        if (!skipInterTokenTrivia())
-            return false;
-        if (mLine >= mLines->size() || mEof)
+        if (checkStopped() || !skipInterTokenTrivia() || mLine >= mLines->size() || mEof)
             return false;
         const QString &line = (*mLines)[mLine];
-        if (mCol < line.size() && line.at(mCol) == QLatin1Char('#') && mLogicalLine == mLine)
-            return true;
-        int end = line.size();
-        while (end > 0 && (line.at(end - 1) == QLatin1Char(' ')
-                           || line.at(end - 1) == QLatin1Char('\t')))
-            --end;
-        mCol = (end > 0 && mLine + 1 < mLines->size()
-                && line.at(end - 1) == QLatin1Char('\\'))
-                ? end - 1 : line.size();
+        if (mCol < line.size() && line.at(mCol) == QLatin1Char('#') && mLogicalLine == mLine) {
+            int p = mCol + 1;
+            while (p < line.size() && (line.at(p) == QLatin1Char(' ') || line.at(p) == QLatin1Char('\t')))
+                ++p;
+            if (isBranchDirectiveText(QStringView(line.constData() + p, line.size() - p)))
+                return true;
+        }
+        skipLogicalLine(mLogicalLine);
     }
     return false;
 }
 
 void UnifiedSourceCursor::skipLogicalLine(int logicalLine)
 {
-    mHasPeeked = false;
+    if (mHasPeeked) {
+        if (mLastTokenLogicalLine != logicalLine)
+            return;
+        mHasPeeked = false;
+    }
     while (!mEof && !mStopped && mLogicalLine == logicalLine) {
         if (!skipInterTokenTrivia())
             return;

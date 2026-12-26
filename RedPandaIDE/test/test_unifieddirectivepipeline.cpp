@@ -914,6 +914,75 @@ void TestUnifiedDirectivePipeline::test_code_extension_filter_rollback()
     }
 }
 
+void TestUnifiedDirectivePipeline::test_directive_end_skip_and_inactive_noncond_skip()
+{
+    CppPreprocessor p;
+    {
+        VirtualProject vp;
+        QVERIFY(vp.init());
+        QVERIFY(vp.put(QStringLiteral("main.cpp"), {
+            QStringLiteral("#define A 1"),
+            QStringLiteral("#define B 2"),
+            QStringLiteral("#if A"),
+            QStringLiteral("int inTrue = A;"),
+            QStringLiteral("#else extra tokens ignored"),
+            QStringLiteral("int neverInElse;"),
+            QStringLiteral("#endif /* multi-line comment after endif"),
+            QStringLiteral("   || __need_XXX was not defined before */"),
+            QStringLiteral("#pragma once extra tokens here"),
+            QStringLiteral("#undef A 123 + trailing tokens"),
+            QStringLiteral("int after = B;"),
+            QStringLiteral("#ifndef ALREADY_DEFINED"),
+            QStringLiteral("int inIfndef;"),
+            QStringLiteral("#endif"),
+            QStringLiteral("int endVal = AFTER_UNDEF_FALLBACK;")
+        }));
+        CppPreprocessor::Session s;
+        QVERIFY(p.preprocessUnified(s, vp.path(QStringLiteral("main.cpp"))));
+        QVERIFY(p.getDefine(s, QStringLiteral("A")) == nullptr);
+        QVERIFY(p.getDefine(s, QStringLiteral("B")) != nullptr);
+        QVERIFY(!codeTexts(s.tokens).contains(QStringLiteral("neverInElse")));
+        QVERIFY(!codeTexts(s.tokens).contains(QStringLiteral("__need_XXX")));
+        QCOMPARE(codeTexts(s.tokens), QStringList({
+            QStringLiteral("int"), QStringLiteral("inTrue"), QStringLiteral("="), QStringLiteral("1"), QStringLiteral(";"),
+            QStringLiteral("int"), QStringLiteral("after"), QStringLiteral("="), QStringLiteral("2"), QStringLiteral(";"),
+            QStringLiteral("int"), QStringLiteral("inIfndef"), QStringLiteral(";"),
+            QStringLiteral("int"), QStringLiteral("endVal"), QStringLiteral("="), QStringLiteral("AFTER_UNDEF_FALLBACK"), QStringLiteral(";")
+        }));
+    }
+
+    {
+        // Non-active branch: non-conditional directives (with weird trailing tokens/comments)
+        // are skipped without running handlers or producing #define display tokens;
+        // only conditional directives stop the skip so nested branches stay balanced.
+        VirtualProject vp2;
+        QVERIFY(vp2.init());
+        QVERIFY(vp2.put(QStringLiteral("dead.cpp"), {
+            QStringLiteral("#if 0"),
+            QStringLiteral("#define DEAD1"),
+            QStringLiteral("/* comment containing fake directives:"),
+            QStringLiteral("#define FAKE_IN_COMMENT 1"),
+            QStringLiteral("#endif"),
+            QStringLiteral("*/"),
+            QStringLiteral("#if 1"),
+            QStringLiteral("int innerNever;"),
+            QStringLiteral("#endif"),
+            QStringLiteral("#else"),
+            QStringLiteral("int outerElseReached;"),
+            QStringLiteral("#endif"),
+            QStringLiteral("int done = 5;")
+        }));
+        CppPreprocessor::Session s2;
+        QVERIFY(p.preprocessUnified(s2, vp2.path(QStringLiteral("dead.cpp"))));
+        QVERIFY(p.getDefine(s2, QStringLiteral("DEAD1")) == nullptr);
+        QVERIFY(p.getDefine(s2, QStringLiteral("FAKE_IN_COMMENT")) == nullptr);
+        QCOMPARE(codeTexts(s2.tokens), QStringList({
+            QStringLiteral("int"), QStringLiteral("outerElseReached"), QStringLiteral(";"),
+            QStringLiteral("int"), QStringLiteral("done"), QStringLiteral("="), QStringLiteral("5"), QStringLiteral(";")
+        }));
+    }
+}
+
 void TestUnifiedDirectivePipeline::test_cross_file_and_file_end_pairs()
 {
     VirtualProject vp;

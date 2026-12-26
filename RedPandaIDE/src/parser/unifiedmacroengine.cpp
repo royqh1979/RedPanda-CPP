@@ -1072,7 +1072,8 @@ void UnifiedMacroEngine::handleDefined(QVector<UnifiedToken> &out,
                                        QStringView whitespace, int floor)
 {
     const UnifiedToken *next = nextNonEolToken(floor);
-    QString name;
+    QStringView name;
+    quint32 nameHash = 0;
     bool ok = false;
     if (next != nullptr && isOperator(*next, QLatin1String("("))) {
         const UnifiedToken *ident = nextNonEolToken(floor);
@@ -1080,18 +1081,21 @@ void UnifiedMacroEngine::handleDefined(QVector<UnifiedToken> &out,
         ok = ident != nullptr && close != nullptr
                 && ident->kind == CppTokenizer::TokenKind::Identifier
                 && isOperator(*close, QLatin1String(")"));
-        if (ok)
-            name = ident->text.toString();
+        if (ok) {
+            name = ident->text;
+            nameHash = ident->hash;
+        }
     } else if (next != nullptr
                && next->kind == CppTokenizer::TokenKind::Identifier) {
-        name = next->text.toString();
+        name = next->text;
+        nameHash = next->hash;
         ok = true;
     }
 
     bool defined = false;
     if (ok) {
         defined = UnifiedConditionEvaluator::supportsConditionBuiltin(mCompilerType, name)
-                || lookupDefine(name) != nullptr;
+                || lookupDefine(name, nameHash) != nullptr;
     }
     out.append(makeNumberToken(ok && defined, whitespace));
 }
