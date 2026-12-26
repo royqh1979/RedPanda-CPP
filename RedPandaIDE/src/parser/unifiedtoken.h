@@ -23,6 +23,11 @@
 
 #include "cpptokenizer.h"
 
+inline quint32 unifiedIdentifierHash(QStringView view)
+{
+    return static_cast<quint32>(qHashBits(view.data(), static_cast<size_t>(view.size()) * sizeof(QChar)));
+}
+
 struct UnifiedToken {
     CppTokenizer::TokenKind kind = CppTokenizer::TokenKind::Operator;
     QStringView text;
@@ -32,6 +37,7 @@ struct UnifiedToken {
     QStringView leadingSpace;
     bool atBol = false;
     bool noExpand = false;
+    quint32 hash = 0;
 };
 
 struct UnifiedTokenCheckpoint {

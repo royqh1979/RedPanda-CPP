@@ -57,6 +57,7 @@ struct Define {
     QStringList paramNames; // parameter names in order ("..." for variadics)
     UnifiedReplacementList unifiedReplacement; // views into value
     SourcePosition sourcePosition;
+    int runtimePaintDepth = 0;
 };
 
 using PDefine = std::shared_ptr<Define>;
@@ -64,38 +65,59 @@ using PDefine = std::shared_ptr<Define>;
 using DefineMap = QHash<QString,PDefine>;
 using PDefineMap = std::shared_ptr<DefineMap>;
 
-// Simple single-threaded open-addressing map with QString keys and QStringView lookup.
+// Single-threaded fixed-capacity open-addressing map with stable slot addresses.
 template <typename T>
 class QStringViewHashMap
 {
 public:
+    struct Slot {
+        QString key;
+        T value = T();
+        quint32 hash = 0;
+        int state = 0; // 0 empty, 1 used, 2 tombstone (key bound to slot)
+    };
+
+    explicit QStringViewHashMap(int fixedCapacity)
+    {
+        int cap = 16;
+        while (cap < fixedCapacity)
+            cap <<= 1;
+        mCapacity = cap;
+        mSlots.reserve(static_cast<size_t>(cap));
+    }
+
+    QStringViewHashMap(const QStringViewHashMap &) = delete;
+    QStringViewHashMap &operator=(const QStringViewHashMap &) = delete;
+    QStringViewHashMap(QStringViewHashMap &&) noexcept = default;
+    QStringViewHashMap &operator=(QStringViewHashMap &&) noexcept = default;
+
+    static quint32 hashKey(QStringView view)
+    {
+        return unifiedIdentifierHash(view);
+    }
+
     void insert(const QString &key, const T &value)
     {
-        if (mSlots.empty() || (mSize + mTombstones + 1) * 10 >= static_cast<int>(mSlots.size()) * 7) {
-            const int target = mSlots.empty() ? 16 : static_cast<int>(mSlots.size()) * 2;
-            rehash(target);
-        }
         const quint32 h = hashKey(QStringView(key));
-        const size_t mask = mSlots.size() - 1;
+        const size_t mask = static_cast<size_t>(mCapacity - 1);
         size_t i = h & mask;
-        size_t firstTomb = mSlots.size();
-        while (true) {
+        for (int n = 0; n < mCapacity; ++n) {
+            if (i >= mSlots.size())
+                mSlots.resize(i + 1);
             Slot &s = mSlots[i];
             if (s.state == 0) {
-                const size_t pos = firstTomb != mSlots.size() ? firstTomb : i;
-                if (mSlots[pos].state == 2)
-                    --mTombstones;
-                mSlots[pos].key = key;
-                mSlots[pos].value = value;
-                mSlots[pos].hash = h;
-                mSlots[pos].state = 1;
+                s.key = key;
+                s.value = value;
+                s.hash = h;
+                s.state = 1;
                 ++mSize;
                 return;
             }
-            if (s.state == 2) {
-                if (firstTomb == mSlots.size())
-                    firstTomb = i;
-            } else if (s.hash == h && s.key == key) {
+            if (s.hash == h && s.key == key) {
+                if (s.state == 2) {
+                    s.state = 1;
+                    ++mSize;
+                }
                 s.value = value;
                 return;
             }
@@ -105,14 +127,20 @@ public:
 
     T value(const QString &key, const T &defaultValue = T()) const
     {
-        const int idx = findIndex(key, hashKey(QStringView(key)));
-        return idx >= 0 ? mSlots[idx].value : defaultValue;
+        const T *ptr = valuePtr(key, hashKey(QStringView(key)));
+        return ptr ? *ptr : defaultValue;
     }
 
     T value(QStringView key, const T &defaultValue = T()) const
     {
-        const int idx = findIndex(key, hashKey(key));
-        return idx >= 0 ? mSlots[idx].value : defaultValue;
+        const T *ptr = valuePtr(key, hashKey(key));
+        return ptr ? *ptr : defaultValue;
+    }
+
+    const T *valuePtr(QStringView key, quint32 h) const
+    {
+        const int idx = findIndex(key, h);
+        return idx >= 0 ? &mSlots[idx].value : nullptr;
     }
 
     bool contains(const QString &key) const
@@ -140,39 +168,30 @@ public:
 
     void clear()
     {
-        mSlots.clear();
+        for (Slot &s : mSlots) {
+            s.value = T();
+            s.key.clear();
+            s.hash = 0;
+            s.state = 0;
+        }
         mSize = 0;
-        mTombstones = 0;
     }
 
 private:
-    struct Slot {
-        QString key;
-        T value = T();
-        quint32 hash = 0;
-        int state = 0; // 0 empty, 1 used, 2 tombstone
-    };
-
-    static quint32 hashKey(QStringView view)
-    {
-        return static_cast<quint32>(qHashBits(view.data(), static_cast<size_t>(view.size()) * sizeof(QChar)));
-    }
-
     template <typename Q>
     int findIndex(const Q &key, quint32 h) const
     {
-        if (mSlots.empty())
-            return -1;
-        const size_t mask = mSlots.size() - 1;
+        const size_t mask = static_cast<size_t>(mCapacity - 1);
         size_t i = h & mask;
-        while (true) {
-            const Slot &s = mSlots[i];
-            if (s.state == 0)
+        for (int n = 0; n < mCapacity; ++n) {
+            if (i >= mSlots.size() || mSlots[i].state == 0)
                 return -1;
+            const Slot &s = mSlots[i];
             if (s.state == 1 && s.hash == h && s.key == key)
                 return static_cast<int>(i);
             i = (i + 1) & mask;
         }
+        return -1;
     }
 
     template <typename Q>
@@ -183,37 +202,14 @@ private:
             return false;
         Slot &s = mSlots[idx];
         s.value = T();
-        s.key.clear();
         s.state = 2;
         --mSize;
-        ++mTombstones;
-        if (mTombstones > 32 && mTombstones > mSize)
-            rehash(static_cast<int>(mSlots.size()));
         return true;
     }
 
-    void rehash(int requestedCap)
-    {
-        int cap = 16;
-        while (cap < requestedCap)
-            cap <<= 1;
-        std::vector<Slot> next(static_cast<size_t>(cap));
-        const size_t mask = next.size() - 1;
-        for (Slot &s : mSlots) {
-            if (s.state != 1)
-                continue;
-            size_t i = s.hash & mask;
-            while (next[i].state == 1)
-                i = (i + 1) & mask;
-            next[i] = std::move(s);
-        }
-        mSlots.swap(next);
-        mTombstones = 0;
-    }
-
     std::vector<Slot> mSlots;
+    int mCapacity = 0;
     int mSize = 0;
-    int mTombstones = 0;
 };
 
 enum class KeywordType {

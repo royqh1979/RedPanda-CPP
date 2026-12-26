@@ -146,7 +146,7 @@ private:
         QList<PParsedFile> includeStack;
         QList<BranchResult> branchResults;
         DefineMap defines;
-        QStringViewHashMap<PDefine> macroIndex; // view-keyed lookup index for Unified macro expansion
+        QStringViewHashMap<PDefine> macroIndex{65536}; // view-keyed lookup index for Unified macro expansion
         QSet<QString> processed;
         qint64 scannedIncludeCount = 0;
         bool fileJustOpenned = false;

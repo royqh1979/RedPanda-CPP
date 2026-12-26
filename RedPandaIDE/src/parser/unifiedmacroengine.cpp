@@ -141,8 +141,9 @@ bool isOperator(const UnifiedToken &t, QLatin1String text)
 
 } // namespace
 
-UnifiedMacroEngine::UnifiedMacroEngine(SourceManager &syntheticTexts, DefineLookup lookup)
-    : mPool(&syntheticTexts), mLookup(std::move(lookup))
+UnifiedMacroEngine::UnifiedMacroEngine(SourceManager &syntheticTexts, DefineLookup lookup,
+                                       const QStringViewHashMap<PDefine> *macroIndex)
+    : mPool(&syntheticTexts), mLookup(std::move(lookup)), mMacroIndex(macroIndex)
 {
 }
 
@@ -301,17 +302,17 @@ void UnifiedMacroEngine::compileDefine(const PDefine &define)
 }
 
 void UnifiedMacroEngine::pushRefFrame(const QVector<UnifiedToken> &tokens, bool inputLines,
-                                      bool fromMacro, const Define *paint)
+                                      bool fromMacro, Define *paint)
 {
     if (paint)
-        mActiveCounts[paint] += 1;
+        ++paint->runtimePaintDepth;
     mFrames.append(Frame{tokens.constData(), tokens.size(), 0, fromMacro, inputLines, paint});
 }
 
-void UnifiedMacroEngine::pushOwnedFrame(QVector<UnifiedToken> items, bool fromMacro, const Define *paint)
+void UnifiedMacroEngine::pushOwnedFrame(QVector<UnifiedToken> items, bool fromMacro, Define *paint)
 {
     if (paint)
-        mActiveCounts[paint] += 1;
+        ++paint->runtimePaintDepth;
     mTokenArena.emplace_back(std::move(items));
     const QVector<UnifiedToken> &stored = mTokenArena.back();
     mFrames.append(Frame{stored.constData(), stored.size(), 0, fromMacro, false, paint});
@@ -321,17 +322,10 @@ void UnifiedMacroEngine::popFrame()
 {
     if (mFrames.isEmpty())
         return;
-    const Define *paint = mFrames.last().paint;
+    Define *paint = mFrames.last().paint;
     mFrames.removeLast();
-    if (paint) {
-        auto it = mActiveCounts.find(paint);
-        if (it != mActiveCounts.end()) {
-            if (*it <= 1)
-                mActiveCounts.erase(it);
-            else
-                --(*it);
-        }
-    }
+    if (paint && paint->runtimePaintDepth > 0)
+        --paint->runtimePaintDepth;
 }
 
 void UnifiedMacroEngine::popFramesTo(int floor)
@@ -392,19 +386,22 @@ const UnifiedReplacementList &UnifiedMacroEngine::replacementFor(const PDefine &
     return mPooledReplacements.insert(define.get(), std::move(pooled)).value().entries;
 }
 
-PDefine UnifiedMacroEngine::lookupDefine(QStringView name)
+const PDefine *UnifiedMacroEngine::lookupDefine(QStringView name, quint32 hash)
 {
 #ifdef REDPANDA_PARSER_TEST
     ++sMacroLookupCount;
 #endif
+    if (mMacroIndex)
+        return mMacroIndex->valuePtr(name, hash ? hash : unifiedIdentifierHash(name));
     if (!mLookup)
-        return PDefine();
-    return mLookup(name);
+        return nullptr;
+    mLookupScratch = mLookup(name);
+    return mLookupScratch ? &mLookupScratch : nullptr;
 }
 
 bool UnifiedMacroEngine::isPainted(const Define *define) const
 {
-    return define && mActiveCounts.value(define, 0) > 0;
+    return define && define->runtimePaintDepth > 0;
 }
 
 static QStringView concatIntoArena(SourceManager &pool, QStringView a, QStringView b)
@@ -525,7 +522,8 @@ void UnifiedMacroEngine::processToken(const UnifiedToken &token,
         }
     }
 
-    PDefine define = lookupDefine(token.text);
+    const PDefine *found = lookupDefine(token.text, token.hash);
+    PDefine define = found ? *found : PDefine();
     if (define && !token.noExpand && !isPainted(define.get())) {
         if (define->args.isEmpty()) {
             const UnifiedReplacementList &repl = replacementFor(define);
@@ -888,6 +886,8 @@ UnifiedToken UnifiedMacroEngine::mergeTokens(const UnifiedToken &first,
         token.kind = CppTokenizer::TokenKind::Operator;
         token.text = mPool->storeSyntheticText(merged);
     }
+    if (token.kind == CppTokenizer::TokenKind::Identifier)
+        token.hash = unifiedIdentifierHash(token.text);
     return token;
 }
 

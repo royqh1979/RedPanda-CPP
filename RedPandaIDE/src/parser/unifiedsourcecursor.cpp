@@ -951,6 +951,7 @@ bool UnifiedSourceCursor::finishToken(CppTokenizer::TokenKind kind,
     mCurrentToken.atBol = ts.logicalLine != mLastTokenLogicalLine;
     mCurrentToken.matchIndex = -1;
     mCurrentToken.noExpand = false;
+    mCurrentToken.hash = kind == CppTokenizer::TokenKind::Identifier ? unifiedIdentifierHash(spelling) : 0;
     mLastTokenLogicalLine = ts.logicalLine;
     return true;
 }

@@ -247,7 +247,7 @@ UnifiedDirectiveEngine::UnifiedDirectiveEngine(CppPreprocessor &owner,
       mSession(session),
       mMacroEngine(session.tokenPool, [this](QStringView name) -> PDefine {
           return mSession.macroIndex.value(name, PDefine());
-      })
+      }, &session.macroIndex)
 {
     mMacroEngine.setCompilerType(mOwner.mParsingOptions.compilerType);
     mMacroEngine.setHasIncludeHandler(

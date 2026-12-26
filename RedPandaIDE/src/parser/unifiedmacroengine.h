@@ -40,7 +40,8 @@ public:
     using DefineLookup = std::function<PDefine(QStringView)>;
     using HasIncludeOperand = std::function<bool(const QVector<UnifiedToken> &, bool)>;
 
-    UnifiedMacroEngine(SourceManager &syntheticTexts, DefineLookup lookup);
+    UnifiedMacroEngine(SourceManager &syntheticTexts, DefineLookup lookup,
+                       const QStringViewHashMap<PDefine> *macroIndex = nullptr);
 
     static QStringList splitParameterCells(const QVector<UnifiedToken> &tokens);
     static void compileDefine(const PDefine &define);
@@ -68,20 +69,20 @@ private:
         int pos = 0;
         bool fromMacro = false;
         bool inputLines = false;
-        const Define *paint = nullptr;
+        Define *paint = nullptr;
     };
 
     QVector<UnifiedToken> expandSequence(QVector<UnifiedToken> tokens);
 
     void pushRefFrame(const QVector<UnifiedToken> &tokens, bool inputLines, bool fromMacro,
-                      const Define *paint = nullptr);
-    void pushOwnedFrame(QVector<UnifiedToken> items, bool fromMacro, const Define *paint);
+                      Define *paint = nullptr);
+    void pushOwnedFrame(QVector<UnifiedToken> items, bool fromMacro, Define *paint);
     void popFrame();
     void popFramesTo(int floor);
     const UnifiedToken *nextItem(int floor, bool *crossedEol = nullptr, bool *itemFromMacro = nullptr);
     const UnifiedToken *nextNonEolToken(int floor);
 
-    PDefine lookupDefine(QStringView name);
+    const PDefine *lookupDefine(QStringView name, quint32 hash = 0);
     bool isPainted(const Define *define) const;
     void appendWithPendingWs(QVector<UnifiedToken> &out, const UnifiedToken &token,
                              QString &pendingWhitespace, int posChShift = 0);
@@ -120,11 +121,12 @@ private:
 
     SourceManager *mPool;
     DefineLookup mLookup;
+    const QStringViewHashMap<PDefine> *mMacroIndex = nullptr;
+    PDefine mLookupScratch;
     HasIncludeOperand mHasIncludeHandler;
     QVector<Frame> mFrames;
     std::deque<QVector<UnifiedToken>> mTokenArena;
     int mPublicCallDepth = 0;
-    QHash<const Define *, int> mActiveCounts;
     struct PooledReplacement {
         PDefine define;
         UnifiedReplacementList entries;

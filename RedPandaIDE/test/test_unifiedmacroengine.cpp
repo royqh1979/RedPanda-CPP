@@ -605,6 +605,34 @@ void TestUnifiedMacroEngine::test_lookup_counts_and_define_lifetime()
     QVERIFY(!hard->unifiedReplacement.isEmpty());
 }
 
+void TestUnifiedMacroEngine::test_precomputed_hash_index_lookup()
+{
+    QStringViewHashMap<PDefine> index(1024);
+    PDefine obj = makeDef(QStringLiteral("BASE"), QString(), QStringLiteral("7"));
+    PDefine fn = makeDef(QStringLiteral("TWICE"), QStringLiteral("(x)"), QStringLiteral("(x) + (x)"));
+    index.insert(obj->name, obj);
+    index.insert(fn->name, fn);
+
+    QVector<UnifiedToken> input = lexLine(QStringLiteral("BASE TWICE(BASE) missing"));
+    for (const UnifiedToken &t : input) {
+        if (t.kind == CppTokenizer::TokenKind::Identifier)
+            QCOMPARE(t.hash, unifiedIdentifierHash(t.text));
+    }
+
+    bool callbackUsed = false;
+    UnifiedMacroEngine engine(testPool(), [&callbackUsed](QStringView) -> PDefine {
+        callbackUsed = true;
+        return PDefine();
+    }, &index);
+    const QVector<UnifiedToken> out = engine.expandTokens(input);
+    QCOMPARE(texts(out), QStringList({
+        QStringLiteral("7"), QStringLiteral("("), QStringLiteral("7"), QStringLiteral(")"),
+        QStringLiteral("+"), QStringLiteral("("), QStringLiteral("7"), QStringLiteral(")"),
+        QStringLiteral("missing")
+    }));
+    QVERIFY(!callbackUsed);
+}
+
 void TestUnifiedMacroEngine::test_condition_token_stream()
 {
     DefineMap defs{

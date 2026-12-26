@@ -430,9 +430,34 @@ void TestUnifiedTokenModel::test_boundary_metadata_and_whitespace_uniqueness()
     QCOMPARE(boundaryCount, 3);
 }
 
+void TestUnifiedTokenModel::test_string_view_hash_map_stable_slots()
+{
+    QStringViewHashMap<int> map(1024);
+    map.insert(QStringLiteral("alpha"), 1);
+    map.insert(QStringLiteral("beta"), 2);
+    const int *betaPtr = map.valuePtr(QStringView(QStringLiteral("beta")), QStringViewHashMap<int>::hashKey(QStringLiteral("beta")));
+    QVERIFY(betaPtr != nullptr);
+    const int *alphaPtr = map.valuePtr(QStringView(QStringLiteral("alpha")), QStringViewHashMap<int>::hashKey(QStringLiteral("alpha")));
+    QVERIFY(alphaPtr != nullptr);
+    QCOMPARE(*alphaPtr, 1);
+
+    for (int i = 0; i < 600; ++i)
+        map.insert(QStringLiteral("k%1").arg(i), i);
+    QVERIFY(map.remove(QStringLiteral("beta")));
+    QCOMPARE(map.value(QStringLiteral("beta"), -1), -1);
+
+    const int *alphaPtr2 = map.valuePtr(QStringView(QStringLiteral("alpha")), QStringViewHashMap<int>::hashKey(QStringLiteral("alpha")));
+    QCOMPARE(alphaPtr2, alphaPtr);
+    QCOMPARE(*alphaPtr, 1);
+
+    map.insert(QStringLiteral("beta"), 42);
+    QCOMPARE(map.value(QStringLiteral("beta"), -1), 42);
+    QCOMPARE(map.valuePtr(QStringView(QStringLiteral("beta")), QStringViewHashMap<int>::hashKey(QStringLiteral("beta"))), betaPtr);
+}
+
 void TestUnifiedTokenModel::test_string_view_hash_map()
 {
-    QStringViewHashMap<int> map;
+    QStringViewHashMap<int> map(4096);
     QVERIFY(map.isEmpty());
     map.insert(QStringLiteral("alpha"), 1);
     map.insert(QStringLiteral("beta"), 2);

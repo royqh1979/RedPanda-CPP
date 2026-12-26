@@ -36,6 +36,7 @@ private slots:
     void test_argument_collection_and_mismatch();
     void test_argument_preexpansion_counts();
     void test_lookup_counts_and_define_lifetime();
+    void test_precomputed_hash_index_lookup();
     void test_condition_token_stream();
     void test_condition_short_circuit_and_characters();
     void test_condition_builtins();
