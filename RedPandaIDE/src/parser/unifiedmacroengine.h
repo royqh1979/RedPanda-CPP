@@ -44,7 +44,7 @@ public:
                        const QStringViewHashMap<PDefine> *macroIndex = nullptr);
 
     static QStringList splitParameterCells(const QVector<UnifiedToken> &tokens);
-    static void compileDefine(const PDefine &define);
+    static void compileReplacementList(const PDefine &define);
 
     QVector<UnifiedToken> expandTokens(QVector<UnifiedToken> tokens);
     QVector<UnifiedToken> expandConditionTokens(const QVector<UnifiedToken> &tokens);
@@ -98,7 +98,7 @@ private:
         int pos = 0;
         bool fromMacro = false;
         bool inputLines = false;
-        Define *paint = nullptr;
+        Define *expandingMacro = nullptr;
         const TokenBlock *curBlock = nullptr;
         int blockPos = 0;
     };
@@ -106,24 +106,24 @@ private:
     QVector<UnifiedToken> expandSequence(QVector<UnifiedToken> tokens);
 
     void pushRefFrame(const QVector<UnifiedToken> &tokens, bool inputLines, bool fromMacro,
-                      Define *paint = nullptr);
-    void pushArenaFrame(const ArenaBuilder &b, bool fromMacro, Define *paint);
+                      Define *expandingMacro = nullptr);
+    void pushArenaFrame(const ArenaBuilder &b, bool fromMacro, Define *expandingMacro);
     void popFrame();
-    void popFramesTo(int floor);
-    const UnifiedToken *nextItem(int floor, bool *crossedEol = nullptr, bool *itemFromMacro = nullptr);
+    void popFramesTo(int baseFrameDepth);
+    const UnifiedToken *nextFromFrames(int baseFrameDepth, bool *crossedEol = nullptr, bool *itemFromMacro = nullptr);
 
     const PDefine *lookupDefine(QStringView name, quint32 hash = 0);
-    bool isPainted(const Define *define) const;
+    bool hasActiveExpansion(const Define *define) const;
     void appendWithPendingWs(QVector<UnifiedToken> &out, const UnifiedToken &token,
                              QString &pendingWhitespace, int posChShift = 0);
 
-    void processToken(const UnifiedToken &token, QVector<UnifiedToken> &out,
-                      QString &pendingWhitespace, int floor, bool fromMacro);
+    void expandOrEmitToken(const UnifiedToken &token, QVector<UnifiedToken> &out,
+                      QString &pendingWhitespace, int baseFrameDepth, bool fromMacro);
     void expandFunctionLike(const UnifiedToken &openParen,
                             const UnifiedToken &nameToken,
                             const PDefine &define,
                             QVector<UnifiedToken> &out,
-                            QString &pendingWhitespace, int floor,
+                            QString &pendingWhitespace, int baseFrameDepth,
                             bool fromMacro);
     struct ArgRange {
         int from = 0;
@@ -131,10 +131,10 @@ private:
         bool isEmpty() const { return from == to; }
     };
     bool collectArgs(QVector<UnifiedToken> &collected,
-                     QVector<ArgRange> &args, int floor);
+                     QVector<ArgRange> &args, int baseFrameDepth);
     bool argumentCountMatches(const PDefine &define,
                               const QVector<ArgRange> &args) const;
-    ArenaBuilder substitute(const PDefine &define,
+    ArenaBuilder buildFunctionReplacement(const PDefine &define,
                             const QVector<UnifiedToken> &collected,
                             const QVector<ArgRange> &args,
                             const QString &callFileName,
@@ -146,10 +146,10 @@ private:
     QStringView stringizeToArena(const QVector<UnifiedToken> &tokens, int from, int to) const;
 
     UnifiedToken makeNumberToken(bool one, QStringView ws);
-    void handleDefined(QVector<UnifiedToken> &out, QStringView whitespace, int floor);
-    void handleHasInclude(QVector<UnifiedToken> &out, QStringView whitespace, bool includeNext, int floor);
-    void handleHasBuiltin(QVector<UnifiedToken> &out, QStringView whitespace, int floor);
-    void handleZeroConditionFunction(QVector<UnifiedToken> &out, QStringView whitespace, int floor);
+    void handleDefined(QVector<UnifiedToken> &out, QStringView whitespace, int baseFrameDepth);
+    void handleHasInclude(QVector<UnifiedToken> &out, QStringView whitespace, bool includeNext, int baseFrameDepth);
+    void handleHasBuiltin(QVector<UnifiedToken> &out, QStringView whitespace, int baseFrameDepth);
+    void handleZeroConditionFunction(QVector<UnifiedToken> &out, QStringView whitespace, int baseFrameDepth);
 
     SourceManager *mPool;
     DefineLookup mLookup;
@@ -188,7 +188,7 @@ private:
     void pumpUntilBuffered() const;
 
     UnifiedMacroEngine *mEngine;
-    int mFloor = 0;
+    int mBaseFrameDepth = 0;
     bool mSavedConditionMode = false;
     QVector<UnifiedToken> mInputTokens;
     mutable QVector<UnifiedToken> mOut;

@@ -276,30 +276,33 @@ void UnifiedDirectiveEngine::run()
         return;
 
     mSession.tokens.reserve(600000);
-    pushFrameState(mSession.includeStack.back());
+    pushFileFrame(mSession.includeStack.back());
     emitRootEnter();
 
     while (!mSession.includeStack.isEmpty() && !mSession.restartRequested
            && !mOwner.stopRequested()) {
-        if (mFrames.empty()
-                || mSession.includeStack.back() != mFrames.back()->parsedFile)
+        if (mFileFrames.empty()
+                || mSession.includeStack.back() != mFileFrames.back()->parsedFile)
             break;
-        processCodeRun();
+        if (mOwner.topBranchResult(mSession) == CppPreprocessor::BranchResult::Active)
+            emitActiveCodeSegment();
+        else
+            skipInactiveBranchSegment();
     }
-    for (auto &frame : mFrames)
+    for (auto &frame : mFileFrames)
         settleFrameFilter(*frame);
     finishTokenPairing();
 }
 
-void UnifiedDirectiveEngine::pushFrameState(const PParsedFile &parsedFile)
+void UnifiedDirectiveEngine::pushFileFrame(const PParsedFile &parsedFile)
 {
-    std::unique_ptr<FrameState> state = std::make_unique<FrameState>();
+    std::unique_ptr<FileFrame> state = std::make_unique<FileFrame>();
     state->parsedFile = parsedFile;
     state->cursor = std::make_unique<UnifiedSourceCursor>(
                 mSession.tokenPool, state->parsedFile->buffer, parsedFile->fileName,
                 SourcePosition{0, 0},
                 [this]() { return mOwner.stopRequested() || mSession.restartRequested; }, true);
-    mFrames.push_back(std::move(state));
+    mFileFrames.push_back(std::move(state));
 }
 
 void UnifiedDirectiveEngine::emitRootEnter()
@@ -311,8 +314,8 @@ void UnifiedDirectiveEngine::emitRootEnter()
 void UnifiedDirectiveEngine::appendBoundaryToken(
         const QString &targetFileName, int targetLine)
 {
-    if (!mFrames.empty())
-        settleFrameFilter(*mFrames.back());
+    if (!mFileFrames.empty())
+        settleFrameFilter(*mFileFrames.back());
     UnifiedToken token;
     token.kind = Kind::FileBoundary;
     token.text = QStringView(spaceString());
@@ -323,11 +326,11 @@ void UnifiedDirectiveEngine::appendBoundaryToken(
     appendToken(token);
 }
 
-void UnifiedDirectiveEngine::closeCurrentFrame()
+void UnifiedDirectiveEngine::closeCurrentFileFrame()
 {
-    if (!mFrames.empty())
-        settleFrameFilter(*mFrames.back());
-    mFrames.pop_back();
+    if (!mFileFrames.empty())
+        settleFrameFilter(*mFileFrames.back());
+    mFileFrames.pop_back();
     mOwner.closeInclude(mSession);
 
     if (mSession.includeStack.isEmpty() || mSession.restartRequested
@@ -335,7 +338,7 @@ void UnifiedDirectiveEngine::closeCurrentFrame()
         return;
 
     PParsedFile parent = mSession.includeStack.back();
-    appendBoundaryToken(parent->fileName, parent->index + 1);
+    appendBoundaryToken(parent->fileName, parent->parentIncludeLogicalLine + 1);
 }
 
 
@@ -353,19 +356,19 @@ bool UnifiedDirectiveEngine::isDirectiveStart(const UnifiedToken &token) const
     return token.kind == Kind::Preprocessor && token.atBol;
 }
 
-void UnifiedDirectiveEngine::processDirective(UnifiedToken hashToken, int localLine)
+void UnifiedDirectiveEngine::processDirective(UnifiedToken directiveHead, int directiveLogicalLine)
 {
 
-    FrameState &fs = *mFrames.back();
+    FileFrame &fs = *mFileFrames.back();
     UnifiedSourceCursor *const lineCursor = fs.cursor.get();
     settleFrameFilter(fs);
-    mSession.index = localLine;
+    mSession.currentDirectiveLogicalLine = directiveLogicalLine;
 
     mDirectiveOperands.clear();
     QVector<UnifiedToken> &operands = mDirectiveOperands;
-    const DirectiveCommand cmd = classifyDirective(hashToken.text.mid(1));
-    const bool branchTrue = mOwner.getCurrentBranch(mSession)
-            == CppPreprocessor::BranchResult::isTrue;
+    const DirectiveCommand cmd = classifyDirective(directiveHead.text.mid(1));
+    const bool branchTrue = mOwner.topBranchResult(mSession)
+            == CppPreprocessor::BranchResult::Active;
     const bool skipDeadOperands = !branchTrue
             && (cmd == DirectiveCommand::If || cmd == DirectiveCommand::Ifdef
                 || cmd == DirectiveCommand::Ifndef || cmd == DirectiveCommand::Define
@@ -375,10 +378,10 @@ void UnifiedDirectiveEngine::processDirective(UnifiedToken hashToken, int localL
             || cmd == DirectiveCommand::Define || cmd == DirectiveCommand::Include
             || cmd == DirectiveCommand::IncludeNext;
     if (skipDeadOperands) {
-        fs.cursor->skipLogicalLine(localLine);
+        fs.cursor->skipRestOfLogicalLine(directiveLogicalLine);
     } else if (allOperands) {
         while (const UnifiedToken *peek = fs.cursor->peekToken()) {
-            if (fs.cursor->tokenLogicalLine() != localLine)
+            if (fs.cursor->lastTokenLogicalLine() != directiveLogicalLine)
                 break;
             operands.append(*peek);
             fs.cursor->nextToken();
@@ -387,7 +390,7 @@ void UnifiedDirectiveEngine::processDirective(UnifiedToken hashToken, int localL
                || cmd == DirectiveCommand::Ifdef || cmd == DirectiveCommand::Ifndef
                || cmd == DirectiveCommand::Elifdef || cmd == DirectiveCommand::Elifndef) {
         if (const UnifiedToken *peek = fs.cursor->peekToken()) {
-            if (fs.cursor->tokenLogicalLine() == localLine) {
+            if (fs.cursor->lastTokenLogicalLine() == directiveLogicalLine) {
                 operands.append(*peek);
                 fs.cursor->nextToken();
             }
@@ -402,23 +405,23 @@ void UnifiedDirectiveEngine::processDirective(UnifiedToken hashToken, int localL
     switch (cmd) {
     case DirectiveCommand::If:
         if (!branchTrue) {
-            mOwner.setCurrentBranch(mSession, BR::parentIsFalse);
+            mOwner.pushBranchResult(mSession, BR::ParentInactive);
         } else {
             const bool result = evaluateCondition(operands);
-            mOwner.setCurrentBranch(mSession, result ? BR::isTrue : BR::isFalse);
+            mOwner.pushBranchResult(mSession, result ? BR::Active : BR::False);
         }
         break;
     case DirectiveCommand::Ifdef:
     case DirectiveCommand::Ifndef:
         if (!branchTrue) {
-            mOwner.setCurrentBranch(mSession, BR::parentIsFalse);
+            mOwner.pushBranchResult(mSession, BR::ParentInactive);
         } else {
             const QStringView nameView = operands.isEmpty()
                     ? QStringView() : operands.first().text;
             const bool isIfndef = cmd == DirectiveCommand::Ifndef;
-            if (isIfndef && mSession.fileJustOpenned) {
-                mSession.includeStack.back()->guardBranchDepth = mSession.branchResults.count();
-                mSession.includeStack.back()->includeGuardToken = nameView.toString();
+            if (isIfndef && mSession.canStillSetIncludeGuard) {
+                mSession.includeStack.back()->guardBranchDepth = mSession.branchResultStack.count();
+                mSession.includeStack.back()->includeGuardMacroName = nameView.toString();
             }
             const quint32 nameHash = operands.isEmpty() ? 0 : operands.first().hash;
             bool defined = (!operands.isEmpty() && mSession.macroIndex.valuePtr(nameView, nameHash) != nullptr)
@@ -426,7 +429,7 @@ void UnifiedDirectiveEngine::processDirective(UnifiedToken hashToken, int localL
                         mOwner.mParsingOptions.compilerType, nameView);
             if (isIfndef)
                 defined = !defined;
-            mOwner.setCurrentBranch(mSession, defined ? BR::isTrue : BR::isFalse);
+            mOwner.pushBranchResult(mSession, defined ? BR::Active : BR::False);
         }
         break;
     case DirectiveCommand::Elif:
@@ -435,16 +438,16 @@ void UnifiedDirectiveEngine::processDirective(UnifiedToken hashToken, int localL
         const bool simpleElif = cmd == DirectiveCommand::Elif;
         if (!simpleElif && !mOwner.mParsingOptions.supportsCppStandard(CppVersion::Cpp23))
             break;
-        const BR oldResult = mOwner.getCurrentBranch(mSession);
-        mOwner.removeCurrentBranch(mSession);
+        const BR oldResult = mOwner.topBranchResult(mSession);
+        mOwner.popBranchResult(mSession);
         const BR elseResult = mOwner.calcElseBranchResult(oldResult);
-        if (elseResult != BR::isTrue) {
-            mOwner.setCurrentBranch(mSession, elseResult);
+        if (elseResult != BR::Active) {
+            mOwner.pushBranchResult(mSession, elseResult);
             break;
         }
         if (simpleElif) {
             const bool testResult = evaluateCondition(operands);
-            mOwner.setCurrentBranch(mSession, testResult ? BR::isTrue : BR::isFalse);
+            mOwner.pushBranchResult(mSession, testResult ? BR::Active : BR::False);
         } else {
             const QStringView nameView = operands.isEmpty()
                     ? QStringView() : operands.first().text;
@@ -452,36 +455,36 @@ void UnifiedDirectiveEngine::processDirective(UnifiedToken hashToken, int localL
             bool defined = !operands.isEmpty() && mSession.macroIndex.valuePtr(nameView, nameHash) != nullptr;
             if (cmd == DirectiveCommand::Elifndef)
                 defined = !defined;
-            mOwner.setCurrentBranch(mSession, defined ? BR::isTrue : BR::isFalse);
+            mOwner.pushBranchResult(mSession, defined ? BR::Active : BR::False);
         }
         break;
     }
     case DirectiveCommand::Else: {
-        const BR oldResult = mOwner.getCurrentBranch(mSession);
-        mOwner.removeCurrentBranch(mSession);
-        mOwner.setCurrentBranch(mSession, mOwner.calcElseBranchResult(oldResult));
+        const BR oldResult = mOwner.topBranchResult(mSession);
+        mOwner.popBranchResult(mSession);
+        mOwner.pushBranchResult(mSession, mOwner.calcElseBranchResult(oldResult));
         break;
     }
     case DirectiveCommand::Endif:
-        mOwner.removeCurrentBranch(mSession);
+        mOwner.popBranchResult(mSession);
         if (current->guardBranchDepth >= 0
-                && mSession.branchResults.count() == current->guardBranchDepth
+                && mSession.branchResultStack.count() == current->guardBranchDepth
                 && current->includeGuardDefined)
             current->guardClosed = true;
         break;
     case DirectiveCommand::Define:
         if (branchTrue)
-            runActiveDefine(operands, hashToken);
+            processDefineDirective(operands, directiveHead);
         break;
     case DirectiveCommand::Undef:
         if (branchTrue)
-            runActiveUndef(operands, hashToken);
+            processUndefDirective(operands, directiveHead);
         break;
     case DirectiveCommand::Include:
-        runInclude(operands, false, localLine);
+        processIncludeDirective(operands, false, directiveLogicalLine);
         break;
     case DirectiveCommand::IncludeNext:
-        runInclude(operands, true, localLine);
+        processIncludeDirective(operands, true, directiveLogicalLine);
         break;
     case DirectiveCommand::Pragma:
         if (!operands.isEmpty() && operands.first().text == QLatin1String("once")
@@ -495,60 +498,76 @@ void UnifiedDirectiveEngine::processDirective(UnifiedToken hashToken, int localL
     if (cmd != DirectiveCommand::Include && cmd != DirectiveCommand::IncludeNext
             && cmd != DirectiveCommand::Pragma && cmd != DirectiveCommand::Undef
             && cmd != DirectiveCommand::Unknown)
-        mSession.fileJustOpenned = false;
-    lineCursor->skipLogicalLine(localLine);
+        mSession.canStillSetIncludeGuard = false;
+    lineCursor->skipRestOfLogicalLine(directiveLogicalLine);
 }
 
 
-void UnifiedDirectiveEngine::processCodeRun()
+void UnifiedDirectiveEngine::emitActiveCodeSegment()
 {
-    FrameState &fs = *mFrames.back();
-    if (mOwner.getCurrentBranch(mSession) != CppPreprocessor::BranchResult::isTrue) {
-        PParsedFile activeFile = mSession.includeStack.back();
-        if (activeFile->guardClosed)
-            activeFile->contentAfterGuard = true;
-        if (!fs.cursor->skipToDirective()) {
-            if (!mOwner.stopRequested() && !mSession.restartRequested)
-                closeCurrentFrame();
-            return;
-        }
-        if (mOwner.stopRequested() || mSession.restartRequested)
-            return;
-    }
+    FileFrame &frame = *mFileFrames.back();
     QVector<UnifiedToken> chunk;
-    const bool branchTrue = mOwner.getCurrentBranch(mSession) == CppPreprocessor::BranchResult::isTrue;
-    auto emitChunk = [this, branchTrue](QVector<UnifiedToken> &c) {
-        if (c.isEmpty() || !branchTrue)
-            return;
-        PParsedFile current = mSession.includeStack.back();
-        if (current->guardClosed)
-            current->contentAfterGuard = true;
-        mMacroEngine.setCompilerType(mOwner.mParsingOptions.compilerType);
-        QVector<UnifiedToken> expanded = mMacroEngine.expandTokens(std::move(c));
-        for (const UnifiedToken &t : expanded)
-            appendCodeToken(t);
-    };
-
     while (true) {
-        const UnifiedToken *tok = fs.cursor->nextToken();
+        const UnifiedToken *tok = frame.cursor->nextToken();
         if (!tok) {
             if (mOwner.stopRequested() || mSession.restartRequested)
                 return;
-            emitChunk(chunk);
-            closeCurrentFrame();
+            emitCodeChunk(chunk);
+            closeCurrentFileFrame();
             return;
         }
         if (isDirectiveStart(*tok)) {
-            const int hashLine = fs.cursor->tokenLogicalLine();
-            emitChunk(chunk);
+            const int logicalLine = frame.cursor->lastTokenLogicalLine();
+            emitCodeChunk(chunk);
             if (mOwner.stopRequested() || mSession.restartRequested)
                 return;
-            processDirective(*tok, hashLine);
+            processDirective(*tok, logicalLine);
             return;
         }
-        if (branchTrue)
-            chunk.append(*tok);
+        chunk.append(*tok);
     }
+}
+
+void UnifiedDirectiveEngine::skipInactiveBranchSegment()
+{
+    FileFrame &frame = *mFileFrames.back();
+    PParsedFile activeFile = mSession.includeStack.back();
+    if (activeFile->guardClosed)
+        activeFile->contentAfterGuard = true;
+    if (!frame.cursor->skipToBranchDirective()) {
+        if (!mOwner.stopRequested() && !mSession.restartRequested)
+            closeCurrentFileFrame();
+        return;
+    }
+    if (mOwner.stopRequested() || mSession.restartRequested)
+        return;
+
+    // skipToBranchDirective only stops right before a BOL branch directive.
+    const UnifiedToken *tok = frame.cursor->nextToken();
+    if (!tok) {
+        if (!mOwner.stopRequested() && !mSession.restartRequested)
+            closeCurrentFileFrame();
+        return;
+    }
+    if (isDirectiveStart(*tok)) {
+        const int logicalLine = frame.cursor->lastTokenLogicalLine();
+        if (mOwner.stopRequested() || mSession.restartRequested)
+            return;
+        processDirective(*tok, logicalLine);
+    }
+}
+
+void UnifiedDirectiveEngine::emitCodeChunk(QVector<UnifiedToken> &chunk)
+{
+    if (chunk.isEmpty())
+        return;
+    PParsedFile current = mSession.includeStack.back();
+    if (current->guardClosed)
+        current->contentAfterGuard = true;
+    mMacroEngine.setCompilerType(mOwner.mParsingOptions.compilerType);
+    QVector<UnifiedToken> expanded = mMacroEngine.expandTokens(std::move(chunk));
+    for (const UnifiedToken &t : expanded)
+        appendCodeToken(t);
 }
 
 int UnifiedDirectiveEngine::appendToken(const UnifiedToken &token)
@@ -590,7 +609,7 @@ int UnifiedDirectiveEngine::appendToken(const UnifiedToken &token)
     return index;
 }
 
-void UnifiedDirectiveEngine::settleFrameFilter(FrameState &fs)
+void UnifiedDirectiveEngine::settleFrameFilter(FileFrame &fs)
 {
     if (fs.filterSpanStart >= 0) {
         const int start = fs.filterSpanStart;
@@ -611,7 +630,7 @@ void UnifiedDirectiveEngine::settleFrameFilter(FrameState &fs)
 inline int UnifiedDirectiveEngine::appendVisibleCodeToken(const UnifiedToken &token)
 {
     const int idx = appendToken(token);
-    FrameState &fs = *mFrames.back();
+    FileFrame &fs = *mFileFrames.back();
     if (!fs.filterHasPendingWs)
         return idx;
     if (!fs.filterPendingWs.isEmpty()) {
@@ -630,7 +649,7 @@ inline int UnifiedDirectiveEngine::appendVisibleCodeToken(const UnifiedToken &to
 
 inline void UnifiedDirectiveEngine::appendCodeToken(const UnifiedToken &token)
 {
-    FrameState &fs = *mFrames.back();
+    FileFrame &fs = *mFileFrames.back();
 
     if (fs.filterSpanStart >= 0) {
         mSession.tokens.append(token);
@@ -726,8 +745,8 @@ void UnifiedDirectiveEngine::finishTokenPairing()
     closeUnmatched(mUnmatchedParentheses);
 }
 
-void UnifiedDirectiveEngine::runActiveDefine(const QVector<UnifiedToken> &operands,
-                                             const UnifiedToken &hashToken)
+void UnifiedDirectiveEngine::processDefineDirective(const QVector<UnifiedToken> &operands,
+                                             const UnifiedToken &directiveHead)
 {
     QVector<UnifiedToken> kept;
     filterDefineOperandTokens(operands, kept);
@@ -762,11 +781,11 @@ void UnifiedDirectiveEngine::runActiveDefine(const QVector<UnifiedToken> &operan
     const QString value = valueView.trimmed().toString();
 
     PParsedFile current = mSession.includeStack.back();
-    if (name == current->includeGuardToken)
+    if (name == current->includeGuardMacroName)
         current->includeGuardDefined = true;
 
     mOwner.addDefineByParts(&mSession, current->fileName, name, args, value, false,
-                            hashToken.pos);
+                            directiveHead.pos);
 
     qsizetype dispLen = 8;
     for (int i = 0; i < kept.size(); ++i) {
@@ -794,15 +813,15 @@ void UnifiedDirectiveEngine::runActiveDefine(const QVector<UnifiedToken> &operan
     UnifiedToken token;
     token.kind = Kind::Preprocessor;
     token.text = QStringView(dispBuf, dispLen);
-    token.fileName = hashToken.fileName;
-    token.pos = hashToken.pos;
-    token.leadingSpace = hashToken.leadingSpace;
+    token.fileName = directiveHead.fileName;
+    token.pos = directiveHead.pos;
+    token.leadingSpace = directiveHead.leadingSpace;
     token.atBol = true;
     appendToken(token);
 }
 
-void UnifiedDirectiveEngine::runActiveUndef(const QVector<UnifiedToken> &operands,
-                                            const UnifiedToken &hashToken)
+void UnifiedDirectiveEngine::processUndefDirective(const QVector<UnifiedToken> &operands,
+                                            const UnifiedToken &directiveHead)
 {
     const QStringView nameView = operands.isEmpty() ? QStringView() : operands.first().text;
     const PDefine *found = operands.isEmpty()
@@ -826,17 +845,17 @@ void UnifiedDirectiveEngine::runActiveUndef(const QVector<UnifiedToken> &operand
     if (!nameView.isEmpty())
         std::memcpy(buf + 7, nameView.data(), static_cast<size_t>(nameView.size()) * sizeof(QChar));
     token.text = QStringView(buf, 7 + nameView.size());
-    token.fileName = hashToken.fileName;
-    token.pos = hashToken.pos;
-    token.leadingSpace = hashToken.leadingSpace;
+    token.fileName = directiveHead.fileName;
+    token.pos = directiveHead.pos;
+    token.leadingSpace = directiveHead.leadingSpace;
     token.atBol = true;
     appendToken(token);
 }
 
-void UnifiedDirectiveEngine::runInclude(const QVector<UnifiedToken> &operands,
-                                        bool fromNext, int startLocalLine)
+void UnifiedDirectiveEngine::processIncludeDirective(const QVector<UnifiedToken> &operands,
+                                        bool fromNext, int directiveLogicalLine)
 {
-    if (mOwner.getCurrentBranch(mSession) != CppPreprocessor::BranchResult::isTrue)
+    if (mOwner.topBranchResult(mSession) != CppPreprocessor::BranchResult::Active)
         return;
     if (operands.isEmpty())
         return;
@@ -856,7 +875,7 @@ void UnifiedDirectiveEngine::runInclude(const QVector<UnifiedToken> &operands,
         return;
 
     const int beforeSize = mSession.includeStack.size();
-    mOwner.openInclude(mSession, path, startLocalLine);
+    mOwner.openInclude(mSession, path, directiveLogicalLine);
     if (mSession.restartRequested || mOwner.stopRequested())
         return;
     if (mSession.includeStack.size() <= beforeSize)
@@ -864,7 +883,7 @@ void UnifiedDirectiveEngine::runInclude(const QVector<UnifiedToken> &operands,
 
     PParsedFile child = mSession.includeStack.back();
     appendBoundaryToken(child->fileName, 0);
-    pushFrameState(child);
+    pushFileFrame(child);
 }
 
 bool UnifiedDirectiveEngine::evaluateCondition(const QVector<UnifiedToken> &operands)

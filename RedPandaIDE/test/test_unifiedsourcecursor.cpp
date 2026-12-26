@@ -39,7 +39,7 @@ void expectTokens(const QStringList &lines, SourcePosition start,
     QVector<UnifiedToken> actual;
     QVector<int> logicalLines;
     while (const UnifiedToken *token = cursor.nextToken()) {
-        logicalLines.append(cursor.tokenLogicalLine());
+        logicalLines.append(cursor.lastTokenLogicalLine());
         actual.append(*token);
     }
 
@@ -664,8 +664,8 @@ void TestUnifiedSourceCursor::test_skip_logical_line_peek_and_idempotent()
         QStringLiteral("after")
     };
     UnifiedSourceCursor cursor(pool, lines, QStringLiteral("/virtual/skip.cpp"));
-    cursor.skipLogicalLine(0);
-    cursor.skipLogicalLine(0); // idempotent: must not skip line 1
+    cursor.skipRestOfLogicalLine(0);
+    cursor.skipRestOfLogicalLine(0); // idempotent: must not skip line 1
     const UnifiedToken *t1 = cursor.nextToken();
     QVERIFY(t1 != nullptr);
     QCOMPARE(t1->text.toString(), QStringLiteral("int"));
@@ -675,7 +675,7 @@ void TestUnifiedSourceCursor::test_skip_logical_line_peek_and_idempotent()
     const QStringList lines2{QStringLiteral("a b"), QStringLiteral("c d")};
     UnifiedSourceCursor c2(pool, lines2, QString());
     QVERIFY(c2.peekToken() != nullptr); // peeked 'a'
-    c2.skipLogicalLine(0);
+    c2.skipRestOfLogicalLine(0);
     const UnifiedToken *cToken = c2.nextToken();
     QVERIFY(cToken != nullptr);
     QCOMPARE(cToken->text.toString(), QStringLiteral("c"));
@@ -688,7 +688,7 @@ void TestUnifiedSourceCursor::test_skip_logical_line_peek_and_idempotent()
     const UnifiedToken *peeked = c3.peekToken();
     QVERIFY(peeked != nullptr);
     QCOMPARE(peeked->text.toString(), QStringLiteral("y"));
-    c3.skipLogicalLine(0);
+    c3.skipRestOfLogicalLine(0);
     const UnifiedToken *gotY = c3.nextToken();
     QVERIFY(gotY != nullptr);
     QCOMPARE(gotY->text.toString(), QStringLiteral("y"));
@@ -713,12 +713,12 @@ void TestUnifiedSourceCursor::test_multiline_comment_keeps_logical_line()
         QVERIFY(val != nullptr);
         QCOMPARE(val->text.toString(), QStringLiteral("42"));
         QCOMPARE(val->pos.line, 1); // physical position preserved
-        QCOMPARE(c.tokenLogicalLine(), 0);
+        QCOMPARE(c.lastTokenLogicalLine(), 0);
         const UnifiedToken *after = c.nextToken();
         QVERIFY(after != nullptr);
         QCOMPARE(after->text.toString(), QStringLiteral("int"));
         QCOMPARE(after->pos.line, 2);
-        QCOMPARE(c.tokenLogicalLine(), 2);
+        QCOMPARE(c.lastTokenLogicalLine(), 2);
         QVERIFY(after->atBol);
     }
     {

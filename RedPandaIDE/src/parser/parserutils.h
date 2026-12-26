@@ -57,7 +57,7 @@ struct Define {
     QStringList paramNames; // parameter names in order ("..." for variadics)
     UnifiedReplacementList unifiedReplacement; // views into value
     SourcePosition sourcePosition;
-    int runtimePaintDepth = 0;
+    int activeExpansionDepth = 0;
 };
 
 using PDefine = std::shared_ptr<Define>;

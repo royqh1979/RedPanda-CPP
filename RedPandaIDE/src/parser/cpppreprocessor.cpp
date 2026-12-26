@@ -314,7 +314,7 @@ void CppPreprocessor::addDefineByParts(Session *session, const QString &fileName
         }
         session->macroIndex.insert(define->name, define);
     }
-    UnifiedMacroEngine::compileDefine(define);
+    UnifiedMacroEngine::compileReplacementList(define);
 }
 
 void CppPreprocessor::getDefineParts(const QString &input, QString &name, QString &args, QString &value)
@@ -531,7 +531,7 @@ void CppPreprocessor::removeGCCAttribute(const QString &line, QString &newLine, 
     }
 }
 
-void CppPreprocessor::openInclude(Session &session, QString fileName, int unifiedIncludeStartLine)
+void CppPreprocessor::openInclude(Session &session, QString fileName, int parentIncludeLogicalLine)
 {
     PreprocessorProfileScope profileScope(preprocessorProfile.openIncludeNs,
                                           preprocessorProfile.openIncludeCalls);
@@ -589,14 +589,14 @@ void CppPreprocessor::openInclude(Session &session, QString fileName, int unifie
         }
         PParsedFile innerMostFile = session.includeStack.back();
         innerMostFile->fileInfo->addDirectInclude(fileName);
-        innerMostFile->index = unifiedIncludeStartLine;
-        innerMostFile->branches = session.branchResults.count();
+        innerMostFile->parentIncludeLogicalLine = parentIncludeLogicalLine;
+        innerMostFile->branchStackDepthOnEntry = session.branchResultStack.count();
     }
 
     bool insideActiveGuard = stackEntry
-            && !stackEntry->includeGuardToken.isEmpty()
-            && session.branchResults.count() > stackEntry->guardBranchDepth
-            && session.macroIndex.contains(stackEntry->includeGuardToken);
+            && !stackEntry->includeGuardMacroName.isEmpty()
+            && session.branchResultStack.count() > stackEntry->guardBranchDepth
+            && session.macroIndex.contains(stackEntry->includeGuardMacroName);
     // Recursive inclusion inside an active, defined guard is a no-op.
     // Unguarded cycles still re-enter and may produce different content.
     if ((includeProtected && session.processed.contains(fileName))
@@ -657,9 +657,9 @@ void CppPreprocessor::openInclude(Session &session, QString fileName, int unifie
     }
 
     PParsedFile parsedFile = std::make_shared<ParsedFile>();
-    parsedFile->index = 0;
+    parsedFile->parentIncludeLogicalLine = 0;
     parsedFile->fileName = fileName;
-    parsedFile->branches = 0;
+    parsedFile->branchStackDepthOnEntry = 0;
     parsedFile->fileInfo = fileInfo;
     parsedFile->boundaryEntry = boundaryEntry;
     parsedFile->boundaryAncestor = boundaryAncestor;
@@ -726,11 +726,11 @@ void CppPreprocessor::openInclude(Session &session, QString fileName, int unifie
     parsedFile->buffer = rawLines;
     session.includeStack.append(parsedFile);
 
-    session.index = 0;
+    session.currentDirectiveLogicalLine = 0;
     session.fileName = parsedFile->fileName;
     if (boundaryEntry)
         session.boundaryPrefix.append(fileName);
-    session.fileJustOpenned = true;
+    session.canStillSetIncludeGuard = true;
 }
 
 
@@ -762,8 +762,8 @@ void CppPreprocessor::closeInclude(Session &session)
         return;
     PParsedFile parsedFile = session.includeStack.back();
 
-    while (session.branchResults.count()>parsedFile->branches) {
-        session.branchResults.pop_back();
+    while (session.branchResultStack.count()>parsedFile->branchStackDepthOnEntry) {
+        session.branchResultStack.pop_back();
     }
 
     // Start augmenting previous include list again
@@ -776,13 +776,13 @@ void CppPreprocessor::closeInclude(Session &session)
 CppPreprocessor::BranchResult CppPreprocessor::calcElseBranchResult(BranchResult oldResult)
 {
     switch(oldResult) {
-    case BranchResult::isTrue: return BranchResult::isFalse_but_trued;
-    case BranchResult::isFalse: return BranchResult::isTrue;
-    case BranchResult::isFalse_but_trued: return BranchResult::isFalse_but_trued;
-    case BranchResult::parentIsFalse: return BranchResult::parentIsFalse;
+    case BranchResult::Active: return BranchResult::ChainAlreadyTaken;
+    case BranchResult::False: return BranchResult::Active;
+    case BranchResult::ChainAlreadyTaken: return BranchResult::ChainAlreadyTaken;
+    case BranchResult::ParentInactive: return BranchResult::ParentInactive;
     }
     Q_ASSERT( false ); //We should fail here.
-    return BranchResult::isFalse;
+    return BranchResult::False;
 }
 
 void CppPreprocessor::applyReplayOccurrence(Session &session, const QString &fileName,

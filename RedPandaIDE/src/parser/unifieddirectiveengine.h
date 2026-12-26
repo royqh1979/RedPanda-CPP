@@ -49,7 +49,7 @@ public:
     void run();
 
 private:
-    struct FrameState {
+    struct FileFrame {
         PParsedFile parsedFile;
         std::unique_ptr<UnifiedSourceCursor> cursor;
         int filterSpanStart = -1;
@@ -64,17 +64,19 @@ private:
     };
 
 
-    void pushFrameState(const PParsedFile &parsedFile);
+    void pushFileFrame(const PParsedFile &parsedFile);
     void emitRootEnter();
-    void closeCurrentFrame();
+    void closeCurrentFileFrame();
 
 
     bool isDirectiveStart(const UnifiedToken &token) const;
-    void processDirective(UnifiedToken hashToken, int localLine);
-    void processCodeRun();
-    void runActiveDefine(const QVector<UnifiedToken> &operands, const UnifiedToken &hashToken);
-    void runActiveUndef(const QVector<UnifiedToken> &operands, const UnifiedToken &hashToken);
-    void runInclude(const QVector<UnifiedToken> &operands, bool fromNext, int startLocalLine);
+    void processDirective(UnifiedToken directiveHead, int directiveLogicalLine);
+    void emitActiveCodeSegment();
+    void skipInactiveBranchSegment();
+    void emitCodeChunk(QVector<UnifiedToken> &chunk);
+    void processDefineDirective(const QVector<UnifiedToken> &operands, const UnifiedToken &directiveHead);
+    void processUndefDirective(const QVector<UnifiedToken> &operands, const UnifiedToken &directiveHead);
+    void processIncludeDirective(const QVector<UnifiedToken> &operands, bool fromNext, int directiveLogicalLine);
 
     bool evaluateCondition(const QVector<UnifiedToken> &operands);
     QString resolveHeaderPath(const UnifiedHeaderName &header, bool fromNext,
@@ -84,13 +86,13 @@ private:
     int appendToken(const UnifiedToken &token);
     void appendCodeToken(const UnifiedToken &token);
     int appendVisibleCodeToken(const UnifiedToken &token);
-    void settleFrameFilter(FrameState &fs);
+    void settleFrameFilter(FileFrame &fs);
     void finishTokenPairing();
 
     CppPreprocessor &mOwner;
     CppPreprocessor::Session &mSession;
     UnifiedMacroEngine mMacroEngine;
-    std::vector<std::unique_ptr<FrameState>> mFrames;
+    std::vector<std::unique_ptr<FileFrame>> mFileFrames;
     QVector<int> mUnmatchedBraces;
     QVector<int> mUnmatchedBrackets;
     QVector<int> mUnmatchedParentheses;

@@ -41,16 +41,16 @@ public:
 
     const UnifiedToken *nextToken();
     const UnifiedToken *peekToken();
-    bool skipToDirective();
-    void skipLogicalLine(int logicalLine);
+    bool skipToBranchDirective();
+    void skipRestOfLogicalLine(int logicalLine);
     SourcePosition position() const;
     bool stopped() const;
-    int tokenLogicalLine() const { return mLastTokenLogicalLine; }
+    int lastTokenLogicalLine() const { return mLastTokenLogicalLine; }
 
 private:
     class SegmentAccumulator;
 
-    struct LogicalUnit {
+    struct LogicalChar {
         QChar ch;
         int line = -1;
         int col = -1;
@@ -64,17 +64,17 @@ private:
 
     bool nextTokenImpl();
     bool skipInterTokenTrivia();
-    int readLogicalUnitsOnLine(int line, int col, LogicalUnit *out, int maxOut) const;
-    void advancePhysicalToUnitEnd(const LogicalUnit &lastUnit);
-    void consumeLogicalUnits(SegmentAccumulator &acc, const LogicalUnit *units, int count);
-    void cutSegmentAcrossSplices(SegmentAccumulator &acc);
+    int readLogicalChars(int line, int col, LogicalChar *out, int maxOut) const;
+    void advancePhysicalToCharEnd(const LogicalChar &lastChar);
+    void advanceOverLogicalChars(SegmentAccumulator &acc, const LogicalChar *units, int count);
+    void cutTokenTextAcrossSplices(SegmentAccumulator &acc);
     bool isSpliceBackslashAt(int line, int col) const;
     bool skipSplices();
     void crossUnsplicedNewline();
-    void appendRealWhitespace(int line, int startCh, int length);
+    void appendPendingSpaceChars(int line, int startCh, int length);
     void materializePendingText();
     QStringView takePendingWhitespace();
-    void flushPendingToTrailing(int line);
+    void discardPendingWhitespace();
     bool checkStopped();
     bool scanBlockComment();
     bool scanRawString(int prefixLen, const TokenStart &ts);
@@ -103,11 +103,11 @@ private:
     bool mStopped = false;
     int mStopCheckCountdown = 0;
 
-    QString mPendingText;
-    bool mPendingCanView = true;
-    int mPendingViewLine = -1;
-    int mPendingViewStart = 0;
-    int mPendingViewLength = 0;
+    QString mPendingSpaceText;
+    bool mPendingSpaceCanView = true;
+    int mPendingSpaceViewLine = -1;
+    int mPendingSpaceViewStart = 0;
+    int mPendingSpaceViewLength = 0;
     UnifiedToken mCurrentToken;
     bool mHasPeeked = false;
 };

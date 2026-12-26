@@ -34,7 +34,7 @@ PDefine makeDef(const QString &name, const QString &args, const QString &value)
     d->name = name;
     d->args = args;
     d->value = value;
-    UnifiedMacroEngine::compileDefine(d);
+    UnifiedMacroEngine::compileReplacementList(d);
     return d;
 }
 
@@ -234,7 +234,7 @@ void TestUnifiedMacroEngine::test_object_replacement_reuse_positions_and_paint()
     QCOMPARE(texts(emptyExpand), QStringList({QStringLiteral("x")}));
     expectTokens(engine.expandTokens(lexLine(QStringLiteral("SELF"))),
                  QStringLiteral("SELF + 1"));
-    QCOMPARE(defs.value(QStringLiteral("SELF"))->runtimePaintDepth, 0);
+    QCOMPARE(defs.value(QStringLiteral("SELF"))->activeExpansionDepth, 0);
 }
 
 void TestUnifiedMacroEngine::test_object_function_empty_and_word_boundaries()

@@ -508,7 +508,7 @@ void TestUnifiedDirectivePipeline::test_inactive_splice_and_directive_skip()
     CppPreprocessor::Session s;
     QVERIFY(p.preprocessUnified(s, vp.path(QStringLiteral("main.cpp"))));
     QCOMPARE(codeTexts(s.tokens), QStringList({"int", "real_code", ";"}));
-    QVERIFY(s.branchResults.isEmpty());
+    QVERIFY(s.branchResultStack.isEmpty());
 
     QVERIFY(vp.put(QStringLiteral("main2.cpp"), {
         QStringLiteral("#if 0"),
@@ -527,7 +527,7 @@ void TestUnifiedDirectivePipeline::test_inactive_splice_and_directive_skip()
     QVERIFY(p2.preprocessUnified(s2, vp.path(QStringLiteral("main2.cpp"))));
     QCOMPARE(codeTexts(s2.tokens), QStringList({"int", "after_dead", ";"}));
     QVERIFY(!s2.macroIndex.contains(QStringLiteral("DEAD_FN")));
-    QVERIFY(s2.branchResults.isEmpty());
+    QVERIFY(s2.branchResultStack.isEmpty());
 }
 
 void TestUnifiedDirectivePipeline::test_include_guards_and_pragma_once()
