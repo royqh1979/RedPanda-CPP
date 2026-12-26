@@ -506,26 +506,25 @@ void DirectiveEngine::processDirective(PreprocessedToken directiveHead, int dire
 void DirectiveEngine::emitActiveCodeSegment()
 {
     FileFrame &frame = *mFileFrames.back();
-    QVector<PreprocessedToken> &chunk = mCodeChunk;
-    chunk.clear();
-    while (true) {
-        const PreprocessedToken *tok = frame.cursor->nextToken();
-        if (!tok) {
-            if (mOwner.stopRequested() || mSession.restartRequested)
-                return;
-            emitCodeChunk(chunk);
-            closeCurrentFileFrame();
-            return;
-        }
-        if (isDirectiveStart(*tok)) {
-            const int logicalLine = frame.cursor->lastTokenLogicalLine();
-            emitCodeChunk(chunk);
-            if (mOwner.stopRequested() || mSession.restartRequested)
-                return;
-            processDirective(*tok, logicalLine);
-            return;
-        }
-        chunk.append(*tok);
+    mMacroEngine.setCompilerType(mOwner.mParsingOptions.compilerType);
+    SegmentEmitContext emitCtx{this, false};
+    mMacroEngine.expandCursorToSink(frame.cursor.get(), &DirectiveEngine::emitSegmentCodeToken, &emitCtx);
+    if (emitCtx.anyCodeEmitted) {
+        PParsedFile current = mSession.includeStack.back();
+        if (current->guardClosed)
+            current->contentAfterGuard = true;
+    }
+    if (mOwner.stopRequested() || mSession.restartRequested)
+        return;
+
+    const PreprocessedToken *tok = frame.cursor->nextToken();
+    if (!tok) {
+        closeCurrentFileFrame();
+        return;
+    }
+    if (isDirectiveStart(*tok)) {
+        const int logicalLine = frame.cursor->lastTokenLogicalLine();
+        processDirective(*tok, logicalLine);
     }
 }
 
@@ -558,17 +557,11 @@ void DirectiveEngine::skipInactiveBranchSegment()
     }
 }
 
-void DirectiveEngine::emitCodeChunk(const QVector<PreprocessedToken> &chunk)
+void DirectiveEngine::emitSegmentCodeToken(void *ctx, const PreprocessedToken &token)
 {
-    if (chunk.isEmpty())
-        return;
-    PParsedFile current = mSession.includeStack.back();
-    if (current->guardClosed)
-        current->contentAfterGuard = true;
-    mMacroEngine.setCompilerType(mOwner.mParsingOptions.compilerType);
-    mMacroEngine.expandTokensInto(mExpandedCodeChunk, chunk);
-    for (const PreprocessedToken &t : mExpandedCodeChunk)
-        appendCodeTokenFiltered(t);
+    SegmentEmitContext &emitCtx = *static_cast<SegmentEmitContext *>(ctx);
+    emitCtx.anyCodeEmitted = true;
+    emitCtx.engine->appendCodeTokenFiltered(token);
 }
 
 int DirectiveEngine::appendToken(const PreprocessedToken &token)

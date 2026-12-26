@@ -21,6 +21,7 @@
 #include <memory>
 #include <functional>
 #include <optional>
+#include <utility>
 
 #include <QHash>
 #include <QString>
@@ -33,6 +34,7 @@
 #include "preprocessedtoken.h"
 
 class ConditionTokenCursor;
+class SourceTokenCursor;
 
 class MacroEngine
 {
@@ -47,7 +49,8 @@ public:
     static void compileReplacementList(const PDefine &define);
 
     QVector<PreprocessedToken> expandTokens(QVector<PreprocessedToken> tokens);
-    void expandTokensInto(QVector<PreprocessedToken> &out, const QVector<PreprocessedToken> &input);
+    void expandCursorToSink(SourceTokenCursor *cursor,
+                            void (*emitFn)(void *, const PreprocessedToken &), void *ctx);
     QVector<PreprocessedToken> expandConditionTokens(const QVector<PreprocessedToken> &tokens);
 
     void setCompilerType(CppCompilerType type) { mCompilerType = type; }
@@ -102,11 +105,32 @@ private:
         Define *expandingMacro = nullptr;
         const TokenBlock *curBlock = nullptr;
         int blockPos = 0;
+        SourceTokenCursor *cursor = nullptr;
+    };
+
+    struct TokenOutput {
+        QVector<PreprocessedToken> *vec = nullptr;
+        void (*emitFn)(void *, const PreprocessedToken &) = nullptr;
+        void *ctx = nullptr;
+
+        explicit TokenOutput(QVector<PreprocessedToken> *target) : vec(target) {}
+        TokenOutput(void (*fn)(void *, const PreprocessedToken &), void *context) : emitFn(fn), ctx(context) {}
+
+        void clear() const { if (vec) vec->clear(); }
+        void reserve(int n) const { if (vec) vec->reserve(n); }
+        void append(const PreprocessedToken &t) const {
+            if (vec) vec->append(t);
+            else emitFn(ctx, t);
+        }
+        void append(PreprocessedToken &&t) const {
+            if (vec) vec->append(std::move(t));
+            else emitFn(ctx, t);
+        }
     };
 
     void runExpansion(const PreprocessedToken *items, int count, bool conditionMode,
-                      QVector<PreprocessedToken> &out);
-    void expandSequence(const PreprocessedToken *items, int count, QVector<PreprocessedToken> &out);
+                      const TokenOutput &out);
+    void expandSequence(const PreprocessedToken *items, int count, const TokenOutput &out);
 
     void pushRefFrame(const PreprocessedToken *items, int count, bool inputLines, bool fromMacro,
                       Define *expandingMacro = nullptr);
@@ -119,15 +143,15 @@ private:
 
     const PDefine *lookupDefine(QStringView name, quint32 hash = 0);
     bool hasActiveExpansion(const Define *define) const;
-    void appendWithPendingLeadingSpace(QVector<PreprocessedToken> &out, const PreprocessedToken &token,
+    void appendWithPendingLeadingSpace(const TokenOutput &out, const PreprocessedToken &token,
                              QString &pendingLeadingSpace, int posChShift = 0);
 
-    void expandOrEmitToken(const PreprocessedToken &token, QVector<PreprocessedToken> &out,
+    void expandOrEmitToken(const PreprocessedToken &token, const TokenOutput &out,
                       QString &pendingLeadingSpace, int baseFrameDepth, bool fromMacro);
     void expandFunctionLike(const PreprocessedToken &openParen,
                             const PreprocessedToken &nameToken,
                             const PDefine &define,
-                            QVector<PreprocessedToken> &out,
+                            const TokenOutput &out,
                             QString &pendingLeadingSpace, int baseFrameDepth,
                             bool fromMacro);
     struct ArgRange {
@@ -151,10 +175,10 @@ private:
     QStringView stringizeToArena(const QVector<PreprocessedToken> &tokens, int from, int to) const;
 
     PreprocessedToken makeNumberToken(bool one, QStringView leadingSpace);
-    void handleDefined(QVector<PreprocessedToken> &out, QStringView leadingSpace, int baseFrameDepth);
-    void handleHasInclude(QVector<PreprocessedToken> &out, QStringView leadingSpace, bool includeNext, int baseFrameDepth);
-    void handleHasBuiltin(QVector<PreprocessedToken> &out, QStringView leadingSpace, int baseFrameDepth);
-    void skipFunctionAndEmitZero(QVector<PreprocessedToken> &out, QStringView leadingSpace, int baseFrameDepth);
+    void handleDefined(const TokenOutput &out, QStringView leadingSpace, int baseFrameDepth);
+    void handleHasInclude(const TokenOutput &out, QStringView leadingSpace, bool includeNext, int baseFrameDepth);
+    void handleHasBuiltin(const TokenOutput &out, QStringView leadingSpace, int baseFrameDepth);
+    void skipFunctionAndEmitZero(const TokenOutput &out, QStringView leadingSpace, int baseFrameDepth);
 
     TokenTextArena *mPool;
     DefineLookup mLookup;

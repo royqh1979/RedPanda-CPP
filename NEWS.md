@@ -1,5 +1,6 @@
 Red Panda C++ Version 4.0
 
+  - enhancement: Reuse session file line caches and load file lines without per-line character copies.
   - fix: Check system header include-directory membership with path separator boundaries.
   - fix: Normalize include directory paths when added so include_next and system header checks match them consistently.
   - fix: Collapse whitespace to a single space when stringizing macro arguments.
