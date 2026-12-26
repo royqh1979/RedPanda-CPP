@@ -979,38 +979,55 @@ void TestCppPreprocessor::test_elifdef_cpp23_detection()
                  "int e;"}));
 }
 
-void TestCppPreprocessor::test_elifdef_elifndef_unsupported()
+void TestCppPreprocessor::test_elifdef_elifndef_pre_cpp23_ignored_like_gcc()
 {
-    // PINNED (suspect, phase 0.5 review): when the compiler predates
-    // C++23, the #elifdef/#elifndef handlers do nothing at all - the
-    // branch stack is left untouched, so the enclosing #if branch stays
-    // in effect and a following #else matches that #if instead.
-    CppPreprocessor p;
-    CppPreprocessor::Session pSession;
-    p.addHardDefineByLine("#define __cplusplus 202002L");
-    expectResultSnapshot(preprocessContent(p, pSession, {
-                 "#ifdef CPU",
-                 "int a;",
-                 "#elifdef GPU",
-                 "int b;",
-                 "#elifndef RAM",
-                 "int c;",
-                 "#else",
-                 "int d;",
-                 "#endif",
-                 "int e;"}),
-             QStringList({
-                 "#include /virtual/main.cpp:-1",
-                 "",
-                 "",
-                 "",
-                 "",
-                 "",
-                 "",
-                 "",
-                 "int d;",
-                 "",
-                 "int e;"}));
+    // GCC in pre-C++23 mode diagnoses #elifdef/#elifndef as invalid directives and
+    // leaves the enclosing #if branch stack untouched; the enclosing #else still
+    // matches the original #if. Token output below matches GCC 15.3 -E results.
+    {
+        CppPreprocessor p;
+        p.addHardDefineByLine("#define __cplusplus 202002L");
+        CppPreprocessor::Session session;
+        const PreprocessorTest::PreprocessSnapshot snap = preprocessContent(p, session, {
+            "#ifdef CPU", "int a;", "#elifdef GPU", "int b;",
+            "#elifndef RAM", "int c;", "#else", "int d;", "#endif", "int e;"
+        });
+        QCOMPARE(PreprocessorTest::codeTokenTexts(snap.tokens),
+                 QStringList({"int", "d", ";", "int", "e", ";"}));
+    }
+    {
+        CppPreprocessor p;
+        p.addHardDefineByLine("#define __cplusplus 202002L");
+        CppPreprocessor::Session session;
+        const PreprocessorTest::PreprocessSnapshot snap = preprocessContent(p, session, {
+            "#define CPU 1", "#ifdef CPU", "int a;", "#elifdef GPU", "int b;",
+            "#elifndef RAM", "int c;", "#else", "int d;", "#endif", "int e;"
+        });
+        QCOMPARE(PreprocessorTest::codeTokenTexts(snap.tokens),
+                 QStringList({"int", "a", ";", "int", "b", ";", "int", "c", ";", "int", "e", ";"}));
+    }
+    {
+        CppPreprocessor p;
+        p.addHardDefineByLine("#define __cplusplus 202002L");
+        CppPreprocessor::Session session;
+        const PreprocessorTest::PreprocessSnapshot snap = preprocessContent(p, session, {
+            "#if 0", "int a;", "#elifdef GPU", "int b;",
+            "#elifndef RAM", "int c;", "#else", "int d;", "#endif", "int e;"
+        });
+        QCOMPARE(PreprocessorTest::codeTokenTexts(snap.tokens),
+                 QStringList({"int", "d", ";", "int", "e", ";"}));
+    }
+    {
+        CppPreprocessor p;
+        p.addHardDefineByLine("#define __cplusplus 202302L");
+        CppPreprocessor::Session session;
+        const PreprocessorTest::PreprocessSnapshot snap = preprocessContent(p, session, {
+            "#ifdef CPU", "int a;", "#elifdef GPU", "int b;",
+            "#elifndef RAM", "int c;", "#else", "int d;", "#endif", "int e;"
+        });
+        QCOMPARE(PreprocessorTest::codeTokenTexts(snap.tokens),
+                 QStringList({"int", "c", ";", "int", "e", ";"}));
+    }
 }
 void TestCppPreprocessor::test_undef_local()
 {

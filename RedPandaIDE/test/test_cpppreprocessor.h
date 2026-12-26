@@ -62,7 +62,7 @@ private slots:
     void test_and_or_keywords();
     void test_char_constant_in_if();
     void test_elifdef_elifndef_supported();
-    void test_elifdef_elifndef_unsupported();
+    void test_elifdef_elifndef_pre_cpp23_ignored_like_gcc();
     void test_elifdef_cpp23_detection();
     void test_conditional1_resource();
     // group E: directives (single-file)
