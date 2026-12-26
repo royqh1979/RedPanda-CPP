@@ -1028,33 +1028,28 @@ QStringView MacroEngine::stringizeToArena(const QVector<PreprocessedToken> &toke
 {
     qsizetype chars = 0;
     qsizetype escapes = 0;
-    auto countPiece = [&](QStringView piece) {
-        chars += piece.size();
-        for (const QChar ch : piece) {
+    for (int i = from; i < to; ++i) {
+        if (i > from && !tokens.at(i).leadingSpace.isEmpty())
+            ++chars;
+        const QStringView text = tokens.at(i).text;
+        chars += text.size();
+        for (const QChar ch : text) {
             if (ch == QLatin1Char('\\') || ch == QLatin1Char('"'))
                 ++escapes;
         }
-    };
-    for (int i = from; i < to; ++i) {
-        const PreprocessedToken &token = tokens.at(i);
-        countPiece(token.leadingSpace);
-        countPiece(token.text);
     }
     const qsizetype total = 2 + chars + escapes;
     QChar *dst = mPool->allocateChars(total);
     qsizetype at = 0;
     dst[at++] = QLatin1Char('"');
-    auto writePiece = [&](QStringView piece) {
-        for (const QChar ch : piece) {
+    for (int i = from; i < to; ++i) {
+        if (i > from && !tokens.at(i).leadingSpace.isEmpty())
+            dst[at++] = QLatin1Char(' ');
+        for (const QChar ch : tokens.at(i).text) {
             if (ch == QLatin1Char('\\') || ch == QLatin1Char('"'))
                 dst[at++] = QLatin1Char('\\');
             dst[at++] = ch;
         }
-    };
-    for (int i = from; i < to; ++i) {
-        const PreprocessedToken &token = tokens.at(i);
-        writePiece(token.leadingSpace);
-        writePiece(token.text);
     }
     dst[at++] = QLatin1Char('"');
     return QStringView(dst, total);

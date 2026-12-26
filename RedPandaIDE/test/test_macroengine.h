@@ -29,7 +29,7 @@ private slots:
     void test_object_replacement_reuse_positions_and_paint();
     void test_rescan_and_no_expand();
     void test_multiline_invocation();
-    void test_stringize_exact_whitespace();
+    void test_stringize_whitespace_collapse();
     void test_stringize_escaping();
     void test_paste_and_rescan();
     void test_paste_edges_chain_and_invalid();

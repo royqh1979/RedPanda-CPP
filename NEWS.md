@@ -1,5 +1,6 @@
 Red Panda C++ Version 4.0
 
+  - fix: Collapse whitespace to a single space when stringizing macro arguments.
   - fix: Reject macro definitions with ## at either end of the replacement body while keeping previous definitions.
   - fix: Keep preprocessor directives on one logical line across multiline block comments as required by C/C++ phase 3.
   - enhancement: Reuse each function-like macro argument's pre-expansion within a single invocation.

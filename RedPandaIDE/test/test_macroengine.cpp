@@ -366,16 +366,19 @@ void TestMacroEngine::test_multiline_invocation()
     }
 }
 
-void TestMacroEngine::test_stringize_exact_whitespace()
+void TestMacroEngine::test_stringize_whitespace_collapse()
 {
     DefineMap defs{{QStringLiteral("S"),
                     makeDef(QStringLiteral("S"), QStringLiteral("(x)"), QStringLiteral("#x"))}};
     MacroEngine engine = makeEngine(defs);
     const struct { const char *in; const char *out; } cases[] = {
         {"S(abc)", "\"abc\""},
-        {"S(a  b)", "\"a  b\""},
+        {"S(a  b)", "\"a b\""},
         {"S(a/*c*/b)", "\"a b\""},
-        {"S(a /*c*/ b)", "\"a   b\""},
+        {"S(a /*c*/ b)", "\"a b\""},
+        {"S(  abc  )", "\"abc\""},
+        {"S(a\tb)", "\"a b\""},
+        {"S(  a   +   b  )", "\"a + b\""},
     };
     for (const auto &c : cases) {
         const QVector<PreprocessedToken> out = engine.expandTokens(lexLine(QLatin1String(c.in)));

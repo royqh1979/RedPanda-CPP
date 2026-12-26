@@ -552,12 +552,11 @@ void TestCppPreprocessor::test_raw_string_macro_not_expanded()
 
 void TestCppPreprocessor::test_stringize_with_spaces()
 {
-    // PINNED: the argument is trimmed but internal whitespace runs are
-    // not collapsed (the C standard requires each whitespace sequence to
+    // Stringize collapses each whitespace sequence to one space and trims ends (C standard).
     // become a single space).
     CppPreprocessor p;
     p.addHardDefineByLine("#define S(x) #x");
-    expectExpandedTokens(expandMacros(p, "S(a  b)"), "\"a  b\"");
+    expectExpandedTokens(expandMacros(p, "S(a  b)"), "\"a b\"");
 }
 
 void TestCppPreprocessor::test_stringize_escaping()
@@ -1323,7 +1322,7 @@ void TestCppPreprocessor::test_macro_engine_contract_rescan_and_recursion()
 void TestCppPreprocessor::test_macro_engine_contract_stringize_paste()
 {
     expectMacroCodeTokens({"#define S(x) #x"}, "S(abc)", {"\"abc\""});
-    expectMacroCodeTokens({"#define S(x) #x"}, "S(a  b)", {"\"a  b\""});
+    expectMacroCodeTokens({"#define S(x) #x"}, "S(a  b)", {"\"a b\""});
     expectMacroCodeTokens({"#define S(x) #x"}, "S(a\\b)", {"\"a\\\\b\""});
     expectMacroCodeTokens({"#define S(x) #x"}, "S(\"q\")", {"\"\\\"q\\\"\""});
     expectMacroCodeTokens({"#define S(x) #x"}, "S(a\"b)", {"S", "(", "a", "\"b)"});
@@ -1397,5 +1396,5 @@ void TestCppPreprocessor::test_macro_engine_condition_contract()
 void TestCppPreprocessor::test_stringize_comment_separator()
 {
     expectMacroCodeTokens({"#define S(x) #x"}, "S(a/* c */b)", {"\"a b\""});
-    expectMacroCodeTokens({"#define S(x) #x"}, "S(a /* c */ b)", {"\"a   b\""});
+    expectMacroCodeTokens({"#define S(x) #x"}, "S(a /* c */ b)", {"\"a b\""});
 }
