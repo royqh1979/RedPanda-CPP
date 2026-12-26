@@ -460,11 +460,6 @@ const UnifiedToken *UnifiedMacroEngine::nextItem(int floor, bool *crossedEol, bo
     return nullptr;
 }
 
-const UnifiedToken *UnifiedMacroEngine::nextNonEolToken(int floor)
-{
-    return nextItem(floor);
-}
-
 UnifiedMacroEngine::PooledReplacement &UnifiedMacroEngine::pooledReplacementFor(const PDefine &define)
 {
     auto it = mPooledReplacements.find(define.get());
@@ -1077,13 +1072,13 @@ UnifiedToken UnifiedMacroEngine::makeNumberToken(bool one, QStringView ws)
 void UnifiedMacroEngine::handleDefined(QVector<UnifiedToken> &out,
                                        QStringView whitespace, int floor)
 {
-    const UnifiedToken *next = nextNonEolToken(floor);
+    const UnifiedToken *next = nextItem(floor);
     QStringView name;
     quint32 nameHash = 0;
     bool ok = false;
     if (next != nullptr && isOperator(*next, QLatin1String("("))) {
-        const UnifiedToken *ident = nextNonEolToken(floor);
-        const UnifiedToken *close = nextNonEolToken(floor);
+        const UnifiedToken *ident = nextItem(floor);
+        const UnifiedToken *close = nextItem(floor);
         ok = ident != nullptr && close != nullptr
                 && ident->kind == CppTokenizer::TokenKind::Identifier
                 && isOperator(*close, QLatin1String(")"));
@@ -1109,7 +1104,7 @@ void UnifiedMacroEngine::handleDefined(QVector<UnifiedToken> &out,
 void UnifiedMacroEngine::handleHasInclude(QVector<UnifiedToken> &out,
                                           QStringView whitespace, bool includeNext, int floor)
 {
-    const UnifiedToken *next = nextNonEolToken(floor);
+    const UnifiedToken *next = nextItem(floor);
     if (next == nullptr || !isOperator(*next, QLatin1String("("))) {
         out.append(makeNumberToken(false, whitespace));
         return;
@@ -1118,7 +1113,7 @@ void UnifiedMacroEngine::handleHasInclude(QVector<UnifiedToken> &out,
     int depth = 1;
     bool ok = false;
     while (true) {
-        const UnifiedToken *token = nextNonEolToken(floor);
+        const UnifiedToken *token = nextItem(floor);
         if (token == nullptr)
             break;
         if (token->kind == CppTokenizer::TokenKind::Operator) {
@@ -1143,7 +1138,7 @@ void UnifiedMacroEngine::handleHasInclude(QVector<UnifiedToken> &out,
 void UnifiedMacroEngine::handleHasBuiltin(QVector<UnifiedToken> &out,
                                           QStringView whitespace, int floor)
 {
-    const UnifiedToken *next = nextNonEolToken(floor);
+    const UnifiedToken *next = nextItem(floor);
     if (next == nullptr || !isOperator(*next, QLatin1String("("))) {
         out.append(makeNumberToken(false, whitespace));
         return;
@@ -1152,7 +1147,7 @@ void UnifiedMacroEngine::handleHasBuiltin(QVector<UnifiedToken> &out,
     int depth = 1;
     bool ok = false;
     while (true) {
-        const UnifiedToken *token = nextNonEolToken(floor);
+        const UnifiedToken *token = nextItem(floor);
         if (token == nullptr)
             break;
         if (token->kind == CppTokenizer::TokenKind::Operator) {
@@ -1180,14 +1175,14 @@ void UnifiedMacroEngine::handleHasBuiltin(QVector<UnifiedToken> &out,
 void UnifiedMacroEngine::handleZeroConditionFunction(QVector<UnifiedToken> &out,
                                                      QStringView whitespace, int floor)
 {
-    const UnifiedToken *next = nextNonEolToken(floor);
+    const UnifiedToken *next = nextItem(floor);
     if (next == nullptr || !isOperator(*next, QLatin1String("("))) {
         out.append(makeNumberToken(false, whitespace));
         return;
     }
     int depth = 1;
     while (depth > 0) {
-        const UnifiedToken *token = nextNonEolToken(floor);
+        const UnifiedToken *token = nextItem(floor);
         if (token == nullptr)
             break;
         if (token->kind == CppTokenizer::TokenKind::Operator) {

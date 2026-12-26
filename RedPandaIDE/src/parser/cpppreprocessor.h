@@ -26,7 +26,7 @@
 
 struct ParsedFile {
     int index; // 0-based for programming convenience
-    QString fileName; // Record filename, but not used now
+    QString fileName; // file path of this include instance
     QStringList buffer; // do not concat them all
     int branches; //branch levels;
     QMap<int, bool> branchVisibility;
@@ -120,6 +120,7 @@ public:
     void clearEventCounts();
 #endif
 
+    // Legacy text comment-stripping helper retained for component test fixtures.
     static void replaceCommentsBySpaceChar(QStringList& text);
 
 private:
@@ -150,7 +151,9 @@ private:
         qint64 scannedIncludeCount = 0;
         bool fileJustOpenned = false;
         QHash<QString, QStringList> fileCache;
-        QVector<QStringList> fileContents; // append-only source line buffers backing Unified token views
+        // Pins source line QString buffers so token QStringView text/leadingSpace
+        // stay valid after closed include ParsedFile instances are destroyed.
+        QVector<QStringList> sourceLineStorage;
         QStringList boundaryPrefix;
         QHash<QString, QStringList> boundaryAncestors;
         QHash<QString, PReplayRecord> previousReplayRecords;
@@ -252,13 +255,6 @@ private:
      *  '\t' ' '
      */
     static  bool isSpaceChar(const QChar& ch) { return ch == ' ' || ch == '\t'; }
-
-    /*
-     * '0'..'9'
-     */
-    static  bool isDigit(const QChar& ch) { return (ch>='0' && ch<='9'); }
-
-    QString lineBreak() { return "\n"; }
 
 private:
     struct Registry {

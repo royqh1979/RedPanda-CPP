@@ -722,8 +722,8 @@ void CppPreprocessor::openInclude(Session &session, QString fileName, int unifie
             fileInfo->setContentVersion(0);
         }
     }
+    session.sourceLineStorage.append(rawLines);
     parsedFile->buffer = rawLines;
-    session.fileContents.append(rawLines);
     session.includeStack.append(parsedFile);
 
     session.index = 0;

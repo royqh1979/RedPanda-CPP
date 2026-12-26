@@ -111,7 +111,6 @@ private:
     void popFrame();
     void popFramesTo(int floor);
     const UnifiedToken *nextItem(int floor, bool *crossedEol = nullptr, bool *itemFromMacro = nullptr);
-    const UnifiedToken *nextNonEolToken(int floor);
 
     const PDefine *lookupDefine(QStringView name, quint32 hash = 0);
     bool isPainted(const Define *define) const;
