@@ -57,20 +57,6 @@ void advancePosByText(SourcePosition &cursor, QStringView text)
     }
 }
 
-void assignSequentialPos(QVector<UnifiedToken> &tokens, const SourcePosition &startPos)
-{
-    SourcePosition cursor = startPos;
-    for (int i = 0; i < tokens.size(); ++i) {
-        UnifiedToken &t = tokens[i];
-        if (i == 0) {
-            t.pos = startPos;
-        } else {
-            advancePosByText(cursor, t.leadingSpace);
-            t.pos = cursor;
-        }
-        advancePosByText(cursor, t.text);
-    }
-}
 } // namespace
 
 
@@ -309,13 +295,119 @@ void UnifiedMacroEngine::pushRefFrame(const QVector<UnifiedToken> &tokens, bool 
     mFrames.append(Frame{tokens.constData(), tokens.size(), 0, fromMacro, inputLines, paint});
 }
 
-void UnifiedMacroEngine::pushOwnedFrame(QVector<UnifiedToken> items, bool fromMacro, Define *paint)
+void UnifiedMacroEngine::pushArenaFrame(const ArenaBuilder &b, bool fromMacro, Define *paint)
 {
+    if (b.count <= 0)
+        return;
     if (paint)
         ++paint->runtimePaintDepth;
-    mTokenArena.emplace_back(std::move(items));
-    const QVector<UnifiedToken> &stored = mTokenArena.back();
-    mFrames.append(Frame{stored.constData(), stored.size(), 0, fromMacro, false, paint});
+    Frame f{nullptr, b.count, 0, fromMacro, false, paint};
+    f.curBlock = b.head;
+    f.blockPos = 0;
+    mFrames.append(f);
+}
+
+UnifiedMacroEngine::TokenArena::~TokenArena()
+{
+    // Destroy each placement-constructed slot exactly once across all pool blocks.
+    for (const std::unique_ptr<TokenBlock> &b : mBlocks) {
+        for (int i = 0; i < b->constructed; ++i)
+            b->items[i].~UnifiedToken();
+    }
+}
+
+void UnifiedMacroEngine::TokenArena::reset()
+{
+    // Intentionally no destructors and no memory release here. Every slot in
+    // [0, constructed) still holds a live UnifiedToken (only operator= is used
+    // on reuse, which releases the old fileName ref itself), and reset() runs only
+    // when all frames are popped so slots in [count, constructed) are unreferenced.
+    // Invariant future code must preserve: never explicitly destruct or placement-new
+    // into a slot with index < constructed; only placement-construct at index == constructed.
+    for (size_t i = 0; i < mBlocks.size(); ++i)
+        mBlocks[i]->count = 0;
+    mNextBlock = 0;
+}
+
+UnifiedMacroEngine::TokenBlock *UnifiedMacroEngine::TokenArena::acquireBlock()
+{
+    if (mNextBlock < mBlocks.size()) {
+        TokenBlock *b = mBlocks[mNextBlock++].get();
+        b->next = nullptr;
+        b->count = 0;
+        return b;
+    }
+    std::unique_ptr<TokenBlock> b = std::unique_ptr<TokenBlock>(new TokenBlock());
+    const qsizetype bytes = static_cast<qsizetype>(kBlockTokens) * static_cast<qsizetype>(sizeof(UnifiedToken));
+    b->mem.reset(new char[static_cast<size_t>(bytes) + 64]);
+    const uintptr_t align = static_cast<uintptr_t>(alignof(UnifiedToken));
+    const uintptr_t addr = (reinterpret_cast<uintptr_t>(b->mem.get()) + align - 1) & ~(align - 1);
+    b->items = reinterpret_cast<UnifiedToken *>(addr);
+    TokenBlock *raw = b.get();
+    mBlocks.push_back(std::move(b));
+    ++mNextBlock;
+    return raw;
+}
+
+UnifiedToken &UnifiedMacroEngine::TokenArena::append(ArenaBuilder &b, const UnifiedToken &t)
+{
+    if (!b.cur || b.cur->count >= kBlockTokens) {
+        TokenBlock *nb = acquireBlock();
+        if (b.cur)
+            b.cur->next = nb;
+        else
+            b.head = nb;
+        b.cur = nb;
+    }
+    const int idx = b.cur->count++;
+    UnifiedToken *p = &b.cur->items[idx];
+    if (idx < b.cur->constructed) {
+        // Slot already holds a live UnifiedToken: assign, do not placement-new over it.
+        *p = t;
+    } else {
+        new (p) UnifiedToken(t);
+        ++b.cur->constructed;
+    }
+    ++b.count;
+    return *p;
+}
+
+UnifiedToken &UnifiedMacroEngine::TokenArena::emplace(ArenaBuilder &b)
+{
+    if (!b.cur || b.cur->count >= kBlockTokens) {
+        TokenBlock *nb = acquireBlock();
+        if (b.cur)
+            b.cur->next = nb;
+        else
+            b.head = nb;
+        b.cur = nb;
+    }
+    const int idx = b.cur->count++;
+    UnifiedToken *p = &b.cur->items[idx];
+    if (idx < b.cur->constructed) {
+        *p = UnifiedToken();
+    } else {
+        new (p) UnifiedToken();
+        ++b.cur->constructed;
+    }
+    ++b.count;
+    return *p;
+}
+
+void UnifiedMacroEngine::TokenArena::appendRange(ArenaBuilder &b, const UnifiedToken *src, int n)
+{
+    for (int i = 0; i < n; ++i)
+        append(b, src[i]);
+}
+
+UnifiedToken *UnifiedMacroEngine::TokenArena::at(ArenaBuilder &b, int index)
+{
+    for (TokenBlock *blk = b.head; blk; blk = blk->next) {
+        if (index < blk->count)
+            return &blk->items[index];
+        index -= blk->count;
+    }
+    return nullptr;
 }
 
 void UnifiedMacroEngine::popFrame()
@@ -339,6 +431,21 @@ const UnifiedToken *UnifiedMacroEngine::nextItem(int floor, bool *crossedEol, bo
     while (mFrames.size() > floor) {
         Frame &top = mFrames.last();
         if (top.pos < top.count) {
+            if (top.curBlock) {
+                while (top.curBlock && top.blockPos >= top.curBlock->count) {
+                    top.curBlock = top.curBlock->next;
+                    top.blockPos = 0;
+                }
+                if (!top.curBlock)
+                    break;
+                const UnifiedToken *p = &top.curBlock->items[top.blockPos++];
+                ++top.pos;
+                if (crossedEol)
+                    *crossedEol = false;
+                if (itemFromMacro)
+                    *itemFromMacro = top.fromMacro;
+                return p;
+            }
             const int idx = top.pos++;
             if (crossedEol)
                 *crossedEol = top.inputLines && idx > 0 && top.items[idx].atBol;
@@ -437,7 +544,7 @@ QVector<UnifiedToken> UnifiedMacroEngine::expandTokens(QVector<UnifiedToken> tok
     mConditionMode = savedConditionMode;
     --mPublicCallDepth;
     if (mPublicCallDepth == 0 && mFrames.isEmpty())
-        mTokenArena.clear();
+        mTokenArena.reset();
     return result;
 }
 
@@ -450,7 +557,7 @@ QVector<UnifiedToken> UnifiedMacroEngine::expandConditionTokens(const QVector<Un
     mConditionMode = savedConditionMode;
     --mPublicCallDepth;
     if (mPublicCallDepth == 0 && mFrames.isEmpty())
-        mTokenArena.clear();
+        mTokenArena.reset();
     return result;
 }
 
@@ -527,41 +634,41 @@ void UnifiedMacroEngine::processToken(const UnifiedToken &token,
     if (define && !token.noExpand && !isPainted(define.get())) {
         if (define->args.isEmpty()) {
             const UnifiedReplacementList &repl = replacementFor(define);
-            QVector<UnifiedToken> replacement;
-            replacement.reserve(repl.size());
+            ArenaBuilder ab;
             SourcePosition effPos = token.pos;
             effPos.ch = qMax(0, effPos.ch + chShift);
             for (const UnifiedReplacementEntry &entry : repl) {
                 if (entry.kind != UnifiedReplacementEntry::Kind::Text)
                     continue;
-                UnifiedToken t = entry.token;
-                t.fileName = token.fileName;
-                t.pos = effPos;
-                replacement.append(std::move(t));
+                mTokenArena.append(ab, entry.token);
             }
-            if (replacement.isEmpty()) {
+            if (ab.count == 0) {
                 pendingWhitespace += token.leadingSpace;
             } else {
                 if (pendingWhitespace.isEmpty()) {
-                    replacement[0].leadingSpace = token.leadingSpace;
+                    ab.head->items[0].leadingSpace = token.leadingSpace;
                 } else {
-                    replacement[0].leadingSpace = concatIntoArena(*mPool, pendingWhitespace,
-                                                                   token.leadingSpace);
+                    ab.head->items[0].leadingSpace = concatIntoArena(*mPool, pendingWhitespace,
+                                                                    token.leadingSpace);
                     pendingWhitespace.clear();
                 }
 #ifdef REDPANDA_PARSER_TEST
                 ++sMacroExpansionCount;
 #endif
                 SourcePosition cursor = effPos;
-                for (int i = 0; i < replacement.size(); ++i) {
-                    UnifiedToken &t = replacement[i];
-                    if (i == 0) {
-                        t.pos = effPos;
-                    } else {
-                        advancePosByText(cursor, t.leadingSpace);
-                        t.pos = cursor;
+                int idx = 0;
+                for (TokenBlock *blk = ab.head; blk; blk = blk->next) {
+                    for (int j = 0; j < blk->count; ++j, ++idx) {
+                        UnifiedToken &t = blk->items[j];
+                        t.fileName = token.fileName;
+                        if (idx == 0) {
+                            t.pos = effPos;
+                        } else {
+                            advancePosByText(cursor, t.leadingSpace);
+                            t.pos = cursor;
+                        }
+                        advancePosByText(cursor, t.text);
                     }
-                    advancePosByText(cursor, t.text);
                 }
                 if (!fromMacro) {
                     const int endCh = cursor.line == token.pos.line
@@ -570,7 +677,7 @@ void UnifiedMacroEngine::processToken(const UnifiedToken &token,
                     mLineChShift = (mShiftLine == token.pos.line) ? mLineChShift + delta : delta;
                     mShiftLine = token.pos.line;
                 }
-                pushOwnedFrame(std::move(replacement), true, define.get());
+                pushArenaFrame(ab, true, define.get());
             }
             return;
         }
@@ -584,8 +691,11 @@ void UnifiedMacroEngine::processToken(const UnifiedToken &token,
             return;
         }
         appendWithPendingWs(out, token, pendingWhitespace, chShift);
-        if (next)
-            pushOwnedFrame(QVector<UnifiedToken>{*next}, nextFromMacro, nullptr);
+        if (next) {
+            ArenaBuilder one;
+            mTokenArena.append(one, *next);
+            pushArenaFrame(one, nextFromMacro, nullptr);
+        }
         return;
     }
 
@@ -619,22 +729,20 @@ void UnifiedMacroEngine::expandFunctionLike(const UnifiedToken &openParen,
     const bool ok = collectedOk && argumentCountMatches(define, args);
     if (!ok) {
         appendWithPendingWs(out, nameToken, pendingWhitespace);
-        QVector<UnifiedToken> pushBack;
-        pushBack.reserve(collected.size() + 1);
-        pushBack.append(openParen);
+        ArenaBuilder pb;
+        mTokenArena.append(pb, openParen);
         for (const UnifiedToken &t : collected)
-            pushBack.append(t);
-        if (!pushBack.isEmpty())
-            pushOwnedFrame(std::move(pushBack), false, nullptr);
+            mTokenArena.append(pb, t);
+        pushArenaFrame(pb, false, nullptr);
         return;
     }
 
-    QVector<UnifiedToken> replacement = substitute(
+    ArenaBuilder subOut = substitute(
                 define, collected, args, nameToken.fileName, nameToken.pos);
     if (!fromMacro) {
         int span = 0;
-        if (!replacement.isEmpty()) {
-            const UnifiedToken &last = replacement.last();
+        if (subOut.count > 0) {
+            const UnifiedToken &last = subOut.cur->items[subOut.cur->count - 1];
             span = (last.pos.line == nameToken.pos.line)
                     ? (last.pos.ch + last.text.size() - nameToken.pos.ch) : 0;
         }
@@ -642,20 +750,20 @@ void UnifiedMacroEngine::expandFunctionLike(const UnifiedToken &openParen,
         mLineChShift = (mShiftLine == nameToken.pos.line) ? mLineChShift + delta : delta;
         mShiftLine = nameToken.pos.line;
     }
-    if (replacement.isEmpty()) {
+    if (subOut.count == 0) {
         pendingWhitespace += nameToken.leadingSpace;
     } else {
         if (pendingWhitespace.isEmpty()) {
-            replacement[0].leadingSpace = nameToken.leadingSpace;
+            subOut.head->items[0].leadingSpace = nameToken.leadingSpace;
         } else {
-            replacement[0].leadingSpace = concatIntoArena(*mPool, pendingWhitespace,
-                                                           nameToken.leadingSpace);
+            subOut.head->items[0].leadingSpace = concatIntoArena(*mPool, pendingWhitespace,
+                                                             nameToken.leadingSpace);
             pendingWhitespace.clear();
         }
 #ifdef REDPANDA_PARSER_TEST
         ++sMacroExpansionCount;
 #endif
-        pushOwnedFrame(std::move(replacement), true, define.get());
+        pushArenaFrame(subOut, true, define.get());
     }
 }
 
@@ -727,12 +835,12 @@ bool UnifiedMacroEngine::collectArgs(QVector<UnifiedToken> &collected,
     }
 }
 
-QVector<UnifiedToken> UnifiedMacroEngine::substitute(
+UnifiedMacroEngine::ArenaBuilder UnifiedMacroEngine::substitute(
         const PDefine &define, const QVector<UnifiedToken> &collected,
         const QVector<ArgRange> &args,
         const QString &callFileName, const SourcePosition &callPosition)
 {
-    QVector<UnifiedToken> out;
+    ArenaBuilder out;
     const int varIndex = define->paramNames.indexOf(QStringLiteral("..."));
     bool varArgsEmpty = false;
     QVector<UnifiedToken> variadic;
@@ -746,7 +854,6 @@ QVector<UnifiedToken> UnifiedMacroEngine::substitute(
                 UnifiedToken comma;
                 comma.kind = CppTokenizer::TokenKind::Operator;
                 comma.text = QStringView(commaText());
-                comma.fileName = callFileName;
                 comma.pos = callPosition;
                 variadic.append(comma);
             }
@@ -756,11 +863,17 @@ QVector<UnifiedToken> UnifiedMacroEngine::substitute(
     }
 
     const int rawArgCount = varIndex >= 0 ? varIndex + 1 : args.size();
-    QVector<QVector<UnifiedToken>> expandedArguments(rawArgCount);
-    QVector<bool> argumentExpanded(rawArgCount, false);
+    struct ArgCache {
+        QVector<UnifiedToken> expanded;
+        QStringView stringified;
+        bool hasExpanded = false;
+        bool hasStringified = false;
+    };
+    QVector<ArgCache> argCaches(rawArgCount);
+    const UnifiedReplacementList &repl = replacementFor(define);
     int varOptSkip = 0;
 
-    for (const UnifiedReplacementEntry &entry : replacementFor(define)) {
+    for (const UnifiedReplacementEntry &entry : repl) {
         switch (entry.kind) {
         case UnifiedReplacementEntry::Kind::VarOptBegin:
             if (varArgsEmpty)
@@ -776,12 +889,10 @@ QVector<UnifiedToken> UnifiedMacroEngine::substitute(
         if (varOptSkip > 0)
             continue;
 
-        QVector<UnifiedToken> piece;
+        const bool hasPrevOut = out.count > 0;
+        const int outStart = out.count;
         if (entry.kind == UnifiedReplacementEntry::Kind::Text) {
-            UnifiedToken t = entry.token;
-            t.fileName = callFileName;
-            t.pos = callPosition;
-            piece.append(t);
+            mTokenArena.append(out, entry.token);
         } else {
             int argumentIndex = entry.argumentIndex;
             if (varIndex >= 0 && argumentIndex >= varIndex)
@@ -800,59 +911,80 @@ QVector<UnifiedToken> UnifiedMacroEngine::substitute(
                 }
             }
             if (entry.stringize) {
-                UnifiedToken token;
-                token.kind = CppTokenizer::TokenKind::StringLiteral;
-                token.text = stringizeToArena(*src, from, to);
-                token.leadingSpace = entry.whitespaceBefore;
-                token.fileName = callFileName;
-                token.pos = callPosition;
-                piece.append(token);
-            } else {
-                if (!entry.pasteBefore && !entry.pasteAfter && validArgument) {
-                    if (!argumentExpanded.at(argumentIndex)) {
-                        const bool previousArgumentExpansion = mConditionArgumentExpansion;
-                        mConditionArgumentExpansion = true;
-#ifdef REDPANDA_PARSER_TEST
-                        ++sArgumentPreExpansionCount;
-#endif
-                        expandedArguments[argumentIndex] = expandSequence(src->mid(from, to - from));
-                        mConditionArgumentExpansion = previousArgumentExpansion;
-                        argumentExpanded[argumentIndex] = true;
+                UnifiedToken &dst = mTokenArena.emplace(out);
+                dst.kind = CppTokenizer::TokenKind::StringLiteral;
+                if (validArgument && argCaches[argumentIndex].hasStringified) {
+                    dst.text = argCaches[argumentIndex].stringified;
+                } else {
+                    dst.text = stringizeToArena(*src, from, to);
+                    if (validArgument) {
+                        argCaches[argumentIndex].stringified = dst.text;
+                        argCaches[argumentIndex].hasStringified = true;
                     }
-                    piece = expandedArguments.at(argumentIndex);
-                    if (!piece.isEmpty())
-                        piece[0].leadingSpace = entry.whitespaceBefore;
-                } else if (validArgument) {
-                    piece = src->mid(from, to - from);
                 }
+                dst.leadingSpace = entry.whitespaceBefore;
+            } else if (!entry.pasteBefore && !entry.pasteAfter && validArgument) {
+                if (!argCaches[argumentIndex].hasExpanded) {
+                    const bool previousArgumentExpansion = mConditionArgumentExpansion;
+                    mConditionArgumentExpansion = true;
+#ifdef REDPANDA_PARSER_TEST
+                    ++sArgumentPreExpansionCount;
+#endif
+                    argCaches[argumentIndex].expanded = expandSequence(src->mid(from, to - from));
+                    argCaches[argumentIndex].hasExpanded = true;
+                    mConditionArgumentExpansion = previousArgumentExpansion;
+                }
+                const QVector<UnifiedToken> &ex = argCaches[argumentIndex].expanded;
+                if (!ex.isEmpty()) {
+                    UnifiedToken &first = mTokenArena.append(out, ex.at(0));
+                    first.leadingSpace = entry.whitespaceBefore;
+                    mTokenArena.appendRange(out, ex.constData() + 1, ex.size() - 1);
+                }
+            } else if (validArgument && to > from) {
+                mTokenArena.appendRange(out, src->constData() + from, to - from);
             }
         }
 
-        for (UnifiedToken &t : piece) {
-            t.fileName = callFileName;
-            t.pos = callPosition;
-        }
-
-        if (entry.pasteBefore && !out.isEmpty()) {
-            if (piece.isEmpty()) {
-                if (isOperator(out.last(), QLatin1String(",")))
-                    out.removeLast();
+        if (entry.pasteBefore && hasPrevOut) {
+            if (out.count == outStart) {
+                const UnifiedToken &lastTok = *mTokenArena.at(out, out.count - 1);
+                if (isOperator(lastTok, QLatin1String(","))) {
+                    --out.cur->count;
+                    --out.count;
+                }
             } else if (varIndex >= 0 && entry.argumentIndex >= varIndex) {
-                if (piece[0].leadingSpace.isEmpty())
-                    piece[0].leadingSpace = QStringView(spaceText());
-                out += piece;
+                UnifiedToken &first = *mTokenArena.at(out, outStart);
+                if (first.leadingSpace.isEmpty())
+                    first.leadingSpace = QStringView(spaceText());
             } else {
-                UnifiedToken first = piece.takeFirst();
-                out.last() = mergeTokens(out.last(), first);
-                out.last().fileName = callFileName;
-                out.last().pos = callPosition;
-                out += piece;
+                UnifiedToken *prevTok = mTokenArena.at(out, outStart - 1);
+                UnifiedToken *curTok = mTokenArena.at(out, outStart);
+                UnifiedToken merged = mergeTokens(*prevTok, *curTok);
+                const int tailCount = out.count - outStart;
+                for (int i = 0; i < tailCount - 1; ++i)
+                    *mTokenArena.at(out, outStart + i) = std::move(*mTokenArena.at(out, outStart + i + 1));
+                --out.cur->count;
+                --out.count;
+                *mTokenArena.at(out, outStart - 1) = std::move(merged);
             }
-        } else {
-            out += piece;
         }
     }
-    assignSequentialPos(out, callPosition);
+
+    SourcePosition cursor = callPosition;
+    int idx = 0;
+    for (TokenBlock *blk = out.head; blk; blk = blk->next) {
+        for (int j = 0; j < blk->count; ++j, ++idx) {
+            UnifiedToken &t = blk->items[j];
+            t.fileName = callFileName;
+            if (idx == 0) {
+                t.pos = callPosition;
+            } else {
+                advancePosByText(cursor, t.leadingSpace);
+                t.pos = cursor;
+            }
+            advancePosByText(cursor, t.text);
+        }
+    }
     return out;
 }
 
@@ -1073,7 +1205,7 @@ UnifiedConditionTokenCursor::~UnifiedConditionTokenCursor()
     mEngine->popFramesTo(mFloor);
     mEngine->mConditionMode = mSavedConditionMode;
     if (mEngine->mPublicCallDepth == 0 && mEngine->mFrames.isEmpty())
-        mEngine->mTokenArena.clear();
+        mEngine->mTokenArena.reset();
 }
 
 void UnifiedConditionTokenCursor::pumpUntilBuffered() const

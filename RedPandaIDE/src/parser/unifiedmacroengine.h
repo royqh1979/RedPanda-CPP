@@ -17,7 +17,8 @@
 #ifndef UNIFIEDMACROENGINE_H
 #define UNIFIEDMACROENGINE_H
 
-#include <deque>
+#include <vector>
+#include <memory>
 #include <functional>
 #include <optional>
 
@@ -63,6 +64,35 @@ public:
 private:
     friend class UnifiedConditionTokenCursor;
 
+    struct TokenBlock {
+        std::unique_ptr<char[]> mem;
+        UnifiedToken *items = nullptr;
+        TokenBlock *next = nullptr;
+        // Active item count in the current arena round; count <= constructed always holds.
+        int count = 0;
+        // Lifetime high-water of placement-constructed UnifiedToken slots in this block.
+        // Slots [0, constructed) stay alive until ~TokenArena() and are reused by assignment.
+        int constructed = 0;
+    };
+    struct ArenaBuilder {
+        TokenBlock *head = nullptr;
+        TokenBlock *cur = nullptr;
+        int count = 0;
+    };
+    struct TokenArena {
+        static constexpr int kBlockTokens = 4096;
+        std::vector<std::unique_ptr<TokenBlock>> mBlocks;
+        size_t mNextBlock = 0;
+
+        ~TokenArena();
+        TokenBlock *acquireBlock();
+        void reset();
+        UnifiedToken &append(ArenaBuilder &b, const UnifiedToken &t);
+        UnifiedToken &emplace(ArenaBuilder &b);
+        void appendRange(ArenaBuilder &b, const UnifiedToken *src, int n);
+        UnifiedToken *at(ArenaBuilder &b, int index);
+    };
+
     struct Frame {
         const UnifiedToken *items = nullptr;
         int count = 0;
@@ -70,13 +100,15 @@ private:
         bool fromMacro = false;
         bool inputLines = false;
         Define *paint = nullptr;
+        const TokenBlock *curBlock = nullptr;
+        int blockPos = 0;
     };
 
     QVector<UnifiedToken> expandSequence(QVector<UnifiedToken> tokens);
 
     void pushRefFrame(const QVector<UnifiedToken> &tokens, bool inputLines, bool fromMacro,
                       Define *paint = nullptr);
-    void pushOwnedFrame(QVector<UnifiedToken> items, bool fromMacro, Define *paint);
+    void pushArenaFrame(const ArenaBuilder &b, bool fromMacro, Define *paint);
     void popFrame();
     void popFramesTo(int floor);
     const UnifiedToken *nextItem(int floor, bool *crossedEol = nullptr, bool *itemFromMacro = nullptr);
@@ -104,11 +136,11 @@ private:
                      QVector<ArgRange> &args, int floor);
     bool argumentCountMatches(const PDefine &define,
                               const QVector<ArgRange> &args) const;
-    QVector<UnifiedToken> substitute(const PDefine &define,
-                                     const QVector<UnifiedToken> &collected,
-                                     const QVector<ArgRange> &args,
-                                     const QString &callFileName,
-                                     const SourcePosition &callPosition);
+    ArenaBuilder substitute(const PDefine &define,
+                            const QVector<UnifiedToken> &collected,
+                            const QVector<ArgRange> &args,
+                            const QString &callFileName,
+                            const SourcePosition &callPosition);
     const UnifiedReplacementList &replacementFor(const PDefine &define);
     UnifiedToken mergeTokens(const UnifiedToken &first, const UnifiedToken &second);
     QStringView stringizeToArena(const QVector<UnifiedToken> &tokens, int from, int to) const;
@@ -125,7 +157,7 @@ private:
     PDefine mLookupScratch;
     HasIncludeOperand mHasIncludeHandler;
     QVector<Frame> mFrames;
-    std::deque<QVector<UnifiedToken>> mTokenArena;
+    TokenArena mTokenArena;
     int mPublicCallDepth = 0;
     struct PooledReplacement {
         PDefine define;
