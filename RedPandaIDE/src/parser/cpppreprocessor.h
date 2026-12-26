@@ -145,8 +145,7 @@ private:
         PParsedFileInfo currentFileInfo;
         QList<PParsedFile> includeStack;
         QList<BranchResult> branchResults;
-        DefineMap defines;
-        QStringViewHashMap<PDefine> macroIndex{65536}; // view-keyed lookup index for Unified macro expansion
+        QStringViewHashMap<PDefine> macroIndex{65536}; // session macro table
         QSet<QString> processed;
         qint64 scannedIncludeCount = 0;
         bool fileJustOpenned = false;
@@ -173,9 +172,6 @@ private:
     void invalidateForReplayRestart(const QString &rootFileName,
                                     const PParsedFileInfo &oldRootInfo,
                                     const PParsedFileInfo &currentRootInfo);
-    static PDefine getDefine(const Session &session, const QString& name) {
-        return session.defines.value(name,PDefine());
-    }
     PParsedFileInfo findFileInfo(const QString& fileName) const {
         return mRegistry.fileInfos.value(fileName);
     }

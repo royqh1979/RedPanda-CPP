@@ -805,12 +805,12 @@ void UnifiedDirectiveEngine::runActiveUndef(const QVector<UnifiedToken> &operand
                                             const UnifiedToken &hashToken)
 {
     const QStringView nameView = operands.isEmpty() ? QStringView() : operands.first().text;
-    const QString name = nameView.toString();
-    auto it = mSession.defines.find(name);
-    if (it != mSession.defines.end()) {
-        const PDefine define = it.value();
-        mSession.defines.erase(it);
+    const PDefine *found = operands.isEmpty()
+            ? nullptr : mSession.macroIndex.valuePtr(nameView, operands.first().hash);
+    if (found) {
+        const PDefine define = *found;
         mSession.macroIndex.remove(nameView);
+        const QString name = nameView.toString();
         PReplayOccurrence occurrence = mOwner.replayOccurrenceForFile(mSession);
         if (occurrence) {
             occurrence->defines()->remove(name);

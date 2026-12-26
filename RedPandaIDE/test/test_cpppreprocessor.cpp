@@ -21,8 +21,7 @@ void expectResultSnapshot(const PreprocessorTest::PreprocessSnapshot &actual,
 QString TestCppPreprocessor::expandMacrosUnified(CppPreprocessor &p, const QString &text)
 {
     CppPreprocessor::Session s;
-    s.defines = p.hardDefines();
-    for (const PDefine &d : s.defines)
+    for (const PDefine &d : p.hardDefines())
         s.macroIndex.insert(d->name, d);
     SourceManager pool;
     const QStringList lines{text};
@@ -45,8 +44,7 @@ QString TestCppPreprocessor::expandMacrosUnified(CppPreprocessor &p, const QStri
 bool TestCppPreprocessor::evalConditionUnified(CppPreprocessor &p, const QString &expr)
 {
     CppPreprocessor::Session s;
-    s.defines = p.hardDefines();
-    for (const PDefine &d : s.defines)
+    for (const PDefine &d : p.hardDefines())
         s.macroIndex.insert(d->name, d);
     SourceManager pool;
     const QStringList lines{expr};
@@ -475,7 +473,7 @@ void TestCppPreprocessor::test_backslash_in_directive_name()
                  "#define X 1",
                  "",
                  "1"}));
-    QCOMPARE(p.getDefine(pSession, "X")->value, "1");
+    QCOMPARE(pSession.macroIndex.value(QStringLiteral("X"))->value, "1");
 }
 
 void TestCppPreprocessor::test_backslash_in_string()
@@ -794,7 +792,7 @@ void TestCppPreprocessor::test_define_in_false_branch()
                  "",
                  "int no;",
                  ""}));
-    QVERIFY(!p.getDefine(pSession, "X"));
+    QVERIFY(!pSession.macroIndex.contains(QStringLiteral("X")));
 }
 
 void TestCppPreprocessor::test_elif_chain()
@@ -814,10 +812,10 @@ void TestCppPreprocessor::test_elif_chain()
         "#else",
         "#define LOSE4 1",
         "#endif"});
-    QVERIFY(p.getDefine(pSession, "WIN"));
-    QVERIFY(!p.getDefine(pSession, "LOSE2"));
-    QVERIFY(!p.getDefine(pSession, "LOSE3"));
-    QVERIFY(!p.getDefine(pSession, "LOSE4"));
+    QVERIFY(pSession.macroIndex.contains(QStringLiteral("WIN")));
+    QVERIFY(!pSession.macroIndex.contains(QStringLiteral("LOSE2")));
+    QVERIFY(!pSession.macroIndex.contains(QStringLiteral("LOSE3")));
+    QVERIFY(!pSession.macroIndex.contains(QStringLiteral("LOSE4")));
 }
 
 void TestCppPreprocessor::test_multiline_macro_call_in_true_branch()
@@ -1025,7 +1023,7 @@ void TestCppPreprocessor::test_undef_local()
                  "#define X 1",
                  "#undef X",
                  "int after;"}));
-    QVERIFY(!p.getDefine(pSession, "X"));
+    QVERIFY(!pSession.macroIndex.contains(QStringLiteral("X")));
 }
 
 void TestCppPreprocessor::test_leading_space_directive()
@@ -1048,7 +1046,7 @@ void TestCppPreprocessor::test_leading_space_directive()
                  "int a;",
                  "",
                  "int after;"}));
-    QVERIFY(p.getDefine(pSession, "X"));
+    QVERIFY(pSession.macroIndex.contains(QStringLiteral("X")));
 }
 
 void TestCppPreprocessor::test_unicode_and_dollar_macros()

@@ -111,6 +111,7 @@ public:
                 s.hash = h;
                 s.state = 1;
                 ++mSize;
+                mKeyIndices.push_back(static_cast<int>(i));
                 return;
             }
             if (s.hash == h && s.key == key) {
@@ -163,6 +164,16 @@ public:
         return removeImpl(key, hashKey(key));
     }
 
+    template <typename F>
+    void forEach(const F &fn) const
+    {
+        for (int idx : mKeyIndices) {
+            const Slot &s = mSlots[idx];
+            if (s.state == 1)
+                fn(s.key, s.value);
+        }
+    }
+
     int size() const { return mSize; }
     bool isEmpty() const { return mSize == 0; }
 
@@ -175,6 +186,7 @@ public:
             s.state = 0;
         }
         mSize = 0;
+        mKeyIndices.clear();
     }
 
 private:
@@ -208,6 +220,7 @@ private:
     }
 
     std::vector<Slot> mSlots;
+    std::vector<int> mKeyIndices; // indices of slots ever assigned a key (state 0 -> 1 only)
     int mCapacity = 0;
     int mSize = 0;
 };

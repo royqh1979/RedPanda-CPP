@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -493,7 +494,23 @@ void TestUnifiedTokenModel::test_string_view_hash_map()
         QCOMPARE(map.value(QStringView(key), -1), i * 3);
     }
 
+    QHash<QString, int> seen;
+    map.forEach([&seen](const QString &key, int value) {
+        seen.insert(key, value);
+    });
+    QCOMPARE(seen.size(), map.size());
+    QCOMPARE(seen.value(QStringLiteral("alpha")), 10);
+    QCOMPARE(seen.value(QStringLiteral("beta")), 42);
+    QVERIFY(!seen.contains(QStringLiteral("key_0")));
+
     map.clear();
     QVERIFY(map.isEmpty());
     QCOMPARE(map.value(QStringLiteral("alpha"), -5), -5);
+    int afterClearCount = 0;
+    map.forEach([&afterClearCount](const QString &, int) { ++afterClearCount; });
+    QCOMPARE(afterClearCount, 0);
+    map.insert(QStringLiteral("alpha"), 77);
+    int afterReinsertCount = 0;
+    map.forEach([&afterReinsertCount](const QString &, int) { ++afterReinsertCount; });
+    QCOMPARE(afterReinsertCount, 1);
 }
