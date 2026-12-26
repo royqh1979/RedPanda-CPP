@@ -179,7 +179,7 @@ Parser 的显式 `invalidateFileAndDependents()` 表示调用方要求重建整�
 
 Replay 正确后再处理其它缓存：
 
-- **Session 源行缓冲与内容缓存**（`sourceLineStorage` 保存源文件行字符串，负责让 token 的 `QStringView` `text`/`leadingSpace` 在 include 关闭后继续有效直到 Session 结束）缓存续行合并和注释剥离后的行表，仅供同一轮中重复扫描的文件复用；每轮 preprocess 开始时清空，不做 Registry 级内容缓存或全局 LRU。
+- **Session 源行缓冲与内容缓存**：`sourceLineStorage` 保存源文件行字符串，负责让 token 的 `QStringView` `text`/`leadingSpace` 在 include 关闭后继续有效直到 Session 结束；非保护文件关文件时把行列表写入 `rawLinesCache`，同一 Session 再次读取同一非保护文件时一次 `constFind` 命中直接复用行列表（不读磁盘、不重切行）。fallback 文件读取使用 `readFileLinesWithBacking`：字节缓冲只 `readAll()` 一次（去掉前置 `exists()` stat），按原顺序在同一字节缓冲上尝试 UTF-8 与编码回退，解码后的原始内容 `QString` backing 存入 `sourceTextStorage`（与 Session 同寿），行列表元素用 `QString::fromRawData` 直接切片指向 backing（`` 只减长度不复制字符，行视图靠 backing 保活）。每轮 preprocess 开始时 Session 重置清空，不做 Registry 级缓存或全局 LRU。
 - **include 路径解析**：每次按 `#include`/`#include_next` 的有序包含目录列表（`mIncludePathList`，`addIncludePath` 入口已规范化为规整绝对路径）顺序查候选目录（`QDir::exists` 存在性检查）；`#include_next` 通过 `getSystemHeaderFilename` 的 `fromIndex` 起始下标从当前目录下一项继续搜索，不拷贝或 `mid` 切片整个目录列表。当前不维护头文件路径解析缓存。
 - **include 目录规范化**：`addIncludePath` 在入口用 `QDir::absolutePath()` 把包含目录转为规整绝对路径（忽略空串并按规范化后字符串去重），`mIncludePathList` 与 `mIncludePaths` 统一存该格式，保证 `#include_next` 目录索引与系统头前缀判断使用同一格式。绝对路径的 `isSystemHeaderFile` 判断为纯词法目录边界匹配（不查磁盘 `exists`），要求目录相等或带 `/` 分隔前缀匹配，避免同前缀兄弟目录误判。
 - **文件解码**：文件按字节整块读取并一次解码，再拆分为行；保留空行、CRLF 和末尾换行语义，非法编码仍按原有候选编码顺序重试。

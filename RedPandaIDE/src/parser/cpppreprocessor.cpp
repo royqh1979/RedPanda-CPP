@@ -26,6 +26,7 @@
 #include <QMessageBox>
 #include <QMultiHash>
 #include <qt_utils/utils.h>
+#include <qt_utils/charsetinfo.h>
 
 namespace {
 struct PreprocessorProfile {
@@ -535,6 +536,71 @@ void CppPreprocessor::removeGCCAttribute(const QString &line, QString &newLine, 
     }
 }
 
+static void readFileLinesWithBacking(const QString &fileName, QVector<QString> &backingStore,
+                                     QStringList &outLines)
+{
+    outLines.clear();
+    QFile file(fileName);
+    if (!file.open(QIODevice::ReadOnly))
+        return;
+    const QByteArray bytes = file.readAll();
+
+    bool ok = false;
+    QString text;
+    auto tryDecode = [&](const QByteArray &enc) {
+        if (ok)
+            return;
+        TextDecoder decoder(enc);
+        if (!decoder.isValid())
+            return;
+        auto res = decoder.decode(bytes);
+        if (res.first) {
+            ok = true;
+            text = std::move(res.second);
+        }
+    };
+
+    tryDecode(ENCODING_UTF8);
+    if (!ok && pCharsetInfoManager) {
+        const QByteArray defaultEncoding = pCharsetInfoManager->getDefaultSystemEncoding();
+        if (defaultEncoding != ENCODING_UTF8)
+            tryDecode(defaultEncoding);
+        if (!ok) {
+            const QList<PCharsetInfo> charsets =
+                    pCharsetInfoManager->findCharsetByLocale(pCharsetInfoManager->localeName());
+            for (const PCharsetInfo &ci : charsets) {
+                if (ok)
+                    break;
+                if (!ci || ci->name == ENCODING_UTF8 || ci->name == defaultEncoding)
+                    continue;
+                tryDecode(ci->name);
+            }
+        }
+    }
+    if (!ok || text.isEmpty())
+        return;
+
+    backingStore.append(std::move(text));
+    const QString &backing = backingStore.last();
+    const QChar *data = backing.constData();
+    const qsizetype n = backing.size();
+    outLines.reserve(backing.count(QLatin1Char('\n')) + 1);
+    qsizetype start = 0;
+    while (start <= n) {
+        const qsizetype nl = backing.indexOf(QLatin1Char('\n'), start);
+        const qsizetype end = nl < 0 ? n : nl;
+        qsizetype len = end - start;
+        if (len > 0 && data[start + len - 1] == QLatin1Char('\r'))
+            --len;
+        outLines.append(QString::fromRawData(data + start, static_cast<int>(len)));
+        if (nl < 0)
+            break;
+        start = nl + 1;
+    }
+    if (!outLines.isEmpty() && outLines.last().isEmpty())
+        outLines.removeLast();
+}
+
 void CppPreprocessor::openInclude(Session &session, QString fileName, int parentIncludeLogicalLine)
 {
     PreprocessorProfileScope profileScope(preprocessorProfile.openIncludeNs,
@@ -712,15 +778,16 @@ void CppPreprocessor::openInclude(Session &session, QString fileName, int parent
 
     QStringList rawLines;
     int contentVersion = 0;
-    if (session.rawLinesCache.contains(fileName)) {
-        rawLines = session.rawLinesCache.value(fileName);
+    const auto cachedLines = session.rawLinesCache.constFind(fileName);
+    if (cachedLines != session.rawLinesCache.constEnd()) {
+        rawLines = cachedLines.value();
     } else if (scanContent) {
         if (mOnGetFileStream && mOnGetFileStream(fileName, rawLines, contentVersion)) {
             fileInfo->setContentVersion(contentVersion);
         } else {
             PreprocessorProfileScope readScope(preprocessorProfile.readFileNs,
                                                preprocessorProfile.readFileCalls);
-            rawLines = readFileToLines(fileName);
+            readFileLinesWithBacking(fileName, session.sourceTextStorage, rawLines);
             QFileInfo diskInfo(fileName);
             fileInfo->setFileMetadata(diskInfo.lastModified(), diskInfo.size());
             fileInfo->setContentVersion(0);

@@ -154,6 +154,10 @@ private:
         // Pins source line QString buffers so token QStringView text/leadingSpace
         // stay valid after closed include ParsedFile instances are destroyed.
         QVector<QStringList> sourceLineStorage;
+        // Backing decoded file text for fromRawData lines in sourceLineStorage / rawLinesCache
+        // and their token QStringViews; kept alive for the whole Session. Moving QString
+        // handles never moves their QChar data, so pointers into backing entries stay fixed.
+        QVector<QString> sourceTextStorage;
         QStringList boundaryPrefix;
         QHash<QString, QStringList> boundaryAncestors;
         QHash<QString, PReplayRecord> baselineReplayRecords;
