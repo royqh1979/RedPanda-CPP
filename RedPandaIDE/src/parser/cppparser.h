@@ -108,8 +108,7 @@ public:
     CppPreprocessor::EventCounts preprocessorEventCountsForTest(const QString &fileName) const {
         return mPreprocessor->eventCounts(fileName);
     }
-    const QStringList &preprocessedForTest() const { return mPreprocessedForTest; }
-    const CppTokenizer::TokenList &tokenizerTokensForTest() const { return mTokenizerTokensForTest; }
+    const QVector<UnifiedToken> &unifiedTokensForTest() const { static const QVector<UnifiedToken> sEmpty; return mUnifiedSessionForTest ? mUnifiedSessionForTest->tokens : sEmpty; }
     const QSet<QString> &projectFiles() const { return mProjectFiles; }
     static void resetApplicationExitFlagForTest();
 #endif
@@ -165,7 +164,7 @@ private:
     PParseFileCommand retrievePendingParseFileCommand();
     void internalParse(const QString& fileName);
     void collectPreprocessorStatements(
-            const CppTokenizer &tokenizer,
+            const QVector<UnifiedToken> &tokens,
             const QHash<QString, QStringList> &boundaryAncestors);
     void internalParseHardDefines();
     bool shouldStopParsing() const;
@@ -174,7 +173,12 @@ private:
     void invalidateSingleFile(const QString& fileName);
     void removeStatementsInFile(
             const QString &fileName,
-            const QHash<QString, PParsedFileInfo> &previousFileInfos = {});
+            const QHash<QString, PParsedFileInfo> &previousFileInfos = {},
+            const QSet<QString> *preservedFiles = nullptr);
+    void cleanStatementsForBatch(const QString &fileName,
+                                       const QHash<QString, PParsedFileInfo> &previousFileInfos,
+                                       const QSet<QString> &processedFiles,
+                                       const QSet<QString> &replayedFiles);
     void invalidateOutsideBoundaryFiles(const QString &fileName);
     QSet<QString> outsideBoundaryFiles(const QString &fileName) const;
     void internalInvalidateFiles(const QSet<QString>& files);
@@ -237,9 +241,11 @@ private:
     std::atomic_bool mStopParsing;
     PParseFileCommand mLastParseFileCommand;
     mutable QRecursiveMutex mMutex;
+    bool mDeferStatementInvalidation = false;
+    QSet<QString> mDeferredInvalidationFiles;
+    QHash<QString, PParsedFileInfo> mDeferredFileInfoSnapshots;
 #ifdef REDPANDA_PARSER_TEST
-    QStringList mPreprocessedForTest;
-    CppTokenizer::TokenList mTokenizerTokensForTest;
+    std::shared_ptr<CppPreprocessor::Session> mUnifiedSessionForTest;
 #endif
 
     friend class CppFileParserThread;

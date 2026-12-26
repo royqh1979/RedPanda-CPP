@@ -457,7 +457,7 @@ void TestCppDeclarationParser::test_parse_template_type_arguments()
 
     DeclarationInfo multiline;
     QVERIFY(parseDeclarationText("std::vector<\n  std::vector<int>\n> values;", multiline));
-    QCOMPARE(multiline.specifiers.type.qualifiedNameText, "std::vector<   std::vector<int> >");
+    QCOMPARE(multiline.specifiers.type.qualifiedNameText, "std::vector<std::vector<int>>");
     QCOMPARE(multiline.declarators[0].name, "values");
     TypeInfo resolvedMultiline = resolver.resolve(multiline.specifiers.type);
     QCOMPARE(resolvedMultiline.templateArguments.count(), 1);
@@ -873,23 +873,27 @@ void TestCppDeclarationParser::test_syntax_using_declarations()
 void TestCppDeclarationParser::test_failed_declaration_restores_cursor()
 {
     tokenize({"namespace Broken ;"});
-    CppTokenCursor cursor(mTokenizer);
+    QVector<UnifiedToken> uViews1 = toUnifiedTokenViews(mTokenizer.tokens());
+    UnifiedTokenCursor cursor(uViews1);
     CppSyntaxParser parser(cursor);
     DeclarationInfo declaration;
     QVERIFY(!parser.parseDeclaration(declaration));
     QCOMPARE(cursor.index(), 0);
     tokenize({"namespace Broken ( )"});
-    CppTokenCursor parenthesisCursor(mTokenizer);
+    QVector<UnifiedToken> uViews2 = toUnifiedTokenViews(mTokenizer.tokens());
+    UnifiedTokenCursor parenthesisCursor(uViews2);
     CppSyntaxParser parenthesisParser(parenthesisCursor);
     QVERIFY(!parenthesisParser.parseDeclaration(declaration));
     QCOMPARE(parenthesisCursor.index(), 0);
     tokenize({"std::vector<int value;"});
-    CppTokenCursor templateCursor(mTokenizer);
+    QVector<UnifiedToken> uViews3 = toUnifiedTokenViews(mTokenizer.tokens());
+    UnifiedTokenCursor templateCursor(uViews3);
     CppDeclarationParser templateParser(templateCursor);
     QVERIFY(!templateParser.parseDeclaration(declaration));
     QCOMPARE(templateCursor.index(), 0);
     tokenize({"value < (unsigned)base) return value;"});
-    CppTokenCursor comparisonCursor(mTokenizer);
+    QVector<UnifiedToken> uViews4 = toUnifiedTokenViews(mTokenizer.tokens());
+    UnifiedTokenCursor comparisonCursor(uViews4);
     CppDeclarationParser comparisonParser(comparisonCursor);
     QVERIFY(!comparisonParser.parseDeclaration(declaration));
     QCOMPARE(comparisonCursor.index(), 0);

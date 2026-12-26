@@ -8,13 +8,16 @@
 #include "test_cpppreprocessor.h"
 #include "test_cpppreprocessor_include.h"
 #include "test_cpptokenizer.h"
+#include "test_unifiedtokenmodel.h"
+#include "test_unifiedsourcecursor.h"
+#include "test_unifiedmacroengine.h"
+#include "test_unifieddirectivepipeline.h"
 #include "test_cppdeclarationparser.h"
 #include "test_cppstatementbuilder.h"
 #include "test_cpptyperesolver.h"
 #include "test_cppexpressionevaluator.h"
 #include "test_typeoperationregistry.h"
-#include "test_pptoken.h"
-#include "test_ppexpander.h"
+#include "test_preprocessor_snapshot.h"
 
 namespace {
 template<typename T>
@@ -57,16 +60,19 @@ int main(int argc, char *argv[])
     argv = qtArgs.data();
 
     initializeParserGlobals();
+    runTestSuite<TestPreprocessorSnapshot>(suite, argc, argv, status);
     runTestSuite<TestCppPreprocessor>(suite, argc, argv, status);
     runTestSuite<TestCppPreprocessorInclude>(suite, argc, argv, status);
     runTestSuite<TestCppTokenizer>(suite, argc, argv, status);
+    runTestSuite<TestUnifiedTokenModel>(suite, argc, argv, status);
+    runTestSuite<TestUnifiedSourceCursor>(suite, argc, argv, status);
+    runTestSuite<TestUnifiedMacroEngine>(suite, argc, argv, status);
+    runTestSuite<TestUnifiedDirectivePipeline>(suite, argc, argv, status);
     runTestSuite<TestCppDeclarationParser>(suite, argc, argv, status);
     runTestSuite<TestCppStatementBuilder>(suite, argc, argv, status);
     runTestSuite<TestCppTypeResolver>(suite, argc, argv, status);
     runTestSuite<TestCppExpressionEvaluator>(suite, argc, argv, status);
     runTestSuite<TestTypeOperationRegistry>(suite, argc, argv, status);
-    runTestSuite<TestPpTokenizer>(suite, argc, argv, status);
-    runTestSuite<TestPpExpander>(suite, argc, argv, status);
     runTestSuite<TestCppParser>(suite, argc, argv, status);
     runTestSuite<TestCppParserInvalidation>(suite, argc, argv, status);
     runTestSuite<TestCppParserSyntax>(suite, argc, argv, status);

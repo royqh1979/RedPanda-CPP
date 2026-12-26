@@ -17,6 +17,7 @@
 #include "cpptyperesolver.h"
 #include "cppdeclarationparser.h"
 #include "cpptokencursor.h"
+#include "unifiedtoken.h"
 #include "cppexpressionevaluator.h"
 #include <qsynedit/cppidentifier.h>
 
@@ -3024,12 +3025,13 @@ TypeInfo CppTypeResolver::parseTypeText(const QString &text, EvaluationContext &
     traceTokenizeOrigin("parseTypeText");
     CppTokenizer tokenizer;
     tokenizer.tokenize({text});
-    CppTokenCursor cursor(tokenizer);
+    QVector<UnifiedToken> unifiedViews = toUnifiedTokenViews(tokenizer.tokens());
+    UnifiedTokenCursor cursor(unifiedViews);
     CppDeclarationParser parser(cursor);
     DeclSpecifierInfo specifiers;
     if (!parser.parseDeclSpecifierSeq(specifiers))
         return {};
-    if (cursor.currentText() == "(") {
+    if (cursor.currentText() == QLatin1String("(")) {
         TypeDerivation function;
         if (parser.parseFunctionSuffix(function) && cursor.atEnd()) {
             specifiers.type.derivations.append(function);

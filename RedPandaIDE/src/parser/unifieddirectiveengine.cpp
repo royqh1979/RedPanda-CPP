@@ -1,0 +1,882 @@
+/*
+ * Copyright (C) 2026 Roy Qu (royqh1979@gmail.com)
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+#include "unifieddirectiveengine.h"
+
+#include <algorithm>
+#include <cstring>
+#include <utility>
+
+#include <qt_utils/utils.h>
+
+#include "unifiedconditionevaluator.h"
+
+namespace {
+
+using Kind = CppTokenizer::TokenKind;
+
+const QString &spaceString()
+{
+    static const QString s = QStringLiteral(" ");
+    return s;
+}
+
+bool isOp(const UnifiedToken &t, QLatin1String text)
+{
+    return t.kind == Kind::Operator && t.text == text;
+}
+
+QStringView concatTokenRangeArena(SourceManager &pool, const QVector<UnifiedToken> &ops,
+                                  int from, int to, bool skipFirstLeading)
+{
+    qsizetype total = 0;
+    for (int i = from; i < to; ++i) {
+        if (i != from || !skipFirstLeading)
+            total += ops.at(i).leadingSpace.size();
+        total += ops.at(i).text.size();
+    }
+    if (total <= 0)
+        return QStringView();
+    QChar *dst = pool.allocate(total);
+    qsizetype pos = 0;
+    for (int i = from; i < to; ++i) {
+        const QStringView ws = (i == from && skipFirstLeading) ? QStringView()
+                                                               : ops.at(i).leadingSpace;
+        const QStringView txt = ops.at(i).text;
+        if (!ws.isEmpty()) {
+            std::memcpy(dst + pos, ws.data(), static_cast<size_t>(ws.size()) * sizeof(QChar));
+            pos += ws.size();
+        }
+        if (!txt.isEmpty()) {
+            std::memcpy(dst + pos, txt.data(), static_cast<size_t>(txt.size()) * sizeof(QChar));
+            pos += txt.size();
+        }
+    }
+    return QStringView(dst, total);
+}
+
+bool isAttributeParenKeyword(const UnifiedToken &t)
+{
+    if (t.kind != Kind::Identifier)
+        return false;
+    return t.text == QLatin1String("__attribute__")
+            || t.text == QLatin1String("__attribute")
+            || t.text == QLatin1String("alignas")
+            || t.text == QLatin1String("_Pragma");
+}
+
+int findBalancedCloseIndex(const QVector<UnifiedToken> &tokens, int openIdx,
+                           QChar openChar, QChar closeChar)
+{
+    int depth = 0;
+    for (int j = openIdx; j < tokens.size(); ++j) {
+        if (tokens.at(j).kind != Kind::Operator || tokens.at(j).text.size() != 1)
+            continue;
+        const QChar ch = tokens.at(j).text.at(0);
+        if (ch == openChar)
+            ++depth;
+        else if (ch == closeChar) {
+            --depth;
+            if (depth == 0)
+                return j;
+        }
+    }
+    return -1;
+}
+
+void filterDefineOperandTokens(const QVector<UnifiedToken> &in,
+                               QVector<UnifiedToken> &out)
+{
+    out.clear();
+    out.reserve(in.size());
+    int i = 0;
+    while (i < in.size()) {
+        const UnifiedToken &t = in.at(i);
+        const bool isParenKw = isAttributeParenKeyword(t);
+        if (isParenKw || (t.kind == Kind::Identifier && t.text == QLatin1String("__extension__"))) {
+            if (isParenKw && i + 1 < in.size() && isOp(in.at(i + 1), QLatin1String("("))) {
+                const int closeIdx = findBalancedCloseIndex(in, i + 1, QLatin1Char('('), QLatin1Char(')'));
+                if (closeIdx >= 0) {
+                    i = closeIdx + 1;
+                    continue;
+                }
+            }
+            ++i;
+            continue;
+        }
+        if (isOp(t, QLatin1String("["))
+                && i + 1 < in.size() && isOp(in.at(i + 1), QLatin1String("["))) {
+            const int closeIdx = findBalancedCloseIndex(in, i, QLatin1Char('['), QLatin1Char(']'));
+            if (closeIdx >= 0) {
+                i = closeIdx + 1;
+                continue;
+            }
+        }
+        out.append(t);
+        ++i;
+    }
+}
+
+bool startsWithAngleOrQuote(const QVector<UnifiedToken> &tokens)
+{
+    if (tokens.isEmpty() || tokens.first().text.isEmpty())
+        return false;
+    const QChar c = tokens.first().text.at(0);
+    return c == QLatin1Char('<') || c == QLatin1Char('"');
+}
+
+
+enum class DirectiveCommand {
+    If, Ifdef, Ifndef, Elif, Elifdef, Elifndef, Else, Endif,
+    Define, Undef, Include, IncludeNext, Pragma, Unknown
+};
+
+DirectiveCommand classifyDirective(QStringView command)
+{
+    switch (command.size()) {
+    case 2:
+        if (command == QLatin1String("if"))
+            return DirectiveCommand::If;
+        break;
+    case 4:
+        if (command == QLatin1String("elif"))
+            return DirectiveCommand::Elif;
+        if (command == QLatin1String("else"))
+            return DirectiveCommand::Else;
+        break;
+    case 5:
+        if (command == QLatin1String("ifdef"))
+            return DirectiveCommand::Ifdef;
+        if (command == QLatin1String("undef"))
+            return DirectiveCommand::Undef;
+        if (command == QLatin1String("endif"))
+            return DirectiveCommand::Endif;
+        break;
+    case 6:
+        if (command == QLatin1String("ifndef"))
+            return DirectiveCommand::Ifndef;
+        if (command == QLatin1String("pragma"))
+            return DirectiveCommand::Pragma;
+        if (command == QLatin1String("define"))
+            return DirectiveCommand::Define;
+        break;
+    case 7:
+        if (command == QLatin1String("elifdef"))
+            return DirectiveCommand::Elifdef;
+        if (command == QLatin1String("include"))
+            return DirectiveCommand::Include;
+        break;
+    case 8:
+        if (command == QLatin1String("elifndef"))
+            return DirectiveCommand::Elifndef;
+        break;
+    case 12:
+        if (command == QLatin1String("include_next"))
+            return DirectiveCommand::IncludeNext;
+        break;
+    default:
+        break;
+    }
+    return DirectiveCommand::Unknown;
+}
+} // namespace
+
+std::optional<UnifiedHeaderName> readHeaderNameOperand(
+        const QVector<UnifiedToken> &operand)
+{
+    int ltIndex = -1;
+    for (int i = 0; i < operand.size(); ++i) {
+        if (isOp(operand.at(i), QLatin1String("<"))) {
+            ltIndex = i;
+            break;
+        }
+    }
+    if (ltIndex >= 0) {
+        qsizetype cap = 0;
+        for (int i = ltIndex + 1; i < operand.size(); ++i) {
+            cap += operand.at(i).leadingSpace.size() + operand.at(i).text.size();
+        }
+        QString name;
+        name.reserve(cap);
+        for (int i = ltIndex + 1; i < operand.size(); ++i) {
+            name.append(operand.at(i).leadingSpace);
+            if (isOp(operand.at(i), QLatin1String(">"))) {
+                UnifiedHeaderName result;
+                result.fileName = name;
+                result.angle = true;
+                return result;
+            }
+            name.append(operand.at(i).text);
+        }
+        return std::nullopt;
+    }
+
+    for (const UnifiedToken &t : operand) {
+        if (t.kind != Kind::StringLiteral)
+            continue;
+        const int q1 = t.text.indexOf(QLatin1Char('"'));
+        if (q1 < 0)
+            continue;
+        const int q2 = t.text.indexOf(QLatin1Char('"'), q1 + 1);
+        if (q2 < 0)
+            continue;
+        UnifiedHeaderName result;
+        result.fileName = t.text.mid(q1 + 1, q2 - q1 - 1).toString();
+        result.angle = false;
+        return result;
+    }
+    return std::nullopt;
+}
+
+UnifiedDirectiveEngine::UnifiedDirectiveEngine(CppPreprocessor &owner,
+                                               CppPreprocessor::Session &session)
+    : mOwner(owner),
+      mSession(session),
+      mMacroEngine(session.tokenPool, [this](QStringView name) -> PDefine {
+          return mSession.macroIndex.value(name, PDefine());
+      }, &session.macroIndex)
+{
+    mMacroEngine.setCompilerType(mOwner.mParsingOptions.compilerType);
+    mMacroEngine.setHasIncludeHandler(
+                [this](const QVector<UnifiedToken> &args, bool includeNext) -> bool {
+        if (args.isEmpty() || !mSession.currentFileInfo)
+            return false;
+        QVector<UnifiedToken> operand = args;
+        if (!startsWithAngleOrQuote(args))
+            operand = mMacroEngine.expandTokens(args);
+        const std::optional<UnifiedHeaderName> header = readHeaderNameOperand(operand);
+        if (!header.has_value())
+            return false;
+        const QString current = mSession.includeStack.isEmpty()
+                ? mSession.currentFileInfo->fileName()
+                : mSession.includeStack.back()->fileName;
+        return !resolveHeaderPath(*header, includeNext, current).isEmpty();
+    });
+}
+
+UnifiedDirectiveEngine::~UnifiedDirectiveEngine() = default;
+
+void UnifiedDirectiveEngine::run()
+{
+    if (mSession.includeStack.isEmpty() || mOwner.stopRequested()
+            || mSession.restartRequested)
+        return;
+
+    mSession.tokens.reserve(600000);
+    pushFrameState(mSession.includeStack.back());
+    emitRootEnter();
+
+    while (!mSession.includeStack.isEmpty() && !mSession.restartRequested
+           && !mOwner.stopRequested()) {
+        if (mFrames.empty()
+                || mSession.includeStack.back() != mFrames.back()->parsedFile)
+            break;
+        processCodeRun();
+    }
+    for (auto &frame : mFrames)
+        settleFrameFilter(*frame);
+    finishTokenPairing();
+}
+
+void UnifiedDirectiveEngine::pushFrameState(const PParsedFile &parsedFile)
+{
+    std::unique_ptr<FrameState> state = std::make_unique<FrameState>();
+    state->parsedFile = parsedFile;
+    state->cursor = std::make_unique<UnifiedSourceCursor>(
+                mSession.tokenPool, state->parsedFile->buffer, parsedFile->fileName,
+                SourcePosition{0, 0},
+                [this]() { return mOwner.stopRequested() || mSession.restartRequested; }, true);
+    mFrames.push_back(std::move(state));
+}
+
+void UnifiedDirectiveEngine::emitRootEnter()
+{
+    PParsedFile root = mSession.includeStack.back();
+    appendBoundaryToken(root->fileName, 0);
+}
+
+void UnifiedDirectiveEngine::appendBoundaryToken(
+        const QString &targetFileName, int targetLine)
+{
+    if (!mFrames.empty())
+        settleFrameFilter(*mFrames.back());
+    UnifiedToken token;
+    token.kind = Kind::FileBoundary;
+    token.text = QStringView(spaceString());
+    token.leadingSpace = QStringView();
+    token.atBol = true;
+    token.fileName = targetFileName;
+    token.pos = SourcePosition{targetLine, 0};
+    appendToken(token);
+}
+
+void UnifiedDirectiveEngine::closeCurrentFrame()
+{
+    if (!mFrames.empty())
+        settleFrameFilter(*mFrames.back());
+    mFrames.pop_back();
+    mOwner.closeInclude(mSession);
+
+    if (mSession.includeStack.isEmpty() || mSession.restartRequested
+            || mOwner.stopRequested())
+        return;
+
+    PParsedFile parent = mSession.includeStack.back();
+    appendBoundaryToken(parent->fileName, parent->index + 1);
+}
+
+
+
+
+
+
+
+
+
+
+
+bool UnifiedDirectiveEngine::isDirectiveStart(const UnifiedToken &token) const
+{
+    return token.kind == Kind::Preprocessor && token.atBol;
+}
+
+void UnifiedDirectiveEngine::processDirective(UnifiedToken hashToken, int localLine)
+{
+
+    FrameState &fs = *mFrames.back();
+    settleFrameFilter(fs);
+    mSession.index = localLine;
+
+    mDirectiveOperands.clear();
+    QVector<UnifiedToken> &operands = mDirectiveOperands;
+    const DirectiveCommand cmd = classifyDirective(hashToken.text.mid(1));
+    const bool branchTrueBefore = mOwner.getCurrentBranch(mSession)
+            == CppPreprocessor::BranchResult::isTrue;
+    const bool skipDeadOperands = !branchTrueBefore
+            && (cmd == DirectiveCommand::If || cmd == DirectiveCommand::Ifdef
+                || cmd == DirectiveCommand::Ifndef || cmd == DirectiveCommand::Define
+                || cmd == DirectiveCommand::Undef || cmd == DirectiveCommand::Include
+                || cmd == DirectiveCommand::IncludeNext);
+    if (skipDeadOperands) {
+        fs.cursor->skipLogicalLine(localLine);
+    } else {
+        while (const UnifiedToken *peek = fs.cursor->peekToken()) {
+            if (fs.cursor->tokenLogicalLine() != localLine)
+                break;
+            operands.append(*peek);
+            fs.cursor->nextToken();
+        }
+    }
+
+    PParsedFile current = mSession.includeStack.back();
+    if (current->guardClosed)
+        current->contentAfterGuard = true;
+
+    if (cmd == DirectiveCommand::Unknown)
+        return;
+
+    using BR = CppPreprocessor::BranchResult;
+    const bool branchTrue = mOwner.getCurrentBranch(mSession) == BR::isTrue;
+    switch (cmd) {
+    case DirectiveCommand::If:
+        if (!branchTrue) {
+            mOwner.setCurrentBranch(mSession, BR::parentIsFalse);
+        } else {
+            const bool result = evaluateCondition(operands);
+            mOwner.setCurrentBranch(mSession, result ? BR::isTrue : BR::isFalse);
+        }
+        break;
+    case DirectiveCommand::Ifdef:
+    case DirectiveCommand::Ifndef:
+        if (!branchTrue) {
+            mOwner.setCurrentBranch(mSession, BR::parentIsFalse);
+        } else {
+            const QStringView nameView = operands.isEmpty()
+                    ? QStringView() : operands.first().text;
+            const bool isIfndef = cmd == DirectiveCommand::Ifndef;
+            if (isIfndef && mSession.fileJustOpenned) {
+                mSession.includeStack.back()->guardBranchDepth = mSession.branchResults.count();
+                mSession.includeStack.back()->includeGuardToken = nameView.toString();
+            }
+            bool defined = mSession.macroIndex.value(nameView, PDefine()) != nullptr
+                    || UnifiedConditionEvaluator::supportsConditionBuiltin(
+                        mOwner.mParsingOptions.compilerType, nameView);
+            if (isIfndef)
+                defined = !defined;
+            mOwner.setCurrentBranch(mSession, defined ? BR::isTrue : BR::isFalse);
+        }
+        break;
+    case DirectiveCommand::Elif:
+    case DirectiveCommand::Elifdef:
+    case DirectiveCommand::Elifndef: {
+        const bool simpleElif = cmd == DirectiveCommand::Elif;
+        if (!simpleElif && !mOwner.mParsingOptions.supportsCppStandard(CppVersion::Cpp23))
+            break;
+        const BR oldResult = mOwner.getCurrentBranch(mSession);
+        mOwner.removeCurrentBranch(mSession);
+        const BR elseResult = mOwner.calcElseBranchResult(oldResult);
+        if (elseResult != BR::isTrue) {
+            mOwner.setCurrentBranch(mSession, elseResult);
+            break;
+        }
+        if (simpleElif) {
+            const bool testResult = evaluateCondition(operands);
+            mOwner.setCurrentBranch(mSession, testResult ? BR::isTrue : BR::isFalse);
+        } else {
+            const QStringView nameView = operands.isEmpty()
+                    ? QStringView() : operands.first().text;
+            bool defined = mSession.macroIndex.value(nameView, PDefine()) != nullptr;
+            if (cmd == DirectiveCommand::Elifndef)
+                defined = !defined;
+            mOwner.setCurrentBranch(mSession, defined ? BR::isTrue : BR::isFalse);
+        }
+        break;
+    }
+    case DirectiveCommand::Else: {
+        const BR oldResult = mOwner.getCurrentBranch(mSession);
+        mOwner.removeCurrentBranch(mSession);
+        mOwner.setCurrentBranch(mSession, mOwner.calcElseBranchResult(oldResult));
+        break;
+    }
+    case DirectiveCommand::Endif:
+        mOwner.removeCurrentBranch(mSession);
+        if (current->guardBranchDepth >= 0
+                && mSession.branchResults.count() == current->guardBranchDepth
+                && current->includeGuardDefined)
+            current->guardClosed = true;
+        break;
+    case DirectiveCommand::Define:
+        if (branchTrue)
+            runActiveDefine(operands, hashToken);
+        break;
+    case DirectiveCommand::Undef:
+        if (branchTrue)
+            runActiveUndef(operands, hashToken);
+        break;
+    case DirectiveCommand::Include:
+        runInclude(operands, false, localLine);
+        break;
+    case DirectiveCommand::IncludeNext:
+        runInclude(operands, true, localLine);
+        break;
+    case DirectiveCommand::Pragma:
+        if (!operands.isEmpty() && operands.first().text == QLatin1String("once")
+                && mSession.currentFileInfo)
+            mSession.currentFileInfo->setIncludeProtected(true);
+        break;
+    case DirectiveCommand::Unknown:
+        break;
+    }
+
+    if (cmd != DirectiveCommand::Include && cmd != DirectiveCommand::IncludeNext
+            && cmd != DirectiveCommand::Pragma && cmd != DirectiveCommand::Undef)
+        mSession.fileJustOpenned = false;
+}
+
+
+void UnifiedDirectiveEngine::processCodeRun()
+{
+    FrameState &fs = *mFrames.back();
+    if (mOwner.getCurrentBranch(mSession) != CppPreprocessor::BranchResult::isTrue) {
+        if (!fs.cursor->skipToDirective()) {
+            if (!mOwner.stopRequested() && !mSession.restartRequested)
+                closeCurrentFrame();
+            return;
+        }
+        if (mOwner.stopRequested() || mSession.restartRequested)
+            return;
+    }
+    QVector<UnifiedToken> chunk;
+    const bool branchTrue = mOwner.getCurrentBranch(mSession) == CppPreprocessor::BranchResult::isTrue;
+    auto emitChunk = [this, branchTrue](QVector<UnifiedToken> &c) {
+        if (c.isEmpty() || !branchTrue)
+            return;
+        PParsedFile current = mSession.includeStack.back();
+        if (current->guardClosed)
+            current->contentAfterGuard = true;
+        mMacroEngine.setCompilerType(mOwner.mParsingOptions.compilerType);
+        QVector<UnifiedToken> expanded = mMacroEngine.expandTokens(std::move(c));
+        for (const UnifiedToken &t : expanded)
+            appendCodeToken(t);
+    };
+
+    while (true) {
+        const UnifiedToken *tok = fs.cursor->nextToken();
+        if (!tok) {
+            if (mOwner.stopRequested() || mSession.restartRequested)
+                return;
+            emitChunk(chunk);
+            closeCurrentFrame();
+            return;
+        }
+        if (isDirectiveStart(*tok)) {
+            const int hashLine = fs.cursor->tokenLogicalLine();
+            emitChunk(chunk);
+            if (mOwner.stopRequested() || mSession.restartRequested)
+                return;
+            processDirective(*tok, hashLine);
+            return;
+        }
+        if (branchTrue)
+            chunk.append(*tok);
+    }
+}
+
+int UnifiedDirectiveEngine::appendToken(const UnifiedToken &token)
+{
+    const int index = mSession.tokens.size();
+    mSession.tokens.append(token);
+    UnifiedToken &stored = mSession.tokens[index];
+    stored.matchIndex = -1;
+    if (token.kind == Kind::FileBoundary) {
+        mBoundaryIndices.append(index);
+    } else if (token.kind == Kind::Operator) {
+        const QStringView text = token.text;
+        if (text == QLatin1String("{")) {
+            mUnmatchedBraces.append(index);
+        } else if (text == QLatin1String("}")) {
+            if (!mUnmatchedBraces.isEmpty()) {
+                const int open = mUnmatchedBraces.takeLast();
+                mSession.tokens[open].matchIndex = index;
+                stored.matchIndex = open;
+            }
+        } else if (text == QLatin1String("[")) {
+            mUnmatchedBrackets.append(index);
+        } else if (text == QLatin1String("]")) {
+            if (!mUnmatchedBrackets.isEmpty()) {
+                const int open = mUnmatchedBrackets.takeLast();
+                mSession.tokens[open].matchIndex = index;
+                stored.matchIndex = open;
+            }
+        } else if (text == QLatin1String("(")) {
+            mUnmatchedParentheses.append(index);
+        } else if (text == QLatin1String(")")) {
+            if (!mUnmatchedParentheses.isEmpty()) {
+                const int open = mUnmatchedParentheses.takeLast();
+                mSession.tokens[open].matchIndex = index;
+                stored.matchIndex = open;
+            }
+        }
+    }
+    return index;
+}
+
+void UnifiedDirectiveEngine::settleFrameFilter(FrameState &fs)
+{
+    if (fs.filterSpanStart >= 0) {
+        const int start = fs.filterSpanStart;
+        if (start >= 0 && start < mSession.tokens.size()) {
+            const QStringView ws = mSession.tokens.at(start).leadingSpace;
+            const bool bol = mSession.tokens.at(start).atBol;
+            mSession.tokens.resize(start);
+            fs.filterPendingWs = ws;
+            fs.filterHasPendingWs = true;
+            fs.filterPendingAtBol = bol;
+        }
+    }
+    fs.filterSpanStart = -1;
+    fs.filterDepth = 0;
+    fs.filterCandidateIndex = -1;
+}
+
+inline int UnifiedDirectiveEngine::appendVisibleCodeToken(const UnifiedToken &token)
+{
+    const int idx = appendToken(token);
+    FrameState &fs = *mFrames.back();
+    if (!fs.filterHasPendingWs)
+        return idx;
+    if (!fs.filterPendingWs.isEmpty()) {
+        UnifiedToken &dst = mSession.tokens[idx];
+        QString merged(fs.filterPendingWs.toString());
+        merged.append(dst.leadingSpace);
+        dst.leadingSpace = mSession.tokenPool.storeSyntheticText(merged);
+    }
+    if (fs.filterPendingAtBol)
+        mSession.tokens[idx].atBol = true;
+    fs.filterPendingWs = QStringView();
+    fs.filterHasPendingWs = false;
+    fs.filterPendingAtBol = false;
+    return idx;
+}
+
+inline void UnifiedDirectiveEngine::appendCodeToken(const UnifiedToken &token)
+{
+    FrameState &fs = *mFrames.back();
+
+    if (fs.filterSpanStart >= 0) {
+        mSession.tokens.append(token);
+        mSession.tokens.last().matchIndex = -1;
+        if (token.kind == Kind::Operator && token.text.size() == 1) {
+            const QChar ch = token.text.at(0);
+            if (ch == fs.filterOpenChar)
+                ++fs.filterDepth;
+            else if (ch == fs.filterCloseChar)
+                --fs.filterDepth;
+        }
+        if (fs.filterDepth == 0)
+            settleFrameFilter(fs);
+        return;
+    }
+
+    if (fs.filterCandidateIndex >= 0) {
+        const bool bracketCandidate = fs.filterCandidateIsBracket;
+        const int candidateIdx = fs.filterCandidateIndex;
+        const bool opensSpan = token.kind == Kind::Operator
+                && ((bracketCandidate && token.text == QLatin1String("["))
+                    || (!bracketCandidate && token.text == QLatin1String("(")));
+        if (opensSpan) {
+            if (bracketCandidate) {
+                if (!mUnmatchedBrackets.isEmpty() && mUnmatchedBrackets.last() == candidateIdx)
+                    mUnmatchedBrackets.removeLast();
+                fs.filterDepth = 2;
+            } else {
+                fs.filterDepth = 1;
+            }
+            fs.filterSpanStart = candidateIdx;
+            fs.filterCandidateIndex = -1;
+            fs.filterOpenChar = bracketCandidate ? QLatin1Char('[') : QLatin1Char('(');
+            fs.filterCloseChar = bracketCandidate ? QLatin1Char(']') : QLatin1Char(')');
+            mSession.tokens.append(token);
+            mSession.tokens.last().matchIndex = -1;
+            return;
+        }
+        fs.filterCandidateIndex = -1;
+    }
+
+    if (token.kind == Kind::Operator && token.text == QLatin1String("[")) {
+        fs.filterCandidateIndex = appendVisibleCodeToken(token);
+        fs.filterCandidateIsBracket = true;
+        return;
+    }
+    if (token.kind == Kind::Identifier) {
+        bool isKw = false;
+        switch (token.text.size()) {
+        case 7:
+            isKw = token.text == QLatin1String("alignas")
+                    || token.text == QLatin1String("_Pragma");
+            break;
+        case 11:
+            isKw = token.text == QLatin1String("__attribute");
+            break;
+        case 13:
+            if (token.text == QLatin1String("__extension__")) {
+                if (!fs.filterHasPendingWs) {
+                    fs.filterPendingWs = token.leadingSpace;
+                    fs.filterHasPendingWs = true;
+                    fs.filterPendingAtBol = token.atBol;
+                }
+                return;
+            }
+            isKw = token.text == QLatin1String("__attribute__");
+            break;
+        default:
+            break;
+        }
+        if (isKw) {
+            fs.filterCandidateIndex = appendVisibleCodeToken(token);
+            fs.filterCandidateIsBracket = false;
+            return;
+        }
+    }
+    appendVisibleCodeToken(token);
+}
+
+void UnifiedDirectiveEngine::finishTokenPairing()
+{
+    auto closeUnmatched = [&](QVector<int> &stack) {
+        for (int open : stack) {
+            auto it = std::upper_bound(mBoundaryIndices.constBegin(),
+                                       mBoundaryIndices.constEnd(), open);
+            mSession.tokens[open].matchIndex = it == mBoundaryIndices.constEnd()
+                    ? mSession.tokens.size() : *it;
+        }
+        stack.clear();
+    };
+    closeUnmatched(mUnmatchedBraces);
+    closeUnmatched(mUnmatchedBrackets);
+    closeUnmatched(mUnmatchedParentheses);
+}
+
+void UnifiedDirectiveEngine::runActiveDefine(const QVector<UnifiedToken> &operands,
+                                             const UnifiedToken &hashToken)
+{
+    QVector<UnifiedToken> kept;
+    filterDefineOperandTokens(operands, kept);
+    if (kept.isEmpty())
+        return;
+    const QString name = kept.first().text.toString();
+    int idx = 1;
+    QString args;
+    if (idx < kept.size() && isOp(kept.at(idx), QLatin1String("("))
+            && kept.at(idx).leadingSpace.isEmpty()) {
+        int depth = 0;
+        int closeIdx = -1;
+        for (int i = idx; i < kept.size(); ++i) {
+            if (isOp(kept.at(i), QLatin1String("(")))
+                ++depth;
+            else if (isOp(kept.at(i), QLatin1String(")"))) {
+                --depth;
+                if (depth == 0) {
+                    closeIdx = i;
+                    break;
+                }
+            }
+        }
+        if (closeIdx < 0)
+            closeIdx = kept.size() - 1;
+        args = concatTokenRangeArena(mSession.tokenPool, kept, idx, closeIdx + 1, true).toString();
+        idx = closeIdx + 1;
+    }
+
+    const QStringView valueView = concatTokenRangeArena(mSession.tokenPool, kept,
+                                                        idx, kept.size(), false);
+    const QString value = valueView.trimmed().toString();
+
+    PParsedFile current = mSession.includeStack.back();
+    if (name == current->includeGuardToken)
+        current->includeGuardDefined = true;
+
+    mOwner.addDefineByParts(&mSession, current->fileName, name, args, value, false,
+                            hashToken.pos);
+
+    qsizetype dispLen = 8;
+    for (int i = 0; i < kept.size(); ++i) {
+        if (i > 0)
+            dispLen += kept.at(i).leadingSpace.size();
+        dispLen += kept.at(i).text.size();
+    }
+    QChar *dispBuf = mSession.tokenPool.allocate(dispLen);
+    for (int k = 0; k < 8; ++k)
+        dispBuf[k] = QLatin1Char("#define "[k]);
+    qsizetype at = 8;
+    for (int i = 0; i < kept.size(); ++i) {
+        const QStringView ws = i > 0 ? kept.at(i).leadingSpace : QStringView();
+        const QStringView txt = kept.at(i).text;
+        if (!ws.isEmpty()) {
+            std::memcpy(dispBuf + at, ws.data(), static_cast<size_t>(ws.size()) * sizeof(QChar));
+            at += ws.size();
+        }
+        if (!txt.isEmpty()) {
+            std::memcpy(dispBuf + at, txt.data(), static_cast<size_t>(txt.size()) * sizeof(QChar));
+            at += txt.size();
+        }
+    }
+
+    UnifiedToken token;
+    token.kind = Kind::Preprocessor;
+    token.text = QStringView(dispBuf, dispLen);
+    token.fileName = hashToken.fileName;
+    token.pos = hashToken.pos;
+    token.leadingSpace = hashToken.leadingSpace;
+    token.atBol = true;
+    appendToken(token);
+}
+
+void UnifiedDirectiveEngine::runActiveUndef(const QVector<UnifiedToken> &operands,
+                                            const UnifiedToken &hashToken)
+{
+    const QStringView nameView = operands.isEmpty() ? QStringView() : operands.first().text;
+    const QString nameKey = QString::fromRawData(nameView.data(), static_cast<int>(nameView.size()));
+    PDefine define = mSession.defines.value(nameKey, PDefine());
+    if (define) {
+        mSession.defines.remove(nameKey);
+        mSession.macroIndex.remove(nameView);
+        PReplayOccurrence occurrence = mOwner.replayOccurrenceForFile(mSession);
+        if (occurrence) {
+            occurrence->defines()->remove(nameKey);
+            // QHash::insert stores an implicitly shared key pointer, so the key
+            // must own its characters beyond this Session.
+            occurrence->undefines()->insert(nameView.toString(), define);
+        }
+    }
+
+    UnifiedToken token;
+    token.kind = Kind::Preprocessor;
+    QChar *buf = mSession.tokenPool.allocate(7 + nameView.size());
+    for (int k = 0; k < 7; ++k)
+        buf[k] = QLatin1Char("#undef "[k]);
+    if (!nameView.isEmpty())
+        std::memcpy(buf + 7, nameView.data(), static_cast<size_t>(nameView.size()) * sizeof(QChar));
+    token.text = QStringView(buf, 7 + nameView.size());
+    token.fileName = hashToken.fileName;
+    token.pos = hashToken.pos;
+    token.leadingSpace = hashToken.leadingSpace;
+    token.atBol = true;
+    appendToken(token);
+}
+
+void UnifiedDirectiveEngine::runInclude(const QVector<UnifiedToken> &operands,
+                                        bool fromNext, int startLocalLine)
+{
+    if (mOwner.getCurrentBranch(mSession) != CppPreprocessor::BranchResult::isTrue)
+        return;
+    if (operands.isEmpty())
+        return;
+
+    QVector<UnifiedToken> operand = operands;
+    if (!startsWithAngleOrQuote(operands)) {
+        mMacroEngine.setCompilerType(mOwner.mParsingOptions.compilerType);
+        operand = mMacroEngine.expandTokens(operands);
+    }
+    const std::optional<UnifiedHeaderName> header = readHeaderNameOperand(operand);
+    if (!header.has_value())
+        return;
+
+    PParsedFile parent = mSession.includeStack.back();
+    const QString path = resolveHeaderPath(*header, fromNext, parent->fileName);
+    if (path.isEmpty())
+        return;
+
+    const int beforeSize = mSession.includeStack.size();
+    mOwner.openInclude(mSession, path, startLocalLine);
+    if (mSession.restartRequested || mOwner.stopRequested())
+        return;
+    if (mSession.includeStack.size() <= beforeSize)
+        return;
+
+    PParsedFile child = mSession.includeStack.back();
+    appendBoundaryToken(child->fileName, 0);
+    pushFrameState(child);
+}
+
+bool UnifiedDirectiveEngine::evaluateCondition(const QVector<UnifiedToken> &operands)
+{
+    mMacroEngine.setCompilerType(mOwner.mParsingOptions.compilerType);
+    UnifiedConditionTokenCursor cursor(mMacroEngine, operands);
+    UnifiedConditionEvaluator evaluator(cursor);
+    qlonglong result = 0;
+    const bool valid = evaluator.evaluate(result);
+    return valid && result != 0;
+}
+
+QString UnifiedDirectiveEngine::resolveHeaderPath(const UnifiedHeaderName &header,
+                                                  bool fromNext,
+                                                  const QString &relativeTo) const
+{
+    QStringList includes = mOwner.mIncludePathList;
+    if (fromNext) {
+        const QString currentDir = excludeTrailingPathDelimiter(extractFileDir(relativeTo));
+        const int index = includes.indexOf(currentDir);
+        if (index >= 0)
+            includes = includes.mid(index + 1);
+    }
+    if (header.angle)
+        return getSystemHeaderFilename(header.fileName, includes);
+    QString local = getLocalHeaderFilename(relativeTo, header.fileName);
+    if (local.isEmpty())
+        local = getSystemHeaderFilename(header.fileName, includes);
+    return local;
+}

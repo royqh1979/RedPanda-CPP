@@ -34,6 +34,10 @@ public:
                         const PStatement &context = {},
                         CppTypeResolver::EvaluationContext *evaluation = nullptr,
                         ExpressionEvalTrace *trace = nullptr) const;
+    EvalResult evaluate(const CppTokenizer::TokenList &tokens, const TokenRange &range,
+                        const PStatement &context = {},
+                        CppTypeResolver::EvaluationContext *evaluation = nullptr,
+                        ExpressionEvalTrace *trace = nullptr) const;
     bool evaluateArgumentList(const CppTokenizer &tokenizer, const PStatement &context,
                               QVector<TypeInfo> &arguments,
                               CppTypeResolver::EvaluationContext *evaluation = nullptr) const;

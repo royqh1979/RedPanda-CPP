@@ -1,5 +1,9 @@
 #include "test_cpppreprocessor_include.h"
+#include "preprocessor_snapshot.h"
 #include "src/parser/cpppreprocessor.h"
+#include "src/parser/unifiedtoken.h"
+#include "src/parser/unifiedmacroengine.h"
+#include "src/parser/unifiedsourcecursor.h"
 #include "qt_utils/utils.h"
 #include <QFile>
 #include <QFileInfo>
@@ -8,6 +12,7 @@
 #include <QTest>
 
 namespace {
+
 bool writeScenarioFile(const QString &path, const QStringList &lines)
 {
     QFile file(path);
@@ -16,6 +21,37 @@ bool writeScenarioFile(const QString &path, const QStringList &lines)
     file.write(lines.join('\n').toUtf8());
     file.close();
     return true;
+}
+
+void expectLines(const PreprocessorTest::TokenSnapshot &actual,
+                 const QStringList &expected)
+{
+    PreprocessorTest::expectPreprocessLines(
+                PreprocessorTest::PreprocessSnapshot{actual}, expected);
+}
+
+void expectLines(const PreprocessorTest::TokenSnapshot &actual,
+                 const PreprocessorTest::TokenSnapshot &expected)
+{
+    const QString diff = PreprocessorTest::compareTokenSnapshots(
+                PreprocessorTest::toContractView(actual),
+                PreprocessorTest::toContractView(expected));
+    QVERIFY2(diff.isEmpty(), qPrintable(diff));
+}
+
+int countTokens(const PreprocessorTest::TokenSnapshot &tokens, const QStringList &tokenTexts)
+{
+    return PreprocessorTest::countWholeLineTokens(tokens, tokenTexts);
+}
+
+bool hasTokens(const PreprocessorTest::TokenSnapshot &tokens, const QStringList &tokenTexts)
+{
+    return countTokens(tokens, tokenTexts) > 0;
+}
+
+bool hasCodeTokens(const PreprocessorTest::TokenSnapshot &tokens)
+{
+    return !PreprocessorTest::codeTokenTexts(tokens).isEmpty();
 }
 
 void writeRepeatedHeader(const QString &path)
@@ -44,12 +80,20 @@ QString TestCppPreprocessorInclude::scenarioPath(const QString &name)
     return info.absoluteFilePath();
 }
 
-QStringList TestCppPreprocessorInclude::normalizedResult(const CppPreprocessor::Session &session, const QString &scenarioDir)
+PreprocessorTest::TokenSnapshot TestCppPreprocessorInclude::runUnifiedTokens(
+        CppPreprocessor &p, CppPreprocessor::Session &session, const QString &fileName)
 {
-    QStringList result = session.result;
-    for (QString& line : result) {
-        line.replace(scenarioDir, "<DIR>");
-    }
+    if (!p.preprocessUnified(session, fileName))
+        return PreprocessorTest::TokenSnapshot();
+    return PreprocessorTest::fromUnifiedBatch(session.tokens).tokens;
+}
+
+PreprocessorTest::TokenSnapshot TestCppPreprocessorInclude::normalizedTokens(
+        const PreprocessorTest::TokenSnapshot &tokens, const QString &scenarioDir)
+{
+    PreprocessorTest::TokenSnapshot result = tokens;
+    for (PreprocessorTest::TokenItem &item : result)
+        item.fileName.replace(scenarioDir, "<DIR>");
     return result;
 }
 
@@ -59,21 +103,43 @@ QStringList TestCppPreprocessorInclude::readGolden(const QString &fileName)
     return lines;
 }
 
+QString TestCppPreprocessorInclude::expandMacrosInSession(CppPreprocessor::Session &s, const QString &text)
+{
+    SourceManager pool;
+    const QStringList lines{text};
+    UnifiedSourceCursor cursor(pool, lines, QString());
+    QVector<UnifiedToken> input;
+    while (const UnifiedToken *t = cursor.nextToken())
+        input.append(*t);
+    UnifiedMacroEngine engine(pool, [&s](QStringView name) -> PDefine {
+        return s.macroIndex.value(name, PDefine());
+    });
+    QVector<UnifiedToken> expanded = engine.expandTokens(std::move(input));
+    QString out;
+    for (const UnifiedToken &t : expanded) {
+        out.append(t.leadingSpace);
+        out.append(t.text);
+    }
+    return out.trimmed();
+}
+
 void TestCppPreprocessorInclude::test_basic_include()
 {
     QString dir = scenarioPath("basic_include");
     CppPreprocessor preprocessor;
     CppPreprocessor::Session preprocessorSession;
-    preprocessor.preprocess(preprocessorSession, dir + "/main.cpp");
-    QCOMPARE(normalizedResult(preprocessorSession, dir),
+    PreprocessorTest::TokenSnapshot tokens_preprocessorSession;
+    tokens_preprocessorSession = runUnifiedTokens(preprocessor, preprocessorSession, dir + "/main.cpp");
+    expectLines(normalizedTokens(tokens_preprocessorSession, dir),
              readGolden(dir + "/main-result.cpp"));
 }
 
-QStringList TestCppPreprocessorInclude::runScenario(CppPreprocessor &p, CppPreprocessor::Session &session,
-                                                     const QString &dir, const QString &mainFile)
+PreprocessorTest::TokenSnapshot TestCppPreprocessorInclude::runScenario(
+        CppPreprocessor &p, CppPreprocessor::Session &session,
+        const QString &dir, const QString &mainFile)
 {
-    p.preprocess(session, dir + "/" + mainFile);
-    return normalizedResult(session, dir);
+    const PreprocessorTest::TokenSnapshot tokens = runUnifiedTokens(p, session, dir + "/" + mainFile);
+    return normalizedTokens(tokens, dir);
 }
 
 void TestCppPreprocessorInclude::test_nested_include()
@@ -81,8 +147,9 @@ void TestCppPreprocessorInclude::test_nested_include()
     QString dir = scenarioPath("nested_include");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QStringList result = runScenario(p, pSession, dir, "main.cpp");
-    QCOMPARE(result, QStringList({
+    PreprocessorTest::TokenSnapshot tokens_pSession;
+    const PreprocessorTest::TokenSnapshot result = runScenario(p, pSession, dir, "main.cpp");
+    expectLines(result, QStringList({
                  "#include <DIR>/main.cpp:-1",
                  "int before;",
                  "#include <DIR>/a.h:-1",
@@ -124,7 +191,8 @@ void TestCppPreprocessorInclude::test_include_guard()
         "int after;"};
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(runScenario(p, pSession, dir, "main.cpp"), expected);
+    PreprocessorTest::TokenSnapshot tokens_pSession;
+    expectLines(runScenario(p, pSession, dir, "main.cpp"), expected);
     QVERIFY(p.getDefine(pSession, "GUARD_H"));
     PParsedFileInfo mainInfo = p.findFileInfo(dir + "/main.cpp");
     QVERIFY(mainInfo);
@@ -156,7 +224,8 @@ void TestCppPreprocessorInclude::test_nested_include_guard_visibility()
     CppPreprocessor p;
 
     CppPreprocessor::Session pSession;
-    p.preprocess(pSession, main);
+    PreprocessorTest::TokenSnapshot tokens_pSession;
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
     PParsedFileInfo outerInfo = p.findFileInfo(outer);
     PParsedFileInfo innerInfo = p.findFileInfo(inner);
     QVERIFY(outerInfo && innerInfo);
@@ -192,10 +261,11 @@ void TestCppPreprocessorInclude::test_nested_false_guard_does_not_block_outer_gu
     CppPreprocessor p;
 
     CppPreprocessor::Session pSession;
-    p.preprocess(pSession, main);
+    PreprocessorTest::TokenSnapshot tokens_pSession;
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
 
-    QCOMPARE(pSession.result.count("int outer;"), 1);
-    QCOMPARE(pSession.result.count("int inner;"), 0);
+    QCOMPARE(countTokens(tokens_pSession, {"int", "outer", ";"}), 1);
+    QCOMPARE(countTokens(tokens_pSession, {"int", "inner", ";"}), 0);
     PParsedFileInfo outerInfo = p.findFileInfo(outer);
     QVERIFY(outerInfo);
     QVERIFY(outerInfo->includeProtected());
@@ -216,7 +286,8 @@ void TestCppPreprocessorInclude::test_pragma_once()
         "int after;"};
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(runScenario(p, pSession, dir, "main.cpp"), expected);
+    PreprocessorTest::TokenSnapshot tokens_pSession;
+    expectLines(runScenario(p, pSession, dir, "main.cpp"), expected);
 }
 
 void TestCppPreprocessorInclude::test_no_guard()
@@ -226,7 +297,8 @@ void TestCppPreprocessorInclude::test_no_guard()
     QString dir = scenarioPath("no_guard");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(runScenario(p, pSession, dir, "main.cpp"), QStringList({
+    PreprocessorTest::TokenSnapshot tokens_pSession;
+    expectLines(runScenario(p, pSession, dir, "main.cpp"), QStringList({
                  "#include <DIR>/main.cpp:-1",
                  "#include <DIR>/noguard.h:-1",
                  "int unguarded;",
@@ -257,7 +329,8 @@ void TestCppPreprocessorInclude::test_guard_after_comment()
         "int after;"};
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(runScenario(p, pSession, dir, "main.cpp"), expected);
+    PreprocessorTest::TokenSnapshot tokens_pSession;
+    expectLines(runScenario(p, pSession, dir, "main.cpp"), expected);
 }
 
 void TestCppPreprocessorInclude::test_guard_after_define()
@@ -272,7 +345,8 @@ void TestCppPreprocessorInclude::test_guard_after_define()
     QString dir = scenarioPath("guard_after_define");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(runScenario(p, pSession, dir, "main.cpp"), QStringList({
+    PreprocessorTest::TokenSnapshot tokens_pSession;
+    expectLines(runScenario(p, pSession, dir, "main.cpp"), QStringList({
                  "#include <DIR>/main.cpp:-1",
                  "#include <DIR>/guard.h:-1",
                  "#define SOMETHING 1",
@@ -311,7 +385,8 @@ void TestCppPreprocessorInclude::test_guard_after_include()
         "int after;"};
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(runScenario(p, pSession, dir, "main.cpp"), expected);
+    PreprocessorTest::TokenSnapshot tokens_pSession;
+    expectLines(runScenario(p, pSession, dir, "main.cpp"), expected);
 }
 
 void TestCppPreprocessorInclude::test_include_via_macro()
@@ -320,7 +395,8 @@ void TestCppPreprocessorInclude::test_include_via_macro()
     QString dir = scenarioPath("include_via_macro");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(runScenario(p, pSession, dir, "main.cpp"), QStringList({
+    PreprocessorTest::TokenSnapshot tokens_pSession;
+    expectLines(runScenario(p, pSession, dir, "main.cpp"), QStringList({
                  "#include <DIR>/main.cpp:-1",
                  "#define HEADER \"dep.h\"",
                  "#include <DIR>/dep.h:-1",
@@ -337,18 +413,12 @@ void TestCppPreprocessorInclude::test_recursive_include()
     QString dir = scenarioPath("recursive_include");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.setMaxIncludeNestingDepth(5);
-    QStringList result = runScenario(p, pSession, dir, "main.cpp");
-    int inA = 0, inB = 0;
-    bool sawAfter = false;
-    for (const QString& line : result) {
-        if (line == "int in_a;")
-            inA++;
-        if (line == "int in_b;")
-            inB++;
-        if (line == "int after;")
-            sawAfter = true;
-    }
+    const PreprocessorTest::TokenSnapshot result = runScenario(p, pSession, dir, "main.cpp");
+    const int inA = countTokens(result, {"int", "in_a", ";"});
+    const int inB = countTokens(result, {"int", "in_b", ";"});
+    const bool sawAfter = hasTokens(result, {"int", "after", ";"});
     // main(1) -> a.h(2) -> b.h(3) -> a.h(4) -> b.h(5): each file is
     // scanned twice before the cap stops the cycle.
     QCOMPARE(inA, 2);
@@ -380,11 +450,12 @@ void TestCppPreprocessorInclude::test_unguarded_recursive_include_visibility()
     CppPreprocessor p;
 
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.setMaxIncludeNestingDepth(3);
-    p.preprocess(pSession, main);
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
 
-    QCOMPARE(pSession.result.count("int outer;"), 1);
-    QCOMPARE(pSession.result.count("int inner;"), 1);
+    QCOMPARE(countTokens(tokens_pSession, {"int", "outer", ";"}), 1);
+    QCOMPARE(countTokens(tokens_pSession, {"int", "inner", ";"}), 1);
     PParsedFileInfo info = p.findFileInfo(header);
     QVERIFY(info);
     QVERIFY(info->isLineVisible(2));
@@ -398,7 +469,8 @@ void TestCppPreprocessorInclude::test_include_nonexistent()
     QString dir = scenarioPath("include_nonexistent");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(runScenario(p, pSession, dir, "main.cpp"), QStringList({
+    PreprocessorTest::TokenSnapshot tokens_pSession;
+    expectLines(runScenario(p, pSession, dir, "main.cpp"), QStringList({
                  "#include <DIR>/main.cpp:-1",
                  "",
                  "int after;"}));
@@ -411,10 +483,11 @@ void TestCppPreprocessorInclude::test_include_next()
     QString dir = scenarioPath("include_next");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(dir + "/dirA");
     p.addIncludePath(dir + "/dirB");
-    const QStringList actual = runScenario(p, pSession, dir, "main.cpp");
-    QCOMPARE(actual, QStringList({
+    const PreprocessorTest::TokenSnapshot actual = runScenario(p, pSession, dir, "main.cpp");
+    expectLines(actual, QStringList({
                  "#include <DIR>/main.cpp:-1",
                  "#include <DIR>/dirA/x.h:-1",
                  "",
@@ -434,7 +507,8 @@ void TestCppPreprocessorInclude::test_undef_external()
     QString dir = scenarioPath("undef_external");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(runScenario(p, pSession, dir, "main.cpp"), QStringList({
+    PreprocessorTest::TokenSnapshot tokens_pSession;
+    expectLines(runScenario(p, pSession, dir, "main.cpp"), QStringList({
                  "#include <DIR>/main.cpp:-1",
                  "#include <DIR>/def.h:-1",
                  "#define X 1",
@@ -451,7 +525,8 @@ void TestCppPreprocessorInclude::test_ignored_directives()
     QString dir = scenarioPath("ignored_directives");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(runScenario(p, pSession, dir, "main.cpp"), QStringList({
+    PreprocessorTest::TokenSnapshot tokens_pSession;
+    expectLines(runScenario(p, pSession, dir, "main.cpp"), QStringList({
                  "#include <DIR>/main.cpp:-1",
                  "",
                  "",
@@ -468,9 +543,10 @@ void TestCppPreprocessorInclude::test_include_order_quote()
     QString dir = scenarioPath("include_order");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(dir + "/proj");
     p.addIncludePath(dir + "/sys");
-    QCOMPARE(runScenario(p, pSession, dir, "main_quote.cpp"), QStringList({
+    expectLines(runScenario(p, pSession, dir, "main_quote.cpp"), QStringList({
                  "#include <DIR>/main_quote.cpp:-1",
                  "#include <DIR>/shared.h:-1",
                  "int from_local;",
@@ -485,9 +561,10 @@ void TestCppPreprocessorInclude::test_include_order_angle()
     QString dir = scenarioPath("include_order");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(dir + "/proj");
     p.addIncludePath(dir + "/sys");
-    QCOMPARE(runScenario(p, pSession, dir, "main_angle.cpp"), QStringList({
+    expectLines(runScenario(p, pSession, dir, "main_angle.cpp"), QStringList({
                  "#include <DIR>/main_angle.cpp:-1",
                  "#include <DIR>/proj/shared.h:-1",
                  "int from_project;",
@@ -502,7 +579,8 @@ void TestCppPreprocessorInclude::test_include_in_false_branch()
     QString dir = scenarioPath("include_in_false_branch");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(runScenario(p, pSession, dir, "main.cpp"), QStringList({
+    PreprocessorTest::TokenSnapshot tokens_pSession;
+    expectLines(runScenario(p, pSession, dir, "main.cpp"), QStringList({
                  "#include <DIR>/main.cpp:-1",
                  "",
                  "",
@@ -521,15 +599,11 @@ void TestCppPreprocessorInclude::test_recursive_include_env_sensitive()
     QString dir = scenarioPath("env_recursive");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.setMaxIncludeNestingDepth(5);
-    QStringList result = runScenario(p, pSession, dir, "main.cpp");
-    int inX = 0, inY = 0;
-    for (const QString& line : result) {
-        if (line == "int in_x;")
-            inX++;
-        if (line == "int in_y;")
-            inY++;
-    }
+    const PreprocessorTest::TokenSnapshot result = runScenario(p, pSession, dir, "main.cpp");
+    const int inX = countTokens(result, {"int", "in_x", ";"});
+    const int inY = countTokens(result, {"int", "in_y", ";"});
     // main(1) -> x.h(2) -> y.h(3) -> x.h(4) -> y.h(5): each scanned twice
     QCOMPARE(inX, 2);
     QCOMPARE(inY, 2);
@@ -549,7 +623,8 @@ void TestCppPreprocessorInclude::test_env_sensitive_included_twice()
     QString dir = scenarioPath("env_twice");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QCOMPARE(runScenario(p, pSession, dir, "main.cpp"), QStringList({
+    PreprocessorTest::TokenSnapshot tokens_pSession;
+    expectLines(runScenario(p, pSession, dir, "main.cpp"), QStringList({
                  "#include <DIR>/main.cpp:-1",
                  "#include <DIR>/a.h:-1",
                  "#include <DIR>/x.h:-1",
@@ -582,12 +657,9 @@ void TestCppPreprocessorInclude::test_depth_bounded_iteration()
     QString dir = scenarioPath("iter_cycle");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QStringList result = runScenario(p, pSession, dir, "main.cpp");
-    int markerCount = 0;
-    for (const QString& line : result) {
-        if (line == "int iter_marker;")
-            markerCount++;
-    }
+    PreprocessorTest::TokenSnapshot tokens_pSession;
+    const PreprocessorTest::TokenSnapshot result = runScenario(p, pSession, dir, "main.cpp");
+    const int markerCount = countTokens(result, {"int", "iter_marker", ";"});
     QCOMPARE(markerCount, 4);
     QVERIFY(p.getDefine(pSession, "ITER_DONE"));
     QVERIFY(p.getDefine(pSession, "ITER_1"));
@@ -603,16 +675,11 @@ void TestCppPreprocessorInclude::test_cycle_depth_cap()
     QString dir = scenarioPath("true_cycle");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.setMaxIncludeNestingDepth(3);
-    QStringList result = runScenario(p, pSession, dir, "main.cpp");
-    int sCount = 0;
-    bool sawAfter = false;
-    for (const QString& line : result) {
-        if (line == "int s;")
-            sCount++;
-        if (line == "int after;")
-            sawAfter = true;
-    }
+    const PreprocessorTest::TokenSnapshot result = runScenario(p, pSession, dir, "main.cpp");
+    const int sCount = countTokens(result, {"int", "s", ";"});
+    const bool sawAfter = hasTokens(result, {"int", "after", ";"});
     // main(1) -> self(2) -> self(3): the cap allows two scans of self.h
     QCOMPARE(sCount, 2);
     QVERIFY(sawAfter);
@@ -627,7 +694,8 @@ void TestCppPreprocessorInclude::test_has_include()
         // the file exists -> 1 -> the #if branch is taken
         CppPreprocessor p;
         CppPreprocessor::Session pSession;
-        QCOMPARE(runScenario(p, pSession, dir, "main1.cpp"), QStringList({
+    PreprocessorTest::TokenSnapshot tokens_pSession;
+        expectLines(runScenario(p, pSession, dir, "main1.cpp"), QStringList({
                      "#include <DIR>/main1.cpp:-1",
                      "",
                      "int yes;",
@@ -640,7 +708,8 @@ void TestCppPreprocessorInclude::test_has_include()
         // (even though another file was already included)
         CppPreprocessor p;
         CppPreprocessor::Session pSession;
-        QCOMPARE(runScenario(p, pSession, dir, "main2.cpp"), QStringList({
+    PreprocessorTest::TokenSnapshot tokens_pSession;
+        expectLines(runScenario(p, pSession, dir, "main2.cpp"), QStringList({
                      "#include <DIR>/main2.cpp:-1",
                      "#include <DIR>/a.h:-1",
                      "int ah;",
@@ -658,10 +727,11 @@ void TestCppPreprocessorInclude::test_reprocess_same_instance()
     QString dir = scenarioPath("basic_include");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    QStringList first = runScenario(p, pSession, dir, "main.cpp");
+    PreprocessorTest::TokenSnapshot tokens_pSession;
+    const PreprocessorTest::TokenSnapshot first = runScenario(p, pSession, dir, "main.cpp");
     QVERIFY(!first.isEmpty());
-    QStringList second = runScenario(p, pSession, dir, "main.cpp");
-    QCOMPARE(second, first);
+    const PreprocessorTest::TokenSnapshot second = runScenario(p, pSession, dir, "main.cpp");
+    expectLines(second, first);
     QVERIFY(p.getDefine(pSession, "foo") == nullptr); // foo is a function, no defines here
 }
 
@@ -672,8 +742,9 @@ void TestCppPreprocessorInclude::test_clear_registry()
     QString header = includeDir + "/macro_config.h";
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(includeDir);
-    p.preprocess(pSession, dir + "/macro_one.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/macro_one.cpp");
     QVERIFY(p.hasReplayRecord(header));
     QVERIFY(p.findFileInfo(header));
     QVERIFY(p.getDefine(pSession, "MACRO_RESULT"));
@@ -684,9 +755,9 @@ void TestCppPreprocessorInclude::test_clear_registry()
 
     p.addIncludePath(includeDir);
     p.clearEventCounts();
-    p.preprocess(pSession, dir + "/macro_one.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/macro_one.cpp");
     QVERIFY(p.getDefine(pSession, "MACRO_RESULT"));
-    QVERIFY(!pSession.result.isEmpty());
+    QVERIFY(hasCodeTokens(tokens_pSession));
     QCOMPARE(p.eventCounts(header).scan, 1);
     QCOMPARE(p.eventCounts(header).replay, 0);
 }
@@ -699,11 +770,12 @@ void TestCppPreprocessorInclude::test_reprocess_after_remove_replay_record()
     QString dir = scenarioPath("basic_include");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(dir);
     p.addProjectFile(dir + "/main.cpp");
-    QStringList first = runScenario(p, pSession, dir, "main.cpp");
+    const PreprocessorTest::TokenSnapshot first = runScenario(p, pSession, dir, "main.cpp");
     p.removeReplayRecord(dir + "/main.cpp");
-    QCOMPARE(runScenario(p, pSession, dir, "main.cpp"), QStringList({
+    expectLines(runScenario(p, pSession, dir, "main.cpp"), QStringList({
                  "#include <DIR>/main.cpp:-1",
                  "",
                  "int main() { return foo(); }"}));
@@ -711,7 +783,7 @@ void TestCppPreprocessorInclude::test_reprocess_after_remove_replay_record()
     // and reproduces the original result.
     p.removeReplayRecord(dir + "/main.cpp");
     p.removeReplayRecord(dir + "/a.h");
-    QCOMPARE(runScenario(p, pSession, dir, "main.cpp"), first);
+    expectLines(runScenario(p, pSession, dir, "main.cpp"), first);
 }
 
 void TestCppPreprocessorInclude::test_hard_define_invalidation_rescans()
@@ -719,11 +791,12 @@ void TestCppPreprocessorInclude::test_hard_define_invalidation_rescans()
     QString dir = scenarioPath("replay");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addHardDefineByLine("#define UNG_V 0");
-    p.preprocess(pSession, dir + "/a3.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/a3.cpp");
     QCOMPARE(p.getDefine(pSession, "UNG_V")->value, "1");
     p.removeReplayRecord(dir + "/ung.h");
-    p.preprocess(pSession, dir + "/a3.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/a3.cpp");
     QCOMPARE(p.getDefine(pSession, "UNG_V")->value, "1");
 }
 
@@ -732,10 +805,11 @@ void TestCppPreprocessorInclude::test_undef_invalidation_rescans()
     QString dir = scenarioPath("undef_external");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
-    p.preprocess(pSession, dir + "/main.cpp");
+    PreprocessorTest::TokenSnapshot tokens_pSession;
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/main.cpp");
     QVERIFY(!p.getDefine(pSession, "X"));
     p.removeReplayRecord(dir + "/main.cpp");
-    p.preprocess(pSession, dir + "/main.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/main.cpp");
     QVERIFY(!p.getDefine(pSession, "X"));
 }
 
@@ -745,6 +819,7 @@ void TestCppPreprocessorInclude::test_on_get_file_stream()
     QString dir = scenarioPath("basic_include");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.setOnGetFileStream([](const QString& name, QStringList& out, int &){
         if (name.endsWith("main.cpp")) {
             out = QStringList{"int custom;"};
@@ -752,8 +827,8 @@ void TestCppPreprocessorInclude::test_on_get_file_stream()
         }
         return false;
     }, [](const QString &) { return 1; });
-    p.preprocess(pSession, dir + "/main.cpp");
-    QCOMPARE(normalizedResult(pSession, dir), QStringList({
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/main.cpp");
+    expectLines(normalizedTokens(tokens_pSession, dir), QStringList({
                  "#include <DIR>/main.cpp:-1",
                  "int custom;"}));
     // a.h was never read: the callback content has no #include
@@ -776,13 +851,14 @@ void TestCppPreprocessorInclude::test_unfiltered_file_stream_callback_exhausts_d
     CppPreprocessor p;
 
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(tmp.path());
     p.setMaxIncludeNestingDepth(8);
     p.setOnGetFileStream([](const QString &, QStringList &out, int &) {
         out = QStringList{"#include <iostream>", "#include <conio.h>"};
         return true;
     }, [](const QString &) { return 1; });
-    p.preprocess(pSession, main);
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
 
     QCOMPARE(p.eventCounts(main).scan, 1);
     QCOMPARE(p.eventCounts(iostream).scan, 127);
@@ -806,6 +882,7 @@ void TestCppPreprocessorInclude::test_session_file_cache_reuse_and_clear()
     int headerReads = 0;
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.setOnGetFileStream([&](const QString &fileName, QStringList &out, int &) {
         if (!fileName.endsWith("repeat.h"))
             return false;
@@ -813,13 +890,13 @@ void TestCppPreprocessorInclude::test_session_file_cache_reuse_and_clear()
         out = QStringList{"int cached_value;"};
         return true;
     }, [](const QString &) { return 1; });
-    p.preprocess(pSession, main);
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
     QCOMPARE(headerReads, 1);
-    QCOMPARE(pSession.result.count("int cached_value;"), 2);
+    QCOMPARE(countTokens(tokens_pSession, {"int", "cached_value", ";"}), 2);
 
-    p.preprocess(pSession, main);
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
     QCOMPARE(headerReads, 2);
-    QCOMPARE(pSession.result.count("int cached_value;"), 2);
+    QCOMPARE(countTokens(tokens_pSession, {"int", "cached_value", ";"}), 2);
 }
 
 void TestCppPreprocessorInclude::test_replay_env_dependent()
@@ -827,12 +904,13 @@ void TestCppPreprocessorInclude::test_replay_env_dependent()
     QString dir = scenarioPath("replay");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(dir);
     p.addProjectFile(dir + "/a.cpp");
     p.addProjectFile(dir + "/b.cpp");
-    p.preprocess(pSession, dir + "/a.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/a.cpp");
     QCOMPARE(p.getDefine(pSession, "SPEED")->value, "100");
-    QCOMPARE(normalizedResult(pSession, dir), QStringList({
+    expectLines(normalizedTokens(tokens_pSession, dir), QStringList({
                  "#include <DIR>/a.cpp:-1",
                  "#define USE_FAST",
                  "#include <DIR>/config.h:-1",
@@ -843,12 +921,12 @@ void TestCppPreprocessorInclude::test_replay_env_dependent()
                  "",
                  "#include <DIR>/a.cpp:1",
                  "int speed_a = 100;"}));
-    p.preprocess(pSession, dir + "/b.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/b.cpp");
     // config.h's conditions reference the environment macro USE_FAST, so
     // it is environment-sensitive and re-scanned at b.cpp's include
     // point (it was once replayed from the defines recorded under
     // a.cpp's environment).
-    QCOMPARE(normalizedResult(pSession, dir), QStringList({
+    expectLines(normalizedTokens(tokens_pSession, dir), QStringList({
                  "#include <DIR>/b.cpp:-1",
                  "#undef USE_FAST",
                  "#include <DIR>/config.h:-1",
@@ -869,15 +947,16 @@ void TestCppPreprocessorInclude::test_replay_env_independent()
     QString dir = scenarioPath("replay");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(dir);
     p.addProjectFile(dir + "/a2.cpp");
     p.addProjectFile(dir + "/b2.cpp");
     p.addHardDefineByLine("#define __cplusplus 202002L");
-    p.preprocess(pSession, dir + "/a2.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/a2.cpp");
     QCOMPARE(p.getDefine(pSession, "CPP17_OK")->value, "1");
-    p.preprocess(pSession, dir + "/b2.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/b2.cpp");
     QCOMPARE(p.getDefine(pSession, "CPP17_OK")->value, "1");
-    QCOMPARE(normalizedResult(pSession, dir), QStringList({
+    expectLines(normalizedTokens(tokens_pSession, dir), QStringList({
                  "#include <DIR>/b2.cpp:-1",
                  "",
                  "int v2b = 1;"}));
@@ -893,13 +972,14 @@ void TestCppPreprocessorInclude::test_replay_config_macro_stable()
     QString dir = scenarioPath("replay");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(dir);
     p.addProjectFile(dir + "/a4.cpp");
     p.addProjectFile(dir + "/b4.cpp");
     p.addProjectFile(dir + "/b5.cpp");
     // a4.cpp: config3.h is scanned with CFG_V=1
-    p.preprocess(pSession, dir + "/a4.cpp");
-    QCOMPARE(normalizedResult(pSession, dir), QStringList({
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/a4.cpp");
+    expectLines(normalizedTokens(tokens_pSession, dir), QStringList({
                  "#include <DIR>/a4.cpp:-1",
                  "#include <DIR>/cfg_provider.h:-1",
                  "#define CFG_V 1",
@@ -913,15 +993,15 @@ void TestCppPreprocessorInclude::test_replay_config_macro_stable()
                  "#include <DIR>/a4.cpp:1",
                  "int va = 1;"}));
     // b4.cpp: same macro state -> replayed, no re-scan
-    p.preprocess(pSession, dir + "/b4.cpp");
-    QCOMPARE(normalizedResult(pSession, dir), QStringList({
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/b4.cpp");
+    expectLines(normalizedTokens(tokens_pSession, dir), QStringList({
                  "#include <DIR>/b4.cpp:-1",
                  "",
                  "",
                  "int vb = 1;"}));
     // b5.cpp: defines CFG_V differently -> state mismatch -> re-scan
-    p.preprocess(pSession, dir + "/b5.cpp");
-    QCOMPARE(normalizedResult(pSession, dir), QStringList({
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/b5.cpp");
+    expectLines(normalizedTokens(tokens_pSession, dir), QStringList({
                  "#include <DIR>/b5.cpp:-1",
                  "#define CFG_V 2",
                  "#include <DIR>/config3.h:-1",
@@ -940,23 +1020,24 @@ void TestCppPreprocessorInclude::test_replay_event_counts()
     QString config = dir + "/config3.h";
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(dir);
     p.addProjectFile(dir + "/a4.cpp");
     p.addProjectFile(dir + "/b4.cpp");
     p.addProjectFile(dir + "/b5.cpp");
-    p.preprocess(pSession, dir + "/a4.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/a4.cpp");
     CppPreprocessor::EventCounts counts = p.eventCounts(config);
     QCOMPARE(counts.scan, 1);
     QCOMPARE(counts.replay, 0);
     QCOMPARE(counts.invalidate, 0);
 
-    p.preprocess(pSession, dir + "/b4.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/b4.cpp");
     counts = p.eventCounts(config);
     QCOMPARE(counts.scan, 1);
     QCOMPARE(counts.replay, 1);
     QCOMPARE(counts.invalidate, 0);
 
-    p.preprocess(pSession, dir + "/b5.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/b5.cpp");
     counts = p.eventCounts(config);
     QCOMPARE(counts.scan, 2);
     QCOMPARE(counts.replay, 1);
@@ -970,18 +1051,20 @@ void TestCppPreprocessorInclude::test_replay_miss_reasons_are_observable()
     {
         CppPreprocessor p;
         CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
         p.addIncludePath(includeDir);
-        p.preprocess(pSession, dir + "/macro_one.cpp");
-        p.preprocess(pSession, dir + "/macro_two.cpp");
+        tokens_pSession = runUnifiedTokens(p, pSession, dir + "/macro_one.cpp");
+        tokens_pSession = runUnifiedTokens(p, pSession, dir + "/macro_two.cpp");
         QCOMPARE(p.eventCounts(includeDir + "/macro_config.h").scan, 2);
         QCOMPARE(p.eventCounts(includeDir + "/macro_config.h").invalidate, 1);
     }
     {
         CppPreprocessor p;
         CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
         p.addIncludePath(includeDir);
-        p.preprocess(pSession, dir + "/order_ab.cpp");
-        p.preprocess(pSession, dir + "/order_ba.cpp");
+        tokens_pSession = runUnifiedTokens(p, pSession, dir + "/order_ab.cpp");
+        tokens_pSession = runUnifiedTokens(p, pSession, dir + "/order_ba.cpp");
         QCOMPARE(p.eventCounts(includeDir + "/plain_a.h").scan, 2);
         QCOMPARE(p.eventCounts(includeDir + "/plain_b.h").scan, 2);
     }
@@ -1000,13 +1083,14 @@ void TestCppPreprocessorInclude::test_replay_miss_reasons_are_observable()
         mainFile.close();
         CppPreprocessor p;
         CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
         p.addIncludePath(tmp.path());
         p.addProjectFile(main);
-        p.preprocess(pSession, main);
+        tokens_pSession = runUnifiedTokens(p, pSession, main);
         QVERIFY(headerFile.open(QIODevice::WriteOnly | QIODevice::Truncate));
         headerFile.write("int version_two;\n");
         headerFile.close();
-        p.preprocess(pSession, main);
+        tokens_pSession = runUnifiedTokens(p, pSession, main);
         QCOMPARE(p.eventCounts(header).scan, 2);
         QCOMPARE(p.eventCounts(header).invalidate, 1);
     }
@@ -1018,10 +1102,11 @@ void TestCppPreprocessorInclude::test_metadata_only_open_is_not_counted_as_scan(
     QString header = dir + "/include/plain_a.h";
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(dir + "/include");
     p.addProjectFile(dir + "/order_ab.cpp");
     p.setScanOptions(false, true);
-    p.preprocess(pSession, dir + "/order_ab.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/order_ab.cpp");
     QCOMPARE(p.eventCounts(header).scan, 0);
 }
 
@@ -1032,13 +1117,14 @@ void TestCppPreprocessorInclude::test_replay_same_user_macros()
     QString header = includeDir + "/macro_config.h";
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(includeDir);
-    p.preprocess(pSession, dir + "/macro_one.cpp");
-    p.preprocess(pSession, dir + "/macro_same.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/macro_one.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/macro_same.cpp");
     CppPreprocessor::EventCounts counts = p.eventCounts(header);
     QCOMPARE(counts.scan, 1);
     QCOMPARE(counts.replay, 1);
-    QCOMPARE(p.expandMacros(pSession,"MACRO_RESULT"), QString("1"));
+    QCOMPARE(expandMacrosInSession(pSession,"MACRO_RESULT"), QString("1"));
 }
 
 void TestCppPreprocessorInclude::test_user_macro_change_forces_rescan()
@@ -1048,14 +1134,15 @@ void TestCppPreprocessorInclude::test_user_macro_change_forces_rescan()
     QString header = includeDir + "/macro_config.h";
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(includeDir);
-    p.preprocess(pSession, dir + "/macro_one.cpp");
-    p.preprocess(pSession, dir + "/macro_two.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/macro_one.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/macro_two.cpp");
     CppPreprocessor::EventCounts counts = p.eventCounts(header);
     QCOMPARE(counts.scan, 2);
     QCOMPARE(counts.replay, 0);
     QCOMPARE(counts.invalidate, 1);
-    QVERIFY(normalizedResult(pSession, dir).contains("int macro_result = 2;"));
+    QVERIFY(hasTokens(normalizedTokens(tokens_pSession, dir), {"int", "macro_result", "=", "2", ";"}));
 }
 
 void TestCppPreprocessorInclude::test_replayed_entries_extend_prefix()
@@ -1064,9 +1151,10 @@ void TestCppPreprocessorInclude::test_replayed_entries_extend_prefix()
     QString includeDir = dir + "/include";
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(includeDir);
-    p.preprocess(pSession, dir + "/order_ab.cpp");
-    p.preprocess(pSession, dir + "/order_ab.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/order_ab.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/order_ab.cpp");
     for (const char *name : {"plain_a.h", "plain_b.h"}) {
         CppPreprocessor::EventCounts counts = p.eventCounts(includeDir + "/" + name);
         QCOMPARE(counts.scan, 1);
@@ -1080,9 +1168,10 @@ void TestCppPreprocessorInclude::test_include_order_change_forces_rescan()
     QString includeDir = dir + "/include";
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(includeDir);
-    p.preprocess(pSession, dir + "/order_ab.cpp");
-    p.preprocess(pSession, dir + "/order_ba.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/order_ab.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/order_ba.cpp");
     for (const char *name : {"plain_a.h", "plain_b.h"}) {
         CppPreprocessor::EventCounts counts = p.eventCounts(includeDir + "/" + name);
         QCOMPARE(counts.scan, 2);
@@ -1100,22 +1189,23 @@ void TestCppPreprocessorInclude::test_invalidated_prefix_entry_invalidates_suffi
     QString second = includeDir + "/plain_b.h";
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(includeDir);
-    p.preprocess(pSession, root);
+    tokens_pSession = runUnifiedTokens(p, pSession, root);
 
     p.invalidateFileAndDependents(pSession, first);
     QCOMPARE(p.eventCounts(first).invalidate, 1);
     QCOMPARE(p.eventCounts(second).invalidate, 1);
     QVERIFY(!p.hasReplayRecord(second));
 
-    p.preprocess(pSession, root);
+    tokens_pSession = runUnifiedTokens(p, pSession, root);
     QCOMPARE(p.eventCounts(first).scan, 2);
     QCOMPARE(p.eventCounts(second).scan, 2);
     QCOMPARE(p.eventCounts(first).replay, 0);
     QCOMPARE(p.eventCounts(second).replay, 0);
     QCOMPARE(p.eventCounts(second).invalidate, 1);
-    QVERIFY(pSession.result.contains("int plain_a;"));
-    QVERIFY(pSession.result.contains("int plain_b;"));
+    QVERIFY(hasTokens(tokens_pSession, {"int", "plain_a", ";"}));
+    QVERIFY(hasTokens(tokens_pSession, {"int", "plain_b", ";"}));
 }
 
 void TestCppPreprocessorInclude::test_guarded_noop_then_first_boundary_entry()
@@ -1125,11 +1215,12 @@ void TestCppPreprocessorInclude::test_guarded_noop_then_first_boundary_entry()
     QString header = includeDir + "/guarded.h";
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(includeDir);
-    p.preprocess(pSession, dir + "/guard_first.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/guard_first.cpp");
     QCOMPARE(p.eventCounts(header).scan, 1);
     QCOMPARE(p.eventCounts(header).skip, 1);
-    p.preprocess(pSession, dir + "/guard_second.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/guard_second.cpp");
     QCOMPARE(p.eventCounts(header).scan, 2);
     QCOMPARE(p.eventCounts(header).replay, 0);
 }
@@ -1139,8 +1230,9 @@ void TestCppPreprocessorInclude::test_user_to_user_include_has_no_boundary_recor
     QString dir = scenarioPath("basic_include");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addProjectFile(dir + "/main.cpp");
-    p.preprocess(pSession, dir + "/main.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/main.cpp");
     QString header = dir + "/a.h";
     QVERIFY(p.hasReplayRecord(header));
     QCOMPARE(p.boundaryAncestor(pSession, header, 0), QString());
@@ -1154,9 +1246,10 @@ void TestCppPreprocessorInclude::test_system_subtree_belongs_to_boundary_ancesto
     QString guarded = includeDir + "/guarded.h";
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(includeDir);
     p.addProjectFile(dir + "/guard_first.cpp");
-    p.preprocess(pSession, dir + "/guard_first.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/guard_first.cpp");
     QCOMPARE(p.boundaryAncestor(pSession, guarded, 0), container);
     QVERIFY(p.findFileInfo(guarded));
     QVERIFY(!p.hasReplayRecord(guarded));
@@ -1186,9 +1279,10 @@ void TestCppPreprocessorInclude::test_file_info_and_replay_record_partition()
     CppPreprocessor p;
 
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(tmp.path());
     p.addProjectFile(main);
-    p.preprocess(pSession, main);
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
 
     PParsedFileInfo mainInfo = p.findFileInfo(main);
     PParsedFileInfo rootInfo = p.findFileInfo(root);
@@ -1219,11 +1313,11 @@ void TestCppPreprocessorInclude::test_file_info_and_replay_record_partition()
     QVERIFY(rootOccurrence->defines()->contains("INNER_VALUE"));
     QVERIFY(rootOccurrence->undefines()->contains("ROOT_VALUE"));
 
-    p.preprocess(pSession, main);
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
     QCOMPARE(p.eventCounts(root).scan, 1);
     QCOMPARE(p.eventCounts(root).replay, 1);
     QCOMPARE(p.eventCounts(inner).scan, 1);
-    QCOMPARE(p.expandMacros(pSession,"INNER_VALUE"), QString("2"));
+    QCOMPARE(expandMacrosInSession(pSession,"INNER_VALUE"), QString("2"));
     QVERIFY(!p.getDefine(pSession, "ROOT_VALUE"));
 }
 
@@ -1234,9 +1328,10 @@ void TestCppPreprocessorInclude::test_nonproject_include_path_file_is_inside_bou
     QString header = includeDir + "/plain_a.h";
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(includeDir);
     p.addProjectFile(dir + "/order_ab.cpp");
-    p.preprocess(pSession, dir + "/order_ab.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/order_ab.cpp");
     QCOMPARE(p.boundaryAncestor(pSession, header, 0), header);
 }
 
@@ -1246,8 +1341,9 @@ void TestCppPreprocessorInclude::test_system_header_root_is_boundary_entry()
     QString header = dir + "/include/plain_a.h";
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(dir + "/include");
-    p.preprocess(pSession, header);
+    tokens_pSession = runUnifiedTokens(p, pSession, header);
     QVERIFY(p.hasReplayRecord(header));
     QCOMPARE(p.boundaryAncestor(pSession, header, 0), header);
 }
@@ -1258,11 +1354,12 @@ void TestCppPreprocessorInclude::test_guard_must_cover_whole_file()
     QString includeDir = dir + "/include";
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(includeDir);
     p.addProjectFile(dir + "/partial_guard.cpp");
-    p.preprocess(pSession, dir + "/partial_guard.cpp");
-    QCOMPARE(pSession.result.count("int guarded_part;"), 1);
-    QCOMPARE(pSession.result.count("int unguarded_part;"), 2);
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/partial_guard.cpp");
+    QCOMPARE(countTokens(tokens_pSession, {"int", "guarded_part", ";"}), 1);
+    QCOMPARE(countTokens(tokens_pSession, {"int", "unguarded_part", ";"}), 2);
 }
 
 void TestCppPreprocessorInclude::test_pragma_once_different_environments()
@@ -1272,14 +1369,15 @@ void TestCppPreprocessorInclude::test_pragma_once_different_environments()
     QString header = includeDir + "/pragma_env.h";
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(includeDir);
     p.addProjectFile(dir + "/pragma_a.cpp");
     p.addProjectFile(dir + "/pragma_b.cpp");
-    p.preprocess(pSession, dir + "/pragma_a.cpp");
-    QVERIFY(pSession.result.contains("int pragma_int;"));
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/pragma_a.cpp");
+    QVERIFY(hasTokens(tokens_pSession, {"int", "pragma_int", ";"}));
 
-    p.preprocess(pSession, dir + "/pragma_b.cpp");
-    QVERIFY(pSession.result.contains("int pragma_long;"));
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/pragma_b.cpp");
+    QVERIFY(hasTokens(tokens_pSession, {"int", "pragma_long", ";"}));
     QCOMPARE(p.eventCounts(header).scan, 2);
 }
 
@@ -1290,13 +1388,14 @@ void TestCppPreprocessorInclude::test_user_macro_undefined_state_forces_rescan()
     QString header = includeDir + "/macro_config.h";
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(includeDir);
     p.addProjectFile(dir + "/macro_one.cpp");
     p.addProjectFile(dir + "/macro_none.cpp");
-    p.preprocess(pSession, dir + "/macro_one.cpp");
-    p.preprocess(pSession, dir + "/macro_none.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/macro_one.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/macro_none.cpp");
     QCOMPARE(p.eventCounts(header).scan, 2);
-    QVERIFY(pSession.result.contains("int macro_result = 0;"));
+    QVERIFY(hasTokens(tokens_pSession, {"int", "macro_result", "=", "0", ";"}));
 }
 
 void TestCppPreprocessorInclude::test_user_function_macro_signature_forces_rescan()
@@ -1306,11 +1405,12 @@ void TestCppPreprocessorInclude::test_user_function_macro_signature_forces_resca
     QString header = includeDir + "/plain_a.h";
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(includeDir);
     p.addProjectFile(dir + "/function_a.cpp");
     p.addProjectFile(dir + "/function_b.cpp");
-    p.preprocess(pSession, dir + "/function_a.cpp");
-    p.preprocess(pSession, dir + "/function_b.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/function_a.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/function_b.cpp");
     QCOMPARE(p.eventCounts(header).scan, 2);
 }
 
@@ -1320,18 +1420,19 @@ void TestCppPreprocessorInclude::test_hard_define_change_resets_parser()
     QString includeDir = dir + "/include";
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(includeDir);
     p.addProjectFile(dir + "/macro_none.cpp");
     p.addHardDefineByLine("#define MODE 1");
-    p.preprocess(pSession, dir + "/macro_none.cpp");
-    QVERIFY(pSession.result.contains("int macro_result = 1;"));
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/macro_none.cpp");
+    QVERIFY(hasTokens(tokens_pSession, {"int", "macro_result", "=", "1", ";"}));
 
     p.resetForReuse();
     p.addIncludePath(includeDir);
     p.addProjectFile(dir + "/macro_none.cpp");
     p.addHardDefineByLine("#define MODE 2");
-    p.preprocess(pSession, dir + "/macro_none.cpp");
-    QVERIFY(pSession.result.contains("int macro_result = 2;"));
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/macro_none.cpp");
+    QVERIFY(hasTokens(tokens_pSession, {"int", "macro_result", "=", "2", ";"}));
 }
 
 void TestCppPreprocessorInclude::test_header_internal_define_undef_replays()
@@ -1341,14 +1442,15 @@ void TestCppPreprocessorInclude::test_header_internal_define_undef_replays()
     QString header = includeDir + "/internal_define.h";
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(includeDir);
     p.addProjectFile(dir + "/internal_a.cpp");
     p.addProjectFile(dir + "/internal_b.cpp");
-    p.preprocess(pSession, dir + "/internal_a.cpp");
-    p.preprocess(pSession, dir + "/internal_b.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/internal_a.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/internal_b.cpp");
     QCOMPARE(p.eventCounts(header).scan, 1);
     QCOMPARE(p.eventCounts(header).replay, 1);
-    QCOMPARE(p.expandMacros(pSession,"INTERNAL_OUT"), QString("1"));
+    QCOMPARE(expandMacrosInSession(pSession,"INTERNAL_OUT"), QString("1"));
 }
 
 void TestCppPreprocessorInclude::test_indirect_user_header_macro_change_forces_rescan()
@@ -1374,15 +1476,16 @@ void TestCppPreprocessorInclude::test_indirect_user_header_macro_change_forces_r
     CppPreprocessor p;
 
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(tmp.path());
     p.addProjectFile(main);
-    p.preprocess(pSession, main);
-    QVERIFY(pSession.result.contains("int result = 1;"));
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
+    QVERIFY(hasTokens(tokens_pSession, {"int", "result", "=", "1", ";"}));
 
     QVERIFY(writeFile(provider, {"#define MODE 2"}));
     p.invalidateFileAndDependents(pSession, provider);
-    p.preprocess(pSession, main);
-    QVERIFY(pSession.result.contains("int result = 2;"));
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
+    QVERIFY(hasTokens(tokens_pSession, {"int", "result", "=", "2", ";"}));
     QCOMPARE(p.eventCounts(config).scan, 2);
 }
 
@@ -1393,9 +1496,10 @@ void TestCppPreprocessorInclude::test_system_internal_include_does_not_extend_pr
     QString container = includeDir + "/guard_container.h";
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(includeDir);
     p.addProjectFile(dir + "/guard_first.cpp");
-    p.preprocess(pSession, dir + "/guard_first.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/guard_first.cpp");
     QCOMPARE(pSession.boundaryPrefix, QStringList{container});
 }
 
@@ -1405,12 +1509,13 @@ void TestCppPreprocessorInclude::test_system_to_user_include_is_diagnosed()
     QString includeDir = dir + "/include";
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(includeDir);
     p.addProjectFile(dir + "/reverse.cpp");
     QTest::ignoreMessage(QtWarningMsg, QRegularExpression(
                 "Boundary-inside file includes a boundary-outside file:.*"));
-    p.preprocess(pSession, dir + "/reverse.cpp");
-    QVERIFY(pSession.result.contains("int reverse_user;"));
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/reverse.cpp");
+    QVERIFY(hasTokens(tokens_pSession, {"int", "reverse_user", ";"}));
 }
 
 void TestCppPreprocessorInclude::test_touch_conservatively_invalidates()
@@ -1431,15 +1536,16 @@ void TestCppPreprocessorInclude::test_touch_conservatively_invalidates()
     CppPreprocessor p;
 
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(tmp.path());
     p.addProjectFile(main);
-    p.preprocess(pSession, main);
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
     QDateTime newTime = QFileInfo(header).lastModified().addSecs(2);
     QVERIFY(headerFile.open(QIODevice::ReadWrite));
     QVERIFY(headerFile.setFileTime(newTime, QFileDevice::FileModificationTime));
-    p.preprocess(pSession, main);
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
     QCOMPARE(p.eventCounts(header).scan, 2);
-    QVERIFY(pSession.result.contains("int touched;"));
+    QVERIFY(hasTokens(tokens_pSession, {"int", "touched", ";"}));
 }
 
 void TestCppPreprocessorInclude::test_editor_change_invalidates_without_disk_change()
@@ -1459,6 +1565,7 @@ void TestCppPreprocessorInclude::test_editor_change_invalidates_without_disk_cha
     int version = 1;
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(tmp.path());
     p.addProjectFile(main);
     p.setOnGetFileStream([&](const QString &name, QStringList &out, int &streamVersion) {
@@ -1470,13 +1577,13 @@ void TestCppPreprocessorInclude::test_editor_change_invalidates_without_disk_cha
     }, [&](const QString &name) {
         return name == header ? version : 0;
     });
-    p.preprocess(pSession, main);
-    QVERIFY(pSession.result.contains("int callback_v1;"));
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
+    QVERIFY(hasTokens(tokens_pSession, {"int", "callback_v1", ";"}));
 
     version = 2;
     p.invalidateFileAndDependents(pSession, header);
-    p.preprocess(pSession, main);
-    QVERIFY(pSession.result.contains("int callback_v2;"));
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
+    QVERIFY(hasTokens(tokens_pSession, {"int", "callback_v2", ";"}));
     QCOMPARE(p.eventCounts(header).scan, 2);
 }
 
@@ -1503,10 +1610,11 @@ void TestCppPreprocessorInclude::test_depth_cap_without_repeated_file()
     CppPreprocessor p;
 
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(tmp.path());
     p.addProjectFile(main);
     p.setMaxIncludeNestingDepth(40);
-    p.preprocess(pSession, main);
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
     QCOMPARE(p.eventCounts(tmp.filePath("f39.h")).scan, 0);
     QVERIFY(p.eventCounts(tmp.filePath("f38.h")).scan > 0);
 }
@@ -1528,6 +1636,7 @@ void TestCppPreprocessorInclude::test_active_include_stack_is_not_invalidated_mi
     CppPreprocessor p;
 
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(tmp.path());
     p.addProjectFile(main);
     bool triggered = false;
@@ -1541,13 +1650,13 @@ void TestCppPreprocessorInclude::test_active_include_stack_is_not_invalidated_mi
         out = QStringList{"int child_value;"};
         return true;
     }, [](const QString &) { return 1; });
-    p.preprocess(pSession, main);
-    QVERIFY(pSession.result.contains("int root_value;"));
-    QVERIFY(pSession.result.contains("int child_value;"));
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
+    QVERIFY(hasTokens(tokens_pSession, {"int", "root_value", ";"}));
+    QVERIFY(hasTokens(tokens_pSession, {"int", "child_value", ";"}));
     QVERIFY(p.findFileInfo(main));
 
-    p.preprocess(pSession, main);
-    QVERIFY(pSession.result.contains("int root_value;"));
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
+    QVERIFY(hasTokens(tokens_pSession, {"int", "root_value", ";"}));
     QCOMPARE(p.eventCounts(main).scan, 2);
     QCOMPARE(p.eventCounts(child).scan, 1);
     QCOMPARE(p.eventCounts(child).replay, 1);
@@ -1577,12 +1686,13 @@ void TestCppPreprocessorInclude::test_stack_reentry_uses_current_environment()
     CppPreprocessor p;
 
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(tmp.path());
     p.addProjectFile(main);
     p.setMaxIncludeNestingDepth(10);
-    p.preprocess(pSession, main);
-    QCOMPARE(pSession.result.count("int a_mode;"), 1);
-    QVERIFY(pSession.result.count("int a_default;") > 0);
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
+    QCOMPARE(countTokens(tokens_pSession, {"int", "a_mode", ";"}), 1);
+    QVERIFY(countTokens(tokens_pSession, {"int", "a_default", ";"}) > 0);
 }
 
 void TestCppPreprocessorInclude::test_user_to_system_creates_boundary_record()
@@ -1592,9 +1702,10 @@ void TestCppPreprocessorInclude::test_user_to_system_creates_boundary_record()
     QString header = includeDir + "/plain_a.h";
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(includeDir);
     p.addProjectFile(dir + "/order_ab.cpp");
-    p.preprocess(pSession, dir + "/order_ab.cpp");
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/order_ab.cpp");
     QVERIFY(p.hasReplayRecord(header));
     QCOMPARE(p.boundaryAncestor(pSession, header, 0), header);
     QCOMPARE(pSession.boundaryPrefix.first(), header);
@@ -1623,11 +1734,12 @@ void TestCppPreprocessorInclude::test_protected_include_cycle_stops()
     CppPreprocessor p;
 
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(tmp.path());
     p.addProjectFile(main);
-    p.preprocess(pSession, main);
-    QCOMPARE(pSession.result.count("int in_a;"), 1);
-    QCOMPARE(pSession.result.count("int in_b;"), 1);
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
+    QCOMPARE(countTokens(tokens_pSession, {"int", "in_a", ";"}), 1);
+    QCOMPARE(countTokens(tokens_pSession, {"int", "in_b", ";"}), 1);
     QCOMPARE(p.eventCounts(a).scan, 1);
     PParsedFileInfo aInfo = p.findFileInfo(a);
     QVERIFY(aInfo);
@@ -1656,20 +1768,21 @@ void TestCppPreprocessorInclude::test_replayed_subtree_marks_pragma_once_file_pr
     CppPreprocessor p;
 
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(tmp.path());
     p.addProjectFile(main);
-    p.preprocess(pSession, main);
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
     QCOMPARE(p.eventCounts(outer).scan, 1);
     QCOMPARE(p.eventCounts(inner).scan, 1);
     QCOMPARE(p.eventCounts(inner).skip, 1);
 
-    p.preprocess(pSession, main);
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
     QCOMPARE(p.eventCounts(outer).scan, 1);
     QCOMPARE(p.eventCounts(outer).replay, 1);
     QCOMPARE(p.eventCounts(inner).scan, 1);
     QCOMPARE(p.eventCounts(inner).skip, 2);
     QCOMPARE(pSession.boundaryPrefix, QStringList{outer});
-    QCOMPARE(pSession.result.count("int inner_value;"), 0);
+    QCOMPARE(countTokens(tokens_pSession, {"int", "inner_value", ";"}), 0);
 }
 
 void TestCppPreprocessorInclude::test_repeated_unprotected_boundary_replay_data()
@@ -1699,15 +1812,16 @@ void TestCppPreprocessorInclude::test_repeated_unprotected_boundary_replay()
 
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(tmp.path());
     p.addProjectFile(main);
     if (indirect) {
         p.addProjectFile(tmp.filePath("b.h"));
         p.addProjectFile(tmp.filePath("c.h"));
     }
-    p.preprocess(pSession, main);
-    QCOMPARE(pSession.result.count("int first_occurrence;"), 1);
-    QCOMPARE(pSession.result.count("int second_occurrence;"), 1);
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
+    QCOMPARE(countTokens(tokens_pSession, {"int", "first_occurrence", ";"}), 1);
+    QCOMPARE(countTokens(tokens_pSession, {"int", "second_occurrence", ";"}), 1);
     QVERIFY(!p.getDefine(pSession, "REPEAT_ACTIVE"));
     QCOMPARE(p.eventCounts(header).scan, 2);
 
@@ -1724,14 +1838,14 @@ void TestCppPreprocessorInclude::test_repeated_unprotected_boundary_replay()
     QVERIFY(!second->defines()->contains("REPEAT_ACTIVE"));
     QVERIFY(second->undefines()->contains("REPEAT_ACTIVE"));
 
-    p.preprocess(pSession, main);
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
     QCOMPARE(p.eventCounts(header).scan, 2);
     QCOMPARE(p.eventCounts(header).replay, 2);
     QCOMPARE(p.eventCounts(header).invalidate, 0);
     QCOMPARE(p.findReplayRecord(header), record);
     QCOMPARE(record->occurrenceCount(), 2);
-    QCOMPARE(pSession.result.count("int first_occurrence;"), 0);
-    QCOMPARE(pSession.result.count("int second_occurrence;"), 0);
+    QCOMPARE(countTokens(tokens_pSession, {"int", "first_occurrence", ";"}), 0);
+    QCOMPARE(countTokens(tokens_pSession, {"int", "second_occurrence", ";"}), 0);
     QVERIFY(!p.getDefine(pSession, "REPEAT_ACTIVE"));
 }
 
@@ -1758,11 +1872,12 @@ void TestCppPreprocessorInclude::test_repeated_unprotected_boundary_keeps_occurr
 
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(tmp.path());
     p.addProjectFile(main);
-    p.preprocess(pSession, main);
-    QCOMPARE(pSession.result.count("int first_value;"), 1);
-    QCOMPARE(pSession.result.count("int second_value;"), 1);
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
+    QCOMPARE(countTokens(tokens_pSession, {"int", "first_value", ";"}), 1);
+    QCOMPARE(countTokens(tokens_pSession, {"int", "second_value", ";"}), 1);
 
     PReplayRecord record = p.findReplayRecord(header);
     QVERIFY(record);
@@ -1774,7 +1889,7 @@ void TestCppPreprocessorInclude::test_repeated_unprotected_boundary_keeps_occurr
     QVERIFY(record->occurrence(1)->defines()->contains("SECOND_VALUE"));
     QVERIFY(!record->occurrence(1)->defines()->contains("FIRST_VALUE"));
 
-    p.preprocess(pSession, main);
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
     QCOMPARE(p.eventCounts(header).scan, 2);
     QCOMPARE(p.eventCounts(header).replay, 2);
     QCOMPARE(p.eventCounts(header).invalidate, 0);
@@ -1784,10 +1899,10 @@ void TestCppPreprocessorInclude::test_repeated_unprotected_boundary_keeps_occurr
 
     p.invalidateFileAndDependents(pSession, second);
     QVERIFY(!p.hasReplayRecord(header));
-    p.preprocess(pSession, main);
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
     QCOMPARE(p.eventCounts(header).scan, 4);
-    QCOMPARE(pSession.result.count("int first_value;"), 1);
-    QCOMPARE(pSession.result.count("int second_value;"), 1);
+    QCOMPARE(countTokens(tokens_pSession, {"int", "first_value", ";"}), 1);
+    QCOMPARE(countTokens(tokens_pSession, {"int", "second_value", ";"}), 1);
 }
 
 void TestCppPreprocessorInclude::test_new_boundary_record_builds_each_occurrence_without_restart()
@@ -1803,9 +1918,10 @@ void TestCppPreprocessorInclude::test_new_boundary_record_builds_each_occurrence
 
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(tmp.path());
     p.addProjectFile(main);
-    p.preprocess(pSession, main);
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
     PReplayRecord existingRecord = p.findReplayRecord(existing);
     QVERIFY(existingRecord);
     QCOMPARE(existingRecord->occurrenceCount(), 1);
@@ -1813,7 +1929,7 @@ void TestCppPreprocessorInclude::test_new_boundary_record_builds_each_occurrence
     QVERIFY(writeScenarioFile(main, {
         "#include <existing.h>", "#include <added.h>", "#include <added.h>"
     }));
-    p.preprocess(pSession, main);
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
     QCOMPARE(p.eventCounts(existing).scan, 1);
     QCOMPARE(p.eventCounts(existing).replay, 1);
     QCOMPARE(p.eventCounts(existing).invalidate, 0);
@@ -1823,7 +1939,7 @@ void TestCppPreprocessorInclude::test_new_boundary_record_builds_each_occurrence
     PReplayRecord addedRecord = p.findReplayRecord(added);
     QVERIFY(addedRecord);
     QCOMPARE(addedRecord->occurrenceCount(), 2);
-    QCOMPARE(pSession.result.count("int added_value;"), 2);
+    QCOMPARE(countTokens(tokens_pSession, {"int", "added_value", ";"}), 2);
 }
 
 void TestCppPreprocessorInclude::test_replay_mismatch_restarts_once()
@@ -1837,23 +1953,24 @@ void TestCppPreprocessorInclude::test_replay_mismatch_restarts_once()
 
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(tmp.path());
     p.addProjectFile(main);
-    p.preprocess(pSession, main);
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
     QCOMPARE(p.eventCounts(header).scan, 2);
 
     QVERIFY(writeScenarioFile(main, {
         "#define EXTERNAL_VALUE 1", "#include <repeat.h>", "#include <repeat.h>"
     }));
-    p.preprocess(pSession, main);
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
     QCOMPARE(p.eventCounts(header).scan, 4);
     QCOMPARE(p.eventCounts(header).replay, 0);
     QCOMPARE(p.eventCounts(header).invalidate, 1);
-    QCOMPARE(pSession.result.count("int first_occurrence;"), 1);
-    QCOMPARE(pSession.result.count("int second_occurrence;"), 1);
+    QCOMPARE(countTokens(tokens_pSession, {"int", "first_occurrence", ";"}), 1);
+    QCOMPARE(countTokens(tokens_pSession, {"int", "second_occurrence", ";"}), 1);
     QVERIFY(!p.getDefine(pSession, "REPEAT_ACTIVE"));
 
-    p.preprocess(pSession, main);
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
     QCOMPARE(p.eventCounts(header).scan, 4);
     QCOMPARE(p.eventCounts(header).replay, 2);
     QCOMPARE(p.eventCounts(header).invalidate, 1);
@@ -1871,21 +1988,22 @@ void TestCppPreprocessorInclude::test_removed_occurrence_restarts_once()
 
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(tmp.path());
     p.addProjectFile(main);
-    p.preprocess(pSession, main);
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
     QCOMPARE(p.eventCounts(header).scan, 2);
 
     QVERIFY(writeScenarioFile(main, {"#include <repeat.h>"}));
-    p.preprocess(pSession, main);
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
     QCOMPARE(p.eventCounts(header).scan, 3);
     QCOMPARE(p.eventCounts(header).replay, 1);
     QCOMPARE(p.eventCounts(header).invalidate, 1);
-    QCOMPARE(pSession.result.count("int first_occurrence;"), 1);
-    QCOMPARE(pSession.result.count("int second_occurrence;"), 0);
+    QCOMPARE(countTokens(tokens_pSession, {"int", "first_occurrence", ";"}), 1);
+    QCOMPARE(countTokens(tokens_pSession, {"int", "second_occurrence", ";"}), 0);
     QCOMPARE(p.findReplayRecord(header)->occurrenceCount(), 1);
 
-    p.preprocess(pSession, main);
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
     QCOMPARE(p.eventCounts(header).scan, 3);
     QCOMPARE(p.eventCounts(header).replay, 2);
     QCOMPARE(p.eventCounts(header).invalidate, 1);
@@ -1913,18 +2031,19 @@ void TestCppPreprocessorInclude::test_protected_repeat_ignores_later_environment
 
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(tmp.path());
     p.addProjectFile(main);
-    p.preprocess(pSession, main);
-    QCOMPARE(pSession.result.count("int protected_default;"), 1);
-    QCOMPARE(pSession.result.count("int protected_mode;"), 0);
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
+    QCOMPARE(countTokens(tokens_pSession, {"int", "protected_default", ";"}), 1);
+    QCOMPARE(countTokens(tokens_pSession, {"int", "protected_mode", ";"}), 0);
     QCOMPARE(p.eventCounts(header).scan, 1);
     QCOMPARE(p.eventCounts(header).skip, 1);
     PReplayRecord record = p.findReplayRecord(header);
     QVERIFY(record);
     QCOMPARE(record->occurrenceCount(), 1);
 
-    p.preprocess(pSession, main);
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
     QCOMPARE(p.eventCounts(header).scan, 1);
     QCOMPARE(p.eventCounts(header).replay, 1);
     QCOMPARE(p.eventCounts(header).skip, 2);
@@ -1938,19 +2057,20 @@ void TestCppPreprocessorInclude::test_replay_unguarded_cross_reparse()
     QString dir = scenarioPath("replay");
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(dir);
     p.addProjectFile(dir + "/a3.cpp");
     p.addProjectFile(dir + "/b3.cpp");
-    p.preprocess(pSession, dir + "/a3.cpp");
-    QCOMPARE(normalizedResult(pSession, dir), QStringList({
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/a3.cpp");
+    expectLines(normalizedTokens(tokens_pSession, dir), QStringList({
                  "#include <DIR>/a3.cpp:-1",
                  "#include <DIR>/ung.h:-1",
                  "int ung;",
                  "#define UNG_V 1",
                  "#include <DIR>/a3.cpp:0",
                  "int a3;"}));
-    p.preprocess(pSession, dir + "/b3.cpp");
-    QCOMPARE(normalizedResult(pSession, dir), QStringList({
+    tokens_pSession = runUnifiedTokens(p, pSession, dir + "/b3.cpp");
+    expectLines(normalizedTokens(tokens_pSession, dir), QStringList({
                  "#include <DIR>/b3.cpp:-1",
                  "",
                  "int b3;"}));
@@ -1980,15 +2100,16 @@ void TestCppPreprocessorInclude::test_subtree_mtime_invalidates_matching_prefix(
     CppPreprocessor p;
 
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(tmp.path());
     p.addProjectFile(main);
-    p.preprocess(pSession, main);
-    QVERIFY(pSession.result.contains("int inner_v1;"));
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
+    QVERIFY(hasTokens(tokens_pSession, {"int", "inner_v1", ";"}));
 
     QTest::qWait(500);
     QVERIFY(writeFile(inner, {"int inner_v2;"}));
-    p.preprocess(pSession, main);
-    QVERIFY(pSession.result.contains("int inner_v2;"));
+    tokens_pSession = runUnifiedTokens(p, pSession, main);
+    QVERIFY(hasTokens(tokens_pSession, {"int", "inner_v2", ";"}));
     QCOMPARE(p.eventCounts(outer).invalidate, 1);
 }
 
@@ -2009,20 +2130,19 @@ void TestCppPreprocessorInclude::test_replay_external_modification()
     QVERIFY(writeFile(tmp.filePath("b.cpp"), {"#include \"h.h\"", "int b;"}));
     CppPreprocessor p;
     CppPreprocessor::Session pSession;
+    PreprocessorTest::TokenSnapshot tokens_pSession;
     p.addIncludePath(tmp.path());
     p.addProjectFile(tmp.filePath("a.cpp"));
     p.addProjectFile(tmp.filePath("b.cpp"));
-    p.preprocess(pSession, tmp.filePath("a.cpp"));
+    tokens_pSession = runUnifiedTokens(p, pSession, tmp.filePath("a.cpp"));
     QCOMPARE(p.getDefine(pSession, "V")->value, "1");
     QVERIFY(writeFile(tmp.filePath("h.h"),
                     {"#define V 2", "int v2;", "int v2b;"}));
-    p.preprocess(pSession, tmp.filePath("b.cpp"));
+    tokens_pSession = runUnifiedTokens(p, pSession, tmp.filePath("b.cpp"));
     // The mtime change invalidates the recorded scan of h.h and forces a re-scan.
     QCOMPARE(p.getDefine(pSession, "V")->value, "2");
-    QStringList bResult = pSession.result;
-    for (QString& line : bResult)
-        line.replace(tmp.path(), "<DIR>");
-    QCOMPARE(bResult, QStringList({
+    const PreprocessorTest::TokenSnapshot bResult = normalizedTokens(tokens_pSession, tmp.path());
+    expectLines(bResult, QStringList({
                  "#include <DIR>/b.cpp:-1",
                  "#include <DIR>/h.h:-1",
                  "#define V 2",
@@ -2030,4 +2150,32 @@ void TestCppPreprocessorInclude::test_replay_external_modification()
                  "int v2b;",
                  "#include <DIR>/b.cpp:0",
                  "int b;"}));
+}
+
+void TestCppPreprocessorInclude::test_replay_into_fresh_session()
+{
+    const QString dir = scenarioPath("boundary_replay");
+    const QString includeDir = dir + "/include";
+    const QString header = includeDir + "/internal_define.h";
+    CppPreprocessor p;
+    p.addIncludePath(includeDir);
+    p.addProjectFile(dir + "/internal_a.cpp");
+    p.addProjectFile(dir + "/internal_b.cpp");
+
+    {
+        CppPreprocessor::Session firstSession;
+    PreprocessorTest::TokenSnapshot tokens_firstSession;
+        tokens_firstSession = runUnifiedTokens(p, firstSession, dir + "/internal_a.cpp");
+        QVERIFY(p.getDefine(firstSession, "INTERNAL_OUT"));
+    } // first session and all of its state destroyed before the replay
+
+    CppPreprocessor::Session secondSession;
+    PreprocessorTest::TokenSnapshot tokens_secondSession;
+    tokens_secondSession = runUnifiedTokens(p, secondSession, dir + "/internal_b.cpp");
+    QCOMPARE(p.eventCounts(header).scan, 1);
+    QCOMPARE(p.eventCounts(header).replay, 1);
+    PDefine restored = p.getDefine(secondSession, "INTERNAL_OUT");
+    QVERIFY(restored);
+    QCOMPARE(restored->value, QStringLiteral("1"));
+    QCOMPARE(countTokens(tokens_secondSession, {"int", "replayed", "=", "1", ";"}), 1);
 }

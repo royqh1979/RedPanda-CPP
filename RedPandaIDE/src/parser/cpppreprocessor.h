@@ -18,8 +18,11 @@
 #define CPPPREPROCESSOR_H
 
 #include <QObject>
+#include <QMap>
 #include <qsynedit/cppidentifier.h>
 #include "parserutils.h"
+#include "unifiedsourcemanager.h"
+#include "unifiedtoken.h"
 
 struct ParsedFile {
     int index; // 0-based for programming convenience
@@ -38,9 +41,12 @@ struct ParsedFile {
     bool includeGuardDefined = false;
     bool guardClosed = false;
     bool contentAfterGuard = false;
+    int occurrenceIndex = 0;
 };
 
 using PParsedFile = std::shared_ptr<ParsedFile>;
+
+class UnifiedDirectiveEngine;
 
 class CppPreprocessor
 {
@@ -114,14 +120,17 @@ public:
     void clearEventCounts();
 #endif
 
-    static void combineLinesEndingWithBackslash(QStringList& text);
     static void replaceCommentsBySpaceChar(QStringList& text);
-    bool evaluateIf(const QString& line) const;
 
 private:
     friend class CppParser;
     friend class TestCppPreprocessor;
     friend class TestCppPreprocessorInclude;
+    friend class UnifiedDirectiveEngine;
+    friend class TestUnifiedMacroEngine;
+    friend class TestUnifiedDirectivePipeline;
+    friend class TestPreprocessorSnapshot;
+    friend class TestUnifiedTokenModel;
 
     enum class BranchResult {
         isTrue,
@@ -133,17 +142,16 @@ private:
     struct Session {
         int index = 0;
         QString fileName;
-        QStringList buffer;
-        QStringList result;
         PParsedFileInfo currentFileInfo;
-        int preProcIndex = 0;
         QList<PParsedFile> includeStack;
         QList<BranchResult> branchResults;
         DefineMap defines;
+        QStringViewHashMap<PDefine> macroIndex{65536}; // view-keyed lookup index for Unified macro expansion
         QSet<QString> processed;
         qint64 scannedIncludeCount = 0;
         bool fileJustOpenned = false;
         QHash<QString, QStringList> fileCache;
+        QVector<QStringList> fileContents; // append-only source line buffers backing Unified token views
         QStringList boundaryPrefix;
         QHash<QString, QStringList> boundaryAncestors;
         QHash<QString, PReplayRecord> previousReplayRecords;
@@ -151,10 +159,14 @@ private:
         QSet<QString> previousRootRecords;
         QHash<QString, int> occurrenceCounts;
         bool restartRequested = false;
+        QVector<UnifiedToken> tokens; // session-owned Unified token list
+        SourceManager tokenPool; // backing storage for synthetic Unified token strings
+        QSet<QString> replayedFiles;
     };
 
     void getDefineParts(const QString& input, QString &name, QString &args, QString &value);
-    void preprocess(Session &session, const QString& fileName);
+    bool preprocessUnified(Session &session, const QString &fileName);
+    void runGeneration(Session &session, const QString &fileName);
     void removeReplayRecord(const QString& filename);
     QSet<QString> calculateAffectedFiles(const QString &fileName) const;
     void invalidateFileAndDependents(Session &session, const QString &fileName);
@@ -164,8 +176,6 @@ private:
     static PDefine getDefine(const Session &session, const QString& name) {
         return session.defines.value(name,PDefine());
     }
-    QString expandMacros(QString text) const;
-    QString expandMacros(const Session &session, QString text) const;
     PParsedFileInfo findFileInfo(const QString& fileName) const {
         return mRegistry.fileInfos.value(fileName);
     }
@@ -185,32 +195,6 @@ private:
         return mStopPreprocessing || (mStopRequestedHandler && mStopRequestedHandler());
     }
 
-    QString expandFunctionLikeMacro(PDefine define,const QString &args, const QSet<QString> &macrosToBeIgnored, bool &ok) const;
-    bool evaluateIf(const Session &session, const QString& line) const;
-    void preprocessBuffer(Session &session);
-    void skipToPreprocessor(Session &session);
-    QString getNextPreprocessor(Session &session);
-    // Expand one logical line of the buffer with the pp-token engine;
-    // returns the number of physical lines consumed.
-    int expandLineWithEngine(Session &session, const QStringList& buffer, int startLine, QString& out);
-
-
-    void handleDefine(Session &session, const QString& tokens);
-    void handleUndefine(Session &session, const QString& tokens);
-    void handleIf(Session &session, const QString& tokens);
-    void handleIfdef(Session &session, const QString& tokens);
-    void handleIfndef(Session &session, const QString& tokens);
-    void handleElif(Session &session, const QString& tokens);
-    void handleElifdef(Session &session, const QString& tokens);
-    void handleElifndef(Session &session, const QString& tokens);
-    void handleElse(Session &session, const QString& tokens);
-    void handleEndif(Session &session, const QString& tokens);
-    void handleInclude(Session &session, const QString&tokens);
-    void handleIncludeNext(Session &session, const QString& tokens);
-    void handlePragma(Session &session, const QString& tokens);
-
-    void handleInclude(Session &session, const QString& line, bool fromNext);
-    void handlePreprocessor(Session &session, const QString& command, const QString& tokens);
     QString removeGCCAttributes(const QString& line);
     void removeGCCAttribute(const QString&line, QString& newLine, int &i, const QString& word);
 
@@ -218,7 +202,7 @@ private:
     PParsedFile getInclude(const Session &session, int index) const {
         return session.includeStack[index];
     }
-    void openInclude(Session &session, QString fileName);
+    void openInclude(Session &session, QString fileName, int unifiedIncludeStartLine = -1);
     void closeInclude(Session &session);
 
     // branch stuff
@@ -253,7 +237,8 @@ private:
     void applyReplayOccurrence(Session &session, const QString &fileName,
                                const PReplayOccurrence &occurrence);
     void addDefineByParts(Session *session, const QString &fileName, const QString& name, const QString& args,
-                          const QString& value, bool hardCoded);
+                          const QString& value, bool hardCoded,
+                          SourcePosition sourcePosition = SourcePosition{});
     void addDefineByLine(const QString& line, bool hardCoded);
     static QString signatureOfDefine(const PDefine& define);
     QHash<QString,QString> userMacroSnapshot(const Session &session) const;
@@ -279,7 +264,6 @@ private:
 
     QString lineBreak() { return "\n"; }
 
-    QVector<PpToken> expandConditionTokens(const Session &session, const QString &line) const;
 private:
     struct Registry {
         QHash<QString, PParsedFileInfo> fileInfos;
@@ -302,8 +286,6 @@ private:
     QList<QString> mIncludePathList;
     QSet<QString> mIncludePaths;
 
-    using PreprocessorHandler = std::function<void(Session&, const QString&)>;
-    QMap<QString, PreprocessorHandler> mPreprocessorHandlers;
 
     bool mParseSystem;
     bool mParseLocal;

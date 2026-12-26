@@ -123,11 +123,15 @@ bool StatementModel::isInFile(const PStatement &statement, const QString &fileNa
     return hasDeclarationInFile(statement, fileName) || definitionMatches;
 }
 
-void StatementModel::removeDeclarations(const PStatement &statement, const QString &fileName)
+void StatementModel::removeDeclarations(const PStatement &statement, const QString &fileName,
+                                        const QSet<QString> *preservedFiles)
 {
-    statement->declarations.remove(fileName);
+    if (!preservedFiles)
+        statement->declarations.remove(fileName);
     for (auto it = statement->declarations.begin(); it != statement->declarations.end();) {
-        if (it.value().fileName == fileName)
+        const bool matches = (it.key() == fileName || it.value().fileName == fileName)
+                && (!preservedFiles || !preservedFiles->contains(it.value().fileName));
+        if (matches)
             it = statement->declarations.erase(it);
         else
             ++it;
@@ -148,11 +152,15 @@ void StatementModel::removeDeclarations(const PStatement &statement, const QStri
 }
 
 void StatementModel::removeNamespaceDeclarations(const PStatement &statement,
-                                                 const QString &fileName)
+                                                 const QString &fileName,
+                                                 const QSet<QString> *preservedFiles)
 {
-    statement->declarations.remove(fileName);
+    if (!preservedFiles)
+        statement->declarations.remove(fileName);
     for (auto it = statement->declarations.begin(); it != statement->declarations.end();) {
-        if (it.value().fileName == fileName)
+        const bool matches = (it.key() == fileName || it.value().fileName == fileName)
+                && (!preservedFiles || !preservedFiles->contains(it.value().fileName));
+        if (matches)
             it = statement->declarations.erase(it);
         else
             ++it;

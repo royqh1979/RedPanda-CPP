@@ -1,3 +1,4 @@
+#include "preprocessor_snapshot.h"
 #ifndef TEST_CPPPREPROCESSOR_INCLUDE_H
 #define TEST_CPPPREPROCESSOR_INCLUDE_H
 #include <QObject>
@@ -73,6 +74,7 @@ private slots:
     void test_user_function_macro_signature_forces_rescan();
     void test_hard_define_change_resets_parser();
     void test_header_internal_define_undef_replays();
+    void test_replay_into_fresh_session();
     void test_indirect_user_header_macro_change_forces_rescan();
     void test_system_internal_include_does_not_extend_prefix();
     void test_system_to_user_include_is_diagnosed();
@@ -92,13 +94,15 @@ private slots:
     void test_removed_occurrence_restarts_once();
     void test_protected_repeat_ignores_later_environment();
 private:
+    static QString expandMacrosInSession(CppPreprocessor::Session &s, const QString &text);
     // Absolute path of resources/preprocessor/<name>
     static QString scenarioPath(const QString& name);
     // Result lines with the scenario dir replaced by "<DIR>"
-    static QStringList normalizedResult(const CppPreprocessor::Session &session, const QString& scenarioDir);
+    static PreprocessorTest::TokenSnapshot runUnifiedTokens(CppPreprocessor &p, CppPreprocessor::Session &session, const QString &fileName);
+    static PreprocessorTest::TokenSnapshot normalizedTokens(const PreprocessorTest::TokenSnapshot &tokens, const QString &scenarioDir);
     static QStringList readGolden(const QString& fileName);
     // Preprocess <dir>/<mainFile> and return the normalized result lines.
-    static QStringList runScenario(CppPreprocessor& p, CppPreprocessor::Session &session,
+    static PreprocessorTest::TokenSnapshot runScenario(CppPreprocessor& p, CppPreprocessor::Session &session,
                                    const QString& dir, const QString& mainFile);
 };
 

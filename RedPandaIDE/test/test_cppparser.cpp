@@ -2,6 +2,7 @@
 #include <atomic>
 #include <QSemaphore>
 #include <QTemporaryDir>
+#include <QDir>
 #include <qt_utils/utils.h>
 #include "test_cppparser.h"
 #include "src/parser/cpptyperesolver.h"
@@ -1325,6 +1326,92 @@ void TestCppParser::test_deleted_function_statements()
              DeclaratorDefinitionKind::Deleted);
     QVERIFY(!statementHasDefinition(assignment));
     QVERIFY(!assignment->declarations.isEmpty());
+}
+
+void TestCppParser::test_macro_generated_declaration_location()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString header = dir.filePath("macro_defs.h");
+    const QString mainFile = dir.filePath("main.cpp");
+    QVERIFY(writeLines(header, {
+        "#pragma once",
+        "#define MAKE_ITEM() int macro_item = 9;",
+        "#define ITEM_TYPE long"
+    }));
+    QVERIFY(writeLines(mainFile, {
+        "#include \"macro_defs.h\"",
+        "int before;",
+        "MAKE_ITEM()",
+        "ITEM_TYPE typed_item;"
+    }));
+    CppParser::parseFileBlocking(mParser, mainFile, "");
+
+    PStatement macroItem = mParser->findStatement("macro_item");
+    QVERIFY(macroItem);
+    QCOMPARE(macroItem->definition.fileName, mainFile);
+    QCOMPARE(macroItem->definition.range.start.line, 2);
+    QCOMPARE(macroItem->definition.range.start.ch, 0);
+    QCOMPARE(macroItem->definition.range.end, (SourcePosition{2, 18}));
+    QVERIFY(macroItem->definition.boundaryAncestor.isEmpty());
+
+    PStatement typedItem = mParser->findStatement("typed_item");
+    QVERIFY(typedItem);
+    QCOMPARE(typedItem->definition.fileName, mainFile);
+    QCOMPARE(typedItem->definition.range.start.line, 3);
+    QCOMPARE(typedItem->definition.range.end, (SourcePosition{3, 15}));
+    QVERIFY(typedItem->definition.boundaryAncestor.isEmpty());
+
+    // Source define statement stays at its own spelling location in the header
+    PStatement defineStatement = mParser->findStatement("MAKE_ITEM");
+    QVERIFY(defineStatement);
+    QCOMPARE(defineStatement->kind, StatementKind::Preprocessor);
+    QCOMPARE(defineStatement->definition.fileName, header);
+    QCOMPARE(defineStatement->definition.range.start.line, 1);
+    QCOMPARE(defineStatement->definition.range.end.line, 1);
+    QCOMPARE(defineStatement->definition.range.end.ch, 38);
+}
+
+void TestCppParser::test_macro_location_in_system_header_ancestor()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QVERIFY(QDir(dir.path()).mkpath("sys"));
+    const QString sysDir = dir.filePath("sys");
+    const QString sysHeader = sysDir + "/sys_macro_defs.h";
+    const QString mainFile = dir.filePath("main.cpp");
+    QVERIFY(writeLines(sysHeader, {
+        "#pragma once",
+        "#define MAKE_SYS() int sys_macro_item = 1;",
+        "MAKE_SYS()"
+    }));
+    QVERIFY(writeLines(mainFile, {
+        "#include <sys_macro_defs.h>",
+        "int main_root;"
+    }));
+    mParser->addIncludePath(sysDir);
+    CppParser::parseFileBlocking(mParser, mainFile, "");
+
+    PStatement sysItem = mParser->findStatement("sys_macro_item");
+    QVERIFY(sysItem);
+    QCOMPARE(sysItem->definition.fileName, sysHeader);
+    QCOMPARE(sysItem->definition.range.start, (SourcePosition{2, 0}));
+    QCOMPARE(sysItem->definition.range.end, (SourcePosition{2, 22}));
+    QCOMPARE(sysItem->definition.boundaryAncestor, sysHeader);
+    QVERIFY(statementInSystemHeader(sysItem));
+
+    PStatement sysDefine = mParser->findStatement("MAKE_SYS");
+    QVERIFY(sysDefine);
+    QCOMPARE(sysDefine->kind, StatementKind::Preprocessor);
+    QCOMPARE(sysDefine->definition.fileName, sysHeader);
+    QCOMPARE(sysDefine->definition.range.start, (SourcePosition{1, 0}));
+    QCOMPARE(sysDefine->definition.range.end.line, 1);
+    QCOMPARE(sysDefine->definition.range.end.ch, 41);
+    QCOMPARE(sysDefine->definition.boundaryAncestor, sysHeader);
+
+    PStatement mainRoot = mParser->findStatement("main_root");
+    QVERIFY(mainRoot);
+    QVERIFY(mainRoot->definition.boundaryAncestor.isEmpty());
 }
 
 void TestCppParser::test_preprocessor_statements()

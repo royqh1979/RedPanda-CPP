@@ -18,6 +18,7 @@
 #define CPPSTATEMENTBUILDER_H
 
 #include "cppexpressionevaluator.h"
+#include "unifiedtoken.h"
 
 struct StatementBuildContext {
     QString fileName;
@@ -35,6 +36,8 @@ class CppStatementBuilder
 {
 public:
     explicit CppStatementBuilder(StatementModel &model, const CppTokenizer &tokenizer,
+                                 const CppParsingOptions &options = {});
+    explicit CppStatementBuilder(StatementModel &model, const QVector<UnifiedToken> &tokens,
                                  const CppParsingOptions &options = {});
 
     QList<std::weak_ptr<AbstractStatement>> build(const DeclarationInfo &declaration,
@@ -81,7 +84,8 @@ private:
                                         const StatementBuildContext &context);
 
     StatementModel &mModel;
-    const CppTokenizer &mTokenizer;
+    const CppTokenizer *mTokenizer = nullptr;
+    const QVector<UnifiedToken> *mUnifiedTokens = nullptr;
     CppParsingOptions mOptions;
     CppTypeResolver mTypeResolver;
     TypeOperationRegistry mTypeOperations;

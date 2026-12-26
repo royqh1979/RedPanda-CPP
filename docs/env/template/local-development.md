@@ -11,6 +11,7 @@
 - C/C++ 编译器目录：`<COMPILER_BIN>`
 - Qt 前缀：`<QT_PREFIX>`
 - 构建目录：`<BUILD_DIR>`（建议内存盘或 SSD 损耗较小的位置）
+- 临时文件专用子目录：`<TEMP_SCRATCH_DIR>`（独立于系统/测试默认临时目录的专用子文件夹）
 - clangd：`<CLANGD_EXE>`（可选）
 - xmake：`<XMAKE_EXE>`（可选）
 - GCC 标准库测试工具链：`<GCC_STDLIB_ROOT>`（可选）
@@ -52,3 +53,9 @@ Debug 配置将 `CMAKE_BUILD_TYPE` 改为 `Debug`，并使用对应的 Debug Qt 
 ## 6. clangd
 
 构建时启用 `CMAKE_EXPORT_COMPILE_COMMANDS=ON`，再将构建目录中的 `compile_commands.json` 链接到源码根目录。构建目录被清理后需重新生成并建链。
+
+## 7. 临时文件目录约定
+
+- 所有临时文件（临时脚本、patch 草稿、临时二进制副本、单次测试/profile 日志、提取的参考源码等）统一放入专用临时子目录 `<TEMP_SCRATCH_DIR>`，不散放在临时盘根目录、仓库根目录或默认系统临时目录根层。
+- 不得直接占用或清理测试/系统正在使用的默认临时目录（如 `<TEMP>` 根下的测试临时目录）；临时目录应使用独立专用子文件夹。
+- 后台任务运行期间不得移动或编辑它正在写入的日志或正在执行的脚本本身；外部 worktree 与 CMake 构建目录保留在各自位置。

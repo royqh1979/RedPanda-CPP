@@ -496,7 +496,7 @@ directive 的新增、修改、覆盖和删除都会改变相应行及其后续�
 - `cppIdStartCodePointLen()` / `cppIdPartCodePointLen()` 各提供 `const QChar *` 与 `QString + startCh` 两个版本，供需要按完整码点推进的扫描器使用。返回 1 表示 BMP 匹配，2 表示代理项对匹配，0 表示不匹配；返回值是 UTF-16 代码单元数。QString 直接复用其 NUL 结尾缓冲区，不另做长度检查，`startCh == size()` 自然返回 0。
 - `isValidCppIdentifier()` 完整校验已有字符串，供 Rename 新名称等必须拒绝非法整名的场景使用；关键字判断仍由调用方负责。普通 token 边界不得用完整校验代替快速判断。
 
-CppSyntaxer、CppTokenizer、PpTokenizer 的标识符与字面量后缀扫描使用码点长度接口；普通边界使用 QChar 快速判断；Rename 使用完整校验。Parser/Preprocessor、Editor 复用同一公共层。`QSynEdit::selTokenAt()` 通过当前 Syntaxer 取词，不把 C++ 规则扩散到其它语言；搜索全词只使用独立的 SearchWord 属性。
+CppSyntaxer、CppTokenizer、UnifiedSourceCursor 的标识符与字面量后缀扫描使用码点长度接口；普通边界使用 QChar 快速判断；Rename 使用完整校验。Parser/Preprocessor、Editor 复用同一公共层。`QSynEdit::selTokenAt()` 通过当前 Syntaxer 取词，不把 C++ 规则扩散到其它语言；搜索全词只使用独立的 SearchWord 属性。
 
 属性表由 Python Unicode 数据离线生成，运行时不依赖 Python 或 ICU。更新生成器后执行：
 

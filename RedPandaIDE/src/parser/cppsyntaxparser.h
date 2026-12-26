@@ -24,7 +24,7 @@ class CppSyntaxParser
 public:
     using AnonymousTypeNameGenerator = std::function<QString()>;
 
-    explicit CppSyntaxParser(CppTokenCursor &cursor,
+    explicit CppSyntaxParser(UnifiedTokenCursor &cursor,
                              const CppParsingOptions &options = {},
                              AnonymousTypeNameGenerator anonymousTypeNameGenerator = {});
     bool parseDeclaration(DeclarationInfo &result);
@@ -48,7 +48,7 @@ private:
     void nameAnonymousType(DeclarationInfo &declaration);
     bool parseTrailingDeclarators(DeclarationInfo &result);
 
-    CppTokenCursor &mCursor;
+    UnifiedTokenCursor &mCursor;
     CppDeclarationParser mDeclarationParser;
     QString mRootFileName;
     AnonymousTypeNameGenerator mAnonymousTypeNameGenerator;

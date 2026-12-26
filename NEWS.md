@@ -2,6 +2,7 @@ Red Panda C++ Version 4.0
 
   - enhancement: Reuse each function-like macro argument's pre-expansion within a single invocation.
   - fix: Preserve macro arguments adjacent to either side of ## before token pasting.
+  - fix: Report the correct end line and column for preprocessor define statement ranges.
   - enhancement: Reduce preprocessing overhead by deferring token materialization until the first macro in ordinary source lines.
   - fix: Support dollar and Unicode XID characters in C/C++ identifiers across parsing, highlighting, and symbol renaming.
   - fix: Exclude insertion-only snippets without prefixes from completion candidates.

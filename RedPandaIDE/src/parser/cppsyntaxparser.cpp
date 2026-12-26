@@ -23,7 +23,7 @@
 #endif
 
 namespace {
-QString readBalanced(CppTokenCursor &cursor)
+QString readBalanced(UnifiedTokenCursor &cursor)
 {
     QString result;
     int target = cursor.current().matchIndex;
@@ -39,29 +39,39 @@ QString readBalanced(CppTokenCursor &cursor)
     return result;
 }
 
-void appendToken(QString &target, const QString &text)
+void appendTokenImpl(QString &target, QStringView text)
 {
     if (!target.isEmpty() && !text.isEmpty()
             && isCppIdPartChar(target.back())
             && isCppIdPartChar(text.front()))
-        target += ' ';
-    target += text;
+        target += QLatin1Char(' ');
+    target.append(text);
 }
 
-int matchedScopeClose(CppTokenCursor &cursor)
+void appendToken(QString &target, const QString &text)
 {
-    if (cursor.matchStatus() != CppTokenCursor::MatchStatus::SameFile)
+    appendTokenImpl(target, QStringView(text));
+}
+
+void appendToken(QString &target, QStringView text)
+{
+    appendTokenImpl(target, text);
+}
+
+int matchedScopeClose(UnifiedTokenCursor &cursor)
+{
+    if (cursor.matchStatus() != UnifiedTokenCursor::MatchStatus::SameFile)
         return -1;
     int closeIndex = cursor.current().matchIndex;
     Q_ASSERT(closeIndex > cursor.index());
-    Q_ASSERT(cursor.peek(closeIndex - cursor.index()).text == "}");
+    Q_ASSERT(cursor.peek(closeIndex - cursor.index()).text == QLatin1String("}"));
     return closeIndex;
 }
 
 class ScopeRecovery
 {
 public:
-    ScopeRecovery(CppTokenCursor &cursor, int closeIndex,
+    ScopeRecovery(UnifiedTokenCursor &cursor, int closeIndex,
                   const QString &rootFileName, const char *scopeKind)
         : mCursor(cursor), mCloseIndex(closeIndex), mScopeKind(scopeKind),
           mInInclude(!rootFileName.isEmpty() && cursor.current().fileName != rootFileName)
@@ -74,18 +84,18 @@ public:
             return;
 #ifdef PARSER_DEBUG_LOG
         qDebug() << "Parser scope recovery:" << mScopeKind
-                 << mCursor.current().fileName << mCursor.current().position.line
+                 << mCursor.current().fileName << mCursor.current().pos.line
                  << mCursor.index() << "->" << mCloseIndex;
 #endif
         Q_ASSERT_X(!mInInclude, "scope recovery",
                    "declaration parser consumed past a scope boundary in an included file");
         mCursor.restore({mCloseIndex, 0});
         Q_ASSERT(mCursor.index() == mCloseIndex);
-        Q_ASSERT(mCursor.currentText() == "}");
+        Q_ASSERT(mCursor.currentText() == QLatin1String("}"));
     }
 
 private:
-    CppTokenCursor &mCursor;
+    UnifiedTokenCursor &mCursor;
     int mCloseIndex;
     const char *mScopeKind;
     bool mInInclude;
@@ -93,7 +103,7 @@ private:
 }
 
 CppSyntaxParser::CppSyntaxParser(
-        CppTokenCursor &cursor, const CppParsingOptions &options,
+        UnifiedTokenCursor &cursor, const CppParsingOptions &options,
         AnonymousTypeNameGenerator anonymousTypeNameGenerator)
     : mCursor(cursor), mDeclarationParser(cursor, options, anonymousTypeNameGenerator),
       mRootFileName(cursor.current().fileName),
@@ -108,11 +118,11 @@ CppSyntaxParser::CppSyntaxParser(
 
 bool CppSyntaxParser::parseDeclaration(DeclarationInfo &result)
 {
-    CppTokenCursor::Checkpoint checkpoint = mCursor.checkpoint();
-    SourcePosition start = mCursor.current().position;
+    UnifiedTokenCursor::Checkpoint checkpoint = mCursor.checkpoint();
+    SourcePosition start = mCursor.current().pos;
     result = DeclarationInfo();
     result.fileName = mCursor.current().fileName;
-    if (mCursor.currentText() == "extern" && mCursor.peek().text == "template") {
+    if (mCursor.currentText() == QLatin1String("extern") && mCursor.peek().text == QLatin1String("template")) {
         result.specifiers.properties.setFlag(DeclSpecifierProperty::Extern);
         mCursor.advance();
         mCursor.advance();
@@ -121,39 +131,39 @@ bool CppSyntaxParser::parseDeclaration(DeclarationInfo &result)
         result = DeclarationInfo();
         return false;
     }
-    if (mCursor.currentText() == "inline"
-            && mCursor.peek().text == "namespace") {
+    if (mCursor.currentText() == QLatin1String("inline")
+            && mCursor.peek().text == QLatin1String("namespace")) {
         result.specifiers.properties.setFlag(DeclSpecifierProperty::Inline);
         mCursor.advance();
     }
-    if (mCursor.currentText() == "typedef"
-            && (mCursor.peek().text == "class" || mCursor.peek().text == "struct"
-                || mCursor.peek().text == "union" || mCursor.peek().text == "enum")) {
+    if (mCursor.currentText() == QLatin1String("typedef")
+            && (mCursor.peek().text == QLatin1String("class") || mCursor.peek().text == QLatin1String("struct")
+                || mCursor.peek().text == QLatin1String("union") || mCursor.peek().text == QLatin1String("enum"))) {
         result.specifiers.properties.setFlag(DeclSpecifierProperty::Typedef);
         mCursor.advance();
     }
-    bool classKey = mCursor.currentText() == "class" || mCursor.currentText() == "struct"
-            || mCursor.currentText() == "union";
+    bool classKey = mCursor.currentText() == QLatin1String("class") || mCursor.currentText() == QLatin1String("struct")
+            || mCursor.currentText() == QLatin1String("union");
     bool classDefinitionOrForwardDeclaration = result.specifiers.properties.testFlag(
                 DeclSpecifierProperty::Typedef);
     if (classKey && !classDefinitionOrForwardDeclaration) {
-        CppTokenCursor::Checkpoint classStart = mCursor.checkpoint();
+        UnifiedTokenCursor::Checkpoint classStart = mCursor.checkpoint();
         mCursor.advance();
         mDeclarationParser.parseQualifiedNameText();
         bool finalSpecifier = mCursor.consume("final");
-        classDefinitionOrForwardDeclaration = mCursor.currentText() == "{"
-                || mCursor.currentText() == ":"
-                || (!finalSpecifier && mCursor.currentText() == ";");
+        classDefinitionOrForwardDeclaration = mCursor.currentText() == QLatin1String("{")
+                || mCursor.currentText() == QLatin1String(":")
+                || (!finalSpecifier && mCursor.currentText() == QLatin1String(";"));
         mCursor.restore(classStart);
     }
     bool success = false;
-    if (mCursor.currentText() == "namespace")
+    if (mCursor.currentText() == QLatin1String("namespace"))
         success = parseNamespace(result);
     else if (classKey && classDefinitionOrForwardDeclaration)
         success = parseClass(result);
-    else if (mCursor.currentText() == "enum")
+    else if (mCursor.currentText() == QLatin1String("enum"))
         success = parseEnum(result);
-    else if (mCursor.currentText() == "using")
+    else if (mCursor.currentText() == QLatin1String("using"))
         success = parseUsing(result);
     else
         success = mDeclarationParser.parseSimpleDeclaration(result);
@@ -176,22 +186,22 @@ bool CppSyntaxParser::parseDeclaration(DeclarationInfo &result)
 
 bool CppSyntaxParser::parseClass(DeclarationInfo &result)
 {
-    result.typeStart = mCursor.current().position;
-    QString keyword = mCursor.currentText();
+    result.typeStart = mCursor.current().pos;
+    QString keyword = mCursor.currentText().toString();
     mCursor.advance();
     result.kind = DeclarationKind::Class;
-    if (keyword == "class")
+    if (keyword == QLatin1String("class"))
         result.classKey = ClassKey::Class;
-    else if (keyword == "struct")
+    else if (keyword == QLatin1String("struct"))
         result.classKey = ClassKey::Struct;
     else
         result.classKey = ClassKey::Union;
 
     DeclaratorInfo declarator;
-    CppTokenCursor::Checkpoint nameStart = mCursor.checkpoint();
+    UnifiedTokenCursor::Checkpoint nameStart = mCursor.checkpoint();
     declarator.name = mDeclarationParser.parseQualifiedNameText();
-    CppTokenCursor::Checkpoint nameEnd = mCursor.checkpoint();
-    declarator.position = mCursor.current().position;
+    UnifiedTokenCursor::Checkpoint nameEnd = mCursor.checkpoint();
+    declarator.position = mCursor.current().pos;
     mDeclarationParser.parseTemplatePattern(declarator, nameStart, nameEnd);
     result.declarators.append(declarator);
     mCursor.consume("final");
@@ -199,8 +209,8 @@ bool CppSyntaxParser::parseClass(DeclarationInfo &result)
         result.baseClasses = readBaseClasses();
     if (mCursor.consume(";"))
         return true;
-    SourcePosition bodyStart = mCursor.current().position;
-    if (mCursor.currentText() != "{") {
+    SourcePosition bodyStart = mCursor.current().pos;
+    if (mCursor.currentText() != QLatin1String("{")) {
         if (!result.specifiers.properties.testFlag(DeclSpecifierProperty::Typedef)
                 || !parseTrailingDeclarators(result)) {
             return false;
@@ -223,7 +233,7 @@ bool CppSyntaxParser::parseClass(DeclarationInfo &result)
     DeclarationAccessibility accessibility = result.classKey == ClassKey::Class
             ? DeclarationAccessibility::Private : DeclarationAccessibility::Public;
     while (!mCursor.atEnd()
-           && (closeIndex >= 0 ? mCursor.index() < closeIndex : mCursor.currentText() != "}")) {
+           && (closeIndex >= 0 ? mCursor.index() < closeIndex : mCursor.currentText() != QLatin1String("}"))) {
         ScopeRecovery recovery(mCursor, closeIndex, mRootFileName, "class");
         if (mCursor.current().kind == CppTokenizer::TokenKind::Preprocessor
                 || mCursor.current().kind == CppTokenizer::TokenKind::FileBoundary) {
@@ -233,13 +243,13 @@ bool CppSyntaxParser::parseClass(DeclarationInfo &result)
         if (mCursor.consume(";"))
             continue;
         DeclarationAccessibility declaredAccessibility = DeclarationAccessibility::Default;
-        if (mCursor.currentText() == "public" || mCursor.currentText() == "protected"
-                || mCursor.currentText() == "private") {
-            const QString &text = mCursor.currentText();
-            if (mCursor.peek().text == ":") {
-                if (text == "public")
+        if (mCursor.currentText() == QLatin1String("public") || mCursor.currentText() == QLatin1String("protected")
+                || mCursor.currentText() == QLatin1String("private")) {
+            const QStringView text = mCursor.currentText();
+            if (mCursor.peek().text == QLatin1String(":")) {
+                if (text == QLatin1String("public"))
                     accessibility = DeclarationAccessibility::Public;
-                else if (text == "protected")
+                else if (text == QLatin1String("protected"))
                     accessibility = DeclarationAccessibility::Protected;
                 else
                     accessibility = DeclarationAccessibility::Private;
@@ -258,16 +268,16 @@ bool CppSyntaxParser::parseClass(DeclarationInfo &result)
             child.accessibility = declaredAccessibility == DeclarationAccessibility::Default
                     ? accessibility : declaredAccessibility;
         result.children.append(child);
-        if (mCursor.currentText() == "{")
+        if (mCursor.currentText() == QLatin1String("{"))
             skipBalanced();
         mCursor.consume(";");
     }
     if (closeIndex >= 0) {
         Q_ASSERT(mCursor.index() == closeIndex);
-        Q_ASSERT(mCursor.currentText() == "}");
+        Q_ASSERT(mCursor.currentText() == QLatin1String("}"));
     }
-    SourcePosition bodyEnd = mCursor.currentText() == "}"
-            ? mCursor.current().position : mCursor.peek(-1).position;
+    SourcePosition bodyEnd = mCursor.currentText() == QLatin1String("}")
+            ? mCursor.current().pos : mCursor.peek(-1).pos;
     result.bodyRange = SourceRange{bodyStart, bodyEnd};
     mCursor.consume("}");
     if (!parseTrailingDeclarators(result)) {
@@ -282,7 +292,7 @@ bool CppSyntaxParser::parseClass(DeclarationInfo &result)
 
 bool CppSyntaxParser::parseTrailingDeclarators(DeclarationInfo &result)
 {
-    if (mCursor.atEnd() || mCursor.currentText() == ";" || mCursor.currentText() == "}")
+    if (mCursor.atEnd() || mCursor.currentText() == QLatin1String(";") || mCursor.currentText() == QLatin1String("}"))
         return true;
     return mDeclarationParser.parseInitDeclaratorList(result);
 }
@@ -308,7 +318,7 @@ bool CppSyntaxParser::parseNamespace(DeclarationInfo &result)
     mCursor.advance();
     DeclaratorInfo declarator;
     declarator.name = mDeclarationParser.parseQualifiedNameText();
-    declarator.position = mCursor.current().position;
+    declarator.position = mCursor.current().pos;
     result.declarators.append(declarator);
 
     if (mCursor.consume("=")) {
@@ -317,13 +327,13 @@ bool CppSyntaxParser::parseNamespace(DeclarationInfo &result)
         mCursor.consume(";");
         return true;
     }
-    SourcePosition bodyStart = mCursor.current().position;
-    if (mCursor.currentText() != "{")
+    SourcePosition bodyStart = mCursor.current().pos;
+    if (mCursor.currentText() != QLatin1String("{"))
         return false;
     int closeIndex = matchedScopeClose(mCursor);
     mCursor.advance();
     while (!mCursor.atEnd()
-           && (closeIndex >= 0 ? mCursor.index() < closeIndex : mCursor.currentText() != "}")) {
+           && (closeIndex >= 0 ? mCursor.index() < closeIndex : mCursor.currentText() != QLatin1String("}"))) {
         ScopeRecovery recovery(mCursor, closeIndex, mRootFileName, "namespace");
         if (mCursor.current().kind == CppTokenizer::TokenKind::Preprocessor
                 || mCursor.current().kind == CppTokenizer::TokenKind::FileBoundary) {
@@ -338,16 +348,16 @@ bool CppSyntaxParser::parseNamespace(DeclarationInfo &result)
             continue;
         }
         result.children.append(child);
-        if (mCursor.currentText() == "{")
+        if (mCursor.currentText() == QLatin1String("{"))
             skipBalanced();
         mCursor.consume(";");
     }
     if (closeIndex >= 0) {
         Q_ASSERT(mCursor.index() == closeIndex);
-        Q_ASSERT(mCursor.currentText() == "}");
+        Q_ASSERT(mCursor.currentText() == QLatin1String("}"));
     }
-    SourcePosition bodyEnd = mCursor.currentText() == "}"
-            ? mCursor.current().position : mCursor.peek(-1).position;
+    SourcePosition bodyEnd = mCursor.currentText() == QLatin1String("}")
+            ? mCursor.current().pos : mCursor.peek(-1).pos;
     result.bodyRange = SourceRange{bodyStart, bodyEnd};
     mCursor.consume("}");
     mCursor.consume(";");
@@ -356,23 +366,23 @@ bool CppSyntaxParser::parseNamespace(DeclarationInfo &result)
 
 bool CppSyntaxParser::parseEnum(DeclarationInfo &result)
 {
-    result.typeStart = mCursor.current().position;
+    result.typeStart = mCursor.current().pos;
     result.kind = DeclarationKind::Enum;
     mCursor.advance();
-    if (mCursor.currentText() == "class" || mCursor.currentText() == "struct") {
+    if (mCursor.currentText() == QLatin1String("class") || mCursor.currentText() == QLatin1String("struct")) {
         result.enumScoped = true;
         mCursor.advance();
     }
     DeclaratorInfo declarator;
     declarator.name = mDeclarationParser.parseQualifiedNameText();
-    declarator.position = mCursor.current().position;
+    declarator.position = mCursor.current().pos;
     result.declarators.append(declarator);
     if (mCursor.consume(":"))
         mDeclarationParser.parseDeclSpecifierSeq(result.specifiers);
     if (mCursor.consume(";"))
         return true;
-    SourcePosition bodyStart = mCursor.current().position;
-    if (mCursor.currentText() != "{") {
+    SourcePosition bodyStart = mCursor.current().pos;
+    if (mCursor.currentText() != QLatin1String("{")) {
         if (!result.specifiers.properties.testFlag(DeclSpecifierProperty::Typedef)
                 || !parseTrailingDeclarators(result)) {
             return false;
@@ -382,22 +392,22 @@ bool CppSyntaxParser::parseEnum(DeclarationInfo &result)
     }
     mCursor.advance();
 
-    while (!mCursor.atEnd() && mCursor.currentText() != "}") {
+    while (!mCursor.atEnd() && mCursor.currentText() != QLatin1String("}")) {
         EnumeratorInfo enumerator;
-        enumerator.name = mCursor.currentText();
-        enumerator.range.start = mCursor.current().position;
+        enumerator.name = mCursor.currentText().toString();
+        enumerator.range.start = mCursor.current().pos;
         mCursor.advance();
         if (mCursor.consume("="))
             enumerator.value = readUntil({",", "}"});
-        enumerator.range.end = mCursor.peek(-1).position;
+        enumerator.range.end = mCursor.peek(-1).pos;
         result.enumerators.append(enumerator);
         if (mCursor.consume(","))
             continue;
-        if (mCursor.currentText() != "}")
+        if (mCursor.currentText() != QLatin1String("}"))
             skipDeclaration();
     }
-    SourcePosition bodyEnd = mCursor.currentText() == "}"
-            ? mCursor.current().position : mCursor.peek(-1).position;
+    SourcePosition bodyEnd = mCursor.currentText() == QLatin1String("}")
+            ? mCursor.current().pos : mCursor.peek(-1).pos;
     result.bodyRange = SourceRange{bodyStart, bodyEnd};
     mCursor.consume("}");
     if (!parseTrailingDeclarators(result))
@@ -431,7 +441,7 @@ bool CppSyntaxParser::parseUsing(DeclarationInfo &result)
 
     DeclaratorInfo declarator;
     declarator.name = mDeclarationParser.parseQualifiedNameText();
-    declarator.position = mCursor.current().position;
+    declarator.position = mCursor.current().pos;
     result.declarators.append(declarator);
     if (!mCursor.consume("=")) {
         result.kind = DeclarationKind::Using;
@@ -453,18 +463,18 @@ bool CppSyntaxParser::parseUsing(DeclarationInfo &result)
 void CppSyntaxParser::finishRanges(DeclarationInfo &result, const SourcePosition &start)
 {
     result.range.start = start;
-    if (mCursor.currentText() == "{") {
+    if (mCursor.currentText() == QLatin1String("{")) {
         parseBlock(result);
         mCursor.consume(";");
     }
-    result.range.end = mCursor.peek(-1).position;
+    result.range.end = mCursor.peek(-1).pos;
 }
 
 QString CppSyntaxParser::readUntil(const QSet<QString> &delimiters)
 {
     QString result;
-    while (!mCursor.atEnd() && !delimiters.contains(mCursor.currentText())) {
-        const QString &text = mCursor.currentText();
+    while (!mCursor.atEnd() && !delimiters.contains(mCursor.currentText().toString())) {
+        const QStringView text = mCursor.currentText();
         if (mCursor.current().matchIndex > mCursor.index())
             result += readBalanced(mCursor);
         else {
@@ -481,10 +491,10 @@ QStringList CppSyntaxParser::readBaseClasses()
     QString currentBase;
     int angleLevel = 0;
     while (!mCursor.atEnd()
-           && mCursor.currentText() != "{"
-           && mCursor.currentText() != ";") {
-        const QString &text = mCursor.currentText();
-        if (text == "," && angleLevel == 0) {
+           && mCursor.currentText() != QLatin1String("{")
+           && mCursor.currentText() != QLatin1String(";")) {
+        const QStringView text = mCursor.currentText();
+        if (text == QLatin1String(",") && angleLevel == 0) {
             result.append(currentBase.trimmed());
             currentBase.clear();
             mCursor.advance();
@@ -494,11 +504,11 @@ QStringList CppSyntaxParser::readBaseClasses()
             appendToken(currentBase, readBalanced(mCursor));
             continue;
         }
-        if (text == "<")
+        if (text == QLatin1String("<"))
             ++angleLevel;
-        else if (text == ">")
+        else if (text == QLatin1String(">"))
             --angleLevel;
-        else if (text == ">>")
+        else if (text == QLatin1String(">>"))
             angleLevel = qMax(0, angleLevel - 2);
         appendToken(currentBase, text);
         mCursor.advance();
@@ -519,12 +529,12 @@ void CppSyntaxParser::skipBalanced()
 void CppSyntaxParser::skipDeclaration()
 {
     while (!mCursor.atEnd()) {
-        const QString &text = mCursor.currentText();
-        if (text == ";" || text == "}")
+        const QStringView text = mCursor.currentText();
+        if (text == QLatin1String(";") || text == QLatin1String("}"))
             return;
         if (mCursor.current().matchIndex > mCursor.index()) {
             skipBalanced();
-            if (text == "{")
+            if (text == QLatin1String("{"))
                 return;
         } else {
             mCursor.advance();
@@ -535,15 +545,15 @@ void CppSyntaxParser::skipDeclaration()
 
 bool CppSyntaxParser::parseBlock(DeclarationInfo &result)
 {
-    if (mCursor.currentText() != "{")
+    if (mCursor.currentText() != QLatin1String("{"))
         return false;
     if (!result.range.start.isValid())
-        result.range.start = mCursor.current().position;
-    result.bodyRange.start = mCursor.current().position;
+        result.range.start = mCursor.current().pos;
+    result.bodyRange.start = mCursor.current().pos;
     int closeIndex = matchedScopeClose(mCursor);
     mCursor.advance();
     while (!mCursor.atEnd()
-           && (closeIndex >= 0 ? mCursor.index() < closeIndex : mCursor.currentText() != "}")) {
+           && (closeIndex >= 0 ? mCursor.index() < closeIndex : mCursor.currentText() != QLatin1String("}"))) {
         ScopeRecovery recovery(mCursor, closeIndex, mRootFileName, "block");
         if (mCursor.current().kind == CppTokenizer::TokenKind::Preprocessor
                 || mCursor.current().kind == CppTokenizer::TokenKind::FileBoundary) {
@@ -553,38 +563,38 @@ bool CppSyntaxParser::parseBlock(DeclarationInfo &result)
         if (mCursor.consume(";"))
             continue;
         DeclarationInfo child;
-        if (mCursor.currentText() == "for") {
+        if (mCursor.currentText() == QLatin1String("for")) {
             if (!parseFor(child))
                 skipDeclaration();
             else
                 result.children.append(child);
             continue;
         }
-        if (mCursor.currentText() == "try") {
+        if (mCursor.currentText() == QLatin1String("try")) {
             mCursor.advance();
             child.kind = DeclarationKind::Block;
-            if (mCursor.currentText() == "{")
+            if (mCursor.currentText() == QLatin1String("{"))
                 parseBlock(child);
             else
                 skipDeclaration();
             result.children.append(child);
             continue;
         }
-        if (mCursor.currentText() == "catch") {
+        if (mCursor.currentText() == QLatin1String("catch")) {
             if (!parseCatch(child))
                 skipDeclaration();
             else
                 result.children.append(child);
             continue;
         }
-        if (mCursor.currentText() == "while" || mCursor.currentText() == "if") {
+        if (mCursor.currentText() == QLatin1String("while") || mCursor.currentText() == QLatin1String("if")) {
             if (!parseControlBlock(child))
                 skipDeclaration();
             else
                 result.children.append(child);
             continue;
         }
-        if (mCursor.currentText() == "{") {
+        if (mCursor.currentText() == QLatin1String("{")) {
             child.kind = DeclarationKind::Block;
             if (!parseBlock(child))
                 skipBalanced();
@@ -593,23 +603,23 @@ bool CppSyntaxParser::parseBlock(DeclarationInfo &result)
             continue;
         }
         if (mCursor.current().kind == CppTokenizer::TokenKind::Identifier
-                && mCursor.peek().text == ":"
-                && mCursor.currentText() != "default"
-                && mCursor.peek(-1).text != "case"
-                && mCursor.peek(-1).text != "?") {
+                && mCursor.peek().text == QLatin1String(":")
+                && mCursor.currentText() != QLatin1String("default")
+                && mCursor.peek(-1).text != QLatin1String("case")
+                && mCursor.peek(-1).text != QLatin1String("?")) {
             child.kind = DeclarationKind::Label;
-            child.range.start = mCursor.current().position;
+            child.range.start = mCursor.current().pos;
             DeclaratorInfo label;
-            label.name = mCursor.currentText();
-            label.position = mCursor.current().position;
+            label.name = mCursor.currentText().toString();
+            label.position = mCursor.current().pos;
             child.declarators.append(label);
             mCursor.advance();
             mCursor.advance();
-            child.range.end = mCursor.peek(-1).position;
+            child.range.end = mCursor.peek(-1).pos;
             result.children.append(child);
             continue;
         }
-        CppTokenCursor::Checkpoint checkpoint = mCursor.checkpoint();
+        UnifiedTokenCursor::Checkpoint checkpoint = mCursor.checkpoint();
         if (parseDeclaration(child)) {
             result.children.append(child);
             continue;
@@ -622,31 +632,31 @@ bool CppSyntaxParser::parseBlock(DeclarationInfo &result)
     }
     if (closeIndex >= 0) {
         Q_ASSERT(mCursor.index() == closeIndex);
-        Q_ASSERT(mCursor.currentText() == "}");
+        Q_ASSERT(mCursor.currentText() == QLatin1String("}"));
     }
-    result.bodyRange.end = mCursor.currentText() == "}"
-            ? mCursor.current().position : mCursor.peek(-1).position;
+    result.bodyRange.end = mCursor.currentText() == QLatin1String("}")
+            ? mCursor.current().pos : mCursor.peek(-1).pos;
     mCursor.consume("}");
-    result.range.end = mCursor.peek(-1).position;
+    result.range.end = mCursor.peek(-1).pos;
     return true;
 }
 
 bool CppSyntaxParser::parseFor(DeclarationInfo &result)
 {
     result.kind = DeclarationKind::Block;
-    result.range.start = mCursor.current().position;
+    result.range.start = mCursor.current().pos;
     mCursor.advance();
     if (!mCursor.consume("("))
         return false;
 
-    CppTokenCursor::Checkpoint declarationStart = mCursor.checkpoint();
+    UnifiedTokenCursor::Checkpoint declarationStart = mCursor.checkpoint();
     DeclaratorInfo loopVariable;
     if (mDeclarationParser.parseDeclSpecifierSeq(result.specifiers)
             && mDeclarationParser.parseDeclarator(loopVariable)
             && mCursor.consume(":")) {
         result.declarators.append(loopVariable);
-        CppTokenCursor::Checkpoint expressionStart = mCursor.checkpoint();
-        result.rangeExpressionPosition = mCursor.current().position;
+        UnifiedTokenCursor::Checkpoint expressionStart = mCursor.checkpoint();
+        result.rangeExpressionPosition = mCursor.current().pos;
         result.rangeExpression = readUntil({")"});
         result.rangeExpressionTokens = {expressionStart.index, mCursor.index()};
         mCursor.consume(")");
@@ -655,7 +665,7 @@ bool CppSyntaxParser::parseFor(DeclarationInfo &result)
 
     mCursor.restore(declarationStart);
     DeclarationInfo initializer;
-    CppTokenCursor::Checkpoint initializerStart = mCursor.checkpoint();
+    UnifiedTokenCursor::Checkpoint initializerStart = mCursor.checkpoint();
     if (parseDeclaration(initializer)) {
         result.children.append(initializer);
     } else {
@@ -664,7 +674,7 @@ bool CppSyntaxParser::parseFor(DeclarationInfo &result)
         mCursor.consume(";");
     }
 
-    CppTokenCursor::Checkpoint rangeStart = mCursor.checkpoint();
+    UnifiedTokenCursor::Checkpoint rangeStart = mCursor.checkpoint();
     DeclSpecifierInfo rangeSpecifiers;
     DeclaratorInfo rangeVariable;
     if (mDeclarationParser.parseDeclSpecifierSeq(rangeSpecifiers)
@@ -672,8 +682,8 @@ bool CppSyntaxParser::parseFor(DeclarationInfo &result)
             && mCursor.consume(":")) {
         result.specifiers = rangeSpecifiers;
         result.declarators.append(rangeVariable);
-        CppTokenCursor::Checkpoint expressionStart = mCursor.checkpoint();
-        result.rangeExpressionPosition = mCursor.current().position;
+        UnifiedTokenCursor::Checkpoint expressionStart = mCursor.checkpoint();
+        result.rangeExpressionPosition = mCursor.current().pos;
         result.rangeExpression = readUntil({")"});
         result.rangeExpressionTokens = {expressionStart.index, mCursor.index()};
         mCursor.consume(")");
@@ -690,21 +700,21 @@ bool CppSyntaxParser::parseFor(DeclarationInfo &result)
 bool CppSyntaxParser::parseCatch(DeclarationInfo &result)
 {
     result.kind = DeclarationKind::Block;
-    result.range.start = mCursor.current().position;
+    result.range.start = mCursor.current().pos;
     mCursor.advance();
     if (!mCursor.consume("("))
         return false;
-    if (mCursor.currentText() == "...") {
+    if (mCursor.currentText() == QLatin1String("...")) {
         mCursor.advance();
     } else {
         DeclarationInfo exception;
-        CppTokenCursor::Checkpoint exceptionStart = mCursor.checkpoint();
+        UnifiedTokenCursor::Checkpoint exceptionStart = mCursor.checkpoint();
         if (parseDeclaration(exception))
             result.children.append(exception);
         else
             mCursor.restore(exceptionStart);
     }
-    if (mCursor.currentText() != ")")
+    if (mCursor.currentText() != QLatin1String(")"))
         readUntil({")"});
     mCursor.consume(")");
     return parseStatementBody(result);
@@ -713,15 +723,15 @@ bool CppSyntaxParser::parseCatch(DeclarationInfo &result)
 bool CppSyntaxParser::parseControlBlock(DeclarationInfo &result)
 {
     result.kind = DeclarationKind::Block;
-    result.range.start = mCursor.current().position;
+    result.range.start = mCursor.current().pos;
     mCursor.advance();
     if (mCursor.consume("(")) {
-        CppTokenCursor::Checkpoint conditionStart = mCursor.checkpoint();
+        UnifiedTokenCursor::Checkpoint conditionStart = mCursor.checkpoint();
         DeclarationInfo conditionDeclaration;
         if (parseDeclaration(conditionDeclaration)) {
             result.children.append(conditionDeclaration);
             mCursor.consume(";");
-            if (mCursor.currentText() != ")")
+            if (mCursor.currentText() != QLatin1String(")"))
                 readUntil({")"});
             mCursor.consume(")");
         } else {
@@ -735,14 +745,14 @@ bool CppSyntaxParser::parseControlBlock(DeclarationInfo &result)
 
 bool CppSyntaxParser::parseStatementBody(DeclarationInfo &result)
 {
-    if (mCursor.currentText() == "{")
+    if (mCursor.currentText() == QLatin1String("{"))
         return parseBlock(result);
-    if (mCursor.atEnd() || mCursor.currentText() == "}")
+    if (mCursor.atEnd() || mCursor.currentText() == QLatin1String("}"))
         return false;
-    result.bodyRange.start = mCursor.current().position;
+    result.bodyRange.start = mCursor.current().pos;
     skipDeclaration();
-    result.bodyRange.end = mCursor.peek(-1).position;
+    result.bodyRange.end = mCursor.peek(-1).pos;
     mCursor.consume(";");
-    result.range.end = mCursor.peek(-1).position;
+    result.range.end = mCursor.peek(-1).pos;
     return true;
 }
