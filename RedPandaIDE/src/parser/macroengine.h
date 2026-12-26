@@ -34,6 +34,7 @@
 #include "preprocessedtoken.h"
 
 class ConditionTokenCursor;
+class SourceTokenCursor;
 
 class MacroEngine
 {
@@ -48,8 +49,7 @@ public:
     static void compileReplacementList(const PDefine &define);
 
     QVector<PreprocessedToken> expandTokens(QVector<PreprocessedToken> tokens);
-    void expandTokensInto(QVector<PreprocessedToken> &out, const QVector<PreprocessedToken> &input);
-    void expandTokensToSink(const QVector<PreprocessedToken> &input,
+    void expandCursorToSink(SourceTokenCursor *cursor,
                             void (*emitFn)(void *, const PreprocessedToken &), void *ctx);
     QVector<PreprocessedToken> expandConditionTokens(const QVector<PreprocessedToken> &tokens);
 
@@ -105,6 +105,7 @@ private:
         Define *expandingMacro = nullptr;
         const TokenBlock *curBlock = nullptr;
         int blockPos = 0;
+        SourceTokenCursor *cursor = nullptr;
     };
 
     struct TokenOutput {

@@ -73,8 +73,11 @@ private:
     void processDirective(PreprocessedToken directiveHead, int directiveLogicalLine);
     void emitActiveCodeSegment();
     void skipInactiveBranchSegment();
-    void emitCodeChunk(const QVector<PreprocessedToken> &chunk);
-    static void emitExpandedCodeToken(void *ctx, const PreprocessedToken &token);
+    struct SegmentEmitContext {
+        DirectiveEngine *engine;
+        bool anyCodeEmitted = false;
+    };
+    static void emitSegmentCodeToken(void *ctx, const PreprocessedToken &token);
     void processDefineDirective(const QVector<PreprocessedToken> &operands, const PreprocessedToken &directiveHead);
     void processUndefDirective(const QVector<PreprocessedToken> &operands, const PreprocessedToken &directiveHead);
     void processIncludeDirective(const QVector<PreprocessedToken> &operands, bool fromNext, int directiveLogicalLine);
@@ -99,7 +102,6 @@ private:
     QVector<int> mUnmatchedParentheses;
     QVector<int> mBoundaryIndices;
     QVector<PreprocessedToken> mDirectiveOperands;
-    QVector<PreprocessedToken> mCodeChunk;
 };
 
 #endif // DIRECTIVEENGINE_H

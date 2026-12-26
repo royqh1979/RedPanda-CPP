@@ -438,6 +438,19 @@ const PreprocessedToken *MacroEngine::nextFromFrames(int baseFrameDepth, bool *c
 {
     while (mFrames.size() > baseFrameDepth) {
         Frame &top = mFrames.last();
+        if (top.cursor) {
+            const PreprocessedToken *peeked = top.cursor->peekToken();
+            if (!peeked || (peeked->kind == CppTokenizer::TokenKind::DirectiveHead && peeked->atBol)) {
+                popFrame();
+                continue;
+            }
+            if (crossedEol)
+                *crossedEol = top.inputLines && top.pos > 0 && peeked->atBol;
+            if (itemFromMacro)
+                *itemFromMacro = false;
+            ++top.pos;
+            return top.cursor->nextToken();
+        }
         if (top.pos < top.count) {
             if (top.curBlock) {
                 while (top.curBlock && top.blockPos >= top.curBlock->count) {
@@ -562,15 +575,38 @@ QVector<PreprocessedToken> MacroEngine::expandTokens(QVector<PreprocessedToken> 
     return result;
 }
 
-void MacroEngine::expandTokensInto(QVector<PreprocessedToken> &out, const QVector<PreprocessedToken> &input)
-{
-    runExpansion(input.constData(), input.size(), false, TokenOutput(&out));
-}
-
-void MacroEngine::expandTokensToSink(const QVector<PreprocessedToken> &input,
+void MacroEngine::expandCursorToSink(SourceTokenCursor *cursor,
                                      void (*emitFn)(void *, const PreprocessedToken &), void *ctx)
 {
-    runExpansion(input.constData(), input.size(), false, TokenOutput(emitFn, ctx));
+    if (!cursor)
+        return;
+    ++mPublicCallDepth;
+    const bool savedConditionMode = mConditionMode;
+    mConditionMode = false;
+
+    const int baseFrameDepth = mFrames.size();
+    Frame baseFrame;
+    baseFrame.cursor = cursor;
+    baseFrame.inputLines = true;
+    mFrames.append(baseFrame);
+
+    TokenOutput out(emitFn, ctx);
+    QString pendingLeadingSpace;
+    mLineChShift = 0;
+    mShiftLine = -1;
+    while (mFrames.size() > baseFrameDepth) {
+        bool itemFromMacro = false;
+        const PreprocessedToken *item = nextFromFrames(baseFrameDepth, nullptr, &itemFromMacro);
+        if (!item)
+            break;
+        expandOrEmitToken(*item, out, pendingLeadingSpace, baseFrameDepth, itemFromMacro);
+    }
+    popFramesTo(baseFrameDepth);
+
+    mConditionMode = savedConditionMode;
+    --mPublicCallDepth;
+    if (mPublicCallDepth == 0 && mFrames.isEmpty())
+        mTokenArena.reset();
 }
 
 QVector<PreprocessedToken> MacroEngine::expandConditionTokens(const QVector<PreprocessedToken> &tokens)
@@ -708,15 +744,18 @@ void MacroEngine::expandOrEmitToken(const PreprocessedToken &token,
             return;
         }
 
+        // Copy before peeking next input token: on cursor-backed input frames both token
+        // and next point into the same cursor-owned current token slot.
+        PreprocessedToken tokenCopy = token;
         bool nextFromMacro = false;
         const PreprocessedToken *next = nextFromFrames(baseFrameDepth, nullptr, &nextFromMacro);
         if (next && isOperator(*next, QLatin1String("("))) {
-            PreprocessedToken nameToken = token;
+            PreprocessedToken nameToken = std::move(tokenCopy);
             nameToken.position.column = qMax(0, nameToken.position.column + chShift);
             expandFunctionLike(*next, nameToken, define, out, pendingLeadingSpace, baseFrameDepth, fromMacro);
             return;
         }
-        appendWithPendingLeadingSpace(out, token, pendingLeadingSpace, chShift);
+        appendWithPendingLeadingSpace(out, tokenCopy, pendingLeadingSpace, chShift);
         if (next) {
             ArenaBuilder one;
             mTokenArena.append(one, *next);
@@ -753,6 +792,8 @@ void MacroEngine::expandFunctionLike(const PreprocessedToken &openParen,
                                             QString &pendingLeadingSpace, int baseFrameDepth,
                                             bool fromMacro)
 {
+    // Keep a copy: openParen may point into a cursor's current token slot that collectArgs overwrites.
+    const PreprocessedToken openParenCopy = openParen;
     QVector<ArgRange> args;
     QVector<PreprocessedToken> collected;
     const bool collectedOk = collectArgs(collected, args, baseFrameDepth);
@@ -760,7 +801,7 @@ void MacroEngine::expandFunctionLike(const PreprocessedToken &openParen,
     if (!ok) {
         appendWithPendingLeadingSpace(out, nameToken, pendingLeadingSpace);
         ArenaBuilder pb;
-        mTokenArena.append(pb, openParen);
+        mTokenArena.append(pb, openParenCopy);
         for (const PreprocessedToken &t : collected)
             mTokenArena.append(pb, t);
         pushArenaFrame(pb, false, nullptr);
