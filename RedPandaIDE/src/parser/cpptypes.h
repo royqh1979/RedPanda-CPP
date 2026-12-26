@@ -374,7 +374,6 @@ struct DeclarationInfo {
     DeclarationAccessibility accessibility = DeclarationAccessibility::Default;
     bool structuredBinding = false;
     bool enumScoped = false;
-    QString rangeExpression;
     TokenRange rangeExpressionTokens;
     SourcePosition rangeExpressionPosition;
     QStringList baseClasses;

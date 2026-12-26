@@ -2799,3 +2799,32 @@ void TestCppParser::test_qualified_name_splitter()
     QCOMPARE(splitQualifiedName("N::operator\"\"_test"),
              QStringList({"N", "operator\"\"_test"}));
 }
+
+void TestCppParser::test_unterminated_condition_does_not_run_past_header_boundary()
+{
+    mParser->setOnGetFileStream([](const QString &fileName, QStringList &buffer, int &) {
+        if (fileName == "boundary.h") {
+            buffer = QStringList{
+                "#pragma once",
+                "inline void header_fn() {",
+                "    if (flag < 1 {",
+                "    }",
+                "}"
+            };
+            return true;
+        }
+        if (fileName == "main.cpp") {
+            buffer = QStringList{
+                "#include \"boundary.h\"",
+                "struct AfterBrokenCondition { int member_after; };",
+                "int global_after_broken_condition;"
+            };
+            return true;
+        }
+        return false;
+    }, [](const QString &) { return 1; });
+
+    CppParser::parseFileBlocking(mParser, "main.cpp", "");
+    QVERIFY(mParser->findStatement("AfterBrokenCondition"));
+    QVERIFY(mParser->findStatement("global_after_broken_condition"));
+}

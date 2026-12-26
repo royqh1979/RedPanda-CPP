@@ -67,7 +67,7 @@ internalParse 在声明分析前统一收集预处理输出中的 `#define`，�
 
 声明说明符由独立的 DeclSpecifierInfo 记录。`static`、`extern`、`register`、`thread_local`、`mutable` 等存储类别使用 bit flags。Statement 持久保留必要的声明 flags，`type()` 在生成兼容文本时将其与 TypeInfo 组合；static 继续映射 StatementProperty::Static，extern 继续影响声明/定义判定，register 等即使不参与补全语义也不能在兼容输出中丢失。
 
-初始化表达式、auto 类型推导、Statement 创建及声明/定义合并不属于 DeclaratorInfo 或 DeclSpecifierInfo，由 `parseDeclaration()` 在 declarator 完成后处理。auto 变量声明保存 initializerText 供常量值和展示，同时保存原 Token 流中的 end-exclusive `initializerTokens` 范围供 Builder 直接求值；range-for 同样保存 `rangeExpressionTokens`。默认参数保存 `defaultArgumentText` 供有限调用筛选。非 auto 初始化和被丢弃的括号表达式只跳过 token，不拼接临时文本。TokenCursor::currentText 返回只读引用，避免声明解析中大量无意义的 QString 引用计数操作。
+初始化表达式、auto 类型推导、Statement 创建及声明/定义合并不属于 DeclaratorInfo 或 DeclSpecifierInfo，由 `parseDeclaration()` 在 declarator 完成后处理。auto 变量声明保存 initializerText 供常量值和展示，同时保存原 Token 流中的 end-exclusive `initializerTokens` 范围供 Builder 直接求值；range-for 同样保存 `rangeExpressionTokens`。默认参数保存 `defaultArgumentText` 供有限调用筛选。非 auto 初始化和被丢弃的括号表达式只跳过 token，不拼接临时文本。TokenCursor::currentText 返回只读引用，避免声明解析中大量无意义的 QString 引用计数操作。`for`/`if`/`catch` 等条件或初始化头中丢弃返回值的区间扫描统一走 `skipUntil`：遇 `FileBoundary` 或非分隔符 `}` 即停（参照 GCC 非嵌套 `}`/`EOF` 停止的错误恢复跳过），括号组用 `skipBalanced` 按 `matchingBracketIndex` 直接跳过，不逐 token 拼接字符串；range-for 范围表达式只记录 `rangeExpressionTokens` 区间并直接 `skipUntil`，不拼接下游不读取的字符串；仅枚举值原文使用的 `readUntil` 同样受 `FileBoundary` 和非分隔符 `}` 边界约束，防止残缺头找不到结束符时横扫整个 Session token 向量。
 
 ### 声明产生式与错误恢复
 

@@ -470,10 +470,24 @@ void CppSyntaxParser::finishRanges(DeclarationInfo &result, const SourcePosition
     result.range.end = mCursor.peek(-1).position;
 }
 
+void CppSyntaxParser::skipUntil(const QSet<QString> &delimiters)
+{
+    while (!mCursor.atEnd() && mCursor.current().kind != CppTokenizer::TokenKind::FileBoundary
+           && mCursor.currentText() != QLatin1String("}")
+           && !delimiters.contains(mCursor.currentText().toString())) {
+        if (mCursor.current().matchingBracketIndex > mCursor.index())
+            skipBalanced();
+        else
+            mCursor.advance();
+    }
+}
+
 QString CppSyntaxParser::readUntil(const QSet<QString> &delimiters)
 {
     QString result;
-    while (!mCursor.atEnd() && !delimiters.contains(mCursor.currentText().toString())) {
+    while (!mCursor.atEnd() && mCursor.current().kind != CppTokenizer::TokenKind::FileBoundary
+           && mCursor.currentText() != QLatin1String("}")
+           && !delimiters.contains(mCursor.currentText().toString())) {
         const QStringView text = mCursor.currentText();
         if (mCursor.current().matchingBracketIndex > mCursor.index())
             result += readBalanced(mCursor);
@@ -657,7 +671,7 @@ bool CppSyntaxParser::parseFor(DeclarationInfo &result)
         result.declarators.append(loopVariable);
         TokenCursor::Checkpoint expressionStart = mCursor.checkpoint();
         result.rangeExpressionPosition = mCursor.current().position;
-        result.rangeExpression = readUntil({")"});
+        skipUntil({")"});
         result.rangeExpressionTokens = {expressionStart.index, mCursor.index()};
         mCursor.consume(")");
         return parseStatementBody(result);
@@ -670,7 +684,7 @@ bool CppSyntaxParser::parseFor(DeclarationInfo &result)
         result.children.append(initializer);
     } else {
         mCursor.restore(initializerStart);
-        readUntil({";"});
+        skipUntil({";"});
         mCursor.consume(";");
     }
 
@@ -684,15 +698,15 @@ bool CppSyntaxParser::parseFor(DeclarationInfo &result)
         result.declarators.append(rangeVariable);
         TokenCursor::Checkpoint expressionStart = mCursor.checkpoint();
         result.rangeExpressionPosition = mCursor.current().position;
-        result.rangeExpression = readUntil({")"});
+        skipUntil({")"});
         result.rangeExpressionTokens = {expressionStart.index, mCursor.index()};
         mCursor.consume(")");
         return parseStatementBody(result);
     }
     mCursor.restore(rangeStart);
-    readUntil({";"});
+    skipUntil({";"});
     mCursor.consume(";");
-    readUntil({")"});
+    skipUntil({")"});
     mCursor.consume(")");
     return parseStatementBody(result);
 }
@@ -715,7 +729,7 @@ bool CppSyntaxParser::parseCatch(DeclarationInfo &result)
             mCursor.restore(exceptionStart);
     }
     if (mCursor.currentText() != QLatin1String(")"))
-        readUntil({")"});
+        skipUntil({")"});
     mCursor.consume(")");
     return parseStatementBody(result);
 }
@@ -732,11 +746,11 @@ bool CppSyntaxParser::parseControlBlock(DeclarationInfo &result)
             result.children.append(conditionDeclaration);
             mCursor.consume(";");
             if (mCursor.currentText() != QLatin1String(")"))
-                readUntil({")"});
+                skipUntil({")"});
             mCursor.consume(")");
         } else {
             mCursor.restore(conditionStart);
-            readUntil({")"});
+            skipUntil({")"});
             mCursor.consume(")");
         }
     }

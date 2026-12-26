@@ -619,7 +619,8 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::build(
         childContext.parentScope = block;
         childContext.scope = StatementScope::Local;
         childContext.accessibility = StatementAccessibility::None;
-        if (!declaration.rangeExpression.isEmpty()) {
+        if (declaration.rangeExpressionTokens.isValid()
+                && declaration.rangeExpressionTokens.start < declaration.rangeExpressionTokens.end) {
             for (const DeclaratorInfo &declarator : declaration.declarators) {
                 PStatement variable = createStatement(declaration, declarator, childContext,
                                                       StatementKind::LocalVariable);
