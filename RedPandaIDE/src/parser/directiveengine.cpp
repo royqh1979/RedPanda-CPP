@@ -558,6 +558,11 @@ void DirectiveEngine::skipInactiveBranchSegment()
     }
 }
 
+void DirectiveEngine::emitExpandedCodeToken(void *ctx, const PreprocessedToken &token)
+{
+    static_cast<DirectiveEngine *>(ctx)->appendCodeTokenFiltered(token);
+}
+
 void DirectiveEngine::emitCodeChunk(const QVector<PreprocessedToken> &chunk)
 {
     if (chunk.isEmpty())
@@ -566,9 +571,7 @@ void DirectiveEngine::emitCodeChunk(const QVector<PreprocessedToken> &chunk)
     if (current->guardClosed)
         current->contentAfterGuard = true;
     mMacroEngine.setCompilerType(mOwner.mParsingOptions.compilerType);
-    mMacroEngine.expandTokensInto(mExpandedCodeChunk, chunk);
-    for (const PreprocessedToken &t : mExpandedCodeChunk)
-        appendCodeTokenFiltered(t);
+    mMacroEngine.expandTokensToSink(chunk, &DirectiveEngine::emitExpandedCodeToken, this);
 }
 
 int DirectiveEngine::appendToken(const PreprocessedToken &token)
