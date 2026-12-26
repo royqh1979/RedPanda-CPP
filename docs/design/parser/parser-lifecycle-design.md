@@ -72,7 +72,7 @@ reconfigureCppParser
 
 ### 按需重解析与多 TU 缓存
 
-`parseFile(file, context)` 是强制和按需重解析的统一入口，不再保留 force/non-force 两套语义。只有请求的 file/context 与当前生效组合相同、当前 root/context 及其 include 闭包的 FileInfo 完整，并且闭包内编辑器版本或磁盘 mtime/size 均未变化时才能跳过。切换 TU 时即使目标 FileInfo 仍存在，也不能据此直接跳过。
+`parseFile(file, context)` 是强制和按需重解析的统一入口，不再保留 force/non-force 两套语义。只有请求的 file/context 与当前生效组合相同、当前 root/context 及其 include 闭包的 FileInfo 完整，并且闭包内编辑器版本或磁盘 mtime/size 均未变化时才能跳过。非阻塞入口 private `parseFile` 在 `mParsing` 忙或已有阻塞等待者（`mBlockingWaiters > 0`）时写 `mLastParseFileCommand` 并立即返回 `false`；public 成员 `parseFileBlocking(file, context, updateView)` 是同步阻塞入口（static `parseFileBlocking` 原签名保留并转发到它），在 `mMutex` 锁内循环认领 `mParsing` 后同样调用共用执行体 `doParseFile` 并遵守同一未变化去重规则。切换 TU 时即使目标 FileInfo 仍存在，也不能据此直接跳过。
 
 内存内容通过成对配置的文件读取和版本回调提供；读取回调同时返回内容与本次版本，版本回调用于不读取全文的变化检查。可变化的内存内容必须提供真实递增版本，纯磁盘文件使用 mtime/size。Replay 失效和 parse 跳过复用同一文件变化判断，但 `hasChangedFiles()` 不承担 FileInfo 完整性语义。
 
@@ -106,6 +106,10 @@ Compiler 的 Parser 是准备 autolink 参数的必需输入。Compiler 任务�
 只使用调用方传入 Statement、且不读取 Parser 共享状态的接口不机械加锁，例如 `prettyPrintStatement()` 和 `getFunctionParameterNames()`。`prettyPrintCall()` 需要使用 invocation.bindings 在 StatementModel 中解析参数，属于普通共享查询，必须加锁并在解析中返回空。
 
 实际解析期间不能全程持锁，否则 `resetForReuse()` 无法及时设置停止状态，public 查询也不能快速返回。解析停止和清理必须在发布结果前完成。
+
+`parseFile`（非阻塞认领）与成员 `parseFileBlocking`（阻塞认领）在 `mMutex` 锁内完成 `mParsing` 置位和 `updateSerialId()` 后，出锁调用私有 `doParseFile`（自身不加锁、不负责认领状态）；`doParseFile` 收尾 RAII 在 `mMutex` 锁内复位 `mParsing=false` 并发出 `parseFinished`，后台线程的 `mParsing` 复位不依赖 GUI 事件循环。
+
+成员 `parseFileBlocking` 认领成功时同时执行 `mLastParseFileCommand.reset()`（同步优先级最高、旧 pending 作废），不写入也不消费 pending 队列；未抢到 `mParsing` 时在锁外 `msleep(10)` 重试，不调用 `processEvents()`。`mLockCount > 0`、`mEnabled == false` 或应用退出标志置位时立即返回 `false`。阻塞入口在等待期间通过 `mBlockingWaiters`（RAII 保证所有返回路径递减）登记等待者；非阻塞 `parseFile` 忙判断同时检查 `mBlockingWaiters > 0`，防止持续到达的新非阻塞请求抢占 `mParsing` 把阻塞请求饿住。
 
 以下事项不能用一次入口加锁代替分析：
 
@@ -190,6 +194,7 @@ MainWindow 的退出顺序：
 - 栈上 Session 重复 preprocess 自动刷新，Registry 与 Configuration 保持。
 - clear/reset 后的 Registry、配置和 hard-define Statement 符合各自契约。
 - public Statement 查询在解析中按类型返回空结果，内部 `do*` 不重复加锁。
+- 成员 `parseFileBlocking` 在已有解析占用时不把同步请求丢进 pending 提前返回，返回时目标文件解析已执行完成；存在阻塞等待者时新非阻塞 `parseFile` 不抢占 `mParsing`。
 - 实例级停止在 parseFinished 前清除不完整结果；应用退出不清理半成品。
 - 普通析构使外部 statement/fileInfo weak_ptr 失效；退出析构时有意的资源保留可由 weak_ptr 验证。
 - ClassBrowser 的 weak_ptr 不阻止 Parser 析构，过期后安全清空或返回。

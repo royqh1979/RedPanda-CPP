@@ -39,6 +39,10 @@ private slots:
     void test_parse_restores_project_header_macro_context();
     void test_project_header_switch_does_not_duplicate_statements();
     void test_close_root_invalidates_its_old_include_closure();
+    void test_member_parse_file_blocking_waits_for_busy_parser();
+    void test_member_parse_file_blocking_with_queued_nonblocking();
+    void test_static_parse_file_blocking_does_not_drop_to_pending();
+    void test_parse_file_blocking_priority_over_new_nonblocking();
 };
 
 

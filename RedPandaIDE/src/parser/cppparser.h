@@ -22,6 +22,7 @@
 #include <QThread>
 #include <QVector>
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <qsynedit/cppidentifier.h>
 #include "statementmodel.h"
@@ -110,6 +111,11 @@ public:
     }
     const QVector<PreprocessedToken> &sessionTokensForTest() const { static const QVector<PreprocessedToken> sEmpty; return mPreprocessSessionForTest ? mPreprocessSessionForTest->tokens : sEmpty; }
     const QSet<QString> &projectFiles() const { return mProjectFiles; }
+    bool hasPendingParseFileCommandForTest() const { QMutexLocker locker(&mMutex); return mLastParseFileCommand != nullptr; }
+    void setAfterParsingReadHookForTest(std::function<void()> hook) { mAfterParsingReadHookForTest = std::move(hook); }
+    void setBlockingWaitHookForTest(std::function<void()> hook) { mBlockingWaitHookForTest = std::move(hook); }
+    bool parseFileDirectForTest(const QString &fileName, const QString &contextFilename) { return parseFile(fileName, contextFilename, false); }
+    int blockingWaiterCountForTest() const { QMutexLocker locker(&mMutex); return mBlockingWaiters; }
     static void resetApplicationExitFlagForTest();
 #endif
     bool isFileParsedInContext(const QString &fileName, const QString &contextFileName) const;
@@ -148,6 +154,8 @@ public:
     bool sharedByFiles() const;
     void setSharedByFiles(bool newSharedByFiles);
 
+    bool parseFileBlocking(const QString &fileName,
+                         const QString &contextFilename, bool updateView = true);
     static void parseFileBlocking(PCppParser parser, const QString &fileName,
                                   const QString &contextFilename, bool updateView = true);
     static void parseFileNonBlocking(PCppParser parser, const QString &fileName,
@@ -161,6 +169,7 @@ signals:
 
 private:
     bool parseFile(const QString& fileName, const QString& contextFilename, bool updateView);
+    bool doParseFile(const QString &fileName, const QString &contextFilename, bool updateView);
     PParseFileCommand retrievePendingParseFileCommand();
     void internalParse(const QString& fileName);
     void collectPreprocessorStatements(
@@ -236,6 +245,7 @@ private:
     QSet<QString> mProjectFiles;
     QString mActiveFileName;
     QString mActiveContextFilename;
+    int mBlockingWaiters = 0;
     int mLockCount;
     bool mParsing;
     std::atomic_bool mStopParsing;
@@ -246,6 +256,8 @@ private:
     QHash<QString, PParsedFileInfo> mDeferredFileInfoSnapshots;
 #ifdef REDPANDA_PARSER_TEST
     std::shared_ptr<CppPreprocessor::Session> mPreprocessSessionForTest;
+    mutable std::function<void()> mAfterParsingReadHookForTest;
+    std::function<void()> mBlockingWaitHookForTest;
 #endif
 
     friend class CppFileParserThread;
