@@ -711,7 +711,9 @@ void TestUnifiedDirectivePipeline::test_directive_operands_not_extension_filtere
         CppPreprocessor::Session s;
         QVERIFY(p.preprocessUnified(s, vp.path(file)));
         QCOMPARE(codeTexts(s.tokens), expectedAfter);
-        QCOMPARE(preprocessorTokenCount(s.tokens), 1);
+        QCOMPARE(preprocessorTokenCount(s.tokens), i == 2 ? 0 : 1);
+        if (i == 3)
+            QVERIFY(p.getDefine(s, QStringLiteral("YYY")) != nullptr);
         QVERIFY(p.getDefine(s, QStringLiteral("after")) == nullptr);
         QVERIFY(p.getDefine(s, QStringLiteral("int")) == nullptr);
     }
@@ -739,8 +741,8 @@ void TestUnifiedDirectivePipeline::test_directive_operands_not_extension_filtere
         QVERIFY(n1 && n2 && n3 && n4);
         QCOMPARE(n1->value, QStringLiteral("[["));
         QCOMPARE(n2->value, QStringLiteral("[[ XXX"));
-        QCOMPARE(n3->value, QStringLiteral("[[ XXX ]]"));
-        QCOMPARE(n4->value, QStringLiteral("[[XXX]] YYY"));
+        QCOMPARE(n3->value, QString());
+        QCOMPARE(n4->value, QStringLiteral("YYY"));
     }
 
     {
@@ -767,8 +769,7 @@ void TestUnifiedDirectivePipeline::test_directive_operands_not_extension_filtere
         QVERIFY(u && v);
         QVERIFY(u->value.startsWith(QStringLiteral("[[")));
         QVERIFY(u->value.contains(QStringLiteral("XXX")));
-        QVERIFY(v->value.contains(QStringLiteral("attr")));
-        QVERIFY(v->value.contains(QStringLiteral("TAIL")));
+        QCOMPARE(v->value, QStringLiteral("TAIL"));
         QVERIFY(p.getDefine(s, QStringLiteral("TAIL")) == nullptr);
     }
 
@@ -783,7 +784,9 @@ void TestUnifiedDirectivePipeline::test_directive_operands_not_extension_filtere
             QStringLiteral("#define C _Pragma"),
             QStringLiteral("(\"x\") int afterPragma;"),
             QStringLiteral("#define D __extension__"),
-            QStringLiteral("int afterExt;")
+            QStringLiteral("int afterExt;"),
+            QStringLiteral("#define E alignas(4) 42"),
+            QStringLiteral("#define F __attribute__((x)) 7")
         }));
         CppPreprocessor::Session s;
         QVERIFY(p.preprocessUnified(s, vp.path(QStringLiteral("others.cpp"))));
@@ -800,11 +803,16 @@ void TestUnifiedDirectivePipeline::test_directive_operands_not_extension_filtere
         const PDefine b = p.getDefine(s, QStringLiteral("B"));
         const PDefine c = p.getDefine(s, QStringLiteral("C"));
         const PDefine d = p.getDefine(s, QStringLiteral("D"));
-        QVERIFY(a && b && c && d);
-        QCOMPARE(a->value, QStringLiteral("__attribute__(unclosed"));
-        QCOMPARE(b->value, QStringLiteral("alignas"));
-        QCOMPARE(c->value, QStringLiteral("_Pragma"));
-        QCOMPARE(d->value, QStringLiteral("__extension__"));
+        const PDefine e = p.getDefine(s, QStringLiteral("E"));
+        const PDefine f = p.getDefine(s, QStringLiteral("F"));
+        QVERIFY(a && b && c && d && e && f);
+        QCOMPARE(a->args, QStringLiteral("(unclosed"));
+        QCOMPARE(a->value, QString());
+        QCOMPARE(b->value, QString());
+        QCOMPARE(c->value, QString());
+        QCOMPARE(d->value, QString());
+        QCOMPARE(e->value, QStringLiteral("42"));
+        QCOMPARE(f->value, QStringLiteral("7"));
     }
 }
 
@@ -844,7 +852,7 @@ void TestUnifiedDirectivePipeline::test_code_extension_filter_rollback()
         }));
         const PDefine attr = p.getDefine(s, QStringLiteral("ATTR"));
         QVERIFY(attr != nullptr);
-        QCOMPARE(attr->value, QStringLiteral("[[maybe_unused]]"));
+        QVERIFY(attr->value.isEmpty());
         bool checkedFirst = false;
         for (int i = 0; i < s.tokens.size(); ++i) {
             const UnifiedToken &t = s.tokens.at(i);

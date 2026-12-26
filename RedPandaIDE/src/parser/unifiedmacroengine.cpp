@@ -615,10 +615,9 @@ void UnifiedMacroEngine::expandFunctionLike(const UnifiedToken &openParen,
                                             QString &pendingWhitespace, int floor,
                                             bool fromMacro)
 {
-    QVector<QVector<UnifiedToken>> args;
+    QVector<ArgRange> args;
     QVector<UnifiedToken> collected;
-    int firstEolIndex = -1;
-    const bool collectedOk = collectArgs(collected, args, firstEolIndex, floor);
+    const bool collectedOk = collectArgs(collected, args, floor);
     const bool ok = collectedOk && argumentCountMatches(define, args);
     if (!ok) {
         appendWithPendingWs(out, nameToken, pendingWhitespace);
@@ -633,7 +632,7 @@ void UnifiedMacroEngine::expandFunctionLike(const UnifiedToken &openParen,
     }
 
     QVector<UnifiedToken> replacement = substitute(
-                define, args, nameToken.fileName, nameToken.pos);
+                define, collected, args, nameToken.fileName, nameToken.pos);
     if (!fromMacro) {
         int span = 0;
         if (!replacement.isEmpty()) {
@@ -663,7 +662,7 @@ void UnifiedMacroEngine::expandFunctionLike(const UnifiedToken &openParen,
 }
 
 bool UnifiedMacroEngine::argumentCountMatches(
-        const PDefine &define, const QVector<QVector<UnifiedToken>> &args) const
+        const PDefine &define, const QVector<ArgRange> &args) const
 {
     if (define->paramNames.isEmpty())
         return args.size() == 1 && args.at(0).isEmpty();
@@ -675,11 +674,10 @@ bool UnifiedMacroEngine::argumentCountMatches(
 }
 
 bool UnifiedMacroEngine::collectArgs(QVector<UnifiedToken> &collected,
-                                     QVector<QVector<UnifiedToken>> &args,
-                                     int &firstEolIndex, int floor)
+                                     QVector<ArgRange> &args, int floor)
 {
     int depth = 1;
-    QVector<UnifiedToken> current;
+    int argStart = 0;
     bool pendingJoinWs = false;
 
     while (true) {
@@ -687,12 +685,10 @@ bool UnifiedMacroEngine::collectArgs(QVector<UnifiedToken> &collected,
         const UnifiedToken *item = nextItem(floor, &crossedEol);
         if (!item)
             return false;
-        if (crossedEol) {
-            if (firstEolIndex < 0)
-                firstEolIndex = collected.size();
+        if (crossedEol)
             pendingJoinWs = true;
-        }
-        UnifiedToken token = *item;
+        collected.append(*item);
+        UnifiedToken &token = collected.last();
         if (pendingJoinWs) {
             if (token.leadingSpace.isEmpty())
                 token.leadingSpace = QStringView(spaceText());
@@ -716,39 +712,37 @@ bool UnifiedMacroEngine::collectArgs(QVector<UnifiedToken> &collected,
             }
             token.text = QStringView(buf, written);
         }
-        collected.append(token);
         if (token.kind == CppTokenizer::TokenKind::Operator) {
             if (token.text == QLatin1String("(")) {
                 ++depth;
             } else if (token.text == QLatin1String(")")) {
                 --depth;
                 if (depth == 0) {
-                    args.append(current);
+                    args.append(ArgRange{argStart, collected.size() - 1});
                     return true;
                 }
             } else if (token.text == QLatin1String(",") && depth == 1) {
-                args.append(current);
-                current.clear();
-                continue;
+                args.append(ArgRange{argStart, collected.size() - 1});
+                argStart = collected.size();
             }
         }
-        current.append(token);
     }
 }
 
 QVector<UnifiedToken> UnifiedMacroEngine::substitute(
-        const PDefine &define, const QVector<QVector<UnifiedToken>> &args,
+        const PDefine &define, const QVector<UnifiedToken> &collected,
+        const QVector<ArgRange> &args,
         const QString &callFileName, const SourcePosition &callPosition)
 {
     QVector<UnifiedToken> out;
     const int varIndex = define->paramNames.indexOf(QStringLiteral("..."));
-    QVector<QVector<UnifiedToken>> rawArguments = args;
     bool varArgsEmpty = false;
+    QVector<UnifiedToken> variadic;
     if (varIndex >= 0) {
         varArgsEmpty = true;
-        QVector<UnifiedToken> variadic;
         for (int i = varIndex; i < args.size(); ++i) {
-            if (!args.at(i).isEmpty())
+            const ArgRange &r = args.at(i);
+            if (!r.isEmpty())
                 varArgsEmpty = false;
             if (i > varIndex) {
                 UnifiedToken comma;
@@ -758,14 +752,14 @@ QVector<UnifiedToken> UnifiedMacroEngine::substitute(
                 comma.pos = callPosition;
                 variadic.append(comma);
             }
-            variadic += args.at(i);
+            for (int k = r.from; k < r.to; ++k)
+                variadic.append(collected.at(k));
         }
-        rawArguments.resize(varIndex + 1);
-        rawArguments[varIndex] = variadic;
     }
 
-    QVector<QVector<UnifiedToken>> expandedArguments(rawArguments.size());
-    QVector<bool> argumentExpanded(rawArguments.size(), false);
+    const int rawArgCount = varIndex >= 0 ? varIndex + 1 : args.size();
+    QVector<QVector<UnifiedToken>> expandedArguments(rawArgCount);
+    QVector<bool> argumentExpanded(rawArgCount, false);
     int varOptSkip = 0;
 
     for (const UnifiedReplacementEntry &entry : replacementFor(define)) {
@@ -795,13 +789,22 @@ QVector<UnifiedToken> UnifiedMacroEngine::substitute(
             if (varIndex >= 0 && argumentIndex >= varIndex)
                 argumentIndex = varIndex;
             const bool validArgument = argumentIndex >= 0
-                    && argumentIndex < rawArguments.size();
-            QVector<UnifiedToken> argTokens = validArgument
-                    ? rawArguments.at(argumentIndex) : QVector<UnifiedToken>();
+                    && argumentIndex < rawArgCount;
+            const QVector<UnifiedToken> *src = &collected;
+            int from = 0, to = 0;
+            if (validArgument) {
+                if (varIndex >= 0 && argumentIndex == varIndex) {
+                    src = &variadic;
+                    to = variadic.size();
+                } else {
+                    from = args.at(argumentIndex).from;
+                    to = args.at(argumentIndex).to;
+                }
+            }
             if (entry.stringize) {
                 UnifiedToken token;
                 token.kind = CppTokenizer::TokenKind::StringLiteral;
-                token.text = stringizeToArena(argTokens);
+                token.text = stringizeToArena(*src, from, to);
                 token.leadingSpace = entry.whitespaceBefore;
                 token.fileName = callFileName;
                 token.pos = callPosition;
@@ -814,15 +817,16 @@ QVector<UnifiedToken> UnifiedMacroEngine::substitute(
 #ifdef REDPANDA_PARSER_TEST
                         ++sArgumentPreExpansionCount;
 #endif
-                        expandedArguments[argumentIndex] = expandSequence(argTokens);
+                        expandedArguments[argumentIndex] = expandSequence(src->mid(from, to - from));
                         mConditionArgumentExpansion = previousArgumentExpansion;
                         argumentExpanded[argumentIndex] = true;
                     }
-                    argTokens = expandedArguments.at(argumentIndex);
-                    if (!argTokens.isEmpty())
-                        argTokens[0].leadingSpace = entry.whitespaceBefore;
+                    piece = expandedArguments.at(argumentIndex);
+                    if (!piece.isEmpty())
+                        piece[0].leadingSpace = entry.whitespaceBefore;
+                } else if (validArgument) {
+                    piece = src->mid(from, to - from);
                 }
-                piece = argTokens;
             }
         }
 
@@ -887,7 +891,7 @@ UnifiedToken UnifiedMacroEngine::mergeTokens(const UnifiedToken &first,
     return token;
 }
 
-QStringView UnifiedMacroEngine::stringizeToArena(const QVector<UnifiedToken> &tokens) const
+QStringView UnifiedMacroEngine::stringizeToArena(const QVector<UnifiedToken> &tokens, int from, int to) const
 {
     qsizetype chars = 0;
     qsizetype escapes = 0;
@@ -898,7 +902,8 @@ QStringView UnifiedMacroEngine::stringizeToArena(const QVector<UnifiedToken> &to
                 ++escapes;
         }
     };
-    for (const UnifiedToken &token : tokens) {
+    for (int i = from; i < to; ++i) {
+        const UnifiedToken &token = tokens.at(i);
         countPiece(token.leadingSpace);
         countPiece(token.text);
     }
@@ -913,7 +918,8 @@ QStringView UnifiedMacroEngine::stringizeToArena(const QVector<UnifiedToken> &to
             dst[at++] = ch;
         }
     };
-    for (const UnifiedToken &token : tokens) {
+    for (int i = from; i < to; ++i) {
+        const UnifiedToken &token = tokens.at(i);
         writePiece(token.leadingSpace);
         writePiece(token.text);
     }

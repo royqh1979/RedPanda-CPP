@@ -94,18 +94,23 @@ private:
                             QVector<UnifiedToken> &out,
                             QString &pendingWhitespace, int floor,
                             bool fromMacro);
+    struct ArgRange {
+        int from = 0;
+        int to = 0;
+        bool isEmpty() const { return from == to; }
+    };
     bool collectArgs(QVector<UnifiedToken> &collected,
-                     QVector<QVector<UnifiedToken>> &args,
-                     int &firstEolIndex, int floor);
+                     QVector<ArgRange> &args, int floor);
     bool argumentCountMatches(const PDefine &define,
-                              const QVector<QVector<UnifiedToken>> &args) const;
+                              const QVector<ArgRange> &args) const;
     QVector<UnifiedToken> substitute(const PDefine &define,
-                                     const QVector<QVector<UnifiedToken>> &args,
+                                     const QVector<UnifiedToken> &collected,
+                                     const QVector<ArgRange> &args,
                                      const QString &callFileName,
                                      const SourcePosition &callPosition);
     const UnifiedReplacementList &replacementFor(const PDefine &define);
     UnifiedToken mergeTokens(const UnifiedToken &first, const UnifiedToken &second);
-    QStringView stringizeToArena(const QVector<UnifiedToken> &tokens) const;
+    QStringView stringizeToArena(const QVector<UnifiedToken> &tokens, int from, int to) const;
 
     UnifiedToken makeNumberToken(bool one, QStringView ws);
     void handleDefined(QVector<UnifiedToken> &out, QStringView whitespace, int floor);

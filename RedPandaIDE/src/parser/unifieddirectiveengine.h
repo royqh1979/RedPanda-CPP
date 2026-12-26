@@ -83,8 +83,8 @@ private:
                              int targetLine);
     int appendToken(const UnifiedToken &token);
     void appendCodeToken(const UnifiedToken &token);
+    int appendVisibleCodeToken(const UnifiedToken &token);
     void settleFrameFilter(FrameState &fs);
-    void applyPendingFilterWs(FrameState &fs, UnifiedToken &token);
     void finishTokenPairing();
 
     CppPreprocessor &mOwner;

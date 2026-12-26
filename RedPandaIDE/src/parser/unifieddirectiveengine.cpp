@@ -68,6 +68,68 @@ QStringView concatTokenRangeArena(SourceManager &pool, const QVector<UnifiedToke
     return QStringView(dst, total);
 }
 
+bool isAttributeParenKeyword(const UnifiedToken &t)
+{
+    if (t.kind != Kind::Identifier)
+        return false;
+    return t.text == QLatin1String("__attribute__")
+            || t.text == QLatin1String("__attribute")
+            || t.text == QLatin1String("alignas")
+            || t.text == QLatin1String("_Pragma");
+}
+
+int findBalancedCloseIndex(const QVector<UnifiedToken> &tokens, int openIdx,
+                           QChar openChar, QChar closeChar)
+{
+    int depth = 0;
+    for (int j = openIdx; j < tokens.size(); ++j) {
+        if (tokens.at(j).kind != Kind::Operator || tokens.at(j).text.size() != 1)
+            continue;
+        const QChar ch = tokens.at(j).text.at(0);
+        if (ch == openChar)
+            ++depth;
+        else if (ch == closeChar) {
+            --depth;
+            if (depth == 0)
+                return j;
+        }
+    }
+    return -1;
+}
+
+void filterDefineOperandTokens(const QVector<UnifiedToken> &in,
+                               QVector<UnifiedToken> &out)
+{
+    out.clear();
+    out.reserve(in.size());
+    int i = 0;
+    while (i < in.size()) {
+        const UnifiedToken &t = in.at(i);
+        const bool isParenKw = isAttributeParenKeyword(t);
+        if (isParenKw || (t.kind == Kind::Identifier && t.text == QLatin1String("__extension__"))) {
+            if (isParenKw && i + 1 < in.size() && isOp(in.at(i + 1), QLatin1String("("))) {
+                const int closeIdx = findBalancedCloseIndex(in, i + 1, QLatin1Char('('), QLatin1Char(')'));
+                if (closeIdx >= 0) {
+                    i = closeIdx + 1;
+                    continue;
+                }
+            }
+            ++i;
+            continue;
+        }
+        if (isOp(t, QLatin1String("["))
+                && i + 1 < in.size() && isOp(in.at(i + 1), QLatin1String("["))) {
+            const int closeIdx = findBalancedCloseIndex(in, i, QLatin1Char('['), QLatin1Char(']'));
+            if (closeIdx >= 0) {
+                i = closeIdx + 1;
+                continue;
+            }
+        }
+        out.append(t);
+        ++i;
+    }
+}
+
 bool startsWithAngleOrQuote(const QVector<UnifiedToken> &tokens)
 {
     if (tokens.isEmpty() || tokens.first().text.isEmpty())
@@ -512,22 +574,6 @@ int UnifiedDirectiveEngine::appendToken(const UnifiedToken &token)
     return index;
 }
 
-void UnifiedDirectiveEngine::applyPendingFilterWs(FrameState &fs, UnifiedToken &token)
-{
-    if (!fs.filterHasPendingWs)
-        return;
-    if (!fs.filterPendingWs.isEmpty()) {
-        QString merged(fs.filterPendingWs.toString());
-        merged.append(token.leadingSpace);
-        token.leadingSpace = mSession.tokenPool.storeSyntheticText(merged);
-    }
-    if (fs.filterPendingAtBol)
-        token.atBol = true;
-    fs.filterPendingWs = QStringView();
-    fs.filterHasPendingWs = false;
-    fs.filterPendingAtBol = false;
-}
-
 void UnifiedDirectiveEngine::settleFrameFilter(FrameState &fs)
 {
     if (fs.filterSpanStart >= 0) {
@@ -546,14 +592,33 @@ void UnifiedDirectiveEngine::settleFrameFilter(FrameState &fs)
     fs.filterCandidateIndex = -1;
 }
 
-void UnifiedDirectiveEngine::appendCodeToken(const UnifiedToken &token)
+inline int UnifiedDirectiveEngine::appendVisibleCodeToken(const UnifiedToken &token)
+{
+    const int idx = appendToken(token);
+    FrameState &fs = *mFrames.back();
+    if (!fs.filterHasPendingWs)
+        return idx;
+    if (!fs.filterPendingWs.isEmpty()) {
+        UnifiedToken &dst = mSession.tokens[idx];
+        QString merged(fs.filterPendingWs.toString());
+        merged.append(dst.leadingSpace);
+        dst.leadingSpace = mSession.tokenPool.storeSyntheticText(merged);
+    }
+    if (fs.filterPendingAtBol)
+        mSession.tokens[idx].atBol = true;
+    fs.filterPendingWs = QStringView();
+    fs.filterHasPendingWs = false;
+    fs.filterPendingAtBol = false;
+    return idx;
+}
+
+inline void UnifiedDirectiveEngine::appendCodeToken(const UnifiedToken &token)
 {
     FrameState &fs = *mFrames.back();
 
     if (fs.filterSpanStart >= 0) {
-        UnifiedToken raw = token;
-        raw.matchIndex = -1;
-        mSession.tokens.append(raw);
+        mSession.tokens.append(token);
+        mSession.tokens.last().matchIndex = -1;
         if (token.kind == Kind::Operator && token.text.size() == 1) {
             const QChar ch = token.text.at(0);
             if (ch == fs.filterOpenChar)
@@ -573,53 +638,60 @@ void UnifiedDirectiveEngine::appendCodeToken(const UnifiedToken &token)
                 && ((bracketCandidate && token.text == QLatin1String("["))
                     || (!bracketCandidate && token.text == QLatin1String("(")));
         if (opensSpan) {
-            if (bracketCandidate && !mUnmatchedBrackets.isEmpty()
-                    && mUnmatchedBrackets.last() == candidateIdx) {
-                mUnmatchedBrackets.removeLast();
+            if (bracketCandidate) {
+                if (!mUnmatchedBrackets.isEmpty() && mUnmatchedBrackets.last() == candidateIdx)
+                    mUnmatchedBrackets.removeLast();
+                fs.filterDepth = 2;
+            } else {
+                fs.filterDepth = 1;
             }
             fs.filterSpanStart = candidateIdx;
             fs.filterCandidateIndex = -1;
             fs.filterOpenChar = bracketCandidate ? QLatin1Char('[') : QLatin1Char('(');
             fs.filterCloseChar = bracketCandidate ? QLatin1Char(']') : QLatin1Char(')');
-            fs.filterDepth = bracketCandidate ? 1 : 0;
-            appendCodeToken(token);
+            mSession.tokens.append(token);
+            mSession.tokens.last().matchIndex = -1;
             return;
         }
         fs.filterCandidateIndex = -1;
     }
 
     if (token.kind == Kind::Operator && token.text == QLatin1String("[")) {
-        UnifiedToken vis = token;
-        applyPendingFilterWs(fs, vis);
-        const int idx = appendToken(vis);
-        fs.filterCandidateIndex = idx;
+        fs.filterCandidateIndex = appendVisibleCodeToken(token);
         fs.filterCandidateIsBracket = true;
         return;
     }
     if (token.kind == Kind::Identifier) {
-        if (token.text == QLatin1String("__extension__")) {
-            if (!fs.filterHasPendingWs) {
-                fs.filterPendingWs = token.leadingSpace;
-                fs.filterHasPendingWs = true;
-                fs.filterPendingAtBol = token.atBol;
+        bool isKw = false;
+        switch (token.text.size()) {
+        case 7:
+            isKw = token.text == QLatin1String("alignas")
+                    || token.text == QLatin1String("_Pragma");
+            break;
+        case 11:
+            isKw = token.text == QLatin1String("__attribute");
+            break;
+        case 13:
+            if (token.text == QLatin1String("__extension__")) {
+                if (!fs.filterHasPendingWs) {
+                    fs.filterPendingWs = token.leadingSpace;
+                    fs.filterHasPendingWs = true;
+                    fs.filterPendingAtBol = token.atBol;
+                }
+                return;
             }
-            return;
+            isKw = token.text == QLatin1String("__attribute__");
+            break;
+        default:
+            break;
         }
-        if (token.text == QLatin1String("__attribute__")
-                || token.text == QLatin1String("__attribute")
-                || token.text == QLatin1String("alignas")
-                || token.text == QLatin1String("_Pragma")) {
-            UnifiedToken vis = token;
-            applyPendingFilterWs(fs, vis);
-            const int idx = appendToken(vis);
-            fs.filterCandidateIndex = idx;
+        if (isKw) {
+            fs.filterCandidateIndex = appendVisibleCodeToken(token);
             fs.filterCandidateIsBracket = false;
             return;
         }
     }
-    UnifiedToken vis = token;
-    applyPendingFilterWs(fs, vis);
-    appendToken(vis);
+    appendVisibleCodeToken(token);
 }
 
 void UnifiedDirectiveEngine::finishTokenPairing()
@@ -641,19 +713,21 @@ void UnifiedDirectiveEngine::finishTokenPairing()
 void UnifiedDirectiveEngine::runActiveDefine(const QVector<UnifiedToken> &operands,
                                              const UnifiedToken &hashToken)
 {
-    if (operands.isEmpty())
+    QVector<UnifiedToken> kept;
+    filterDefineOperandTokens(operands, kept);
+    if (kept.isEmpty())
         return;
-    const QString name = operands.first().text.toString();
+    const QString name = kept.first().text.toString();
     int idx = 1;
     QString args;
-    if (idx < operands.size() && isOp(operands.at(idx), QLatin1String("("))
-            && operands.at(idx).leadingSpace.isEmpty()) {
+    if (idx < kept.size() && isOp(kept.at(idx), QLatin1String("("))
+            && kept.at(idx).leadingSpace.isEmpty()) {
         int depth = 0;
         int closeIdx = -1;
-        for (int i = idx; i < operands.size(); ++i) {
-            if (isOp(operands.at(i), QLatin1String("(")))
+        for (int i = idx; i < kept.size(); ++i) {
+            if (isOp(kept.at(i), QLatin1String("(")))
                 ++depth;
-            else if (isOp(operands.at(i), QLatin1String(")"))) {
+            else if (isOp(kept.at(i), QLatin1String(")"))) {
                 --depth;
                 if (depth == 0) {
                     closeIdx = i;
@@ -662,13 +736,13 @@ void UnifiedDirectiveEngine::runActiveDefine(const QVector<UnifiedToken> &operan
             }
         }
         if (closeIdx < 0)
-            closeIdx = operands.size() - 1;
-        args = concatTokenRangeArena(mSession.tokenPool, operands, idx, closeIdx + 1, true).toString();
+            closeIdx = kept.size() - 1;
+        args = concatTokenRangeArena(mSession.tokenPool, kept, idx, closeIdx + 1, true).toString();
         idx = closeIdx + 1;
     }
 
-    const QStringView valueView = concatTokenRangeArena(mSession.tokenPool, operands,
-                                                        idx, operands.size(), false);
+    const QStringView valueView = concatTokenRangeArena(mSession.tokenPool, kept,
+                                                        idx, kept.size(), false);
     const QString value = valueView.trimmed().toString();
 
     PParsedFile current = mSession.includeStack.back();
@@ -679,18 +753,18 @@ void UnifiedDirectiveEngine::runActiveDefine(const QVector<UnifiedToken> &operan
                             hashToken.pos);
 
     qsizetype dispLen = 8;
-    for (int i = 0; i < operands.size(); ++i) {
+    for (int i = 0; i < kept.size(); ++i) {
         if (i > 0)
-            dispLen += operands.at(i).leadingSpace.size();
-        dispLen += operands.at(i).text.size();
+            dispLen += kept.at(i).leadingSpace.size();
+        dispLen += kept.at(i).text.size();
     }
     QChar *dispBuf = mSession.tokenPool.allocate(dispLen);
     for (int k = 0; k < 8; ++k)
         dispBuf[k] = QLatin1Char("#define "[k]);
     qsizetype at = 8;
-    for (int i = 0; i < operands.size(); ++i) {
-        const QStringView ws = i > 0 ? operands.at(i).leadingSpace : QStringView();
-        const QStringView txt = operands.at(i).text;
+    for (int i = 0; i < kept.size(); ++i) {
+        const QStringView ws = i > 0 ? kept.at(i).leadingSpace : QStringView();
+        const QStringView txt = kept.at(i).text;
         if (!ws.isEmpty()) {
             std::memcpy(dispBuf + at, ws.data(), static_cast<size_t>(ws.size()) * sizeof(QChar));
             at += ws.size();
