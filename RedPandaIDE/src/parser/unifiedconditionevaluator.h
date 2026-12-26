@@ -33,12 +33,12 @@ public:
     bool evaluate(qlonglong &result);
     bool atEnd() const;
 
-    static bool supportsConditionBuiltin(CppCompilerType type, QStringView name);
-    static bool supportsBuiltinName(CppCompilerType type, QStringView name);
+    static bool isConditionOperatorSupported(CppCompilerType type, QStringView name);
+    static bool isBuiltinSupportedInHasBuiltin(CppCompilerType type, QStringView name);
 
 private:
-    bool parseNumber(QStringView text, qlonglong &result);
-    bool parseCharacter(QStringView text, qlonglong &result);
+    bool parseIntegerValue(QStringView text, qlonglong &result);
+    bool parseCharLiteralValue(QStringView text, qlonglong &result);
     bool parsePrimary(qlonglong &result, bool evaluate);
     bool parseUnary(qlonglong &result, bool evaluate);
     bool parseMul(qlonglong &result, bool evaluate);
@@ -53,18 +53,18 @@ private:
     bool parseLogicOr(qlonglong &result, bool evaluate);
     bool parseExpression(qlonglong &result, bool evaluate);
 
-    bool peek();
+    bool peekToken();
     template <int N>
-    bool consumeLatin(const char (&text)[N])
+    bool consumeSpelling(const char (&text)[N])
     {
-        if (!peek() || mLookahead->text != QLatin1String(text, N - 1))
+        if (!peekToken() || mPeekedToken->text != QLatin1String(text, N - 1))
             return false;
-        mLookahead = nullptr;
+        mPeekedToken = nullptr;
         return true;
     }
 
     UnifiedConditionTokenCursor *mInput;
-    const UnifiedToken *mLookahead = nullptr;
+    const UnifiedToken *mPeekedToken = nullptr;
 };
 
 #endif // UNIFIEDCONDITIONEVALUATOR_H

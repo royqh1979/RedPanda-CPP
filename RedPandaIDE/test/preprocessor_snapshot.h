@@ -22,7 +22,7 @@ struct TokenItem {
     QString fileName;
     int line = -1;
     int ch = -1;
-    int matchIndex = -1;
+    int matchingBracketIndex = -1;
     bool atBol = false;
     QString leadingWhitespace;
     BoundaryKind boundaryKind = BoundaryKind::None;

@@ -32,7 +32,7 @@ UnifiedToken makeToken(Kind kind, QStringView text, QStringView ws,
     token.kind = kind;
     token.text = text;
     token.fileName = fileName;
-    token.pos = SourcePosition{line, ch};
+    token.position = SourcePosition{line, ch};
     token.leadingSpace = ws;
     token.atBol = true;
     return token;
@@ -90,7 +90,7 @@ void TestUnifiedTokenModel::test_source_text_ownership()
         v = 1;
         return true;
     }, [](const QString &) { return 1; });
-    QVERIFY(p.preprocessUnified(session, QStringLiteral("/virtual/a.cpp")));
+    QVERIFY(p.preprocess(session, QStringLiteral("/virtual/a.cpp")));
 
     sourceLines[0] = QStringLiteral("xxxxxxxx");
     sourceLines.append(QStringLiteral("more lines"));
@@ -103,8 +103,8 @@ void TestUnifiedTokenModel::test_source_text_ownership()
     QCOMPARE(texts, QStringList({"int", "value", ";"}));
     const QVector<int> valueIdx = indicesOfText(session.tokens, QLatin1String("value"));
     QCOMPARE(valueIdx.size(), 1);
-    QCOMPARE(session.tokens.at(valueIdx.at(0)).pos.line, 0);
-    QCOMPARE(session.tokens.at(valueIdx.at(0)).pos.ch, 4);
+    QCOMPARE(session.tokens.at(valueIdx.at(0)).position.line, 0);
+    QCOMPARE(session.tokens.at(valueIdx.at(0)).position.ch, 4);
     QCOMPARE(session.tokens.at(valueIdx.at(0)).leadingSpace, QStringLiteral(" "));
 }
 
@@ -140,7 +140,7 @@ void TestUnifiedTokenModel::test_token_list_and_file_end()
 
     cursor.restore(start);
     QCOMPARE(cursor.index(), 0);
-    QCOMPARE(cursor.greaterConsumed(), 0);
+    QCOMPARE(cursor.gtHalfConsumed(), 0);
     QCOMPARE(tokens.size(), 3);
     cursor.restore(UnifiedTokenCursor::Checkpoint{-1, 0});
     QCOMPARE(cursor.current().kind, Kind::FileEnd);
@@ -169,7 +169,7 @@ void TestUnifiedTokenModel::test_cursor_consume_and_checkpoint()
 
     QVERIFY(!cursor.consume("wrong"));
     QCOMPARE(cursor.index(), 1);
-    QCOMPARE(cursor.greaterConsumed(), 0);
+    QCOMPARE(cursor.gtHalfConsumed(), 0);
     QVERIFY(cursor.consume(QStringView(QStringLiteral("+"))));
     QCOMPARE(cursor.index(), 2);
     QVERIFY(cursor.consume("1"));
@@ -199,21 +199,21 @@ void TestUnifiedTokenModel::test_greater_split_checkpoint_and_range()
     const UnifiedTokenCursor::Checkpoint initial = cursor.checkpoint();
     QVERIFY(cursor.consumeGreater());
     QCOMPARE(cursor.index(), gtIndex);
-    QCOMPARE(cursor.greaterConsumed(), 1);
+    QCOMPARE(cursor.gtHalfConsumed(), 1);
     QCOMPARE(cursor.currentText(), QStringLiteral(">"));
     QCOMPARE(cursor.current().text, QStringLiteral(">>"));
     cursor.restore(initial);
-    QCOMPARE(cursor.greaterConsumed(), 0);
+    QCOMPARE(cursor.gtHalfConsumed(), 0);
     QCOMPARE(cursor.currentText(), QStringLiteral(">>"));
 
     cursor.restore(initial);
     QVERIFY(cursor.consume(">"));
     QCOMPARE(cursor.index(), gtIndex);
-    QCOMPARE(cursor.greaterConsumed(), 1);
+    QCOMPARE(cursor.gtHalfConsumed(), 1);
     QCOMPARE(cursor.currentText(), QStringLiteral(">"));
     QVERIFY(cursor.consume(">"));
     QCOMPARE(cursor.index(), xIndex);
-    QCOMPARE(cursor.greaterConsumed(), 0);
+    QCOMPARE(cursor.gtHalfConsumed(), 0);
     QCOMPARE(cursor.currentText(), QStringLiteral("x"));
 
     UnifiedTokenRange range;
@@ -236,7 +236,7 @@ void TestUnifiedTokenModel::test_balanced_and_mismatched_pairs()
         v = 1;
         return true;
     }, [](const QString &) { return 1; });
-    QVERIFY(p.preprocessUnified(session, path));
+    QVERIFY(p.preprocess(session, path));
 
     const int openBrace = indicesOfText(session.tokens, QLatin1String("{")).constFirst();
     const int closeBrace = indicesOfText(session.tokens, QLatin1String("}")).constFirst();
@@ -244,17 +244,17 @@ void TestUnifiedTokenModel::test_balanced_and_mismatched_pairs()
     const int closeParen = indicesOfText(session.tokens, QLatin1String(")")).constFirst();
     const int openBrack = indicesOfText(session.tokens, QLatin1String("[")).constFirst();
     const int closeBrack = indicesOfText(session.tokens, QLatin1String("]")).constFirst();
-    QCOMPARE(session.tokens.at(openBrace).matchIndex, closeBrace);
-    QCOMPARE(session.tokens.at(closeBrace).matchIndex, openBrace);
-    QCOMPARE(session.tokens.at(openParen).matchIndex, closeParen);
-    QCOMPARE(session.tokens.at(closeParen).matchIndex, openParen);
-    QCOMPARE(session.tokens.at(openBrack).matchIndex, closeBrack);
-    QCOMPARE(session.tokens.at(closeBrack).matchIndex, openBrack);
+    QCOMPARE(session.tokens.at(openBrace).matchingBracketIndex, closeBrace);
+    QCOMPARE(session.tokens.at(closeBrace).matchingBracketIndex, openBrace);
+    QCOMPARE(session.tokens.at(openParen).matchingBracketIndex, closeParen);
+    QCOMPARE(session.tokens.at(closeParen).matchingBracketIndex, openParen);
+    QCOMPARE(session.tokens.at(openBrack).matchingBracketIndex, closeBrack);
+    QCOMPARE(session.tokens.at(closeBrack).matchingBracketIndex, openBrack);
 
     UnifiedTokenCursor cursor(session.tokens);
     cursor.restore(UnifiedTokenCursor::Checkpoint{openBrace, 0});
-    QCOMPARE(cursor.matchStatus(), UnifiedTokenCursor::MatchStatus::SameFile);
-    QCOMPARE(cursor.skipToMatch(), UnifiedTokenCursor::MatchStatus::SameFile);
+    QCOMPARE(cursor.matchScope(), UnifiedTokenCursor::MatchScope::SameFile);
+    QCOMPARE(cursor.skipToMatch(), UnifiedTokenCursor::MatchScope::SameFile);
     QCOMPARE(cursor.index(), closeBrace);
 
     CppPreprocessor p2;
@@ -264,14 +264,14 @@ void TestUnifiedTokenModel::test_balanced_and_mismatched_pairs()
         v = 1;
         return true;
     }, [](const QString &) { return 1; });
-    QVERIFY(p2.preprocessUnified(mismatchedSession, path));
+    QVERIFY(p2.preprocess(mismatchedSession, path));
     const QVector<int> braces = indicesOfText(mismatchedSession.tokens, QLatin1String("{"));
     const QVector<int> closesBrace = indicesOfText(mismatchedSession.tokens, QLatin1String("}"));
     const QVector<int> closesParen = indicesOfText(mismatchedSession.tokens, QLatin1String(")"));
     const QVector<int> closesBrack = indicesOfText(mismatchedSession.tokens, QLatin1String("]"));
-    QCOMPARE(mismatchedSession.tokens.at(braces.constFirst()).matchIndex, closesBrace.constFirst());
-    QCOMPARE(mismatchedSession.tokens.at(closesParen.constFirst()).matchIndex, -1);
-    QCOMPARE(mismatchedSession.tokens.at(closesBrack.constFirst()).matchIndex, -1);
+    QCOMPARE(mismatchedSession.tokens.at(braces.constFirst()).matchingBracketIndex, closesBrace.constFirst());
+    QCOMPARE(mismatchedSession.tokens.at(closesParen.constFirst()).matchingBracketIndex, -1);
+    QCOMPARE(mismatchedSession.tokens.at(closesBrack.constFirst()).matchingBracketIndex, -1);
 }
 
 void TestUnifiedTokenModel::test_unmatched_pairs_use_file_end()
@@ -284,28 +284,28 @@ void TestUnifiedTokenModel::test_unmatched_pairs_use_file_end()
         v = 1;
         return true;
     }, [](const QString &) { return 1; });
-    QVERIFY(p.preprocessUnified(session, path));
+    QVERIFY(p.preprocess(session, path));
     const int parenIndex = indicesOfText(session.tokens, QLatin1String("(")).constFirst();
     const int braceIndex = indicesOfText(session.tokens, QLatin1String("{")).constFirst();
     const int idIndex = indicesOfText(session.tokens, QLatin1String("if")).constFirst();
 
-    QCOMPARE(session.tokens.at(parenIndex).matchIndex, session.tokens.size());
-    QCOMPARE(session.tokens.at(braceIndex).matchIndex, session.tokens.size());
+    QCOMPARE(session.tokens.at(parenIndex).matchingBracketIndex, session.tokens.size());
+    QCOMPARE(session.tokens.at(braceIndex).matchingBracketIndex, session.tokens.size());
 
     UnifiedTokenCursor cursor(session.tokens);
     cursor.restore(UnifiedTokenCursor::Checkpoint{braceIndex, 0});
-    QCOMPARE(cursor.matchStatus(), UnifiedTokenCursor::MatchStatus::FileEnd);
-    QCOMPARE(cursor.skipToMatch(), UnifiedTokenCursor::MatchStatus::FileEnd);
+    QCOMPARE(cursor.matchScope(), UnifiedTokenCursor::MatchScope::FileEnd);
+    QCOMPARE(cursor.skipToMatch(), UnifiedTokenCursor::MatchScope::FileEnd);
     QCOMPARE(cursor.index(), session.tokens.size());
     QVERIFY(cursor.atEnd());
 
     cursor.restore(UnifiedTokenCursor::Checkpoint{parenIndex, 0});
-    QCOMPARE(cursor.skipToMatch(), UnifiedTokenCursor::MatchStatus::FileEnd);
+    QCOMPARE(cursor.skipToMatch(), UnifiedTokenCursor::MatchScope::FileEnd);
     QCOMPARE(cursor.index(), session.tokens.size());
 
     cursor.restore(UnifiedTokenCursor::Checkpoint{idIndex, 0});
-    QCOMPARE(cursor.matchStatus(), UnifiedTokenCursor::MatchStatus::Unmatched);
-    QCOMPARE(cursor.skipToMatch(), UnifiedTokenCursor::MatchStatus::Unmatched);
+    QCOMPARE(cursor.matchScope(), UnifiedTokenCursor::MatchScope::Unmatched);
+    QCOMPARE(cursor.skipToMatch(), UnifiedTokenCursor::MatchScope::Unmatched);
     QCOMPARE(cursor.index(), idIndex);
 
     const QString fn = QStringLiteral("/virtual/nb.cpp");
@@ -332,7 +332,7 @@ void TestUnifiedTokenModel::test_boundary_pairing_and_cursor_stop()
         CppPreprocessor p;
         p.addProjectFile(mainPath);
         CppPreprocessor::Session session;
-        QVERIFY(p.preprocessUnified(session, mainPath));
+        QVERIFY(p.preprocess(session, mainPath));
 
         const QVector<int> opens = indicesOfText(session.tokens, QLatin1String("{"));
         const QVector<int> closes = indicesOfText(session.tokens, QLatin1String("}"));
@@ -341,13 +341,13 @@ void TestUnifiedTokenModel::test_boundary_pairing_and_cursor_stop()
         const int openIdx = opens.constFirst();
         const int closeIdx = closes.constFirst();
         QVERIFY(closeIdx > openIdx);
-        QCOMPARE(session.tokens.at(openIdx).matchIndex, closeIdx);
-        QCOMPARE(session.tokens.at(closeIdx).matchIndex, openIdx);
+        QCOMPARE(session.tokens.at(openIdx).matchingBracketIndex, closeIdx);
+        QCOMPARE(session.tokens.at(closeIdx).matchingBracketIndex, openIdx);
 
         UnifiedTokenCursor cursor(session.tokens);
         cursor.restore(UnifiedTokenCursor::Checkpoint{openIdx, 0});
-        QCOMPARE(cursor.matchStatus(), UnifiedTokenCursor::MatchStatus::CrossFile);
-        QCOMPARE(cursor.skipToMatch(), UnifiedTokenCursor::MatchStatus::CrossFile);
+        QCOMPARE(cursor.matchScope(), UnifiedTokenCursor::MatchScope::CrossFile);
+        QCOMPARE(cursor.skipToMatch(), UnifiedTokenCursor::MatchScope::CrossFile);
         QVERIFY(cursor.isFileBoundaryToken());
 
         cursor.restore(UnifiedTokenCursor::Checkpoint{openIdx, 0});
@@ -360,19 +360,19 @@ void TestUnifiedTokenModel::test_boundary_pairing_and_cursor_stop()
         CppPreprocessor p;
         p.addProjectFile(mainPath);
         CppPreprocessor::Session session;
-        QVERIFY(p.preprocessUnified(session, mainPath));
+        QVERIFY(p.preprocess(session, mainPath));
 
         const QVector<int> opens = indicesOfText(session.tokens, QLatin1String("{"));
         QCOMPARE(opens.size(), 1);
         const int openIdx = opens.constFirst();
-        const int boundaryTarget = session.tokens.at(openIdx).matchIndex;
+        const int boundaryTarget = session.tokens.at(openIdx).matchingBracketIndex;
         QVERIFY(boundaryTarget < session.tokens.size());
         QCOMPARE(session.tokens.at(boundaryTarget).kind, Kind::FileBoundary);
 
         UnifiedTokenCursor cursor(session.tokens);
         cursor.restore(UnifiedTokenCursor::Checkpoint{openIdx, 0});
-        QCOMPARE(cursor.matchStatus(), UnifiedTokenCursor::MatchStatus::FileEnd);
-        QCOMPARE(cursor.skipToMatch(), UnifiedTokenCursor::MatchStatus::FileEnd);
+        QCOMPARE(cursor.matchScope(), UnifiedTokenCursor::MatchScope::FileEnd);
+        QCOMPARE(cursor.skipToMatch(), UnifiedTokenCursor::MatchScope::FileEnd);
         QVERIFY(cursor.isFileBoundaryToken());
     }
 }
@@ -389,7 +389,7 @@ void TestUnifiedTokenModel::test_boundary_metadata_and_whitespace_uniqueness()
     CppPreprocessor p;
     p.addProjectFile(mainPath);
     CppPreprocessor::Session session;
-    QVERIFY(p.preprocessUnified(session, mainPath));
+    QVERIFY(p.preprocess(session, mainPath));
 
     int enterIdx = -1;
     int returnIdx = -1;
@@ -402,9 +402,9 @@ void TestUnifiedTokenModel::test_boundary_metadata_and_whitespace_uniqueness()
     QVERIFY(normalIdx >= 0);
     for (int i = 0; i < session.tokens.size(); ++i) {
         const UnifiedToken &t = session.tokens.at(i);
-        if (t.kind == Kind::FileBoundary && t.fileName == childPath && t.pos.line == 0)
+        if (t.kind == Kind::FileBoundary && t.fileName == childPath && t.position.line == 0)
             enterIdx = i;
-        if (t.kind == Kind::FileBoundary && t.fileName == mainPath && t.pos.line > 0 && i > normalIdx)
+        if (t.kind == Kind::FileBoundary && t.fileName == mainPath && t.position.line > 0 && i > normalIdx)
             returnIdx = i;
     }
     QVERIFY(enterIdx >= 0);

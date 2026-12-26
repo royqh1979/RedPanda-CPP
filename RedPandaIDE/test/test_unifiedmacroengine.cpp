@@ -115,7 +115,7 @@ QStringList dumpUnifiedRepl(const UnifiedReplacementList &entries)
             result.append(QStringLiteral("arg%1%2%3:%4")
                           .arg(entry.stringize ? QStringLiteral("#") : QString())
                           .arg(entry.pasteBefore ? QStringLiteral("##") : QString())
-                          .arg(entry.whitespaceBefore.isEmpty() ? QString() : QStringLiteral("+"))
+                          .arg(entry.leadingSpace.isEmpty() ? QString() : QStringLiteral("+"))
                           .arg(entry.argumentIndex));
         }
     }
@@ -224,8 +224,8 @@ void TestUnifiedMacroEngine::test_object_replacement_reuse_positions_and_paint()
     expectTokens(twice, QStringLiteral("a+b  a+b"));
     QCOMPARE(twice.at(0).leadingSpace, QStringView());
     QCOMPARE(twice.at(3).leadingSpace, QStringView(QStringLiteral("  ")));
-    QVERIFY(twice.at(0).pos.ch != twice.at(3).pos.ch);
-    QCOMPARE(twice.at(3).pos.ch, 5);
+    QVERIFY(twice.at(0).position.ch != twice.at(3).position.ch);
+    QCOMPARE(twice.at(3).position.ch, 5);
     QCOMPARE(twice.at(0).fileName, QStringLiteral("/virtual/macro_input.cpp"));
 
     expectTokens(engine.expandTokens(lexLine(QStringLiteral("PAIR"))),
@@ -353,7 +353,7 @@ void TestUnifiedMacroEngine::test_multiline_invocation()
                                                     QStringLiteral("int b;")});
     QVector<UnifiedToken> callInput;
     for (const UnifiedToken &t : all) {
-        if (t.pos.line >= 2)
+        if (t.position.line >= 2)
             break;
         callInput.append(t);
     }
@@ -361,8 +361,8 @@ void TestUnifiedMacroEngine::test_multiline_invocation()
     expectTokens(out, QStringLiteral("int a = 2+1;"));
     int prevLine = 0;
     for (const UnifiedToken &t : out) {
-        QVERIFY(t.pos.line >= prevLine && t.pos.line <= 2);
-        prevLine = t.pos.line;
+        QVERIFY(t.position.line >= prevLine && t.position.line <= 2);
+        prevLine = t.position.line;
     }
 }
 
@@ -643,7 +643,7 @@ void TestUnifiedMacroEngine::test_precomputed_hash_index_lookup()
     QVector<UnifiedToken> input = lexLine(QStringLiteral("BASE TWICE(BASE) missing"));
     for (const UnifiedToken &t : input) {
         if (t.kind == CppTokenizer::TokenKind::Identifier)
-            QCOMPARE(t.hash, unifiedIdentifierHash(t.text));
+            QCOMPARE(t.identifierHash, hashIdentifierText(t.text));
     }
 
     bool callbackUsed = false;
@@ -753,13 +753,13 @@ void TestUnifiedMacroEngine::test_condition_builtins()
     const CppCompilerTypeType gcc = CppCompilerType::GCC;
     const CppCompilerTypeType clang = CppCompilerType::Clang;
 
-    QVERIFY(UnifiedConditionEvaluator::supportsConditionBuiltin(gcc, QStringLiteral("__has_builtin")));
-    QVERIFY(UnifiedConditionEvaluator::supportsConditionBuiltin(gcc, QStringLiteral("__has_include")));
-    QVERIFY(UnifiedConditionEvaluator::supportsConditionBuiltin(gcc, QStringLiteral("__has_include_next")));
-    QVERIFY(!UnifiedConditionEvaluator::supportsConditionBuiltin(gcc, QStringLiteral("__has_feature")));
-    QVERIFY(!UnifiedConditionEvaluator::supportsConditionBuiltin(gcc, QStringLiteral("__building_module")));
-    QVERIFY(UnifiedConditionEvaluator::supportsConditionBuiltin(clang, QStringLiteral("__has_feature")));
-    QVERIFY(UnifiedConditionEvaluator::supportsConditionBuiltin(clang, QStringLiteral("__building_module")));
+    QVERIFY(UnifiedConditionEvaluator::isConditionOperatorSupported(gcc, QStringLiteral("__has_builtin")));
+    QVERIFY(UnifiedConditionEvaluator::isConditionOperatorSupported(gcc, QStringLiteral("__has_include")));
+    QVERIFY(UnifiedConditionEvaluator::isConditionOperatorSupported(gcc, QStringLiteral("__has_include_next")));
+    QVERIFY(!UnifiedConditionEvaluator::isConditionOperatorSupported(gcc, QStringLiteral("__has_feature")));
+    QVERIFY(!UnifiedConditionEvaluator::isConditionOperatorSupported(gcc, QStringLiteral("__building_module")));
+    QVERIFY(UnifiedConditionEvaluator::isConditionOperatorSupported(clang, QStringLiteral("__has_feature")));
+    QVERIFY(UnifiedConditionEvaluator::isConditionOperatorSupported(clang, QStringLiteral("__building_module")));
 
     const QStringList gccBuiltins{
         QStringLiteral("__is_aggregate"), QStringLiteral("__has_unique_object_representations"),
@@ -774,14 +774,14 @@ void TestUnifiedMacroEngine::test_condition_builtins()
         QStringLiteral("__remove_cv"), QStringLiteral("__remove_cv_t")
     };
     for (const QString &name : gccBuiltins) {
-        QVERIFY(UnifiedConditionEvaluator::supportsBuiltinName(gcc, name));
-        QVERIFY(UnifiedConditionEvaluator::supportsBuiltinName(clang, name));
+        QVERIFY(UnifiedConditionEvaluator::isBuiltinSupportedInHasBuiltin(gcc, name));
+        QVERIFY(UnifiedConditionEvaluator::isBuiltinSupportedInHasBuiltin(clang, name));
     }
     for (const QString &name : clangExtra) {
-        QVERIFY(!UnifiedConditionEvaluator::supportsBuiltinName(gcc, name));
-        QVERIFY(UnifiedConditionEvaluator::supportsBuiltinName(clang, name));
+        QVERIFY(!UnifiedConditionEvaluator::isBuiltinSupportedInHasBuiltin(gcc, name));
+        QVERIFY(UnifiedConditionEvaluator::isBuiltinSupportedInHasBuiltin(clang, name));
     }
-    QVERIFY(!UnifiedConditionEvaluator::supportsBuiltinName(clang, QStringLiteral("__has_cpp_attribute")));
+    QVERIFY(!UnifiedConditionEvaluator::isBuiltinSupportedInHasBuiltin(clang, QStringLiteral("__has_cpp_attribute")));
     UnifiedMacroEngine engine = makeEngine({});
     engine.setCompilerType(gcc);
     expectTokens(engine.expandConditionTokens(lexLine(QStringLiteral("__has_builtin(__is_aggregate)"))),

@@ -49,8 +49,8 @@ void expectTokens(const QStringList &lines, SourcePosition start,
         const E &e = expected.at(i);
         QCOMPARE(t.kind, e.kind);
         QCOMPARE(t.text.toString(), e.text);
-        QCOMPARE(t.pos.line, e.line);
-        QCOMPARE(t.pos.ch, e.ch);
+        QCOMPARE(t.position.line, e.line);
+        QCOMPARE(t.position.ch, e.ch);
         QCOMPARE(logicalLines.at(i), e.logLine);
         QCOMPARE(t.leadingSpace.toString(), e.ws);
         QCOMPARE(t.atBol, e.bol);
@@ -60,7 +60,7 @@ void expectTokens(const QStringList &lines, SourcePosition start,
     QCOMPARE(cursor.nextToken() != nullptr, false);
     QCOMPARE(cursor.nextToken() != nullptr, false);
     if (expectedEof.line >= 0)
-        QCOMPARE(cursor.position(), expectedEof);
+        QCOMPARE(cursor.physicalPosition(), expectedEof);
 }
 
 QString deseretChar()
@@ -417,7 +417,7 @@ void TestUnifiedSourceCursor::test_sharp_tokens()
     const UnifiedToken *first = cursor.nextToken();
     QVERIFY(first != nullptr);
     QCOMPARE(first->text.toString(), peekText);
-    QCOMPARE(first->pos.ch, 2);
+    QCOMPARE(first->position.ch, 2);
     const UnifiedToken *secondPeek = cursor.peekToken();
     QVERIFY(secondPeek != nullptr);
     QCOMPARE(secondPeek->text, QStringLiteral("##"));
@@ -669,7 +669,7 @@ void TestUnifiedSourceCursor::test_skip_logical_line_peek_and_idempotent()
     const UnifiedToken *t1 = cursor.nextToken();
     QVERIFY(t1 != nullptr);
     QCOMPARE(t1->text.toString(), QStringLiteral("int"));
-    QCOMPARE(t1->pos.line, 1);
+    QCOMPARE(t1->position.line, 1);
 
     // Peeked token on current logical line is skipped past; cursor already beyond it.
     const QStringList lines2{QStringLiteral("a b"), QStringLiteral("c d")};
@@ -679,7 +679,7 @@ void TestUnifiedSourceCursor::test_skip_logical_line_peek_and_idempotent()
     const UnifiedToken *cToken = c2.nextToken();
     QVERIFY(cToken != nullptr);
     QCOMPARE(cToken->text.toString(), QStringLiteral("c"));
-    QCOMPARE(cToken->pos.line, 1);
+    QCOMPARE(cToken->position.line, 1);
 
     // Peeked token already on next logical line is preserved without being dropped or duplicated.
     const QStringList lines3{QStringLiteral("x"), QStringLiteral("y z")};
@@ -692,7 +692,7 @@ void TestUnifiedSourceCursor::test_skip_logical_line_peek_and_idempotent()
     const UnifiedToken *gotY = c3.nextToken();
     QVERIFY(gotY != nullptr);
     QCOMPARE(gotY->text.toString(), QStringLiteral("y"));
-    QCOMPARE(gotY->pos.line, 1);
+    QCOMPARE(gotY->position.line, 1);
 }
 
 void TestUnifiedSourceCursor::test_multiline_comment_keeps_logical_line()
@@ -712,12 +712,12 @@ void TestUnifiedSourceCursor::test_multiline_comment_keeps_logical_line()
         const UnifiedToken *val = c.nextToken();
         QVERIFY(val != nullptr);
         QCOMPARE(val->text.toString(), QStringLiteral("42"));
-        QCOMPARE(val->pos.line, 1); // physical position preserved
+        QCOMPARE(val->position.line, 1); // physical position preserved
         QCOMPARE(c.lastTokenLogicalLine(), 0);
         const UnifiedToken *after = c.nextToken();
         QVERIFY(after != nullptr);
         QCOMPARE(after->text.toString(), QStringLiteral("int"));
-        QCOMPARE(after->pos.line, 2);
+        QCOMPARE(after->position.line, 2);
         QCOMPARE(c.lastTokenLogicalLine(), 2);
         QVERIFY(after->atBol);
     }
@@ -751,5 +751,5 @@ void TestUnifiedSourceCursor::test_stop_requested()
     QVERIFY(cursor.peekToken() == nullptr);
     QVERIFY(cursor.nextToken() == nullptr);
     QVERIFY(cursor.stopped());
-    QCOMPARE(cursor.position(), start);
+    QCOMPARE(cursor.physicalPosition(), start);
 }

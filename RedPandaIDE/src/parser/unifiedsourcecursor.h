@@ -35,7 +35,7 @@ public:
 
     UnifiedSourceCursor(SourceManager &syntheticTexts, const QStringList &lines, const QString &fileName,
                         SourcePosition start = SourcePosition{0, 0},
-                        StopRequestedHandler stopRequested = {}, bool directiveHeads = false);
+                        StopRequestedHandler stopRequested = {}, bool mergeDirectiveHeadTokens = false);
     UnifiedSourceCursor(const UnifiedSourceCursor &) = delete;
     UnifiedSourceCursor &operator=(const UnifiedSourceCursor &) = delete;
 
@@ -43,7 +43,7 @@ public:
     const UnifiedToken *peekToken();
     bool skipToBranchDirective();
     void skipRestOfLogicalLine(int logicalLine);
-    SourcePosition position() const;
+    SourcePosition physicalPosition() const;
     bool stopped() const;
     int lastTokenLogicalLine() const { return mLastTokenLogicalLine; }
 
@@ -93,7 +93,7 @@ private:
     const QStringList *mLines;
     QString mFileName;
     StopRequestedHandler mStopRequested;
-    bool mDirectiveHeads = false;
+    bool mMergeDirectiveHeadTokens = false;
 
     int mLine = 0;
     int mCol = 0;

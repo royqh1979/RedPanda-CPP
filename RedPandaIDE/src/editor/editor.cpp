@@ -1149,7 +1149,7 @@ void Editor::prepareHighlightTokens(
     QVector<PStatement> statements(tokens.size());
     bool useTrace = mParser && mParser->enabled() && !mParser->parsing()
             && highlightSyntaxer->language() == QSynedit::ProgrammingLanguage::CPP
-            && mParser->isLineVisible(mFilename, line)
+            && mParser->isLineInActiveBranch(mFilename, line)
             && !mParser->isIncludeLine(lineText(line));
     if (useTrace) {
         QVector<CppExpressionInputToken> input;
@@ -1242,7 +1242,7 @@ void Editor::prepareHighlightToken(
 
     if (mParser) {
         // ifdef lines
-        if (!mParser->isLineVisible(mFilename, line)) {
+        if (!mParser->isLineInActiveBranch(mFilename, line)) {
             background = highlightSyntaxer->commentAttribute()->background();
             if (tokenType != QSynedit::TokenType::Space)
                 foreground = highlightSyntaxer->commentAttribute()->foreground();

@@ -113,7 +113,7 @@ public:
     static void resetApplicationExitFlagForTest();
 #endif
     bool isFileParsedInContext(const QString &fileName, const QString &contextFileName) const;
-    bool isLineVisible(const QString& fileName, int line) const;
+    bool isLineInActiveBranch(const QString& fileName, int line) const;
     bool isIncludeLine(const QString &line) const;
     bool isIncludeNextLine(const QString &line) const;
     bool isProjectHeaderFile(const QString& fileName) const;
@@ -173,10 +173,10 @@ private:
     void invalidateSingleFile(const QString& fileName);
     void removeStatementsInFile(
             const QString &fileName,
-            const QHash<QString, PParsedFileInfo> &previousFileInfos = {},
+            const QHash<QString, PParsedFileInfo> &baselineFileInfos = {},
             const QSet<QString> *preservedFiles = nullptr);
     void cleanStatementsForBatch(const QString &fileName,
-                                       const QHash<QString, PParsedFileInfo> &previousFileInfos,
+                                       const QHash<QString, PParsedFileInfo> &baselineFileInfos,
                                        const QSet<QString> &processedFiles,
                                        const QSet<QString> &replayedFiles);
     void invalidateOutsideBoundaryFiles(const QString &fileName);

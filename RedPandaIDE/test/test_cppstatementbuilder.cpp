@@ -1413,7 +1413,7 @@ void TestCppStatementBuilder::test_template_forward_declaration_with_default_arg
 
     CppTokenizer relocated;
     relocated.tokenize({"template<typename T, typename D = default_delete<T>> class unique_ptr;"});
-    relocated.relocateTokens("/tmp/relocated.h", {10, 0});
+    relocated.rebaseTokenPositions("/tmp/relocated.h", {10, 0});
     QVector<UnifiedToken> unifiedViews = toUnifiedTokenViews(relocated.tokens());
     UnifiedTokenCursor cursor(unifiedViews);
     CppDeclarationParser parser(cursor);

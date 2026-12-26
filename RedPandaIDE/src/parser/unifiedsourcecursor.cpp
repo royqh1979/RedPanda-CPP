@@ -83,12 +83,12 @@ private:
 
 UnifiedSourceCursor::UnifiedSourceCursor(SourceManager &syntheticTexts, const QStringList &lines,
                                          const QString &fileName, SourcePosition start,
-                                         StopRequestedHandler stopRequested, bool directiveHeads)
+                                         StopRequestedHandler stopRequested, bool mergeDirectiveHeadTokens)
     : mSources(&syntheticTexts),
       mLines(&lines),
       mFileName(fileName),
       mStopRequested(std::move(stopRequested)),
-      mDirectiveHeads(directiveHeads),
+      mMergeDirectiveHeadTokens(mergeDirectiveHeadTokens),
       mLine(start.line),
       mCol(start.ch),
       mLogicalLine(start.line)
@@ -192,7 +192,7 @@ void UnifiedSourceCursor::skipRestOfLogicalLine(int logicalLine)
     }
 }
 
-SourcePosition UnifiedSourceCursor::position() const
+SourcePosition UnifiedSourceCursor::physicalPosition() const
 {
     return SourcePosition{mLine, mCol};
 }
@@ -232,7 +232,7 @@ bool UnifiedSourceCursor::nextTokenImpl()
         return scanStringOrCharLiteral(quoteOffset, ts);
 
     const QString &line = (*mLines)[mLine];
-    if (mDirectiveHeads && line.at(mCol) == QLatin1Char('#') && ts.logicalLine != mLastTokenLogicalLine)
+    if (mMergeDirectiveHeadTokens && line.at(mCol) == QLatin1Char('#') && ts.logicalLine != mLastTokenLogicalLine)
         return scanDirectiveHead(ts);
     if (cppIdStartCodePointLen(line.constData() + mCol) > 0)
         return scanIdentifier(ts);
@@ -975,12 +975,12 @@ bool UnifiedSourceCursor::finishToken(CppTokenizer::TokenKind kind,
     mCurrentToken.kind = kind;
     mCurrentToken.text = spelling;
     mCurrentToken.fileName = mFileName;
-    mCurrentToken.pos = ts.position;
+    mCurrentToken.position = ts.position;
     mCurrentToken.leadingSpace = ts.leadingSpace;
     mCurrentToken.atBol = ts.logicalLine != mLastTokenLogicalLine;
-    mCurrentToken.matchIndex = -1;
+    mCurrentToken.matchingBracketIndex = -1;
     mCurrentToken.noExpand = false;
-    mCurrentToken.hash = kind == CppTokenizer::TokenKind::Identifier ? unifiedIdentifierHash(spelling) : 0;
+    mCurrentToken.identifierHash = kind == CppTokenizer::TokenKind::Identifier ? hashIdentifierText(spelling) : 0;
     mLastTokenLogicalLine = ts.logicalLine;
     return true;
 }

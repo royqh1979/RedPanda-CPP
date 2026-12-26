@@ -447,12 +447,12 @@ void TestCppParserStandardLibrary::test_standard_library_nested_include_guard_vi
     QCOMPARE(mParser->preprocessorEventCountsForTest(stringFile).scan, 1);
     int guardLine = includeGuardDefineLine(stringFile);
     QVERIFY(guardLine >= 0);
-    QVERIFY(mParser->isLineVisible(stringFile, guardLine));
+    QVERIFY(mParser->isLineInActiveBranch(stringFile, guardLine));
 
     CppParser::parseFileBlocking(mParser, bitsStdcpp, main);
-    QVERIFY(mParser->isLineVisible(stringFile, guardLine));
+    QVERIFY(mParser->isLineInActiveBranch(stringFile, guardLine));
     CppParser::parseFileBlocking(mParser, stringFile, main);
-    QVERIFY(mParser->isLineVisible(stringFile, guardLine));
+    QVERIFY(mParser->isLineInActiveBranch(stringFile, guardLine));
 }
 
 void TestCppParserStandardLibrary::test_standard_library_direct_c_header_context()
@@ -475,7 +475,7 @@ void TestCppParserStandardLibrary::test_standard_library_direct_c_header_context
     const int guardDefineLine = includeGuardDefineLine(stdioFile);
     if (guardDefineLine >= 0) {
         QVERIFY(stdioInfo->includeProtected());
-        QVERIFY(mParser->isLineVisible(stdioFile, guardDefineLine));
+        QVERIFY(mParser->isLineInActiveBranch(stdioFile, guardDefineLine));
     }
 
     QFile source(stdioFile);
@@ -499,7 +499,7 @@ void TestCppParserStandardLibrary::test_standard_library_direct_c_header_context
     for (const UnifiedToken &token : mParser->unifiedTokensForTest()) {
         if (token.fileName == stdioFile && token.kind != CppTokenizer::TokenKind::FileBoundary
                 && token.kind != CppTokenizer::TokenKind::FileEnd) {
-            tokenLines.insert(token.pos.line);
+            tokenLines.insert(token.position.line);
         }
     }
     for (int line = structLine; line <= structEndLine; ++line) {
@@ -507,7 +507,7 @@ void TestCppParserStandardLibrary::test_standard_library_direct_c_header_context
         if (sourceLine.isEmpty() || sourceLine.startsWith('#'))
             continue;
         QByteArray message = QString("%1:%2").arg(stdioFile).arg(line).toUtf8();
-        QVERIFY2(mParser->isLineVisible(stdioFile, line) == tokenLines.contains(line),
+        QVERIFY2(mParser->isLineInActiveBranch(stdioFile, line) == tokenLines.contains(line),
                  message.constData());
     }
 }
@@ -572,10 +572,10 @@ void TestCppParserStandardLibrary::test_standard_library_header_guard_context_vi
     if (headerName == "stdarg.h") {
         // GCC's wrapper includes the next stdarg.h first, which defines
         // _STDARG_H and makes this wrapper's guarded body inactive.
-        QVERIFY(!mParser->isLineVisible(headerFile, guardDefineLine));
+        QVERIFY(!mParser->isLineInActiveBranch(headerFile, guardDefineLine));
         return;
     }
-    QVERIFY2(mParser->isLineVisible(headerFile, guardDefineLine), headerName.constData());
+    QVERIFY2(mParser->isLineInActiveBranch(headerFile, guardDefineLine), headerName.constData());
     if (info->includeProtected())
         QCOMPARE(mParser->preprocessorEventCountsForTest(headerFile).scan, 1);
 }
@@ -1639,7 +1639,7 @@ void TestCppParserStandardLibrary::test_standard_library_algorithm_eval_profile(
         }
         CppTokenizer tokenizer;
         tokenizer.tokenize({expressionText});
-        tokenizer.relocateTokens(main, SourcePosition{line, expressionStart});
+        tokenizer.rebaseTokenPositions(main, SourcePosition{line, expressionStart});
         EvalResult result = evaluator.evaluate(tokenizer, scope, &evaluation);
         qWarning() << "STDLIB_ALGORITHM_EVAL" << test.name
                    << timer.nsecsElapsed() - started << result.isValid() << result.type.toString();
@@ -2242,7 +2242,7 @@ void TestCppParserStandardLibrary::test_standard_library_extension_token_audit()
         Entry &entry = entries[token.text.toString()];
         ++entry.count;
         if (entry.sample.isEmpty())
-            entry.sample = QString("%1:%2").arg(token.fileName).arg(token.pos.line + 1);
+            entry.sample = QString("%1:%2").arg(token.fileName).arg(token.position.line + 1);
     }
 
     QFile output(outputPath);

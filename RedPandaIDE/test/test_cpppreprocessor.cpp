@@ -73,7 +73,7 @@ void TestCppPreprocessor::test_macro_replace_1()
     CppPreprocessor preprocessor;
     CppPreprocessor::Session preprocessorSession;
     QFileInfo info("resources/preprocessor-macros-1.cpp");
-    const bool batch_ok = preprocessor.preprocessUnified(preprocessorSession, info.absoluteFilePath());
+    const bool batch_ok = preprocessor.preprocess(preprocessorSession, info.absoluteFilePath());
     QVERIFY(batch_ok);
     QStringList expectedLines;
     for (const QString &line : readFileToLines("resources/preprocessor-macros-1-result.cpp")) {
@@ -131,7 +131,7 @@ void TestCppPreprocessor::test_macro_replace_6()
     CppPreprocessor preprocessor;
     CppPreprocessor::Session preprocessorSession;
     QFileInfo info("resources/preprocessor-macros-2.cpp");
-    const bool batch_ok = preprocessor.preprocessUnified(preprocessorSession, info.absoluteFilePath());
+    const bool batch_ok = preprocessor.preprocess(preprocessorSession, info.absoluteFilePath());
     QVERIFY(batch_ok);
     QStringList expectedLines;
     for (const QString &line : readFileToLines("resources/preprocessor-macros-2-result.cpp")) {
@@ -148,7 +148,7 @@ void TestCppPreprocessor::test_macro_replace_7()
     CppPreprocessor preprocessor;
     CppPreprocessor::Session preprocessorSession;
     QFileInfo info("resources/preprocessor-macros-3.cpp");
-    const bool batch_ok = preprocessor.preprocessUnified(preprocessorSession, info.absoluteFilePath());
+    const bool batch_ok = preprocessor.preprocess(preprocessorSession, info.absoluteFilePath());
     QVERIFY(batch_ok);
     QStringList expectedLines;
     for (const QString &line : readFileToLines("resources/preprocessor-macros-3-result.cpp")) {
@@ -165,7 +165,7 @@ void TestCppPreprocessor::test_macro_replace_8()
     CppPreprocessor preprocessor;
     CppPreprocessor::Session preprocessorSession;
     QFileInfo info("resources/preprocessor-macros-4.cpp");
-    const bool batch_ok = preprocessor.preprocessUnified(preprocessorSession, info.absoluteFilePath());
+    const bool batch_ok = preprocessor.preprocess(preprocessorSession, info.absoluteFilePath());
     QVERIFY(batch_ok);
     QStringList expectedLines;
     for (const QString &line : readFileToLines("resources/preprocessor-macros-4-result.cpp")) {
@@ -456,7 +456,7 @@ PreprocessorTest::PreprocessSnapshot TestCppPreprocessor::preprocessContent(
         out = lines;
         return true;
     }, [](const QString &) { return 1; });
-    const bool batch_ok = p.preprocessUnified(session, "/virtual/main.cpp");
+    const bool batch_ok = p.preprocess(session, "/virtual/main.cpp");
     return batch_ok ? PreprocessorTest::fromUnifiedBatch(session.tokens)
                  : PreprocessorTest::PreprocessSnapshot();
 }
@@ -757,16 +757,16 @@ void TestCppPreprocessor::test_nested_branches()
                  "int l15;"}));
     PParsedFileInfo fileInfo = p.findFileInfo("/virtual/main.cpp");
     QVERIFY(fileInfo);
-    QVERIFY(fileInfo->isLineVisible(3));
-    QVERIFY(!fileInfo->isLineVisible(6));
-    QVERIFY(!fileInfo->isLineVisible(7));
+    QVERIFY(fileInfo->isLineInActiveBranch(3));
+    QVERIFY(!fileInfo->isLineInActiveBranch(6));
+    QVERIFY(!fileInfo->isLineInActiveBranch(7));
     // Regression: the visibility restore point was once recorded one
     // line early after #else/#elif, so the last content line of a false
     // branch was reported visible (the branch map is what the editor
     // uses to gray out inactive code).
-    QVERIFY(fileInfo->isLineVisible(8));
-    QVERIFY(fileInfo->isLineVisible(9));
-    QVERIFY(fileInfo->isLineVisible(15));
+    QVERIFY(fileInfo->isLineInActiveBranch(8));
+    QVERIFY(fileInfo->isLineInActiveBranch(9));
+    QVERIFY(fileInfo->isLineInActiveBranch(15));
 }
 
 void TestCppPreprocessor::test_define_in_false_branch()
@@ -1085,7 +1085,7 @@ void TestCppPreprocessor::test_conditional1_resource()
         CppPreprocessor p;
         CppPreprocessor::Session pSession;
         p.addHardDefineByLine(cplusplusDefine);
-        const bool batch_ok = p.preprocessUnified(pSession, absPath);
+        const bool batch_ok = p.preprocess(pSession, absPath);
         QVERIFY(batch_ok);
         PreprocessorTest::PreprocessSnapshot result = PreprocessorTest::fromUnifiedBatch(pSession.tokens);
         for (PreprocessorTest::TokenItem &t : result.tokens)

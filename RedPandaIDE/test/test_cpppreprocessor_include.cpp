@@ -83,7 +83,7 @@ QString TestCppPreprocessorInclude::scenarioPath(const QString &name)
 PreprocessorTest::TokenSnapshot TestCppPreprocessorInclude::runUnifiedTokens(
         CppPreprocessor &p, CppPreprocessor::Session &session, const QString &fileName)
 {
-    if (!p.preprocessUnified(session, fileName))
+    if (!p.preprocess(session, fileName))
         return PreprocessorTest::TokenSnapshot();
     return PreprocessorTest::fromUnifiedBatch(session.tokens).tokens;
 }
@@ -233,7 +233,7 @@ void TestCppPreprocessorInclude::test_nested_include_guard_visibility()
     QVERIFY(innerInfo->includeProtected());
     QCOMPARE(p.eventCounts(outer).scan, 1);
     QCOMPARE(p.eventCounts(inner).scan, 1);
-    QVERIFY(innerInfo->isLineVisible(2));
+    QVERIFY(innerInfo->isLineInActiveBranch(2));
 }
 
 void TestCppPreprocessorInclude::test_nested_false_guard_does_not_block_outer_guard()
@@ -270,7 +270,7 @@ void TestCppPreprocessorInclude::test_nested_false_guard_does_not_block_outer_gu
     QVERIFY(outerInfo);
     QVERIFY(outerInfo->includeProtected());
     QCOMPARE(p.eventCounts(outer).scan, 1);
-    QVERIFY(outerInfo->isLineVisible(1));
+    QVERIFY(outerInfo->isLineInActiveBranch(1));
 }
 
 void TestCppPreprocessorInclude::test_pragma_once()
@@ -458,9 +458,9 @@ void TestCppPreprocessorInclude::test_unguarded_recursive_include_visibility()
     QCOMPARE(countTokens(tokens_pSession, {"int", "inner", ";"}), 1);
     PParsedFileInfo info = p.findFileInfo(header);
     QVERIFY(info);
-    QVERIFY(info->isLineVisible(2));
-    QVERIFY(info->isLineVisible(3));
-    QVERIFY(!info->isLineVisible(5));
+    QVERIFY(info->isLineInActiveBranch(2));
+    QVERIFY(info->isLineInActiveBranch(3));
+    QVERIFY(!info->isLineInActiveBranch(5));
 }
 
 void TestCppPreprocessorInclude::test_include_nonexistent()
@@ -1743,7 +1743,7 @@ void TestCppPreprocessorInclude::test_protected_include_cycle_stops()
     QCOMPARE(p.eventCounts(a).scan, 1);
     PParsedFileInfo aInfo = p.findFileInfo(a);
     QVERIFY(aInfo);
-    QVERIFY(aInfo->isLineVisible(3));
+    QVERIFY(aInfo->isLineInActiveBranch(3));
 }
 
 void TestCppPreprocessorInclude::test_replayed_subtree_marks_pragma_once_file_processed()

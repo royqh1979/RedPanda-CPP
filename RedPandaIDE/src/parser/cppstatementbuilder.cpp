@@ -1020,10 +1020,10 @@ PStatement CppStatementBuilder::createStatement(const DeclarationInfo &declarati
                     CppTokenizer::Token t;
                     t.kind = u.kind;
                     t.text = u.text.toString();
-                    t.position = u.pos;
+                    t.position = u.position;
                     t.fileName = u.fileName;
-                    t.matchIndex = (u.matchIndex >= sliceStart && u.matchIndex < sliceEnd)
-                            ? (u.matchIndex - sliceStart) : -1;
+                    t.matchingBracketIndex = (u.matchingBracketIndex >= sliceStart && u.matchingBracketIndex < sliceEnd)
+                            ? (u.matchingBracketIndex - sliceStart) : -1;
                     slice.append(std::move(t));
                 }
                 evaluated = mExpressionEvaluator.evaluate(slice, {0, slice.size()},

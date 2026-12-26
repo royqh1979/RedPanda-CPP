@@ -791,15 +791,15 @@ bool isTypeKind(StatementKind kind)
     }
 }
 
-bool ParsedFileInfo::isLineVisible(int line) const
+bool ParsedFileInfo::isLineInActiveBranch(int line) const
 {
     int lastI=-1;
-    for(auto it=mBranches.begin();it!=mBranches.end();++it) {
+    for(auto it=mBranchActiveByLine.begin();it!=mBranchActiveByLine.end();++it) {
         int i = it.key();
         if (line<i)
             break;
         else
             lastI = i;
     }
-    return lastI<0?true:mBranches[lastI];
+    return lastI<0?true:mBranchActiveByLine[lastI];
 }

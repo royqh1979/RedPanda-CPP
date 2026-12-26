@@ -114,16 +114,16 @@ private:
 
     const PDefine *lookupDefine(QStringView name, quint32 hash = 0);
     bool hasActiveExpansion(const Define *define) const;
-    void appendWithPendingWs(QVector<UnifiedToken> &out, const UnifiedToken &token,
-                             QString &pendingWhitespace, int posChShift = 0);
+    void appendWithPendingLeadingSpace(QVector<UnifiedToken> &out, const UnifiedToken &token,
+                             QString &pendingLeadingSpace, int posChShift = 0);
 
     void expandOrEmitToken(const UnifiedToken &token, QVector<UnifiedToken> &out,
-                      QString &pendingWhitespace, int baseFrameDepth, bool fromMacro);
+                      QString &pendingLeadingSpace, int baseFrameDepth, bool fromMacro);
     void expandFunctionLike(const UnifiedToken &openParen,
                             const UnifiedToken &nameToken,
                             const PDefine &define,
                             QVector<UnifiedToken> &out,
-                            QString &pendingWhitespace, int baseFrameDepth,
+                            QString &pendingLeadingSpace, int baseFrameDepth,
                             bool fromMacro);
     struct ArgRange {
         int from = 0;
@@ -139,17 +139,17 @@ private:
                             const QVector<ArgRange> &args,
                             const QString &callFileName,
                             const SourcePosition &callPosition);
-    struct PooledReplacement;
-    PooledReplacement &pooledReplacementFor(const PDefine &define);
-    const UnifiedReplacementList &replacementFor(const PDefine &define);
+    struct PreparedReplacement;
+    PreparedReplacement &preparedReplacementFor(const PDefine &define);
+    const UnifiedReplacementList &replacementEntriesFor(const PDefine &define);
     UnifiedToken mergeTokens(const UnifiedToken &first, const UnifiedToken &second);
     QStringView stringizeToArena(const QVector<UnifiedToken> &tokens, int from, int to) const;
 
-    UnifiedToken makeNumberToken(bool one, QStringView ws);
-    void handleDefined(QVector<UnifiedToken> &out, QStringView whitespace, int baseFrameDepth);
-    void handleHasInclude(QVector<UnifiedToken> &out, QStringView whitespace, bool includeNext, int baseFrameDepth);
-    void handleHasBuiltin(QVector<UnifiedToken> &out, QStringView whitespace, int baseFrameDepth);
-    void handleZeroConditionFunction(QVector<UnifiedToken> &out, QStringView whitespace, int baseFrameDepth);
+    UnifiedToken makeNumberToken(bool one, QStringView leadingSpace);
+    void handleDefined(QVector<UnifiedToken> &out, QStringView leadingSpace, int baseFrameDepth);
+    void handleHasInclude(QVector<UnifiedToken> &out, QStringView leadingSpace, bool includeNext, int baseFrameDepth);
+    void handleHasBuiltin(QVector<UnifiedToken> &out, QStringView leadingSpace, int baseFrameDepth);
+    void skipFunctionAndEmitZero(QVector<UnifiedToken> &out, QStringView leadingSpace, int baseFrameDepth);
 
     SourceManager *mPool;
     DefineLookup mLookup;
@@ -159,15 +159,15 @@ private:
     QVector<Frame> mFrames;
     TokenArena mTokenArena;
     int mPublicCallDepth = 0;
-    struct PooledReplacement {
+    struct PreparedReplacement {
         PDefine define;
         UnifiedReplacementList entries;
         QVector<UnifiedToken> objectTokens;
     };
-    QHash<const Define *, PooledReplacement> mPooledReplacements;
+    QHash<const Define *, PreparedReplacement> mPreparedReplacements;
     CppCompilerType mCompilerType = CppCompilerType::GCC;
     bool mConditionMode = false;
-    bool mConditionArgumentExpansion = false;
+    bool mExpandingConditionArgument = false;
     int mLineChShift = 0;
     int mShiftLine = -1;
 };
@@ -185,7 +185,7 @@ public:
     bool atEnd() const;
 
 private:
-    void pumpUntilBuffered() const;
+    void ensureTokenBuffered() const;
 
     UnifiedMacroEngine *mEngine;
     int mBaseFrameDepth = 0;

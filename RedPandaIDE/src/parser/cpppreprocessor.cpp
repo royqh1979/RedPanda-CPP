@@ -279,7 +279,7 @@ void CppPreprocessor::clearEventCounts()
 }
 #endif
 
-void CppPreprocessor::addDefineByParts(Session *session, const QString &fileName, const QString &name, const QString &args, const QString &value, bool hardCoded, SourcePosition sourcePosition)
+void CppPreprocessor::registerMacroDefine(Session *session, const QString &fileName, const QString &name, const QString &args, const QString &value, bool hardCoded, SourcePosition sourcePosition)
 {
     // Check for duplicates
     PDefine define = std::make_shared<Define>();
@@ -317,7 +317,7 @@ void CppPreprocessor::addDefineByParts(Session *session, const QString &fileName
     UnifiedMacroEngine::compileReplacementList(define);
 }
 
-void CppPreprocessor::getDefineParts(const QString &input, QString &name, QString &args, QString &value)
+void CppPreprocessor::splitDefineLine(const QString &input, QString &name, QString &args, QString &value)
 {
     QString s = input.trimmed();
     name = "";
@@ -368,10 +368,10 @@ void CppPreprocessor::getDefineParts(const QString &input, QString &name, QStrin
 void CppPreprocessor::addHardDefineByLine(const QString &line)
 {
     Q_ASSERT(line.startsWith('#'));
-    addDefineByLine(line.mid(1),true);
+    addMacroDefineFromLine(line.mid(1),true);
 }
 
-void CppPreprocessor::addDefineByLine(const QString &line, bool hardCoded)
+void CppPreprocessor::addMacroDefineFromLine(const QString &line, bool hardCoded)
 {
     // Remove define
     constexpr int DEFINE_LEN=6;
@@ -379,39 +379,39 @@ void CppPreprocessor::addDefineByLine(const QString &line, bool hardCoded)
 
     QString name, args, value;
     // Get parts from generalized function
-    getDefineParts(s, name, args, value);
+    splitDefineLine(s, name, args, value);
 
     // Add to the list
-    addDefineByParts(nullptr, QString(), name, args, value, hardCoded);
+    registerMacroDefine(nullptr, QString(), name, args, value, hardCoded);
 }
 
 
-bool CppPreprocessor::preprocessUnified(Session &session, const QString &fileName)
+bool CppPreprocessor::preprocess(Session &session, const QString &fileName)
 {
-    runGeneration(session, fileName);
+    runPreprocessPasses(session, fileName);
     return !session.restartRequested && !stopRequested();
 }
 
-void CppPreprocessor::runGeneration(Session &session, const QString &fileName)
+void CppPreprocessor::runPreprocessPasses(Session &session, const QString &fileName)
 {
     PParsedFileInfo oldRootInfo = findFileInfo(fileName);
     QHash<QString, PReplayRecord> previousRecords = mRegistry.replayRecords;
-    QSet<QString> previousRootRecords;
+    QSet<QString> baselineReplayRootFiles;
     if (oldRootInfo) {
         for (const QString &includedFile : oldRootInfo->includes()) {
             if (!mProjectFiles.contains(includedFile)
                     && isSystemHeaderFile(includedFile, mIncludePaths)
                     && hasReplayRecord(includedFile))
-                previousRootRecords.insert(includedFile);
+                baselineReplayRootFiles.insert(includedFile);
         }
     }
 
     while (true) {
-        QHash<QString, PParsedFileInfo> previousFileInfos = std::move(session.previousFileInfos);
+        QHash<QString, PParsedFileInfo> baselineFileInfos = std::move(session.baselineFileInfos);
         session = Session{};
-        session.previousFileInfos = std::move(previousFileInfos);
-        session.previousReplayRecords = previousRecords;
-        session.previousRootRecords = previousRootRecords;
+        session.baselineFileInfos = std::move(baselineFileInfos);
+        session.baselineReplayRecords = previousRecords;
+        session.baselineReplayRootFiles = baselineReplayRootFiles;
         mStopPreprocessing = false;
         if (stopRequested())
             return;
@@ -433,8 +433,8 @@ void CppPreprocessor::runGeneration(Session &session, const QString &fileName)
         engine.run();
 
         if (!session.restartRequested && !stopRequested()) {
-            for (const QString &previousFile : session.previousRootRecords) {
-                PReplayRecord previousRecord = session.previousReplayRecords.value(previousFile);
+            for (const QString &previousFile : session.baselineReplayRootFiles) {
+                PReplayRecord previousRecord = session.baselineReplayRecords.value(previousFile);
                 if (previousRecord && findReplayRecord(previousFile) == previousRecord
                         && previousRecord->occurrenceCount()
                                 != session.occurrenceCounts.value(previousFile, 0)) {
@@ -449,7 +449,7 @@ void CppPreprocessor::runGeneration(Session &session, const QString &fileName)
         PParsedFileInfo currentRootInfo = findFileInfo(fileName);
         invalidateForReplayRestart(fileName, oldRootInfo, currentRootInfo);
         previousRecords.clear();
-        previousRootRecords.clear();
+        baselineReplayRootFiles.clear();
         oldRootInfo.reset();
     }
     if (preprocessorProfile.enabled)
@@ -599,7 +599,7 @@ void CppPreprocessor::openInclude(Session &session, QString fileName, int parent
             && session.macroIndex.contains(stackEntry->includeGuardMacroName);
     // Recursive inclusion inside an active, defined guard is a no-op.
     // Unguarded cycles still re-enter and may produce different content.
-    if ((includeProtected && session.processed.contains(fileName))
+    if ((includeProtected && session.processedFiles.contains(fileName))
             || insideActiveGuard) {
 #ifdef REDPANDA_PARSER_TEST
         mSkipCounts[fileName]++;
@@ -611,7 +611,7 @@ void CppPreprocessor::openInclude(Session &session, QString fileName, int parent
     if (boundaryEntry)
         session.occurrenceCounts[fileName] = occurrenceIndex + 1;
     PReplayRecord previousRecord = boundaryEntry && !inStack
-            ? session.previousReplayRecords.value(fileName) : PReplayRecord();
+            ? session.baselineReplayRecords.value(fileName) : PReplayRecord();
     if (previousRecord && findReplayRecord(fileName) != previousRecord)
         previousRecord.reset();
     if (previousRecord) {
@@ -648,8 +648,8 @@ void CppPreprocessor::openInclude(Session &session, QString fileName, int parent
     if (!inStack) {
         QDateTime lastModified = fileInfo->lastModified();
         qint64 fileSize = fileInfo->fileSize();
-        if (!session.previousFileInfos.contains(fileName))
-            session.previousFileInfos.insert(fileName, fileInfo);
+        if (!session.baselineFileInfos.contains(fileName))
+            session.baselineFileInfos.insert(fileName, fileInfo);
         fileInfo = std::make_shared<ParsedFileInfo>(fileName);
         fileInfo->setFileMetadata(lastModified, fileSize);
         fileInfo->setIncludeProtected(includeProtected);
@@ -703,13 +703,13 @@ void CppPreprocessor::openInclude(Session &session, QString fileName, int parent
         mScanCounts[fileName]++;
 #endif
     }
-    session.processed.insert(fileName);
+    session.processedFiles.insert(fileName);
     session.boundaryAncestors[fileName].append(boundaryAncestor);
 
     QStringList rawLines;
     int contentVersion = 0;
-    if (session.fileCache.contains(fileName)) {
-        rawLines = session.fileCache.value(fileName);
+    if (session.rawLinesCache.contains(fileName)) {
+        rawLines = session.rawLinesCache.value(fileName);
     } else if (scanContent) {
         if (mOnGetFileStream && mOnGetFileStream(fileName, rawLines, contentVersion)) {
             fileInfo->setContentVersion(contentVersion);
@@ -754,8 +754,8 @@ void CppPreprocessor::closeInclude(Session &session)
                 lastFile->fileInfo->includeProtected() || fullGuard);
     }
     if (!isIncludeProtected(lastFile->fileName))
-        session.fileCache.insert(lastFile->fileName, lastFile->buffer);
-    lastFile->fileInfo->setBranchVisibility(lastFile->branchVisibility);
+        session.rawLinesCache.insert(lastFile->fileName, lastFile->buffer);
+    lastFile->fileInfo->setBranchActiveByLine(lastFile->branchActiveByLine);
     session.includeStack.pop_back();
 
     if (session.includeStack.isEmpty())
@@ -773,7 +773,7 @@ void CppPreprocessor::closeInclude(Session &session)
 
 }
 
-CppPreprocessor::BranchResult CppPreprocessor::calcElseBranchResult(BranchResult oldResult)
+CppPreprocessor::BranchResult CppPreprocessor::computeElseBranchResult(BranchResult oldResult)
 {
     switch(oldResult) {
     case BranchResult::Active: return BranchResult::ChainAlreadyTaken;
@@ -788,10 +788,10 @@ CppPreprocessor::BranchResult CppPreprocessor::calcElseBranchResult(BranchResult
 void CppPreprocessor::applyReplayOccurrence(Session &session, const QString &fileName,
                                             const PReplayOccurrence &occurrence)
 {
-    session.processed.insert(fileName);
+    session.processedFiles.insert(fileName);
     session.replayedFiles.insert(fileName);
     for (const QString &includedFile : occurrence->includes()) {
-        session.processed.insert(includedFile);
+        session.processedFiles.insert(includedFile);
         session.replayedFiles.insert(includedFile);
     }
 

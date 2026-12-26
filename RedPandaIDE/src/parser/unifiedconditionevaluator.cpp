@@ -18,7 +18,7 @@
 
 #include <QSet>
 
-bool UnifiedConditionEvaluator::supportsConditionBuiltin(CppCompilerType type, QStringView name)
+bool UnifiedConditionEvaluator::isConditionOperatorSupported(CppCompilerType type, QStringView name)
 {
     const bool clang = type == CppCompilerType::Clang;
     const bool gcc = type == CppCompilerType::GCC;
@@ -30,7 +30,7 @@ bool UnifiedConditionEvaluator::supportsConditionBuiltin(CppCompilerType type, Q
     return false;
 }
 
-bool UnifiedConditionEvaluator::supportsBuiltinName(CppCompilerType type, QStringView name)
+bool UnifiedConditionEvaluator::isBuiltinSupportedInHasBuiltin(CppCompilerType type, QStringView name)
 {
     static const char *const clangSupported[] = {
         "__is_array", "__is_trivially_destructible", "__is_trivially_constructible",
@@ -68,20 +68,20 @@ bool UnifiedConditionEvaluator::evaluate(qlonglong &result)
 
 bool UnifiedConditionEvaluator::atEnd() const
 {
-    if (mLookahead != nullptr)
+    if (mPeekedToken != nullptr)
         return false;
     return mInput->atEnd();
 }
 
-bool UnifiedConditionEvaluator::peek()
+bool UnifiedConditionEvaluator::peekToken()
 {
-    if (mLookahead != nullptr)
+    if (mPeekedToken != nullptr)
         return true;
-    mLookahead = mInput->next();
-    return mLookahead != nullptr;
+    mPeekedToken = mInput->next();
+    return mPeekedToken != nullptr;
 }
 
-bool UnifiedConditionEvaluator::parseNumber(QStringView text, qlonglong &result)
+bool UnifiedConditionEvaluator::parseIntegerValue(QStringView text, qlonglong &result)
 {
     qsizetype end = text.size();
     for (int suffix = 0; suffix < 3 && end > 0; ++suffix) {
@@ -123,7 +123,7 @@ bool UnifiedConditionEvaluator::parseNumber(QStringView text, qlonglong &result)
     return true;
 }
 
-bool UnifiedConditionEvaluator::parseCharacter(QStringView text, qlonglong &result)
+bool UnifiedConditionEvaluator::parseCharLiteralValue(QStringView text, qlonglong &result)
     {
         int pos = 1;
         if (pos >= text.length())
@@ -157,27 +157,27 @@ bool UnifiedConditionEvaluator::parseCharacter(QStringView text, qlonglong &resu
 
 bool UnifiedConditionEvaluator::parsePrimary(qlonglong &result, bool evaluate)
     {
-        if (consumeLatin("(")) {
-            return parseExpression(result, evaluate) && consumeLatin(")");
+        if (consumeSpelling("(")) {
+            return parseExpression(result, evaluate) && consumeSpelling(")");
         }
-        if (!peek())
+        if (!peekToken())
             return false;
-        const UnifiedToken *token = mLookahead;
-        mLookahead = nullptr;
+        const UnifiedToken *token = mPeekedToken;
+        mPeekedToken = nullptr;
         if (token->kind == CppTokenizer::TokenKind::IntegerLiteral)
-            return parseNumber(token->text, result);
+            return parseIntegerValue(token->text, result);
         if (token->kind == CppTokenizer::TokenKind::CharacterLiteral)
-            return parseCharacter(token->text, result);
+            return parseCharLiteralValue(token->text, result);
         return false;
     }
 
 bool UnifiedConditionEvaluator::parseUnary(qlonglong &result, bool evaluate)
     {
-        if (peek() && mLookahead->text.size() == 1) {
-            const QChar c = mLookahead->text.at(0);
+        if (peekToken() && mPeekedToken->text.size() == 1) {
+            const QChar c = mPeekedToken->text.at(0);
             if (c == QLatin1Char('+') || c == QLatin1Char('-')
                     || c == QLatin1Char('~') || c == QLatin1Char('!')) {
-                mLookahead = nullptr;
+                mPeekedToken = nullptr;
                 if (c == QLatin1Char('+'))
                     return parsePrimary(result, evaluate);
                 if (!parsePrimary(result, evaluate))
@@ -203,11 +203,11 @@ bool UnifiedConditionEvaluator::parseMul(qlonglong &result, bool evaluate)
         while (true) {
             enum class Operation { Multiply, Divide, Modulo };
             Operation operation;
-            if (consumeLatin("*"))
+            if (consumeSpelling("*"))
                 operation = Operation::Multiply;
-            else if (consumeLatin("/"))
+            else if (consumeSpelling("/"))
                 operation = Operation::Divide;
-            else if (consumeLatin("%"))
+            else if (consumeSpelling("%"))
                 operation = Operation::Modulo;
             else
                 return true;
@@ -236,8 +236,8 @@ bool UnifiedConditionEvaluator::parseAdd(qlonglong &result, bool evaluate)
             return false;
         while (true) {
             bool subtract = false;
-            if (!consumeLatin("+")) {
-                if (!consumeLatin("-"))
+            if (!consumeSpelling("+")) {
+                if (!consumeSpelling("-"))
                     return true;
                 subtract = true;
             }
@@ -255,8 +255,8 @@ bool UnifiedConditionEvaluator::parseShift(qlonglong &result, bool evaluate)
             return false;
         while (true) {
             bool rightShift = false;
-            if (!consumeLatin("<<")) {
-                if (!consumeLatin(">>"))
+            if (!consumeSpelling("<<")) {
+                if (!consumeSpelling(">>"))
                     return true;
                 rightShift = true;
             }
@@ -275,13 +275,13 @@ bool UnifiedConditionEvaluator::parseRelation(qlonglong &result, bool evaluate)
         while (true) {
             enum class Operation { LessEqual, GreaterEqual, Less, Greater };
             Operation operation;
-            if (consumeLatin("<="))
+            if (consumeSpelling("<="))
                 operation = Operation::LessEqual;
-            else if (consumeLatin(">="))
+            else if (consumeSpelling(">="))
                 operation = Operation::GreaterEqual;
-            else if (consumeLatin("<"))
+            else if (consumeSpelling("<"))
                 operation = Operation::Less;
-            else if (consumeLatin(">"))
+            else if (consumeSpelling(">"))
                 operation = Operation::Greater;
             else
                 return true;
@@ -313,8 +313,8 @@ bool UnifiedConditionEvaluator::parseEquality(qlonglong &result, bool evaluate)
             return false;
         while (true) {
             bool unequal = false;
-            if (!consumeLatin("==")) {
-                if (!consumeLatin("!="))
+            if (!consumeSpelling("==")) {
+                if (!consumeSpelling("!="))
                     return true;
                 unequal = true;
             }
@@ -330,7 +330,7 @@ bool UnifiedConditionEvaluator::parseBitAnd(qlonglong &result, bool evaluate)
     {
         if (!parseEquality(result, evaluate))
             return false;
-        while (consumeLatin("&")) {
+        while (consumeSpelling("&")) {
             qlonglong right = 0;
             if (!parseEquality(right, evaluate))
                 return false;
@@ -344,7 +344,7 @@ bool UnifiedConditionEvaluator::parseBitXor(qlonglong &result, bool evaluate)
     {
         if (!parseBitAnd(result, evaluate))
             return false;
-        while (consumeLatin("^")) {
+        while (consumeSpelling("^")) {
             qlonglong right = 0;
             if (!parseBitAnd(right, evaluate))
                 return false;
@@ -358,7 +358,7 @@ bool UnifiedConditionEvaluator::parseBitOr(qlonglong &result, bool evaluate)
     {
         if (!parseBitXor(result, evaluate))
             return false;
-        while (consumeLatin("|")) {
+        while (consumeSpelling("|")) {
             qlonglong right = 0;
             if (!parseBitXor(right, evaluate))
                 return false;
@@ -372,7 +372,7 @@ bool UnifiedConditionEvaluator::parseLogicAnd(qlonglong &result, bool evaluate)
     {
         if (!parseBitOr(result, evaluate))
             return false;
-        while (consumeLatin("&&")) {
+        while (consumeSpelling("&&")) {
             qlonglong right = 0;
             if (!parseBitOr(right, evaluate && result))
                 return false;
@@ -386,7 +386,7 @@ bool UnifiedConditionEvaluator::parseLogicOr(qlonglong &result, bool evaluate)
     {
         if (!parseLogicAnd(result, evaluate))
             return false;
-        while (consumeLatin("||")) {
+        while (consumeSpelling("||")) {
             qlonglong right = 0;
             if (!parseLogicAnd(right, evaluate && !result))
                 return false;
@@ -400,11 +400,11 @@ bool UnifiedConditionEvaluator::parseExpression(qlonglong &result, bool evaluate
     {
         if (!parseLogicOr(result, evaluate))
             return false;
-        if (!consumeLatin("?"))
+        if (!consumeSpelling("?"))
             return true;
         bool condition = result != 0;
         qlonglong whenTrue = 0;
-        if (!parseExpression(whenTrue, evaluate && condition) || !consumeLatin(":"))
+        if (!parseExpression(whenTrue, evaluate && condition) || !consumeSpelling(":"))
             return false;
         qlonglong whenFalse = 0;
         if (!parseExpression(whenFalse, evaluate && !condition))

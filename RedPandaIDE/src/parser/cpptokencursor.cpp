@@ -42,7 +42,7 @@ const QString &CppTokenCursor::currentText() const
     static const QString greater = QStringLiteral(">");
     if (atEnd())
         return empty;
-    if (mGreaterConsumed > 0)
+    if (mGtHalfConsumed > 0)
         return greater;
     return current().text;
 }
@@ -52,7 +52,7 @@ void CppTokenCursor::advance()
     if (atEnd())
         return;
     ++mIndex;
-    mGreaterConsumed = 0;
+    mGtHalfConsumed = 0;
 }
 
 bool CppTokenCursor::consume(const char *text)
@@ -80,8 +80,8 @@ bool CppTokenCursor::consumeGreater()
 {
     if (atEnd())
         return false;
-    if (current().text == ">>" && mGreaterConsumed == 0) {
-        mGreaterConsumed = 1;
+    if (current().text == ">>" && mGtHalfConsumed == 0) {
+        mGtHalfConsumed = 1;
         return true;
     }
     if (currentText() == ">") {
@@ -94,37 +94,37 @@ bool CppTokenCursor::consumeGreater()
 void CppTokenCursor::restore(Checkpoint checkpoint)
 {
     mIndex = checkpoint.index;
-    mGreaterConsumed = checkpoint.greaterConsumed;
+    mGtHalfConsumed = checkpoint.gtHalfConsumed;
 }
 
-CppTokenCursor::MatchStatus CppTokenCursor::matchStatus() const
+CppTokenCursor::MatchScope CppTokenCursor::matchScope() const
 {
     if (atEnd())
-        return MatchStatus::Unmatched;
-    int target = current().matchIndex;
+        return MatchScope::Unmatched;
+    int target = current().matchingBracketIndex;
     if (target < 0 || target > mTokens->count())
-        return MatchStatus::Unmatched;
+        return MatchScope::Unmatched;
     if (target == mTokens->count()
             || (*mTokens)[target].kind == CppTokenizer::TokenKind::FileBoundary)
-        return MatchStatus::FileEnd;
+        return MatchScope::FileEnd;
     if ((*mTokens)[target].fileName == current().fileName)
-        return MatchStatus::SameFile;
-    return MatchStatus::CrossFile;
+        return MatchScope::SameFile;
+    return MatchScope::CrossFile;
 }
 
-CppTokenCursor::MatchStatus CppTokenCursor::skipToMatch()
+CppTokenCursor::MatchScope CppTokenCursor::skipToMatch()
 {
-    MatchStatus status = matchStatus();
+    MatchScope status = matchScope();
     switch (status) {
-    case MatchStatus::SameFile:
-    case MatchStatus::FileEnd:
-        mIndex = current().matchIndex;
-        mGreaterConsumed = 0;
+    case MatchScope::SameFile:
+    case MatchScope::FileEnd:
+        mIndex = current().matchingBracketIndex;
+        mGtHalfConsumed = 0;
         break;
-    case MatchStatus::CrossFile:
+    case MatchScope::CrossFile:
         advanceToFileEnd();
         break;
-    case MatchStatus::Unmatched:
+    case MatchScope::Unmatched:
         break;
     }
     return status;
@@ -140,5 +140,5 @@ void CppTokenCursor::advanceToFileEnd()
         }
     }
     mIndex = target;
-    mGreaterConsumed = 0;
+    mGtHalfConsumed = 0;
 }

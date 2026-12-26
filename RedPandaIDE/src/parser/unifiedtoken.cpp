@@ -22,10 +22,10 @@ bool UnifiedTokenRange::isValid() const
 {
     if (start.index < 0 || end.index < start.index)
         return false;
-    if ((start.greaterConsumed != 0 && start.greaterConsumed != 1)
-            || (end.greaterConsumed != 0 && end.greaterConsumed != 1))
+    if ((start.gtHalfConsumed != 0 && start.gtHalfConsumed != 1)
+            || (end.gtHalfConsumed != 0 && end.gtHalfConsumed != 1))
         return false;
-    if (start.index == end.index && start.greaterConsumed > end.greaterConsumed)
+    if (start.index == end.index && start.gtHalfConsumed > end.gtHalfConsumed)
         return false;
     return true;
 }
@@ -39,9 +39,9 @@ UnifiedTokenCursor UnifiedTokenCursor::subCursor(Checkpoint start, Checkpoint en
 {
     UnifiedTokenCursor cursor(*mTokens);
     cursor.mIndex = start.index;
-    cursor.mGreaterConsumed = start.greaterConsumed;
+    cursor.mGtHalfConsumed = start.gtHalfConsumed;
     cursor.mEndIndex = end.index;
-    cursor.mEndGreaterConsumed = end.greaterConsumed;
+    cursor.mEndGtHalfConsumed = end.gtHalfConsumed;
     return cursor;
 }
 
@@ -50,7 +50,7 @@ void UnifiedTokenCursor::advance()
     if (atEnd())
         return;
     ++mIndex;
-    mGreaterConsumed = 0;
+    mGtHalfConsumed = 0;
 }
 
 bool UnifiedTokenCursor::consume(const char *text)
@@ -67,8 +67,8 @@ bool UnifiedTokenCursor::consumeGreater()
 {
     if (atEnd())
         return false;
-    if (current().text == QLatin1String(">>") && mGreaterConsumed == 0) {
-        mGreaterConsumed = 1;
+    if (current().text == QLatin1String(">>") && mGtHalfConsumed == 0) {
+        mGtHalfConsumed = 1;
         return true;
     }
     if (currentText() == QLatin1String(">")) {
@@ -81,7 +81,7 @@ bool UnifiedTokenCursor::consumeGreater()
 void UnifiedTokenCursor::restore(Checkpoint checkpoint)
 {
     mIndex = checkpoint.index;
-    mGreaterConsumed = checkpoint.greaterConsumed;
+    mGtHalfConsumed = checkpoint.gtHalfConsumed;
 }
 
 bool UnifiedTokenCursor::isFileBoundaryToken() const
@@ -95,33 +95,33 @@ bool UnifiedTokenCursor::isFileBoundaryToken(int index) const
             && mTokens->at(index).kind == CppTokenizer::TokenKind::FileBoundary;
 }
 
-UnifiedTokenCursor::MatchStatus UnifiedTokenCursor::matchStatus() const
+UnifiedTokenCursor::MatchScope UnifiedTokenCursor::matchScope() const
 {
     if (atEnd() || mIndex < 0)
-        return MatchStatus::Unmatched;
-    const int target = current().matchIndex;
+        return MatchScope::Unmatched;
+    const int target = current().matchingBracketIndex;
     if (target < 0 || target > mTokens->size())
-        return MatchStatus::Unmatched;
+        return MatchScope::Unmatched;
     if (target == mTokens->size() || isFileBoundaryToken(target))
-        return MatchStatus::FileEnd;
+        return MatchScope::FileEnd;
     if (mTokens->at(target).fileName == current().fileName)
-        return MatchStatus::SameFile;
-    return MatchStatus::CrossFile;
+        return MatchScope::SameFile;
+    return MatchScope::CrossFile;
 }
 
-UnifiedTokenCursor::MatchStatus UnifiedTokenCursor::skipToMatch()
+UnifiedTokenCursor::MatchScope UnifiedTokenCursor::skipToMatch()
 {
-    const MatchStatus status = matchStatus();
+    const MatchScope status = matchScope();
     switch (status) {
-    case MatchStatus::SameFile:
-    case MatchStatus::FileEnd:
-        mIndex = current().matchIndex;
-        mGreaterConsumed = 0;
+    case MatchScope::SameFile:
+    case MatchScope::FileEnd:
+        mIndex = current().matchingBracketIndex;
+        mGtHalfConsumed = 0;
         break;
-    case MatchStatus::CrossFile:
+    case MatchScope::CrossFile:
         advanceToFileEnd();
         break;
-    case MatchStatus::Unmatched:
+    case MatchScope::Unmatched:
         break;
     }
     return status;
@@ -137,5 +137,5 @@ void UnifiedTokenCursor::advanceToFileEnd()
         }
     }
     mIndex = target;
-    mGreaterConsumed = 0;
+    mGtHalfConsumed = 0;
 }

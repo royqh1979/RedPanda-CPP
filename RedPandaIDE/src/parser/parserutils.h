@@ -93,7 +93,7 @@ public:
 
     static quint32 hashKey(QStringView view)
     {
-        return unifiedIdentifierHash(view);
+        return hashIdentifierText(view);
     }
 
     void insert(const QString &key, const T &value)
@@ -692,8 +692,8 @@ public:
     ParsedFileInfo(const QString& fileName): mFileName {fileName} { }
     ParsedFileInfo(const ParsedFileInfo&)=delete;
     ParsedFileInfo& operator=(const ParsedFileInfo&)=delete;
-    void setBranchVisibility(const QMap<int, bool> &branches) { mBranches = branches; }
-    bool isLineVisible(int line) const;
+    void setBranchActiveByLine(const QMap<int, bool> &branches) { mBranchActiveByLine = branches; }
+    bool isLineInActiveBranch(int line) const;
     void addInclude(const QString &fileName) { mIncludes.insert(fileName); }
     void addDirectInclude(const QString &fileName) { mDirectIncludes.append(fileName); }
     bool including(const QString &fileName) const { return mIncludes.contains(fileName); }
@@ -742,7 +742,7 @@ private:
     QSet<QString> mUsings; // namespaces it usings
     WeakStatementMap mStatements; // but we don't save temporary statements (full name as key)
     CppScopes mScopes; // int is start line of the statement scope
-    QMap<int,bool> mBranches;
+    QMap<int,bool> mBranchActiveByLine;
     QDateTime mLastModified;
     qint64 mFileSize = -1;
     int mContentVersion = 0;

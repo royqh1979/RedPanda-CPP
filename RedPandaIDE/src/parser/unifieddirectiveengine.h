@@ -29,12 +29,12 @@
 #include "unifiedmacroengine.h"
 #include "unifiedsourcecursor.h"
 
-struct UnifiedHeaderName {
+struct IncludeHeaderName {
     QString fileName;
-    bool angle = false;
+    bool angleBrackets = false;
 };
 
-std::optional<UnifiedHeaderName> readHeaderNameOperand(
+std::optional<IncludeHeaderName> readHeaderNameOperand(
         const QVector<UnifiedToken> &operand);
 
 class UnifiedDirectiveEngine
@@ -52,15 +52,15 @@ private:
     struct FileFrame {
         PParsedFile parsedFile;
         std::unique_ptr<UnifiedSourceCursor> cursor;
-        int filterSpanStart = -1;
-        int filterDepth = 0;
-        QChar filterOpenChar;
-        QChar filterCloseChar;
-        int filterCandidateIndex = -1;
-        bool filterCandidateIsBracket = false;
-        QStringView filterPendingWs;
-        bool filterHasPendingWs = false;
-        bool filterPendingAtBol = false;
+        int attrSpanStartIndex = -1;
+        int attrFilterDepth = 0;
+        QChar attrOpenChar;
+        QChar attrCloseChar;
+        int attrCandidateIndex = -1;
+        bool attrCandidateIsBracket = false;
+        QStringView attrPendingLeadingSpace;
+        bool attrHasPendingLeadingSpace = false;
+        bool attrPendingAtBol = false;
     };
 
 
@@ -79,14 +79,14 @@ private:
     void processIncludeDirective(const QVector<UnifiedToken> &operands, bool fromNext, int directiveLogicalLine);
 
     bool evaluateCondition(const QVector<UnifiedToken> &operands);
-    QString resolveHeaderPath(const UnifiedHeaderName &header, bool fromNext,
+    QString resolveHeaderPath(const IncludeHeaderName &header, bool fromNext,
                               const QString &relativeTo) const;
     void appendBoundaryToken(const QString &targetFileName,
                              int targetLine);
     int appendToken(const UnifiedToken &token);
-    void appendCodeToken(const UnifiedToken &token);
-    int appendVisibleCodeToken(const UnifiedToken &token);
-    void settleFrameFilter(FileFrame &fs);
+    void appendCodeTokenFiltered(const UnifiedToken &token);
+    int appendTokenAfterAttrFilter(const UnifiedToken &token);
+    void rollbackUnclosedAttrFilter(FileFrame &fs);
     void finishTokenPairing();
 
     CppPreprocessor &mOwner;

@@ -13,10 +13,10 @@ CppTokenizer 只负责纯 token 切分；语法合并和解析决策由 Parser �
 - 对外提供最小词法类别：标识符、整数字面量、浮点数字面量、字符串/字符字面量、运算符或标点、预处理结果中的文件边界标记。关键字仍按文本判断，不为每个关键字建立 Token 类型。整数与浮点数按词法结构分类，包括指数、十六进制浮点和后缀；符号运算符不并入数字。
 - 所有字面量都保留原文。Token 只存在于本次解析的 Session 中，保存字符串等原文不会增加 Registry 或 Statement 的长期内存负担；Token 类别用于解析判断，是否使用内容由 Parser 决定。
 - 参数默认值不做通用表达式求值。Parameter Statement 不保存默认值；函数 ParameterInfo 以 `defaultArgumentText` 保存原文，供有限重载筛选和构造转换使用；函数 `args` 中的默认值文本只用于兼容和展示，不参与签名比较。
-- Token 记录由 0 基 line/ch 组成的 SourcePosition，并保留 `matchIndex`。同一行内的嵌套声明、lambda 和块必须能通过 ch 区分；不另建一套偏移坐标。Tokenizer 的源缓冲区同时被 `mCurrent` 原始指针引用，读取时不得使用非 const `QString::operator[]`，否则可能 detach 并使指针失效；只读访问统一使用 `at()` 或其它不触发 detach 的接口。
+- Token 记录由 0 基 line/ch 组成的 SourcePosition，并保留 `matchingBracketIndex`。同一行内的嵌套声明、lambda 和块必须能通过 ch 区分；不另建一套偏移坐标。Tokenizer 的源缓冲区同时被 `mCurrent` 原始指针引用，读取时不得使用非 const `QString::operator[]`，否则可能 detach 并使指针失效；只读访问统一使用 `at()` 或其它不触发 detach 的接口。
 - 标识符、运算符和连续非换行空白直接批量推进指针并一次更新 column；只有换行才逐行更新位置。Tokenizer 的输入已由 Preprocessor 去除注释，`skipWhitespace()` 不再承担注释解析。直接使用原始 cppreference 资源的测试入口必须先调用相同的注释替换，不能为了让原始输入绕过预处理而在生产 Tokenizer 中保留无效注释分支。
 - Tokenizer 计算 `()`、`[]`、`{}` 配对，不计算 `<>` 配对。未闭合结构是正常输入状态，不能中止后续切分；文件内未配对结构以当前文件尾作为虚拟匹配位置。根文件尾由不进入 token 列表的静态 FileEnd 哨兵表示，Cursor 在该位置返回哨兵而不越界；include 文件尾继续使用 FileBoundary 标记。
-- matchIndex 按整个预处理 TU 的 token 流计算，使 Parser 能识别配对目标是否越过 include 文件边界。本 Parser 不支持跨文件配对；发现后记录诊断并跳到当前文件结束。include 文件随后返回包含者继续分析，根文件则自然分析到文件尾。
+- matchingBracketIndex 按整个预处理 TU 的 token 流计算，使 Parser 能识别配对目标是否越过 include 文件边界。本 Parser 不支持跨文件配对；发现后记录诊断并跳到当前文件结束。include 文件随后返回包含者继续分析，根文件则自然分析到文件尾。
 - `#include` 文件边界标记的行号映射继续保留，其职责无语法歧义。
 - `>>` 保持单个词法 token。Parser 只有在模板闭合上下文才分两次消费；普通移位表达式和 `operator>>` 不得误拆。
 
@@ -71,7 +71,7 @@ internalParse 在声明分析前统一收集预处理输出中的 `#define`，�
 
 ### 声明产生式与错误恢复
 
-`parseScope()` 分别分发 namespace、class、enum、using/alias、template 和普通声明。普通声明由 `parseDeclSpecifierSeq()`、`parseDeclarator()` 和声明后缀组成；一条声明共享 DeclSpecifierInfo，每个 declarator 分别生成 TypeInfo 和 Statement。namespace/class/enum 保留各自产生式，不强行套入普通 declarator。class/struct/union/enum 定义后的 trailing init-declarator-list 与普通声明共用 parseInitDeclaratorList，完整消费各 declarator 的 =、花括号或括号初始化器、列表逗号和声明分号；变量初始化器不得留给 finishRanges 误作函数体，也不得覆盖已经记录的 class/enum bodyRange。非 typedef 的 class/struct/union 开头声明先前瞻限定类型名之后的位置：类定义需要 `{` 或 `:`，前置声明使用 `;`，`final` 只有后随 `{` 或 `:` 时才属于类头；后随变量名、指针、引用或函数 declarator 等内容时回到普通声明产生式。因此 `struct Node value;` 和类体内的 `struct Node *next;` 都生成变量 Statement，而 `struct Node {};`、`struct Node;` 仍由 class 产生式处理。typedef 的同名重新声明和匿名类型完整规则见 `history/elaborated-type-and-typedef-2026-12-23.md` 及本文 Statement 建模段。构造函数识别只收集限定名各段的标识符文本，并跳过配对模板参数；只有这些文本用于判断类内名称是否等于当前类名、类外是否符合 `A::A`。只有 `parseSimpleDeclaration()` 调用 `parseDeclSpecifierSeq(..., true)` 允许该候选，参数、alias RHS 和类型名解析等语境默认禁止；即使允许，也只在尚未取得类型且非 typedef 时尝试，`constexpr`、`explicit`、`inline` 等说明符不阻断后续构造函数识别。模板参数不参与构造函数识别，避免在每次说明符循环中重复进行类型语义解析。识别路径只配平并推进游标，不生成模板原文；只有真正的类型解析需要保存类型信息时才读取原文。配对括号优先使用 matchIndex 识别；需要比较尖括号等运算符文本时，先判断 TokenKind::Operator，再在同一个分支中比较具体文本，避免对标识符和字面量做无意义比较。
+`parseScope()` 分别分发 namespace、class、enum、using/alias、template 和普通声明。普通声明由 `parseDeclSpecifierSeq()`、`parseDeclarator()` 和声明后缀组成；一条声明共享 DeclSpecifierInfo，每个 declarator 分别生成 TypeInfo 和 Statement。namespace/class/enum 保留各自产生式，不强行套入普通 declarator。class/struct/union/enum 定义后的 trailing init-declarator-list 与普通声明共用 parseInitDeclaratorList，完整消费各 declarator 的 =、花括号或括号初始化器、列表逗号和声明分号；变量初始化器不得留给 finishRanges 误作函数体，也不得覆盖已经记录的 class/enum bodyRange。非 typedef 的 class/struct/union 开头声明先前瞻限定类型名之后的位置：类定义需要 `{` 或 `:`，前置声明使用 `;`，`final` 只有后随 `{` 或 `:` 时才属于类头；后随变量名、指针、引用或函数 declarator 等内容时回到普通声明产生式。因此 `struct Node value;` 和类体内的 `struct Node *next;` 都生成变量 Statement，而 `struct Node {};`、`struct Node;` 仍由 class 产生式处理。typedef 的同名重新声明和匿名类型完整规则见 `history/elaborated-type-and-typedef-2026-12-23.md` 及本文 Statement 建模段。构造函数识别只收集限定名各段的标识符文本，并跳过配对模板参数；只有这些文本用于判断类内名称是否等于当前类名、类外是否符合 `A::A`。只有 `parseSimpleDeclaration()` 调用 `parseDeclSpecifierSeq(..., true)` 允许该候选，参数、alias RHS 和类型名解析等语境默认禁止；即使允许，也只在尚未取得类型且非 typedef 时尝试，`constexpr`、`explicit`、`inline` 等说明符不阻断后续构造函数识别。模板参数不参与构造函数识别，避免在每次说明符循环中重复进行类型语义解析。识别路径只配平并推进游标，不生成模板原文；只有真正的类型解析需要保存类型信息时才读取原文。配对括号优先使用 matchingBracketIndex 识别；需要比较尖括号等运算符文本时，先判断 TokenKind::Operator，再在同一个分支中比较具体文本，避免对标识符和字面量做无意义比较。
 
 声明入口按关键字角色分类，不能把任意保留字当作用户类型名。语句、控制流、字面量和表达式专用关键字不能开始声明，普通声明解析直接失败并由外层语句扫描跳过，因此 `return value;` 不会生成局部变量 Statement。`alignas`、`_Pragma`、两种 GNU `__attribute` 拼写和 `__extension__` 在 Tokenizer 中跳过其标记及配对区域，保留后续声明；`export` 在 template/声明前缀中消费。当前不生成 concept Statement，concept 定义按不支持语法跳过。`final`、`override` 等上下文标识符只在对应 declarator 后缀处理，不进入全局拒绝集合。
 
@@ -81,7 +81,7 @@ Preprocessor 的 Configuration 以唯一 `CppParsingOptions` 保存当前 `Parse
 
 模板参数列表后和函数 declarator 后的 requires 子句在声明阶段只消费并保存原文，不求值；扫描时区分声明起点、函数体 `{` 与嵌套 requires-expression 的 `{ ... }`，包括带参数列表的 requires-expression，确保别名、类、函数、构造函数的声明和后续成员不受约束子句影响。C++20 起的有限 lazy 约束求值见 `cpptype-evaluation-design.md`，不扩展完整 Concepts 或 dependent-name 语义。条件 `explicit(...)` 同样只跳过条件表达式并保留 Explicit 标志。
 
-模板参数试探不得越过当前表达式或语句。分号和 include 文件边界直接使试探失败；非负且小于当前索引的 matchIndex 表示遇到 `)`、`]`、`}` 等闭合符，也立即失败。`(`、`[`、`{` 等开括号则由 matchIndex 大于当前索引的配对分支跳过。这样，`if (value < limit)` 中的比较运算符不会导致 `<...>` 试探扫到后续无关声明。
+模板参数试探不得越过当前表达式或语句。分号和 include 文件边界直接使试探失败；非负且小于当前索引的 matchingBracketIndex 表示遇到 `)`、`]`、`}` 等闭合符，也立即失败。`(`、`[`、`{` 等开括号则由 matchingBracketIndex 大于当前索引的配对分支跳过。这样，`if (value < limit)` 中的比较运算符不会导致 `<...>` 试探扫到后续无关声明。
 
 CppPreprocessor 从 hard define `__cplusplus` 和 `__STDC_VERSION__` 保存去除整数后缀后的版本值。`CppParser::parsingOptions()` 在锁内返回包含语言、编译器家族和两种标准值的配置快照；内部已持锁路径使用 `doParsingOptions()`。测试依据 Parser 实际取得的配置选择对应标准库场景，不根据请求使用的 `-std=` 参数猜测实际预处理结果。
 
@@ -89,7 +89,7 @@ CppPreprocessor 从 hard define `__cplusplus` 和 `__STDC_VERSION__` 保存去�
 
 函数体内先由 for、catch、if/while、普通 Block 等专用产生式处理对应语句，其余位置通过声明入口的关键字分类和有限前瞻区分声明与表达式，不建立表达式 AST。确认的解析错误可以结束当前文件的错误路径，但不因此终止整个 TU。跨文件配对记录诊断并跳到当前文件尾；include 文件随后返回包含者继续分析。文件内未配对结构不是致命错误，当前文件尾就是其虚拟匹配位置，仍按正常流程分析到文件尾。
 
-声明入口失败时必须恢复起始 checkpoint 并丢弃临时 DeclarationInfo，不能把部分消费的位置留给调用方。class、namespace 和 Block 以开 `{` 的 matchIndex 作为闭合硬边界；子声明越界时恢复到匹配闭合符，防止一个未支持构造吞掉外层作用域和后续 include 文件。未支持语法属于可恢复错误，只在 `PARSER_DEBUG_LOG` 下记录日志。include 文件应是完整源码，debug 下越界恢复同时触发断言以尽早暴露分析错误；根文件可能正在编辑，只记录日志。matchIndex 与闭合 token 类型、恢复后的游标位置等实现不变量也使用断言检查。所有断言都只用于 debug，release 下无论根文件还是 include 文件都执行安全恢复，不能依赖断言避免崩溃。
+声明入口失败时必须恢复起始 checkpoint 并丢弃临时 DeclarationInfo，不能把部分消费的位置留给调用方。class、namespace 和 Block 以开 `{` 的 matchingBracketIndex 作为闭合硬边界；子声明越界时恢复到匹配闭合符，防止一个未支持构造吞掉外层作用域和后续 include 文件。未支持语法属于可恢复错误，只在 `PARSER_DEBUG_LOG` 下记录日志。include 文件应是完整源码，debug 下越界恢复同时触发断言以尽早暴露分析错误；根文件可能正在编辑，只记录日志。matchingBracketIndex 与闭合 token 类型、恢复后的游标位置等实现不变量也使用断言检查。所有断言都只用于 debug，release 下无论根文件还是 include 文件都执行安全恢复，不能依赖断言避免崩溃。
 
 编辑器以行输入触发重解析，因此不为缺少分号的残缺声明增加提前提交路径，也不为未闭合表达式设计按行恢复。输入未完成或文件存在语法错误时，不保证该文件后续内容的解析结果正确，等待修正后的重解析即可。
 
@@ -110,7 +110,7 @@ CppPreprocessor 从 hard define `__cplusplus` 和 `__STDC_VERSION__` 保存去�
 
 预置默认关闭的 Parser 调试日志，复用现有 `PARSER_DEBUG_LOG` 开关，不增加用户可见诊断或运行时开销。日志至少记录实际文件、0 基行号、token 索引及半消费状态、当前产生式、期望与实际 token、include/边界祖先上下文，以及终止位置。
 
-必须覆盖文件结束时的括号或作用域不匹配、无效 matchIndex、产生式失败、回溯和终止、模板闭合失败及 include 边界异常。首个错误应保留足够上下文，避免后续级联日志淹没真正原因；现有完整 token/Statement dump 继续作为可选的详细输出。
+必须覆盖文件结束时的括号或作用域不匹配、无效 matchingBracketIndex、产生式失败、回溯和终止、模板闭合失败及 include 边界异常。首个错误应保留足够上下文，避免后续级联日志淹没真正原因；现有完整 token/Statement dump 继续作为可选的详细输出。
 
 诊断只辅助定位“文件合法但 Parser 不支持”的情况，不改变错误恢复、Statement 提交或失效清理规则。代码级不变量仍使用断言；日志不能代替断言或测试。
 
@@ -205,7 +205,7 @@ rangeElement 统一计算 rangeValue/rangeReference：iota_view 使用数值类�
 
 函数对象调用的实参也按完整表达式求值，逗号只分隔实参。TypeOperationRegistry 将 filter/transform 调用转换为带实际回调 TypeInfo 的闭包；operator| 再把输入 range 与闭包合成为 filter_view/transform_view，join adaptor 直接合成为 join_view。显式非类型模板实参仅在 Registry 确认目标支持时消费，否则 `<` 仍按比较运算处理；views::elements<N> 因此可以合成为带 N 的 elements_view。管道类型可以传给 auto 和 range-for，最终成员访问继续使用同一表达式求值路径。
 
-auto 初始化器和 range-for 表达式不再重新切分：声明解析保存原 Token 流中的 end-exclusive TokenRange，Builder 显式持有同一 Tokenizer 的只读引用，Evaluator 以绝对起止下标和显式表达式终点复用原 Token、位置及 matchIndex，不再 split、relocate 或生成求值专用 initializer 文本。TokenRange 只在一次 Declaration 解析和 Statement 构建期间有效，不进入持久 Statement。原始 initializerText 仍保留用于常量值和展示。Lambda 与匿名类型共享 Parser 内的递增 ID 生成器，位置只记录在 occurrence 中，不参与身份命名。声明解析直接在原 token 流中保存参数、body 的结构化 DeclarationInfo 和顶层 return 表达式 token，不重新拼接或切分 body；Builder 在 auto 变量类型推导前建立 Lambda Statement、operator()、参数、body 内 statement 和源码位置作用域。Eval 直接处理原 lambda token，并按源码文件和位置复用已登记的 Statement；无文件身份的独立 Token 流只能按位置匹配。找不到时返回未知，不创建模型对象。显式 trailing return 优先；否则在 operator() 上下文对保留的 return token 复用完整求值器，无 return 时为 void。有限推导覆盖具名类型参数、参数成员调用和算术返回表达式，复杂控制流、多返回合并及 generic lambda 的 dependent 参数绑定仍属于后续能力。
+auto 初始化器和 range-for 表达式不再重新切分：声明解析保存原 Token 流中的 end-exclusive TokenRange，Builder 显式持有同一 Tokenizer 的只读引用，Evaluator 以绝对起止下标和显式表达式终点复用原 Token、位置及 matchingBracketIndex，不再 split、relocate 或生成求值专用 initializer 文本。TokenRange 只在一次 Declaration 解析和 Statement 构建期间有效，不进入持久 Statement。原始 initializerText 仍保留用于常量值和展示。Lambda 与匿名类型共享 Parser 内的递增 ID 生成器，位置只记录在 occurrence 中，不参与身份命名。声明解析直接在原 token 流中保存参数、body 的结构化 DeclarationInfo 和顶层 return 表达式 token，不重新拼接或切分 body；Builder 在 auto 变量类型推导前建立 Lambda Statement、operator()、参数、body 内 statement 和源码位置作用域。Eval 直接处理原 lambda token，并按源码文件和位置复用已登记的 Statement；无文件身份的独立 Token 流只能按位置匹配。找不到时返回未知，不创建模型对象。显式 trailing return 优先；否则在 operator() 上下文对保留的 return token 复用完整求值器，无 return 时为 void。有限推导覆盖具名类型参数、参数成员调用和算术返回表达式，复杂控制流、多返回合并及 generic lambda 的 dependent 参数绑定仍属于后续能力。
 
 类型求值的各级缓存由 EvaluationContext::caches 独立控制，默认全部启用。完整类型结果只在模型不变时缓存成功解析；键包含类型、声明/context 指针以及逐帧指针和修订号，绑定链变化后旧结果自然失效。帧内 resolvedValues 作为模板参数快路径独立保留。对照 profile 可通过 REDPANDA_PARSER_DISABLE_CACHES 的逗号分隔列表关闭 all、type-text、type-name、type-pattern、binding-frame、resolved-value、specialization、declaration、member 或 resolved-type。
 
@@ -230,7 +230,7 @@ TypeInfo 中持久保存的声明引用使用 weak_ptr，防止类、成员 Stat
 
 表达式求值返回 EvalResult，包含 TypeInfo、表达式类别、当前标识符直接引用的 Statement 和必要的模板绑定上下文。直接 Statement 与解析后的类型/实例、实际调用候选是不同信息：Alias 查询保留 Alias 自身，为后续成员访问才解析其目标，调用候选由 invocation 单独保存。完整消费表达式后，即使类型未知，也可以返回带直接 Statement 的部分结果；isValid() 仍只表示完整求值成功，类型调用方不得把部分结果当作成功。容器元素、迭代器值/引用和 range 元素不增加固定字段，而由 containerValue、iteratorValue、iteratorReference、rangeReference、invokeResult 等统一类型操作计算。
 
-求值器保持旧实现的递归表达式语义，不建立表达式 AST，也不在解析其它声明时预先计算。二元运算按 comma、赋值、条件、逻辑、位运算、比较、移位、加减、乘除和成员指针的优先级递归；括号内调用完整子表达式，类型转换与普通分组分别处理。`new`、一元运算、字面量、类型/`::` 名称、函数调用、初始化、`[]`、`.`、`->` 和前后缀自增减都进入同一求值路径。下标内容利用 matchIndex 跳过；成员调用的各实参分别递归求值，逗号只作为实参分隔符。
+求值器保持旧实现的递归表达式语义，不建立表达式 AST，也不在解析其它声明时预先计算。二元运算按 comma、赋值、条件、逻辑、位运算、比较、移位、加减、乘除和成员指针的优先级递归；括号内调用完整子表达式，类型转换与普通分组分别处理。`new`、一元运算、字面量、类型/`::` 名称、函数调用、初始化、`[]`、`.`、`->` 和前后缀自增减都进入同一求值路径。下标内容利用 matchingBracketIndex 跳过；成员调用的各实参分别递归求值，逗号只作为实参分隔符。
 
 类型解析先尝试相应的运算符重载，再应用内建指针、引用和算术规则。`->` 递归处理内建指针或 operator->，解引用处理内建指针或 operator*，自增减使用 operator++/operator-- 的返回类型。每一步只保留下一步所需的 TypeInfo，因此 `container.front().size()` 和 `(*it++)->size()` 等链条可以逐段计算。查不到声明或尚不支持的表达式返回无效 EvalResult，不把部分前缀当作完整结果。无调用括号的成员函数访问是函数引用，即使模板返回类型尚不能推导，只要成员 Statement 已找到，表达式结果仍有效；实际调用仍必须成功解析返回类型。
 

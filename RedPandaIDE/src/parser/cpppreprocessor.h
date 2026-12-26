@@ -29,7 +29,7 @@ struct ParsedFile {
     QString fileName; // file path of this include instance
     QStringList buffer; // do not concat them all
     int branchStackDepthOnEntry; // branch result stack size when file opened
-    QMap<int, bool> branchVisibility;
+    QMap<int, bool> branchActiveByLine;
     PParsedFileInfo fileInfo;
     PReplayOccurrence replayOccurrence;
     bool boundaryEntry = false;
@@ -147,18 +147,18 @@ private:
         QList<PParsedFile> includeStack;
         QList<BranchResult> branchResultStack;
         QStringViewHashMap<PDefine> macroIndex{65536}; // session macro table
-        QSet<QString> processed;
+        QSet<QString> processedFiles;
         qint64 scannedIncludeCount = 0;
         bool canStillSetIncludeGuard = false;
-        QHash<QString, QStringList> fileCache;
+        QHash<QString, QStringList> rawLinesCache;
         // Pins source line QString buffers so token QStringView text/leadingSpace
         // stay valid after closed include ParsedFile instances are destroyed.
         QVector<QStringList> sourceLineStorage;
         QStringList boundaryPrefix;
         QHash<QString, QStringList> boundaryAncestors;
-        QHash<QString, PReplayRecord> previousReplayRecords;
-        QHash<QString, PParsedFileInfo> previousFileInfos;
-        QSet<QString> previousRootRecords;
+        QHash<QString, PReplayRecord> baselineReplayRecords;
+        QHash<QString, PParsedFileInfo> baselineFileInfos;
+        QSet<QString> baselineReplayRootFiles;
         QHash<QString, int> occurrenceCounts;
         bool restartRequested = false;
         QVector<UnifiedToken> tokens; // session-owned Unified token list
@@ -166,9 +166,9 @@ private:
         QSet<QString> replayedFiles;
     };
 
-    void getDefineParts(const QString& input, QString &name, QString &args, QString &value);
-    bool preprocessUnified(Session &session, const QString &fileName);
-    void runGeneration(Session &session, const QString &fileName);
+    void splitDefineLine(const QString& input, QString &name, QString &args, QString &value);
+    bool preprocess(Session &session, const QString &fileName);
+    void runPreprocessPasses(Session &session, const QString &fileName);
     void removeReplayRecord(const QString& filename);
     QSet<QString> calculateAffectedFiles(const QString &fileName) const;
     void invalidateFileAndDependents(Session &session, const QString &fileName);
@@ -211,14 +211,14 @@ private:
         else
             return BranchResult::Active;
     }
-    BranchResult calcElseBranchResult(BranchResult oldResult);
-    bool sameResultWithCurrentBranch(const Session &session, BranchResult value) {
+    BranchResult computeElseBranchResult(BranchResult oldResult);
+    bool sameActiveStateAsTop(const Session &session, BranchResult value) {
         return (topBranchResult(session)==BranchResult::Active && value == BranchResult::Active)
                 || (topBranchResult(session)!=BranchResult::Active && value != BranchResult::Active);
     }
     void pushBranchResult(Session &session, BranchResult value){
-        if (!sameResultWithCurrentBranch(session, value)) {
-            session.includeStack.back()->branchVisibility.insert(
+        if (!sameActiveStateAsTop(session, value)) {
+            session.includeStack.back()->branchActiveByLine.insert(
                     session.currentDirectiveLogicalLine+1,value==BranchResult::Active);
         }
         session.branchResultStack.append(value);
@@ -228,17 +228,17 @@ private:
         if (session.branchResultStack.size()>0) {
             session.branchResultStack.pop_back();
         }
-        if (!sameResultWithCurrentBranch(session, value)) {
-            session.includeStack.back()->branchVisibility.insert(
+        if (!sameActiveStateAsTop(session, value)) {
+            session.includeStack.back()->branchActiveByLine.insert(
                     session.currentDirectiveLogicalLine+1,topBranchResult(session)==BranchResult::Active);
         }
     }
     void applyReplayOccurrence(Session &session, const QString &fileName,
                                const PReplayOccurrence &occurrence);
-    void addDefineByParts(Session *session, const QString &fileName, const QString& name, const QString& args,
+    void registerMacroDefine(Session *session, const QString &fileName, const QString& name, const QString& args,
                           const QString& value, bool hardCoded,
                           SourcePosition sourcePosition = SourcePosition{});
-    void addDefineByLine(const QString& line, bool hardCoded);
+    void addMacroDefineFromLine(const QString& line, bool hardCoded);
     static QString signatureOfDefine(const PDefine& define);
     QHash<QString,QString> userMacroSnapshot(const Session &session) const;
     bool hasChangedFiles(const QString &fileName, const QSet<QString> &includes) const;

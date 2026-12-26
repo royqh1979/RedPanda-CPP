@@ -107,8 +107,8 @@ CppTokenizer::CppTokenizer() = default;
 
 void CppTokenizer::resetTokenizationState()
 {
-    mBufferLines.clear();
-    mBuffer.clear();
+    mSourceLines.clear();
+    mJoinedText.clear();
     mCurrent = nullptr;
     mCurrentPosition = SourcePosition{0, 0};
     mCurrentFile.clear();
@@ -119,7 +119,7 @@ void CppTokenizer::resetTokenizationState()
     mFileBoundaries.clear();
 }
 
-void CppTokenizer::relocateTokens(const QString &fileName, const SourcePosition &start)
+void CppTokenizer::rebaseTokenPositions(const QString &fileName, const SourcePosition &start)
 {
     for (Token &token : mTokenList) {
         token.fileName = fileName;
@@ -159,10 +159,10 @@ void CppTokenizer::tokenize(const QStringList &buffer)
         qunsetenv("REDPANDA_PARSER_PROFILE_RESET_TOKENIZER");
     }
     resetTokenizationState();
-    mBufferLines = buffer;
-    mBuffer = buffer.join('\n');
-    traceTokenization(mBuffer);
-    mCurrent = mBuffer.constData();
+    mSourceLines = buffer;
+    mJoinedText = buffer.join('\n');
+    traceTokenization(mJoinedText);
+    mCurrent = mJoinedText.constData();
 
     while (true) {
         skipWhitespace();
@@ -175,12 +175,12 @@ void CppTokenizer::tokenize(const QStringList &buffer)
 
         SourcePosition position = mCurrentPosition;
         if (*mCurrent == '[' && startsWith("[[")) {
-            skipAttribute();
+            skipSquareBracketAttribute();
             continue;
         }
 
         if (*mCurrent == '#') {
-            QString text = readPreprocessor();
+            QString text = readDirectiveLine();
             TokenKind kind = text.startsWith("#include ")
                     ? TokenKind::FileBoundary : TokenKind::Preprocessor;
             addToken(std::move(text), kind, position);
@@ -205,7 +205,7 @@ void CppTokenizer::tokenize(const QStringList &buffer)
                     || identifier == "alignas" || identifier == "_Pragma") {
                 skipWhitespace();
                 if (*mCurrent == '(') {
-                    skipGnuAttribute();
+                    skipParenExtension();
                     continue;
                 }
             }
@@ -233,17 +233,17 @@ void CppTokenizer::addToken(QString text, TokenKind kind, const SourcePosition &
             mUnmatchedBraces.append(index);
         } else if (text == "}" && !mUnmatchedBraces.isEmpty()) {
             opening = mUnmatchedBraces.takeLast();
-            mTokenList[opening].matchIndex = index;
+            mTokenList[opening].matchingBracketIndex = index;
         } else if (text == "[") {
             mUnmatchedBrackets.append(index);
         } else if (text == "]" && !mUnmatchedBrackets.isEmpty()) {
             opening = mUnmatchedBrackets.takeLast();
-            mTokenList[opening].matchIndex = index;
+            mTokenList[opening].matchingBracketIndex = index;
         } else if (text == "(") {
             mUnmatchedParentheses.append(index);
         } else if (text == ")" && !mUnmatchedParentheses.isEmpty()) {
             opening = mUnmatchedParentheses.takeLast();
-            mTokenList[opening].matchIndex = index;
+            mTokenList[opening].matchingBracketIndex = index;
         }
     }
 
@@ -252,11 +252,11 @@ void CppTokenizer::addToken(QString text, TokenKind kind, const SourcePosition &
     token.position = position;
     token.kind = kind;
     token.fileName = mCurrentFile;
-    token.matchIndex = opening;
+    token.matchingBracketIndex = opening;
     mTokenList.append(std::move(token));
 
     if (kind == TokenKind::FileBoundary) {
-        readFileBoundary(mTokenList.last().text, index);
+        applyIncludeMarkerText(mTokenList.last().text);
         mTokenList.last().fileName = mCurrentFile;
         mFileBoundaries.append(index);
     }
@@ -268,7 +268,7 @@ void CppTokenizer::resolveUnmatchedPairs()
                                   &mUnmatchedParentheses};
     for (QVector<int> *stack : stacks) {
         for (int index : *stack)
-            mTokenList[index].matchIndex = nextFileBoundary(index);
+            mTokenList[index].matchingBracketIndex = nextFileBoundary(index);
     }
 }
 
@@ -295,7 +295,7 @@ void CppTokenizer::skipWhitespace()
     }
 }
 
-void CppTokenizer::skipAttribute()
+void CppTokenizer::skipSquareBracketAttribute()
 {
     int level = 0;
     while (!atEnd()) {
@@ -317,7 +317,7 @@ void CppTokenizer::skipAttribute()
     }
 }
 
-void CppTokenizer::skipGnuAttribute()
+void CppTokenizer::skipParenExtension()
 {
     int level = 0;
     while (!atEnd()) {
@@ -381,7 +381,7 @@ QString CppTokenizer::readIdentifier()
 {
     TokenizerProfileScope profileScope(tokenizerProfile.identifierNs,
                                        tokenizerProfile.identifierCalls);
-    int start = mCurrent - mBuffer.constData();
+    int start = mCurrent - mJoinedText.constData();
     const QChar *identifierStart = mCurrent;
     while (true) {
         int length = cppIdPartCodePointLen(mCurrent);
@@ -390,14 +390,14 @@ QString CppTokenizer::readIdentifier()
         mCurrent += length;
     }
     mCurrentPosition.ch += mCurrent - identifierStart;
-    return mBuffer.mid(start, mCurrent - mBuffer.constData() - start);
+    return mJoinedText.mid(start, mCurrent - mJoinedText.constData() - start);
 }
 
 QString CppTokenizer::readNumber(TokenKind &kind)
 {
     TokenizerProfileScope profileScope(tokenizerProfile.numberNs,
                                        tokenizerProfile.numberCalls);
-    int start = mCurrent - mBuffer.constData();
+    int start = mCurrent - mJoinedText.constData();
     bool hexadecimal = startsWith("0x") || startsWith("0X");
     bool floating = *mCurrent == '.';
     QChar previous;
@@ -430,14 +430,14 @@ QString CppTokenizer::readNumber(TokenKind &kind)
     }
     if (floating)
         kind = TokenKind::FloatingLiteral;
-    return mBuffer.mid(start, mCurrent - mBuffer.constData() - start);
+    return mJoinedText.mid(start, mCurrent - mJoinedText.constData() - start);
 }
 
 QString CppTokenizer::readLiteral(TokenKind &kind)
 {
     TokenizerProfileScope profileScope(tokenizerProfile.literalNs,
                                        tokenizerProfile.literalCalls);
-    int start = mCurrent - mBuffer.constData();
+    int start = mCurrent - mJoinedText.constData();
     if (startsWith("'") || startsWith("L'") || startsWith("u'")
             || startsWith("U'") || startsWith("u8'"))
         kind = TokenKind::CharacterLiteral;
@@ -464,19 +464,19 @@ QString CppTokenizer::readLiteral(TokenKind &kind)
         mCurrent += length;
         mCurrentPosition.ch += length;
     }
-    return mBuffer.mid(start, mCurrent - mBuffer.constData() - start);
+    return mJoinedText.mid(start, mCurrent - mJoinedText.constData() - start);
 }
 
-QString CppTokenizer::readPreprocessor()
+QString CppTokenizer::readDirectiveLine()
 {
     TokenizerProfileScope profileScope(tokenizerProfile.preprocessorNs,
                                        tokenizerProfile.preprocessorCalls);
-    int start = mCurrent - mBuffer.constData();
+    int start = mCurrent - mJoinedText.constData();
     while (!atEnd()) {
         if (*mCurrent == '\n' || *mCurrent == '\r') {
-            int beforeNewline = mCurrent - mBuffer.constData();
-            // Do not use operator[] here: it may detach mBuffer and invalidate mCurrent.
-            if (beforeNewline > start && mBuffer.at(beforeNewline - 1) == '\\') {
+            int beforeNewline = mCurrent - mJoinedText.constData();
+            // Do not use operator[] here: it may detach mJoinedText and invalidate mCurrent.
+            if (beforeNewline > start && mJoinedText.at(beforeNewline - 1) == '\\') {
                 advance();
                 continue;
             }
@@ -484,14 +484,14 @@ QString CppTokenizer::readPreprocessor()
         }
         advance();
     }
-    return mBuffer.mid(start, mCurrent - mBuffer.constData() - start);
+    return mJoinedText.mid(start, mCurrent - mJoinedText.constData() - start);
 }
 
 QString CppTokenizer::readOperator()
 {
     TokenizerProfileScope profileScope(tokenizerProfile.operatorNs,
                                        tokenizerProfile.operatorCalls);
-    int start = mCurrent - mBuffer.constData();
+    int start = mCurrent - mJoinedText.constData();
     int length = 1;
     QChar second = mCurrent[1];
     switch (mCurrent->unicode()) {
@@ -541,15 +541,14 @@ QString CppTokenizer::readOperator()
     default:
         break;
     }
-    QString result = mBuffer.mid(start, length);
+    QString result = mJoinedText.mid(start, length);
     mCurrentPosition.ch += length;
     mCurrent += length;
     return result;
 }
 
-void CppTokenizer::readFileBoundary(const QString &text, int tokenIndex)
+void CppTokenizer::applyIncludeMarkerText(const QString &text)
 {
-    Q_UNUSED(tokenIndex);
     int delimiter = text.lastIndexOf(':');
     if (delimiter < 0)
         return;

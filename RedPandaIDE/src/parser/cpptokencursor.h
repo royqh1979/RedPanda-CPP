@@ -24,10 +24,10 @@ class CppTokenCursor
 public:
     struct Checkpoint {
         int index = 0;
-        int greaterConsumed = 0;
+        int gtHalfConsumed = 0;
     };
 
-    enum class MatchStatus {
+    enum class MatchScope {
         SameFile,
         FileEnd,
         CrossFile,
@@ -38,7 +38,7 @@ public:
 
     bool atEnd() const { return mIndex >= mTokens->count(); }
     int index() const { return mIndex; }
-    int greaterConsumed() const { return mGreaterConsumed; }
+    int gtHalfConsumed() const { return mGtHalfConsumed; }
     const CppTokenizer::Token &current() const;
     const CppTokenizer::Token &peek(int offset = 1) const;
     const QString &currentText() const;
@@ -48,18 +48,18 @@ public:
     bool consume(const char *text);
     bool consume(const QString &text);
     bool consumeGreater();
-    Checkpoint checkpoint() const { return Checkpoint{mIndex, mGreaterConsumed}; }
+    Checkpoint checkpoint() const { return Checkpoint{mIndex, mGtHalfConsumed}; }
     void restore(Checkpoint checkpoint);
 
-    MatchStatus matchStatus() const;
-    MatchStatus skipToMatch();
+    MatchScope matchScope() const;
+    MatchScope skipToMatch();
     void advanceToFileEnd();
 
 private:
     const CppTokenizer::TokenList *mTokens;
     const QStringList *mSourceLines;
     int mIndex = 0;
-    int mGreaterConsumed = 0;
+    int mGtHalfConsumed = 0;
 };
 
 #endif // CPPTOKENCURSOR_H
