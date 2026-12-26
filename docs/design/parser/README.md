@@ -78,7 +78,7 @@
 - `history/nonmember-operator-evaluation-2026-12-09.md`：非成员二元运算符查找、统一候选评分和模板推导一致性的已实施方案。
 - `proposals/cpp17-support-plan.md`：按能力分层扩展 C++17 的后续计划，不代表所有列举能力已经实现。
 - `proposals/parser-incremental-performance-plan.md`：以独立 A/B 验收的计时修正、auto Token 范围复用、构造函数识别和宏展开局部优化；统一 Token 流另行设计。
-- `proposals/unified-token-stream-design.md`：统一 Token 流当前已实施设计（Session 内 `QStringView` `UnifiedToken` 列表、`FileBoundary` 边界、`preprocessUnified` 直接生成、Parser 用 `UnifiedTokenCursor` 直接消费、仅小段持久 Token 物化、Replay/失效清理与测试快照口径）。
+- `proposals/unified-token-stream-design.md`：统一 Token 流当前已实施设计（Session 内 `QStringView` `PreprocessedToken` 列表、`FileBoundary` 边界、`preprocess` 直接生成、Parser 用 `TokenCursor` 直接消费、仅小段持久 Token 物化、Replay/失效清理与测试快照口径）。
 - `proposals/unified-token-stream-test-migration.md`：测试先行的生产消费者审计、语义字段矩阵、旧测试到新 Token 输出断言的逐槽位映射及步骤 5 退役矩阵。
 - `history/unified-token-stream-core-algorithms-2026-12-25.md`、`history/unified-token-stream-step1-2-interfaces-2026-12-25.md`、`history/unified-token-stream-step3-directive-macro-design-2026-12-25.md`：已实施步骤的历史算法与接口方案归档（其中侧表/Layout/Whitespace/冻结 Batch 等设想已被当前实现取代，现状见上方主设计文档）。
 - `history/macro-argument-preexpansion-reuse-2026-12-24.md`：函数宏实参在单次调用内最多预展开一次、各普通替换位置复用结果的已实施方案及性能限制。

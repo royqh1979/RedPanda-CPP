@@ -14,8 +14,8 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-#ifndef UNIFIEDTOKEN_H
-#define UNIFIEDTOKEN_H
+#ifndef PREPROCESSEDTOKEN_H
+#define PREPROCESSEDTOKEN_H
 
 #include <QString>
 #include <QStringView>
@@ -23,65 +23,65 @@
 
 #include "cpptokenizer.h"
 
-inline quint32 unifiedIdentifierHash(QStringView view)
+inline quint32 hashIdentifierText(QStringView view)
 {
     return static_cast<quint32>(qHashBits(view.data(), static_cast<size_t>(view.size()) * sizeof(QChar)));
 }
 
-struct UnifiedToken {
+struct PreprocessedToken {
     CppTokenizer::TokenKind kind = CppTokenizer::TokenKind::Operator;
     QStringView text;
     QString fileName;
-    SourcePosition pos;
-    int matchIndex = -1;
+    SourcePosition position;
+    int matchingBracketIndex = -1;
     QStringView leadingSpace;
     bool atBol = false;
     bool noExpand = false;
-    quint32 hash = 0;
+    quint32 identifierHash = 0;
 };
 
-struct UnifiedTokenCheckpoint {
+struct TokenCheckpoint {
     int index = -1;
-    int greaterConsumed = 0;
+    int gtHalfConsumed = 0;
 };
 
-struct UnifiedTokenRange {
-    UnifiedTokenCheckpoint start;
-    UnifiedTokenCheckpoint end;
+struct TokenCheckpointRange {
+    TokenCheckpoint start;
+    TokenCheckpoint end;
 
     bool isValid() const;
 };
 
-struct UnifiedReplacementEntry {
+struct MacroReplacementEntry {
     enum class Kind { Text, Argument, VarOptBegin, VarOptEnd };
     Kind kind = Kind::Text;
-    UnifiedToken token;
+    PreprocessedToken token;
     int argumentIndex = -1;
     bool stringize = false;
     bool pasteBefore = false;
     bool pasteAfter = false;
-    QStringView whitespaceBefore;
+    QStringView leadingSpace;
 };
-using UnifiedReplacementList = QVector<UnifiedReplacementEntry>;
+using MacroReplacementList = QVector<MacroReplacementEntry>;
 
 
-class UnifiedTokenCursor
+class TokenCursor
 {
 public:
-    using Checkpoint = UnifiedTokenCheckpoint;
-    enum class MatchStatus { SameFile, FileEnd, CrossFile, Unmatched };
+    using Checkpoint = TokenCheckpoint;
+    enum class MatchScope { SameFile, FileEnd, CrossFile, Unmatched };
 
-    explicit UnifiedTokenCursor(const QVector<UnifiedToken> &tokens);
+    explicit TokenCursor(const QVector<PreprocessedToken> &tokens);
     bool atEnd() const
     {
         return mIndex > mEndIndex
-                || (mIndex == mEndIndex && mGreaterConsumed >= mEndGreaterConsumed);
+                || (mIndex == mEndIndex && mGtHalfConsumed >= mEndGtHalfConsumed);
     }
     int index() const { return mIndex; }
-    int greaterConsumed() const { return mGreaterConsumed; }
-    UnifiedTokenCursor subCursor(Checkpoint start, Checkpoint end) const;
-    const UnifiedToken &current() const { return (mIndex < 0 || atEnd()) ? fileEndToken() : mTokens->at(mIndex); }
-    const UnifiedToken &peek(int offset = 1) const
+    int gtHalfConsumed() const { return mGtHalfConsumed; }
+    TokenCursor subCursor(Checkpoint start, Checkpoint end) const;
+    const PreprocessedToken &current() const { return (mIndex < 0 || atEnd()) ? fileEndToken() : mTokens->at(mIndex); }
+    const PreprocessedToken &peek(int offset = 1) const
     {
         const int target = mIndex + offset;
         return (target < 0 || target >= mEndIndex) ? fileEndToken() : mTokens->at(target);
@@ -91,7 +91,7 @@ public:
         static const QString sGreater = QStringLiteral(">");
         if (atEnd() || mIndex < 0)
             return QStringView();
-        if (mGreaterConsumed > 0)
+        if (mGtHalfConsumed > 0)
             return QStringView(sGreater);
         return current().text;
     }
@@ -99,19 +99,19 @@ public:
     bool consume(const char *text);
     bool consume(QStringView text);
     bool consumeGreater();
-    Checkpoint checkpoint() const { return Checkpoint{mIndex, mGreaterConsumed}; }
+    Checkpoint checkpoint() const { return Checkpoint{mIndex, mGtHalfConsumed}; }
     void restore(Checkpoint checkpoint);
     bool isFileBoundaryToken() const;
     bool isFileBoundaryToken(int index) const;
-    MatchStatus matchStatus() const;
-    MatchStatus skipToMatch();
+    MatchScope matchScope() const;
+    MatchScope skipToMatch();
     void advanceToFileEnd();
 
 private:
-    static const UnifiedToken &fileEndToken()
+    static const PreprocessedToken &fileEndToken()
     {
-        static const UnifiedToken sFileEnd = []() {
-            UnifiedToken token;
+        static const PreprocessedToken sFileEnd = []() {
+            PreprocessedToken token;
             token.kind = CppTokenizer::TokenKind::FileEnd;
             return token;
         }();
@@ -129,27 +129,27 @@ private:
         return true;
     }
 
-    const QVector<UnifiedToken> *mTokens;
+    const QVector<PreprocessedToken> *mTokens;
     int mIndex = 0;
-    int mGreaterConsumed = 0;
+    int mGtHalfConsumed = 0;
     int mEndIndex = 0;
-    int mEndGreaterConsumed = 0;
+    int mEndGtHalfConsumed = 0;
 };
 
-inline QVector<UnifiedToken> toUnifiedTokenViews(const CppTokenizer::TokenList &tokens)
+inline QVector<PreprocessedToken> toTokenList(const CppTokenizer::TokenList &tokens)
 {
-    QVector<UnifiedToken> result;
+    QVector<PreprocessedToken> result;
     result.reserve(tokens.size());
     for (const CppTokenizer::Token &t : tokens) {
-        UnifiedToken u;
+        PreprocessedToken u;
         u.kind = t.kind;
         u.text = QStringView(t.text);
         u.fileName = t.fileName;
-        u.pos = t.position;
-        u.matchIndex = t.matchIndex;
+        u.position = t.position;
+        u.matchingBracketIndex = t.matchingBracketIndex;
         result.append(u);
     }
     return result;
 }
 
-#endif // UNIFIEDTOKEN_H
+#endif // PREPROCESSEDTOKEN_H

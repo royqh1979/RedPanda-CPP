@@ -116,7 +116,7 @@ public:
             if (uncertain) {
                 qWarning().noquote() << QString(
                         "Cannot normalize template parameter '%1' at %2:%3 in '%4' (previous token '%5')")
-                        .arg(token.text).arg(token.position.line).arg(token.position.ch)
+                        .arg(token.text).arg(token.position.line).arg(token.position.column)
                         .arg(text, previous);
                 result.append(token.text);
             } else {
@@ -873,27 +873,27 @@ void TestCppDeclarationParser::test_syntax_using_declarations()
 void TestCppDeclarationParser::test_failed_declaration_restores_cursor()
 {
     tokenize({"namespace Broken ;"});
-    QVector<UnifiedToken> uViews1 = toUnifiedTokenViews(mTokenizer.tokens());
-    UnifiedTokenCursor cursor(uViews1);
+    QVector<PreprocessedToken> uViews1 = toTokenList(mTokenizer.tokens());
+    TokenCursor cursor(uViews1);
     CppSyntaxParser parser(cursor);
     DeclarationInfo declaration;
     QVERIFY(!parser.parseDeclaration(declaration));
     QCOMPARE(cursor.index(), 0);
     tokenize({"namespace Broken ( )"});
-    QVector<UnifiedToken> uViews2 = toUnifiedTokenViews(mTokenizer.tokens());
-    UnifiedTokenCursor parenthesisCursor(uViews2);
+    QVector<PreprocessedToken> uViews2 = toTokenList(mTokenizer.tokens());
+    TokenCursor parenthesisCursor(uViews2);
     CppSyntaxParser parenthesisParser(parenthesisCursor);
     QVERIFY(!parenthesisParser.parseDeclaration(declaration));
     QCOMPARE(parenthesisCursor.index(), 0);
     tokenize({"std::vector<int value;"});
-    QVector<UnifiedToken> uViews3 = toUnifiedTokenViews(mTokenizer.tokens());
-    UnifiedTokenCursor templateCursor(uViews3);
+    QVector<PreprocessedToken> uViews3 = toTokenList(mTokenizer.tokens());
+    TokenCursor templateCursor(uViews3);
     CppDeclarationParser templateParser(templateCursor);
     QVERIFY(!templateParser.parseDeclaration(declaration));
     QCOMPARE(templateCursor.index(), 0);
     tokenize({"value < (unsigned)base) return value;"});
-    QVector<UnifiedToken> uViews4 = toUnifiedTokenViews(mTokenizer.tokens());
-    UnifiedTokenCursor comparisonCursor(uViews4);
+    QVector<PreprocessedToken> uViews4 = toTokenList(mTokenizer.tokens());
+    TokenCursor comparisonCursor(uViews4);
     CppDeclarationParser comparisonParser(comparisonCursor);
     QVERIFY(!comparisonParser.parseDeclaration(declaration));
     QCOMPARE(comparisonCursor.index(), 0);

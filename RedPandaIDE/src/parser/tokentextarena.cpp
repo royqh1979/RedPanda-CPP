@@ -14,11 +14,11 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-#include "unifiedsourcemanager.h"
+#include "tokentextarena.h"
 
 #include <cstring>
 
-QChar *SourceManager::allocate(qsizetype count)
+QChar *TokenTextArena::allocateChars(qsizetype count)
 {
     if (count <= 0)
         return nullptr;
@@ -35,11 +35,11 @@ QChar *SourceManager::allocate(qsizetype count)
     return p;
 }
 
-QStringView SourceManager::storeSyntheticText(QStringView text)
+QStringView TokenTextArena::copyText(QStringView text)
 {
     if (text.isEmpty())
         return QStringView();
-    QChar *dst = allocate(text.size());
+    QChar *dst = allocateChars(text.size());
     std::memcpy(dst, text.data(), static_cast<size_t>(text.size()) * sizeof(QChar));
     return QStringView(dst, text.size());
 }

@@ -1,8 +1,8 @@
-#include "test_unifiedsourcecursor.h"
+#include "test_sourcetokencursor.h"
 
 #include <QTest>
 
-#include "src/parser/unifiedsourcecursor.h"
+#include "src/parser/sourcetokencursor.h"
 
 namespace {
 
@@ -33,24 +33,24 @@ void expectTokens(const QStringList &lines, SourcePosition start,
     Q_UNUSED(expectedTrailing);
     Q_UNUSED(checkTrailing);
     const QString fileName = QStringLiteral("/virtual/main.cpp");
-    SourceManager pool;
-    UnifiedSourceCursor cursor(pool, lines, fileName, start);
+    TokenTextArena pool;
+    SourceTokenCursor cursor(pool, lines, fileName, start);
 
-    QVector<UnifiedToken> actual;
+    QVector<PreprocessedToken> actual;
     QVector<int> logicalLines;
-    while (const UnifiedToken *token = cursor.nextToken()) {
-        logicalLines.append(cursor.tokenLogicalLine());
+    while (const PreprocessedToken *token = cursor.nextToken()) {
+        logicalLines.append(cursor.lastTokenLogicalLine());
         actual.append(*token);
     }
 
     QCOMPARE(actual.size(), expected.size());
     for (int i = 0; i < expected.size(); ++i) {
-        const UnifiedToken &t = actual.at(i);
+        const PreprocessedToken &t = actual.at(i);
         const E &e = expected.at(i);
         QCOMPARE(t.kind, e.kind);
         QCOMPARE(t.text.toString(), e.text);
-        QCOMPARE(t.pos.line, e.line);
-        QCOMPARE(t.pos.ch, e.ch);
+        QCOMPARE(t.position.line, e.line);
+        QCOMPARE(t.position.column, e.ch);
         QCOMPARE(logicalLines.at(i), e.logLine);
         QCOMPARE(t.leadingSpace.toString(), e.ws);
         QCOMPARE(t.atBol, e.bol);
@@ -60,7 +60,7 @@ void expectTokens(const QStringList &lines, SourcePosition start,
     QCOMPARE(cursor.nextToken() != nullptr, false);
     QCOMPARE(cursor.nextToken() != nullptr, false);
     if (expectedEof.line >= 0)
-        QCOMPARE(cursor.position(), expectedEof);
+        QCOMPARE(cursor.physicalPosition(), expectedEof);
 }
 
 QString deseretChar()
@@ -75,7 +75,7 @@ void expectSimple(const QStringList &lines, const QVector<E> &expected)
 
 } // namespace
 
-void TestUnifiedSourceCursor::test_backslashes_resource()
+void TestSourceTokenCursor::test_backslashes_resource()
 {
     const QStringList lines{
         "#include <stdio.h>",
@@ -147,7 +147,7 @@ void TestUnifiedSourceCursor::test_backslashes_resource()
     }, {"", "", ""}, true, SourcePosition{2, 2});
 }
 
-void TestUnifiedSourceCursor::test_comments_resource()
+void TestSourceTokenCursor::test_comments_resource()
 {
     const QStringList lines{
         "#define TEST 1+/*",
@@ -171,8 +171,8 @@ void TestUnifiedSourceCursor::test_comments_resource()
         makeE(K::Identifier, QStringLiteral("TEST"), 0, 8, 0, QStringLiteral(" ")),
         makeE(K::IntegerLiteral, QStringLiteral("1"), 0, 13, 0, QStringLiteral(" ")),
         makeE(K::Operator, QStringLiteral("+"), 0, 14, 0),
-        makeE(K::IntegerLiteral, QStringLiteral("2"), 1, 6, 1, QString(), true),
-        makeE(K::IntegerLiteral, QStringLiteral("4"), 3, 2, 3, QString(), true),
+        makeE(K::IntegerLiteral, QStringLiteral("2"), 1, 6, 0, QString(), false), // same logical line as #define (block comment is one space)
+        makeE(K::IntegerLiteral, QStringLiteral("4"), 3, 2, 0, QString(), false),
         makeE(K::Identifier, QStringLiteral("int"), 5, 0, 5, QString(), true),
         makeE(K::Identifier, QStringLiteral("foo"), 5, 4, 5, QStringLiteral(" ")),
         makeE(K::Operator, QStringLiteral("="), 5, 8, 5, QStringLiteral(" ")),
@@ -182,9 +182,9 @@ void TestUnifiedSourceCursor::test_comments_resource()
         makeE(K::Identifier, QStringLiteral("bar"), 7, 4, 7, QStringLiteral(" ")),
         makeE(K::Operator, QStringLiteral("="), 7, 8, 7, QStringLiteral(" ")),
         makeE(K::IntegerLiteral, QStringLiteral("0xE"), 7, 10, 7, QStringLiteral(" ")),
-        makeE(K::Operator, QStringLiteral("+"), 8, 13, 8, QString(), true),
-        makeE(K::Identifier, QStringLiteral("foo"), 8, 14, 8),
-        makeE(K::Operator, QStringLiteral(";"), 8, 17, 8),
+        makeE(K::Operator, QStringLiteral("+"), 8, 13, 7, QString(), false),
+        makeE(K::Identifier, QStringLiteral("foo"), 8, 14, 7),
+        makeE(K::Operator, QStringLiteral(";"), 8, 17, 7),
         makeE(K::Identifier, QStringLiteral("int"), 9, 0, 9, QString(), true),
         makeE(K::Identifier, QStringLiteral("baz"), 9, 4, 9, QStringLiteral(" ")),
         makeE(K::Operator, QStringLiteral("="), 9, 8, 9, QStringLiteral(" ")),
@@ -225,7 +225,7 @@ void TestUnifiedSourceCursor::test_comments_resource()
     expectTokens(lines, SourcePosition{0, 0}, expected, trailing, true, SourcePosition{13, lines.last().size()});
 }
 
-void TestUnifiedSourceCursor::test_last_line_backslash()
+void TestSourceTokenCursor::test_last_line_backslash()
 {
     expectTokens({"int abc\\"}, SourcePosition{0, 0}, {
         makeE(K::Identifier, QStringLiteral("int"), 0, 0, 0, QString(), true),
@@ -238,7 +238,7 @@ void TestUnifiedSourceCursor::test_last_line_backslash()
 
 }
 
-void TestUnifiedSourceCursor::test_block_comment_splice_layout()
+void TestSourceTokenCursor::test_block_comment_splice_layout()
 {
     expectTokens({"/* com\\", "ment */ int x;"}, SourcePosition{0, 0}, {
         makeE(K::Identifier, QStringLiteral("int"), 1, 8, 0, QStringLiteral("  "), true),
@@ -279,7 +279,7 @@ void TestUnifiedSourceCursor::test_block_comment_splice_layout()
 
 }
 
-void TestUnifiedSourceCursor::test_raw_prefix_after_identifier()
+void TestSourceTokenCursor::test_raw_prefix_after_identifier()
 {
     expectSimple({"const char* b = COLORR\"(y)\";"}, {
         makeE(K::Identifier, QStringLiteral("const"), 0, 0, 0, QString(), true),
@@ -293,7 +293,7 @@ void TestUnifiedSourceCursor::test_raw_prefix_after_identifier()
     });
 }
 
-void TestUnifiedSourceCursor::test_unicode_and_udl()
+void TestSourceTokenCursor::test_unicode_and_udl()
 {
     expectSimple({"$name na$me 变量"}, {
         makeE(K::Identifier, QStringLiteral("$name"), 0, 0, 0, QString(), true),
@@ -355,7 +355,7 @@ void TestUnifiedSourceCursor::test_unicode_and_udl()
     });
 }
 
-void TestUnifiedSourceCursor::test_strings_and_unterminated_string()
+void TestSourceTokenCursor::test_strings_and_unterminated_string()
 {
     expectSimple({QStringLiteral("\"a\\\"b\" \"x\"")}, {
         makeE(K::StringLiteral, QStringLiteral("\"a\\\"b\""), 0, 0, 0, QString(), true),
@@ -390,7 +390,7 @@ void TestUnifiedSourceCursor::test_strings_and_unterminated_string()
 
 }
 
-void TestUnifiedSourceCursor::test_sharp_tokens()
+void TestSourceTokenCursor::test_sharp_tokens()
 {
     expectSimple({QStringLiteral("a # b ## c")}, {
         makeE(K::Identifier, QStringLiteral("a"), 0, 0, 0, QString(), true),
@@ -409,21 +409,21 @@ void TestUnifiedSourceCursor::test_sharp_tokens()
         makeE(K::Identifier, QStringLiteral("b"), 0, 8, 0),
     });
 
-    SourceManager pool;
-    UnifiedSourceCursor cursor(pool, lines, QStringLiteral("/virtual/main.cpp"));
-    const UnifiedToken *peeked = cursor.peekToken();
+    TokenTextArena pool;
+    SourceTokenCursor cursor(pool, lines, QStringLiteral("/virtual/main.cpp"));
+    const PreprocessedToken *peeked = cursor.peekToken();
     QVERIFY(peeked != nullptr);
     const QString peekText = peeked->text.toString();
-    const UnifiedToken *first = cursor.nextToken();
+    const PreprocessedToken *first = cursor.nextToken();
     QVERIFY(first != nullptr);
     QCOMPARE(first->text.toString(), peekText);
-    QCOMPARE(first->pos.ch, 2);
-    const UnifiedToken *secondPeek = cursor.peekToken();
+    QCOMPARE(first->position.column, 2);
+    const PreprocessedToken *secondPeek = cursor.peekToken();
     QVERIFY(secondPeek != nullptr);
     QCOMPARE(secondPeek->text, QStringLiteral("##"));
 }
 
-void TestUnifiedSourceCursor::test_raw_delimiter_validation()
+void TestSourceTokenCursor::test_raw_delimiter_validation()
 {
     expectSimple({QStringLiteral("R\"abcdefghijklmnop(x)abcdefghijklmnop\"")}, {
         makeE(K::StringLiteral, QStringLiteral("R\"abcdefghijklmnop(x)abcdefghijklmnop\""), 0, 0, 0, QString(), true),
@@ -473,7 +473,7 @@ void TestUnifiedSourceCursor::test_raw_delimiter_validation()
 
 }
 
-void TestUnifiedSourceCursor::test_exact_whitespace_and_empty_lines()
+void TestSourceTokenCursor::test_exact_whitespace_and_empty_lines()
 {
     expectTokens({" \t ", " \t a  b \t", ""}, SourcePosition{0, 0}, {
         makeE(K::Identifier, QStringLiteral("a"), 1, 3, 1, QStringLiteral(" \t "), true),
@@ -493,7 +493,7 @@ void TestUnifiedSourceCursor::test_exact_whitespace_and_empty_lines()
     });
 }
 
-void TestUnifiedSourceCursor::test_pp_numbers()
+void TestSourceTokenCursor::test_pp_numbers()
 {
     expectSimple({QStringLiteral("1e+2 0x1p-2 1+2 1'e+3")}, {
         makeE(K::FloatingLiteral, QStringLiteral("1e+2"), 0, 0, 0, QString(), true),
@@ -523,7 +523,7 @@ void TestUnifiedSourceCursor::test_pp_numbers()
 
 }
 
-void TestUnifiedSourceCursor::test_operators()
+void TestSourceTokenCursor::test_operators()
 {
     const QString single = QStringLiteral("+ - * / % ^ & | ~ ! = < > [ ] ( ) { } , ; : . ?");
     const QStringList singleList = single.split(QLatin1Char(' '));
@@ -578,7 +578,7 @@ void TestUnifiedSourceCursor::test_operators()
 
 }
 
-void TestUnifiedSourceCursor::test_unterminated_escapes()
+void TestSourceTokenCursor::test_unterminated_escapes()
 {
     expectTokens({QStringLiteral("\"abc\\x"), QStringLiteral("'x\\y")}, SourcePosition{0, 0}, {
         makeE(K::StringLiteral, QStringLiteral("\"abc\\x"), 0, 0, 0, QString(), true),
@@ -593,7 +593,7 @@ void TestUnifiedSourceCursor::test_unterminated_escapes()
     }, {""}, true, SourcePosition{0, 3});
 }
 
-void TestUnifiedSourceCursor::test_raw_empty_multiline_unterminated()
+void TestSourceTokenCursor::test_raw_empty_multiline_unterminated()
 {
     expectTokens({QStringLiteral("R\"()\"")}, SourcePosition{0, 0}, {
         makeE(K::StringLiteral, QStringLiteral("R\"()\""), 0, 0, 0, QString(), true),
@@ -623,7 +623,7 @@ void TestUnifiedSourceCursor::test_raw_empty_multiline_unterminated()
 
 }
 
-void TestUnifiedSourceCursor::test_start_position()
+void TestSourceTokenCursor::test_start_position()
 {
     const QStringList lines{QStringLiteral("skip"), QStringLiteral("  int x")};
     expectTokens(lines, SourcePosition{1, 2}, {
@@ -632,7 +632,7 @@ void TestUnifiedSourceCursor::test_start_position()
     }, {""}, true, SourcePosition{1, 7});
 }
 
-void TestUnifiedSourceCursor::test_utf16_positions_after_literals()
+void TestSourceTokenCursor::test_utf16_positions_after_literals()
 {
     const QString deseret = deseretChar();
     expectSimple({deseret + QStringLiteral(" x;")}, {
@@ -655,15 +655,111 @@ void TestUnifiedSourceCursor::test_utf16_positions_after_literals()
     }, {"", ""}, true, SourcePosition{1, 23});
 }
 
-void TestUnifiedSourceCursor::test_stop_requested()
+void TestSourceTokenCursor::test_skip_logical_line_peek_and_idempotent()
+{
+    TokenTextArena pool;
+    const QStringList lines{
+        QStringLiteral("one two"),
+        QStringLiteral("int nextLine;"),
+        QStringLiteral("after")
+    };
+    SourceTokenCursor cursor(pool, lines, QStringLiteral("/virtual/skip.cpp"));
+    cursor.skipRestOfLogicalLine(0);
+    cursor.skipRestOfLogicalLine(0); // idempotent: must not skip line 1
+    const PreprocessedToken *t1 = cursor.nextToken();
+    QVERIFY(t1 != nullptr);
+    QCOMPARE(t1->text.toString(), QStringLiteral("int"));
+    QCOMPARE(t1->position.line, 1);
+
+    // Peeked token on current logical line is skipped past; cursor already beyond it.
+    const QStringList lines2{QStringLiteral("a b"), QStringLiteral("c d")};
+    SourceTokenCursor c2(pool, lines2, QString());
+    QVERIFY(c2.peekToken() != nullptr); // peeked 'a'
+    c2.skipRestOfLogicalLine(0);
+    const PreprocessedToken *cToken = c2.nextToken();
+    QVERIFY(cToken != nullptr);
+    QCOMPARE(cToken->text.toString(), QStringLiteral("c"));
+    QCOMPARE(cToken->position.line, 1);
+
+    // Peeked token already on next logical line is preserved without being dropped or duplicated.
+    const QStringList lines3{QStringLiteral("x"), QStringLiteral("y z")};
+    SourceTokenCursor c3(pool, lines3, QString());
+    QCOMPARE(c3.nextToken()->text.toString(), QStringLiteral("x"));
+    const PreprocessedToken *peeked = c3.peekToken();
+    QVERIFY(peeked != nullptr);
+    QCOMPARE(peeked->text.toString(), QStringLiteral("y"));
+    c3.skipRestOfLogicalLine(0);
+    const PreprocessedToken *gotY = c3.nextToken();
+    QVERIFY(gotY != nullptr);
+    QCOMPARE(gotY->text.toString(), QStringLiteral("y"));
+    QCOMPARE(gotY->position.line, 1);
+}
+
+void TestSourceTokenCursor::test_multiline_comment_keeps_logical_line()
+{
+    TokenTextArena pool;
+    {
+        const QStringList lines{QStringLiteral("#define M /* a"),
+                                QStringLiteral("b */ 42"),
+                                QStringLiteral("int after;")};
+        SourceTokenCursor c(pool, lines, QString(), SourcePosition{0, 0}, {}, true);
+        const PreprocessedToken *head = c.nextToken();
+        QVERIFY(head != nullptr);
+        QVERIFY(head->kind == CppTokenizer::TokenKind::DirectiveHead);
+        const PreprocessedToken *name = c.nextToken();
+        QVERIFY(name != nullptr);
+        QCOMPARE(name->text.toString(), QStringLiteral("M"));
+        const PreprocessedToken *val = c.nextToken();
+        QVERIFY(val != nullptr);
+        QCOMPARE(val->text.toString(), QStringLiteral("42"));
+        QCOMPARE(val->position.line, 1); // physical position preserved
+        QCOMPARE(c.lastTokenLogicalLine(), 0);
+        const PreprocessedToken *after = c.nextToken();
+        QVERIFY(after != nullptr);
+        QCOMPARE(after->text.toString(), QStringLiteral("int"));
+        QCOMPARE(after->position.line, 2);
+        QCOMPARE(c.lastTokenLogicalLine(), 2);
+        QVERIFY(after->atBol);
+    }
+    {
+        const QStringList lines{QStringLiteral("/*"), QStringLiteral("*/ #define X 7")};
+        SourceTokenCursor c(pool, lines, QString(), SourcePosition{0, 0}, {}, true);
+        const PreprocessedToken *hash = c.nextToken();
+        QVERIFY(hash != nullptr);
+        QVERIFY(hash->kind == CppTokenizer::TokenKind::DirectiveHead);
+        QVERIFY(hash->atBol); // comment-only prefix replaced by one space: '#' is BOL
+        QCOMPARE(hash->text.toString(), QStringLiteral("#define"));
+    }
+    {
+        const QStringList lines{QStringLiteral("int before; /*"), QStringLiteral("*/ #define Y 9")};
+        SourceTokenCursor c(pool, lines, QString(), SourcePosition{0, 0}, {}, true);
+        while (const PreprocessedToken *t = c.nextToken()) {
+            if (t->text == QLatin1String("#")) {
+                QVERIFY(t->kind != CppTokenizer::TokenKind::DirectiveHead || !t->atBol);
+            }
+        }
+    }
+    {
+        const QStringList lines{QStringLiteral("#define Z 1")};
+        SourceTokenCursor c(pool, lines, QString(), SourcePosition{0, 0}, {}, true);
+        const PreprocessedToken *h = c.nextToken();
+        QVERIFY(h != nullptr && h->kind == CppTokenizer::TokenKind::DirectiveHead);
+        QCOMPARE(h->text.toString(), QStringLiteral("#define"));
+        const PreprocessedToken *n = c.nextToken();
+        QVERIFY(n != nullptr && n->kind == CppTokenizer::TokenKind::Identifier);
+        QCOMPARE(n->text.toString(), QStringLiteral("Z"));
+    }
+}
+
+void TestSourceTokenCursor::test_stop_requested()
 {
     const QStringList lines{QStringLiteral("int value;")};
     const SourcePosition start{0, 2};
-    SourceManager pool;
-    UnifiedSourceCursor cursor(pool, lines, QStringLiteral("/virtual/main.cpp"), start, []() { return true; });
+    TokenTextArena pool;
+    SourceTokenCursor cursor(pool, lines, QStringLiteral("/virtual/main.cpp"), start, []() { return true; });
     QVERIFY(cursor.nextToken() == nullptr);
     QVERIFY(cursor.peekToken() == nullptr);
     QVERIFY(cursor.nextToken() == nullptr);
     QVERIFY(cursor.stopped());
-    QCOMPARE(cursor.position(), start);
+    QCOMPARE(cursor.physicalPosition(), start);
 }

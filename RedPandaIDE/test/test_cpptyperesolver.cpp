@@ -796,8 +796,8 @@ void TestCppTypeResolver::test_type_operations_resolve_standard_range_views()
         DeclarationInfo result;
         CppTokenizer tokenizer;
         tokenizer.tokenize({declaration});
-        QVector<UnifiedToken> unifiedViews = toUnifiedTokenViews(tokenizer.tokens());
-        UnifiedTokenCursor cursor(unifiedViews);
+        QVector<PreprocessedToken> tokenViews = toTokenList(tokenizer.tokens());
+        TokenCursor cursor(tokenViews);
         CppDeclarationParser parser(cursor);
         if (!parser.parseDeclaration(result))
             return TypeInfo();

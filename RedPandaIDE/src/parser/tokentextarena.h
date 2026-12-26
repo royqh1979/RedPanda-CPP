@@ -14,8 +14,8 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-#ifndef UNIFIEDSOURCEMANAGER_H
-#define UNIFIEDSOURCEMANAGER_H
+#ifndef TOKENTEXTARENA_H
+#define TOKENTEXTARENA_H
 
 #include <memory>
 #include <vector>
@@ -23,17 +23,17 @@
 #include <QString>
 #include <QStringView>
 
-class SourceManager
+class TokenTextArena
 {
 public:
-    SourceManager() = default;
-    SourceManager(const SourceManager &) = delete;
-    SourceManager &operator=(const SourceManager &) = delete;
-    SourceManager(SourceManager &&) noexcept = default;
-    SourceManager &operator=(SourceManager &&) noexcept = default;
+    TokenTextArena() = default;
+    TokenTextArena(const TokenTextArena &) = delete;
+    TokenTextArena &operator=(const TokenTextArena &) = delete;
+    TokenTextArena(TokenTextArena &&) noexcept = default;
+    TokenTextArena &operator=(TokenTextArena &&) noexcept = default;
 
-    QChar *allocate(qsizetype count);
-    QStringView storeSyntheticText(QStringView text);
+    QChar *allocateChars(qsizetype count);
+    QStringView copyText(QStringView text);
 
 private:
     std::vector<std::unique_ptr<QChar[]>> mBlocks;
@@ -41,4 +41,4 @@ private:
     qsizetype mRemaining = 0;
 };
 
-#endif // UNIFIEDSOURCEMANAGER_H
+#endif // TOKENTEXTARENA_H

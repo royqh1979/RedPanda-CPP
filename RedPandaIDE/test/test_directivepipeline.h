@@ -14,12 +14,12 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-#ifndef TEST_UNIFIEDDIRECTIVEPIPELINE_H
-#define TEST_UNIFIEDDIRECTIVEPIPELINE_H
+#ifndef TEST_DIRECTIVEPIPELINE_H
+#define TEST_DIRECTIVEPIPELINE_H
 
 #include <QObject>
 
-class TestUnifiedDirectivePipeline : public QObject
+class TestDirectivePipeline : public QObject
 {
     Q_OBJECT
 private slots:
@@ -33,6 +33,9 @@ private slots:
     void test_include_guards_and_pragma_once();
     void test_include_next_and_has_include();
     void test_compatibility_filter_and_pairing();
+    void test_directive_end_skip_and_inactive_noncond_skip();
+    void test_first_only_operand_directives_skip_tail();
+    void test_multiline_comment_in_directive_matches_gcc();
     void test_directive_operands_not_extension_filtered();
     void test_code_extension_filter_rollback();
     void test_cross_file_and_file_end_pairs();
@@ -47,7 +50,7 @@ private slots:
     void test_layout_contract_view();
     void test_cancel_and_resource_limits();
     void test_replay_stream_isolation();
-    void test_existing_golden_matrix();
+    void test_baseline_corpus_boundary_and_token_checks();
 };
 
-#endif // TEST_UNIFIEDDIRECTIVEPIPELINE_H
+#endif // TEST_DIRECTIVEPIPELINE_H

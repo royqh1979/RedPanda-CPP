@@ -21,15 +21,15 @@
 #include <QMap>
 #include <qsynedit/cppidentifier.h>
 #include "parserutils.h"
-#include "unifiedsourcemanager.h"
-#include "unifiedtoken.h"
+#include "tokentextarena.h"
+#include "preprocessedtoken.h"
 
 struct ParsedFile {
-    int index; // 0-based for programming convenience
-    QString fileName; // Record filename, but not used now
+    int parentIncludeLogicalLine; // include directive line in parent file (logical line index)
+    QString fileName; // file path of this include instance
     QStringList buffer; // do not concat them all
-    int branches; //branch levels;
-    QMap<int, bool> branchVisibility;
+    int branchStackDepthOnEntry; // branch result stack size when file opened
+    QMap<int, bool> branchActiveByLine;
     PParsedFileInfo fileInfo;
     PReplayOccurrence replayOccurrence;
     bool boundaryEntry = false;
@@ -37,7 +37,7 @@ struct ParsedFile {
     QHash<QString,QString> userMacros;
     QStringList boundaryPrefix;
     int guardBranchDepth = -1;
-    QString includeGuardToken;
+    QString includeGuardMacroName;
     bool includeGuardDefined = false;
     bool guardClosed = false;
     bool contentAfterGuard = false;
@@ -46,7 +46,7 @@ struct ParsedFile {
 
 using PParsedFile = std::shared_ptr<ParsedFile>;
 
-class UnifiedDirectiveEngine;
+class DirectiveEngine;
 
 class CppPreprocessor
 {
@@ -120,62 +120,61 @@ public:
     void clearEventCounts();
 #endif
 
+    // Legacy text comment-stripping helper retained for component test fixtures.
     static void replaceCommentsBySpaceChar(QStringList& text);
 
 private:
     friend class CppParser;
     friend class TestCppPreprocessor;
     friend class TestCppPreprocessorInclude;
-    friend class UnifiedDirectiveEngine;
-    friend class TestUnifiedMacroEngine;
-    friend class TestUnifiedDirectivePipeline;
+    friend class DirectiveEngine;
+    friend class TestMacroEngine;
+    friend class TestDirectivePipeline;
     friend class TestPreprocessorSnapshot;
-    friend class TestUnifiedTokenModel;
+    friend class TestTokenModel;
 
     enum class BranchResult {
-        isTrue,
-        isFalse_but_trued,
-        isFalse,
-        parentIsFalse
+        Active,
+        ChainAlreadyTaken,
+        False,
+        ParentInactive
     };
 
     struct Session {
-        int index = 0;
+        int currentDirectiveLogicalLine = 0;
         QString fileName;
         PParsedFileInfo currentFileInfo;
         QList<PParsedFile> includeStack;
-        QList<BranchResult> branchResults;
-        DefineMap defines;
-        QStringViewHashMap<PDefine> macroIndex{65536}; // view-keyed lookup index for Unified macro expansion
-        QSet<QString> processed;
+        QList<BranchResult> branchResultStack;
+        QStringViewHashMap<PDefine> macroIndex{65536}; // session macro table
+        QSet<QString> processedFiles;
         qint64 scannedIncludeCount = 0;
-        bool fileJustOpenned = false;
-        QHash<QString, QStringList> fileCache;
-        QVector<QStringList> fileContents; // append-only source line buffers backing Unified token views
+        bool canStillSetIncludeGuard = false;
+        QHash<QString, QStringList> rawLinesCache;
+        // Pins source line QString buffers so token QStringView text/leadingSpace
+        // stay valid after closed include ParsedFile instances are destroyed.
+        QVector<QStringList> sourceLineStorage;
         QStringList boundaryPrefix;
         QHash<QString, QStringList> boundaryAncestors;
-        QHash<QString, PReplayRecord> previousReplayRecords;
-        QHash<QString, PParsedFileInfo> previousFileInfos;
-        QSet<QString> previousRootRecords;
+        QHash<QString, PReplayRecord> baselineReplayRecords;
+        QHash<QString, PParsedFileInfo> baselineFileInfos;
+        QSet<QString> baselineReplayRootFiles;
         QHash<QString, int> occurrenceCounts;
         bool restartRequested = false;
-        QVector<UnifiedToken> tokens; // session-owned Unified token list
-        SourceManager tokenPool; // backing storage for synthetic Unified token strings
+        QVector<PreprocessedToken> tokens; // session-owned token list
+        TokenTextArena tokenPool; // arena backing synthetic token strings
         QSet<QString> replayedFiles;
     };
 
-    void getDefineParts(const QString& input, QString &name, QString &args, QString &value);
-    bool preprocessUnified(Session &session, const QString &fileName);
-    void runGeneration(Session &session, const QString &fileName);
+    void splitDefineLine(const QString& input, QString &name, QString &args, QString &value);
+    bool preprocess(Session &session, const QString &fileName);
+    void runPreprocessPasses(Session &session, const QString &fileName);
     void removeReplayRecord(const QString& filename);
     QSet<QString> calculateAffectedFiles(const QString &fileName) const;
     void invalidateFileAndDependents(Session &session, const QString &fileName);
     void invalidateForReplayRestart(const QString &rootFileName,
                                     const PParsedFileInfo &oldRootInfo,
                                     const PParsedFileInfo &currentRootInfo);
-    static PDefine getDefine(const Session &session, const QString& name) {
-        return session.defines.value(name,PDefine());
-    }
     PParsedFileInfo findFileInfo(const QString& fileName) const {
         return mRegistry.fileInfos.value(fileName);
     }
@@ -202,44 +201,44 @@ private:
     PParsedFile getInclude(const Session &session, int index) const {
         return session.includeStack[index];
     }
-    void openInclude(Session &session, QString fileName, int unifiedIncludeStartLine = -1);
+    void openInclude(Session &session, QString fileName, int parentIncludeLogicalLine = -1);
     void closeInclude(Session &session);
 
     // branch stuff
-    BranchResult getCurrentBranch(const Session &session){
-        if (!session.branchResults.isEmpty())
-            return session.branchResults.last();
+    BranchResult topBranchResult(const Session &session){
+        if (!session.branchResultStack.isEmpty())
+            return session.branchResultStack.last();
         else
-            return BranchResult::isTrue;
+            return BranchResult::Active;
     }
-    BranchResult calcElseBranchResult(BranchResult oldResult);
-    bool sameResultWithCurrentBranch(const Session &session, BranchResult value) {
-        return (getCurrentBranch(session)==BranchResult::isTrue && value == BranchResult::isTrue)
-                || (getCurrentBranch(session)!=BranchResult::isTrue && value != BranchResult::isTrue);
+    BranchResult computeElseBranchResult(BranchResult oldResult);
+    bool sameActiveStateAsTop(const Session &session, BranchResult value) {
+        return (topBranchResult(session)==BranchResult::Active && value == BranchResult::Active)
+                || (topBranchResult(session)!=BranchResult::Active && value != BranchResult::Active);
     }
-    void setCurrentBranch(Session &session, BranchResult value){
-        if (!sameResultWithCurrentBranch(session, value)) {
-            session.includeStack.back()->branchVisibility.insert(
-                    session.index+1,value==BranchResult::isTrue);
+    void pushBranchResult(Session &session, BranchResult value){
+        if (!sameActiveStateAsTop(session, value)) {
+            session.includeStack.back()->branchActiveByLine.insert(
+                    session.currentDirectiveLogicalLine+1,value==BranchResult::Active);
         }
-        session.branchResults.append(value);
+        session.branchResultStack.append(value);
     }
-    void removeCurrentBranch(Session &session){
-        BranchResult value = getCurrentBranch(session);
-        if (session.branchResults.size()>0) {
-            session.branchResults.pop_back();
+    void popBranchResult(Session &session){
+        BranchResult value = topBranchResult(session);
+        if (session.branchResultStack.size()>0) {
+            session.branchResultStack.pop_back();
         }
-        if (!sameResultWithCurrentBranch(session, value)) {
-            session.includeStack.back()->branchVisibility.insert(
-                    session.index+1,getCurrentBranch(session)==BranchResult::isTrue);
+        if (!sameActiveStateAsTop(session, value)) {
+            session.includeStack.back()->branchActiveByLine.insert(
+                    session.currentDirectiveLogicalLine+1,topBranchResult(session)==BranchResult::Active);
         }
     }
     void applyReplayOccurrence(Session &session, const QString &fileName,
                                const PReplayOccurrence &occurrence);
-    void addDefineByParts(Session *session, const QString &fileName, const QString& name, const QString& args,
+    void registerMacroDefine(Session *session, const QString &fileName, const QString& name, const QString& args,
                           const QString& value, bool hardCoded,
                           SourcePosition sourcePosition = SourcePosition{});
-    void addDefineByLine(const QString& line, bool hardCoded);
+    void addMacroDefineFromLine(const QString& line, bool hardCoded);
     static QString signatureOfDefine(const PDefine& define);
     QHash<QString,QString> userMacroSnapshot(const Session &session) const;
     bool hasChangedFiles(const QString &fileName, const QSet<QString> &includes) const;
@@ -256,13 +255,6 @@ private:
      *  '\t' ' '
      */
     static  bool isSpaceChar(const QChar& ch) { return ch == ' ' || ch == '\t'; }
-
-    /*
-     * '0'..'9'
-     */
-    static  bool isDigit(const QChar& ch) { return (ch>='0' && ch<='9'); }
-
-    QString lineBreak() { return "\n"; }
 
 private:
     struct Registry {

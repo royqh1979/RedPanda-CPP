@@ -15,7 +15,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "cppexpressionevaluator.h"
-#include "unifiedtoken.h"
+#include "preprocessedtoken.h"
 
 #include "cppdeclarationparser.h"
 #include <qsynedit/cppidentifier.h>
@@ -235,7 +235,7 @@ EvalResult CppExpressionEvaluator::evaluateUnary(
         ++index;
         if (index >= end || tokens[index].text != "(")
             return {};
-        int close = tokens[index].matchIndex;
+        int close = tokens[index].matchingBracketIndex;
         if (close <= index || close >= end)
             return {};
         QString expression;
@@ -255,7 +255,7 @@ EvalResult CppExpressionEvaluator::evaluateUnary(
     if (sizeOperators.contains(unaryOperator)) {
         ++index;
         if (index < end && tokens[index].text == "(") {
-            int close = tokens[index].matchIndex;
+            int close = tokens[index].matchingBracketIndex;
             int typeIndex = index + 1;
             EvalResult type = evaluateBinary(tokens, typeIndex, end, context, 1, evaluation);
             if (close > index && type.isValid() && type.kind == EvalStatementKind::Type
@@ -314,7 +314,7 @@ EvalResult CppExpressionEvaluator::evaluateUnary(
         return evaluatePostfixTail(result, tokens, index, end, context, evaluation);
     }
     if (unaryOperator == "(") {
-        int close = tokens[index].matchIndex;
+        int close = tokens[index].matchingBracketIndex;
         if (close > index && close < end) {
             int typeIndex = index + 1;
             EvalResult type = evaluateBinary(tokens, typeIndex, end, context, 1, evaluation);
@@ -695,7 +695,7 @@ EvalResult CppExpressionEvaluator::evaluateLambda(
     if (index >= end || tokens[index].text != "[")
         return {};
     const CppTokenizer::Token &startToken = tokens[index];
-    int captureEnd = startToken.matchIndex;
+    int captureEnd = startToken.matchingBracketIndex;
     if (captureEnd <= index || captureEnd >= end)
         return {};
     index = captureEnd + 1;
@@ -715,13 +715,13 @@ EvalResult CppExpressionEvaluator::evaluateLambda(
     }
 
     while (index < end && tokens[index].text != "{") {
-        if (tokens[index].matchIndex > index)
-            index = tokens[index].matchIndex + 1;
+        if (tokens[index].matchingBracketIndex > index)
+            index = tokens[index].matchingBracketIndex + 1;
         else
             ++index;
     }
     if (index < end) {
-        int bodyEnd = tokens[index].matchIndex;
+        int bodyEnd = tokens[index].matchingBracketIndex;
         index = bodyEnd > index && bodyEnd < end ? bodyEnd + 1 : end;
     }
     if (!existing)
@@ -739,8 +739,8 @@ TypeInfo CppExpressionEvaluator::parseTypeText(const QString &text) const
 {
     CppTokenizer tokenizer;
     tokenizer.tokenize({text});
-    QVector<UnifiedToken> unifiedViews = toUnifiedTokenViews(tokenizer.tokens());
-    UnifiedTokenCursor cursor(unifiedViews);
+    QVector<PreprocessedToken> tokenViews = toTokenList(tokenizer.tokens());
+    TokenCursor cursor(tokenViews);
     CppDeclarationParser parser(cursor);
     DeclSpecifierInfo specifiers;
     if (!parser.parseDeclSpecifierSeq(specifiers))
@@ -871,8 +871,8 @@ bool CppExpressionEvaluator::readTemplateArguments(
     };
     while (currentIndex < end) {
         const QString &text = tokens[currentIndex].text;
-        if (tokens[currentIndex].matchIndex > currentIndex && text != "<") {
-            int close = tokens[currentIndex].matchIndex;
+        if (tokens[currentIndex].matchingBracketIndex > currentIndex && text != "<") {
+            int close = tokens[currentIndex].matchingBracketIndex;
             for (; currentIndex <= close && currentIndex < end; ++currentIndex)
                 appendExpressionToken(expression, tokens[currentIndex].text);
             continue;
@@ -939,7 +939,7 @@ bool CppExpressionEvaluator::evaluateArguments(
         return true;
     }
     while (index < end) {
-        if (tokens[index].text == "{" && tokens[index].matchIndex == index + 1) {
+        if (tokens[index].text == "{" && tokens[index].matchingBracketIndex == index + 1) {
             index += 2;
             arguments.append(TypeInfo{});
         } else {
@@ -1234,6 +1234,6 @@ int CppExpressionEvaluator::skipBalanced(const TokenList &tokens, int index, int
 {
     if (index < 0 || index >= end)
         return end;
-    int target = tokens[index].matchIndex;
+    int target = tokens[index].matchingBracketIndex;
     return target > index && target < end ? target + 1 : index + 1;
 }

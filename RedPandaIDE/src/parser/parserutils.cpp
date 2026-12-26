@@ -549,11 +549,13 @@ QString getLocalHeaderFilename(const QString &relativeTo, const QString &fileNam
     return "";
 }
 
-QString getSystemHeaderFilename(const QString &fileName, const QStringList& includePaths)
+QString getSystemHeaderFilename(const QString &fileName, const QStringList& includePaths,
+                               int fromIndex)
 {
 
-    // Search compiler include directories
-    for (const QString& path:includePaths) {
+    // Search compiler include directories starting at fromIndex (used by #include_next).
+    for (int i = fromIndex; i < includePaths.size(); ++i) {
+        const QString &path = includePaths.at(i);
         QDir dir(path);
         if (dir.exists(fileName)) {
             return cleanPath(dir.absoluteFilePath(fileName));
@@ -578,15 +580,14 @@ bool isSystemHeaderFile(const QString &fileName, const QSet<QString> &includePat
     isFullName = fileName.startsWith("/");
 #endif
     if (isFullName) {
-        QFileInfo info(fileName);
-        // If it's a full file name, check if its directory is an include path
-        if (info.exists()) { // full file name
-            QDir dir = info.dir();
-            QString absPath = dir.absolutePath();
-            foreach (const QString& incPath, includePaths) {
-                if (absPath.startsWith(incPath, PATH_SENSITIVITY))
-                    return true;
-            }
+        // Pure lexical directory membership check with path separator boundaries.
+        const QString dirPath = QFileInfo(fileName).absolutePath();
+        for (const QString &incPath : includePaths) {
+            const QString prefix = incPath.endsWith(QLatin1Char('/'))
+                    ? incPath : incPath + QLatin1Char('/');
+            if (dirPath == incPath
+                    || dirPath.startsWith(prefix, PATH_SENSITIVITY))
+                return true;
         }
     } else {
         //check if it's in the include dir
@@ -791,15 +792,15 @@ bool isTypeKind(StatementKind kind)
     }
 }
 
-bool ParsedFileInfo::isLineVisible(int line) const
+bool ParsedFileInfo::isLineInActiveBranch(int line) const
 {
     int lastI=-1;
-    for(auto it=mBranches.begin();it!=mBranches.end();++it) {
+    for(auto it=mBranchActiveByLine.begin();it!=mBranchActiveByLine.end();++it) {
         int i = it.key();
         if (line<i)
             break;
         else
             lastI = i;
     }
-    return lastI<0?true:mBranches[lastI];
+    return lastI<0?true:mBranchActiveByLine[lastI];
 }

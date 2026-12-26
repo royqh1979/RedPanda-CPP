@@ -683,13 +683,13 @@ void TestWidgets::test_goto_standard_library_conditional_alias()
     editor.gotoDeclaration(usePos);
     QCOMPARE(targetFile, alias->definition.fileName);
     QCOMPARE(target.line, alias->definition.range.start.line);
-    QCOMPARE(target.ch, alias->definition.range.start.ch);
+    QCOMPARE(target.ch, alias->definition.range.start.column);
     targetFile.clear();
     target = {-1, -1};
     editor.gotoDefinition(usePos);
     QCOMPARE(targetFile, alias->definition.fileName);
     QCOMPARE(target.line, alias->definition.range.start.line);
-    QCOMPARE(target.ch, alias->definition.range.start.ch);
+    QCOMPARE(target.ch, alias->definition.range.start.column);
 }
 
 void TestWidgets::test_class_browser_standard_library_header_context()
@@ -1368,11 +1368,11 @@ void TestWidgets::test_goto_class_declaration_and_definition()
     });
     editor.gotoDefinition(classPos);
     QCOMPARE(target.line, classStatement->definition.range.start.line);
-    QCOMPARE(target.ch, classStatement->definition.range.start.ch);
+    QCOMPARE(target.ch, classStatement->definition.range.start.column);
     target = {-1, -1};
     editor.gotoDeclaration(classPos);
     QCOMPARE(target.line, declaration.range.start.line);
-    QCOMPARE(target.ch, declaration.range.start.ch);
+    QCOMPARE(target.ch, declaration.range.start.column);
 }
 
 void TestWidgets::test_goto_constructor_declaration_and_definition()
@@ -1414,12 +1414,12 @@ void TestWidgets::test_goto_constructor_declaration_and_definition()
     });
     editor.gotoDefinition(constructorPos);
     QCOMPARE(target.line, constructorStatement->definition.range.start.line);
-    QCOMPARE(target.ch, constructorStatement->definition.range.start.ch);
+    QCOMPARE(target.ch, constructorStatement->definition.range.start.column);
     target = {-1, -1};
     QSynedit::CharPos definitionPos{5, constructorStatement->definition.range.start.line};
     editor.gotoDeclaration(definitionPos);
     QCOMPARE(target.line, declaration.range.start.line);
-    QCOMPARE(target.ch, declaration.range.start.ch);
+    QCOMPARE(target.ch, declaration.range.start.column);
     QString hint = editor.getParserHint({"Foo"}, constructorPos);
     QVERIFY(hint.contains("constructor"));
 }
@@ -2126,7 +2126,7 @@ void TestWidgets::test_class_browser_sort_key_priority()
             SourcePosition position = statementDeclarationForNavigation(
                         node->statement, fileName).range.start;
             result.append(key(node->statement->command.toUtf8().constData(),
-                              node->statement->kind, position.line, position.ch));
+                              node->statement->kind, position.line, position.column));
         }
         return result;
     };

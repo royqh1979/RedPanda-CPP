@@ -14,7 +14,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-#include "test_unifieddirectivepipeline.h"
+#include "test_directivepipeline.h"
 
 #include <algorithm>
 
@@ -25,9 +25,9 @@
 #include <QTest>
 
 #include "preprocessor_snapshot.h"
-#include "src/parser/unifiedconditionevaluator.h"
-#include "src/parser/unifieddirectiveengine.h"
-#include "src/parser/unifiedmacroengine.h"
+#include "src/parser/conditionevaluator.h"
+#include "src/parser/directiveengine.h"
+#include "src/parser/macroengine.h"
 
 namespace {
 
@@ -43,40 +43,40 @@ bool writeLines(const QString &path, const QStringList &lines)
     return true;
 }
 
-int countText(const QVector<UnifiedToken> &tokens, const QString &text)
+int countText(const QVector<PreprocessedToken> &tokens, const QString &text)
 {
     int n = 0;
-    for (const UnifiedToken &t : tokens) {
+    for (const PreprocessedToken &t : tokens) {
         if (t.kind != Kind::FileBoundary && t.kind != Kind::Preprocessor && t.text == text)
             ++n;
     }
     return n;
 }
 
-int boundaryCount(const QVector<UnifiedToken> &tokens)
+int boundaryCount(const QVector<PreprocessedToken> &tokens)
 {
     int n = 0;
-    for (const UnifiedToken &t : tokens) {
+    for (const PreprocessedToken &t : tokens) {
         if (t.kind == Kind::FileBoundary)
             ++n;
     }
     return n;
 }
 
-int preprocessorTokenCount(const QVector<UnifiedToken> &tokens)
+int preprocessorTokenCount(const QVector<PreprocessedToken> &tokens)
 {
     int n = 0;
-    for (const UnifiedToken &t : tokens) {
+    for (const PreprocessedToken &t : tokens) {
         if (t.kind == Kind::Preprocessor)
             ++n;
     }
     return n;
 }
 
-QStringList codeTexts(const QVector<UnifiedToken> &tokens)
+QStringList codeTexts(const QVector<PreprocessedToken> &tokens)
 {
     QStringList result;
-    for (const UnifiedToken &t : tokens) {
+    for (const PreprocessedToken &t : tokens) {
         if (t.kind != Kind::FileBoundary && t.kind != Kind::Preprocessor)
             result.append(t.text.toString());
     }
@@ -131,7 +131,7 @@ struct VirtualProject {
 
 } // namespace
 
-void TestUnifiedDirectivePipeline::test_structured_define_undef_and_layout()
+void TestDirectivePipeline::test_structured_define_undef_and_layout()
 {
     VirtualProject vp;
     QVERIFY(vp.init());
@@ -146,11 +146,11 @@ void TestUnifiedDirectivePipeline::test_structured_define_undef_and_layout()
     }));
     CppPreprocessor p;
     CppPreprocessor::Session session;
-    const bool batch_ok = p.preprocessUnified(session, vp.path(QStringLiteral("main.cpp")));
+    const bool batch_ok = p.preprocess(session, vp.path(QStringLiteral("main.cpp")));
     QVERIFY(batch_ok);
 
-    QVector<UnifiedToken> preproc;
-    for (const UnifiedToken &t : session.tokens) {
+    QVector<PreprocessedToken> preproc;
+    for (const PreprocessedToken &t : session.tokens) {
         if (t.kind == Kind::Preprocessor)
             preproc.append(t);
     }
@@ -158,44 +158,44 @@ void TestUnifiedDirectivePipeline::test_structured_define_undef_and_layout()
     const QString mainPath = vp.path(QStringLiteral("main.cpp"));
     QCOMPARE(preproc[0].text, QStringLiteral("#define PI 3.14"));
     QCOMPARE(preproc[0].fileName, mainPath);
-    QCOMPARE(preproc[0].pos.line, 0);
+    QCOMPARE(preproc[0].position.line, 0);
     QCOMPARE(preproc[1].text, QStringLiteral("#define ADD(a,b) a + b"));
-    QCOMPARE(preproc[1].pos.line, 1);
+    QCOMPARE(preproc[1].position.line, 1);
     QCOMPARE(preproc[2].text, QStringLiteral("#undef PI"));
-    QCOMPARE(preproc[2].pos.line, 2);
+    QCOMPARE(preproc[2].position.line, 2);
 
-    PDefine add = p.getDefine(session, QStringLiteral("ADD"));
+    PDefine add = session.macroIndex.value(QStringLiteral("ADD"));
     QVERIFY(add != nullptr);
     QCOMPARE(add->args, QStringLiteral("(a,b)"));
     QCOMPARE(add->value, QStringLiteral("a + b"));
-    QVERIFY(p.getDefine(session, QStringLiteral("PI")) == nullptr);
-    QVERIFY(!p.getDefine(session, QStringLiteral("HIDDEN")));
+    QVERIFY(!session.macroIndex.contains(QStringLiteral("PI")));
+    QVERIFY(!session.macroIndex.contains(QStringLiteral("HIDDEN")));
 
     QCOMPARE(codeTexts(session.tokens), QStringList({"int", "x", "=", "1", "+", "2", ";"}));
 }
 
-void TestUnifiedDirectivePipeline::test_header_name_angle_space_and_quote()
+void TestDirectivePipeline::test_header_name_angle_space_and_quote()
 {
     QVERIFY(!readHeaderNameOperand({}).has_value());
-    SourceManager pool;
+    TokenTextArena pool;
     const QStringList angleLines{QStringLiteral("<my dir/x.h>")};
-    UnifiedSourceCursor cursor(pool, angleLines, QStringLiteral("/tmp/t.cpp"));
-    QVector<UnifiedToken> angleTokens;
+    SourceTokenCursor cursor(pool, angleLines, QStringLiteral("/tmp/t.cpp"));
+    QVector<PreprocessedToken> angleTokens;
     while (auto t = cursor.nextToken())
         angleTokens.append(*t);
     auto angle = readHeaderNameOperand(angleTokens);
     QVERIFY(angle.has_value());
-    QVERIFY(angle->angle);
+    QVERIFY(angle->angleBrackets);
     QCOMPARE(angle->fileName, QStringLiteral("my dir/x.h"));
 
     const QStringList quoteLines{QStringLiteral("\"a b.h\"u8suffix")};
-    UnifiedSourceCursor cursor2(pool, quoteLines, QStringLiteral("/tmp/t2.cpp"));
-    QVector<UnifiedToken> quoteTokens;
+    SourceTokenCursor cursor2(pool, quoteLines, QStringLiteral("/tmp/t2.cpp"));
+    QVector<PreprocessedToken> quoteTokens;
     while (auto t = cursor2.nextToken())
         quoteTokens.append(*t);
     auto quote = readHeaderNameOperand(quoteTokens);
     QVERIFY(quote.has_value());
-    QVERIFY(!quote->angle);
+    QVERIFY(!quote->angleBrackets);
     QCOMPARE(quote->fileName, QStringLiteral("a b.h"));
 
     VirtualProject vp;
@@ -215,7 +215,7 @@ void TestUnifiedDirectivePipeline::test_header_name_angle_space_and_quote()
     p.addIncludePath(vp.path(QStringLiteral("sys1")));
     vp.attach(p);
     CppPreprocessor::Session s;
-    const bool batch_ok = p.preprocessUnified(s, vp.path(QStringLiteral("sub/main.cpp")));
+    const bool batch_ok = p.preprocess(s, vp.path(QStringLiteral("sub/main.cpp")));
     QVERIFY(batch_ok);
     const QStringList ct = codeTexts(s.tokens);
     QVERIFY(ct.contains(QStringLiteral("sys_angle_space")));
@@ -225,7 +225,7 @@ void TestUnifiedDirectivePipeline::test_header_name_angle_space_and_quote()
     QVERIFY(ct.contains(QStringLiteral("done")));
 }
 
-void TestUnifiedDirectivePipeline::test_include_macro_operand_and_resume()
+void TestDirectivePipeline::test_include_macro_operand_and_resume()
 {
     VirtualProject vp;
     QVERIFY(vp.init());
@@ -237,20 +237,20 @@ void TestUnifiedDirectivePipeline::test_include_macro_operand_and_resume()
     }));
     CppPreprocessor p;
     CppPreprocessor::Session s;
-    const bool batch_ok = p.preprocessUnified(s, vp.path(QStringLiteral("main.cpp")));
+    const bool batch_ok = p.preprocess(s, vp.path(QStringLiteral("main.cpp")));
     QVERIFY(batch_ok);
     QVERIFY(codeTexts(s.tokens).contains(QStringLiteral("from_inc")));
     QVERIFY(codeTexts(s.tokens).contains(QStringLiteral("after")));
     QVERIFY(countText(s.tokens, QStringLiteral("H")) == 0);
     QVERIFY(countText(s.tokens, QStringLiteral("\"inc.h\"")) == 0);
-    for (const UnifiedToken &t : s.tokens) {
+    for (const PreprocessedToken &t : s.tokens) {
         if (t.text == QStringLiteral("after"))
-            QCOMPARE(t.pos.line, 2);
+            QCOMPARE(t.position.line, 2);
     }
     QCOMPARE(boundaryCount(s.tokens), 3);
 }
 
-void TestUnifiedDirectivePipeline::test_multiline_include_boundaries()
+void TestDirectivePipeline::test_multiline_include_boundaries()
 {
     {
         VirtualProject vp;
@@ -263,26 +263,26 @@ void TestUnifiedDirectivePipeline::test_multiline_include_boundaries()
         }));
         CppPreprocessor p;
         CppPreprocessor::Session s;
-        const bool batch_ok = p.preprocessUnified(s, vp.path(QStringLiteral("main.cpp")));
+        const bool batch_ok = p.preprocess(s, vp.path(QStringLiteral("main.cpp")));
         QVERIFY(batch_ok);
-        QVector<UnifiedToken> bounds;
-        for (const UnifiedToken &t : s.tokens) {
+        QVector<PreprocessedToken> bounds;
+        for (const PreprocessedToken &t : s.tokens) {
             if (t.kind == Kind::FileBoundary)
                 bounds.append(t);
         }
         QCOMPARE(bounds.size(), 3);
         QCOMPARE(bounds[0].fileName, vp.path(QStringLiteral("main.cpp")));
-        QCOMPARE(bounds[0].pos.line, 0);
+        QCOMPARE(bounds[0].position.line, 0);
         QCOMPARE(bounds[1].fileName, vp.path(QStringLiteral("inc.h")));
-        QCOMPARE(bounds[1].pos.line, 0);
+        QCOMPARE(bounds[1].position.line, 0);
         QCOMPARE(bounds[2].fileName, vp.path(QStringLiteral("main.cpp")));
-        QCOMPARE(bounds[2].pos.line, 1);
-        for (const UnifiedToken &t : s.tokens) {
+        QCOMPARE(bounds[2].position.line, 1);
+        for (const PreprocessedToken &t : s.tokens) {
             if (t.text == QStringLiteral("after_inc"))
-                QCOMPARE(t.pos.line, 2);
+                QCOMPARE(t.position.line, 2);
         }
         const PreprocessorTest::TokenSnapshot tokens =
-                PreprocessorTest::fromUnifiedBatch(s.tokens).tokens;
+                PreprocessorTest::snapshotFromTokens(s.tokens).tokens;
         QCOMPARE(PreprocessorTest::countWholeLineTokens(tokens, {"int", "after_inc", ";"}), 1);
         QVERIFY(!codeTexts(s.tokens).contains(QStringLiteral("\"inc.h\"")));
     }
@@ -298,29 +298,29 @@ void TestUnifiedDirectivePipeline::test_multiline_include_boundaries()
         }));
         CppPreprocessor p;
         CppPreprocessor::Session s;
-        const bool batch_ok = p.preprocessUnified(s, vp.path(QStringLiteral("main.cpp")));
+        const bool batch_ok = p.preprocess(s, vp.path(QStringLiteral("main.cpp")));
         QVERIFY(batch_ok);
-        QVector<UnifiedToken> bounds;
-        for (const UnifiedToken &t : s.tokens) {
+        QVector<PreprocessedToken> bounds;
+        for (const PreprocessedToken &t : s.tokens) {
             if (t.kind == Kind::FileBoundary)
                 bounds.append(t);
         }
         QCOMPARE(bounds.size(), 3);
         QCOMPARE(bounds[2].fileName, vp.path(QStringLiteral("main.cpp")));
-        QCOMPARE(bounds[2].pos.line, 2);
-        for (const UnifiedToken &t : s.tokens) {
+        QCOMPARE(bounds[2].position.line, 2);
+        for (const PreprocessedToken &t : s.tokens) {
             if (t.text == QStringLiteral("after_inc")) {
-                QCOMPARE(t.pos.line, 3);
+                QCOMPARE(t.position.line, 3);
             }
         }
         QVERIFY(!codeTexts(s.tokens).contains(QStringLiteral("H")));
         const PreprocessorTest::TokenSnapshot tokens =
-                PreprocessorTest::fromUnifiedBatch(s.tokens).tokens;
+                PreprocessorTest::snapshotFromTokens(s.tokens).tokens;
         QCOMPARE(PreprocessorTest::countWholeLineTokens(tokens, {"int", "after_inc", ";"}), 1);
     }
 }
 
-void TestUnifiedDirectivePipeline::test_conditional_branches_and_elifdef()
+void TestDirectivePipeline::test_conditional_branches_and_elifdef()
 {
     VirtualProject vp;
     QVERIFY(vp.init());
@@ -362,7 +362,7 @@ void TestUnifiedDirectivePipeline::test_conditional_branches_and_elifdef()
     {
         CppPreprocessor p;
         CppPreprocessor::Session s;
-        const bool batch_ok = p.preprocessUnified(s, vp.path(QStringLiteral("main.cpp")));
+        const bool batch_ok = p.preprocess(s, vp.path(QStringLiteral("main.cpp")));
         QVERIFY(batch_ok);
         const QStringList ct = codeTexts(s.tokens);
         QVERIFY(ct.contains(QStringLiteral("inner_good")));
@@ -383,7 +383,7 @@ void TestUnifiedDirectivePipeline::test_conditional_branches_and_elifdef()
         p.setLanguage(ParserLanguage::CPlusPlus);
         p.addHardDefineByLine(QStringLiteral("#define __cplusplus 202302L"));
         CppPreprocessor::Session s;
-        const bool batch_ok = p.preprocessUnified(s, vp.path(QStringLiteral("main.cpp")));
+        const bool batch_ok = p.preprocess(s, vp.path(QStringLiteral("main.cpp")));
         QVERIFY(batch_ok);
         const QStringList ct = codeTexts(s.tokens);
         QVERIFY(ct.contains(QStringLiteral("elifdef_ok")));
@@ -413,7 +413,7 @@ void TestUnifiedDirectivePipeline::test_conditional_branches_and_elifdef()
         p.setLanguage(ParserLanguage::CPlusPlus);
         p.addHardDefineByLine(QStringLiteral("#define __cplusplus 202302L"));
         CppPreprocessor::Session s;
-        const bool batch_ok = p.preprocessUnified(s, vpDef.path(QStringLiteral("d.cpp")));
+        const bool batch_ok = p.preprocess(s, vpDef.path(QStringLiteral("d.cpp")));
         QVERIFY(batch_ok);
         const QStringList ct = codeTexts(s.tokens);
         QVERIFY(ct.contains(QStringLiteral("elifdef_taken")));
@@ -431,13 +431,13 @@ void TestUnifiedDirectivePipeline::test_conditional_branches_and_elifdef()
         }));
         CppPreprocessor p;
         CppPreprocessor::Session s;
-        const bool batch_ok = p.preprocessUnified(s, vp.path(QStringLiteral("u.cpp")));
+        const bool batch_ok = p.preprocess(s, vp.path(QStringLiteral("u.cpp")));
         QVERIFY(batch_ok);
         QVERIFY(codeTexts(s.tokens).contains(QStringLiteral("unclosed")));
     }
 }
 
-void TestUnifiedDirectivePipeline::test_inactive_nested_directives_and_layout()
+void TestDirectivePipeline::test_inactive_nested_directives_and_layout()
 {
     VirtualProject vp;
     QVERIFY(vp.init());
@@ -458,40 +458,40 @@ void TestUnifiedDirectivePipeline::test_inactive_nested_directives_and_layout()
     }));
     CppPreprocessor p;
     CppPreprocessor::Session s;
-    const bool batch_ok = p.preprocessUnified(s, vp.path(QStringLiteral("main.cpp")));
+    const bool batch_ok = p.preprocess(s, vp.path(QStringLiteral("main.cpp")));
     QVERIFY(batch_ok);
     QCOMPARE(codeTexts(s.tokens), QStringList({"int", "active", "=", "3", "+", "3", ";", "int", "tail", ";"}));
 
     int defineTokens = 0;
     bool foundActiveAtLine9 = false;
     bool foundTailAtLine12 = false;
-    for (const UnifiedToken &t : s.tokens) {
+    for (const PreprocessedToken &t : s.tokens) {
         if (t.kind == Kind::Preprocessor) {
             ++defineTokens;
             QCOMPARE(t.text, QStringLiteral("#define F(x) x + x"));
-            QCOMPARE(t.pos.line, 0);
+            QCOMPARE(t.position.line, 0);
             QVERIFY(!t.text.contains(QStringLiteral("INACTIVE_DEF")));
             continue;
         }
         if (t.kind == Kind::FileBoundary)
             continue;
-        QVERIFY(t.pos.line == 9 || t.pos.line == 10 || t.pos.line == 12);
+        QVERIFY(t.position.line == 9 || t.position.line == 10 || t.position.line == 12);
         if (t.text == QStringLiteral("active")) {
-            QCOMPARE(t.pos.line, 9);
+            QCOMPARE(t.position.line, 9);
             foundActiveAtLine9 = true;
         }
         if (t.text == QStringLiteral("tail")) {
-            QCOMPARE(t.pos.line, 12);
+            QCOMPARE(t.position.line, 12);
             foundTailAtLine12 = true;
         }
     }
     QCOMPARE(defineTokens, 1);
     QVERIFY(foundActiveAtLine9);
     QVERIFY(foundTailAtLine12);
-    QVERIFY(!p.getDefine(s, QStringLiteral("INACTIVE_DEF")));
+    QVERIFY(!s.macroIndex.contains(QStringLiteral("INACTIVE_DEF")));
 }
 
-void TestUnifiedDirectivePipeline::test_inactive_splice_and_directive_skip()
+void TestDirectivePipeline::test_inactive_splice_and_directive_skip()
 {
     VirtualProject vp;
     QVERIFY(vp.init());
@@ -506,9 +506,9 @@ void TestUnifiedDirectivePipeline::test_inactive_splice_and_directive_skip()
     }));
     CppPreprocessor p;
     CppPreprocessor::Session s;
-    QVERIFY(p.preprocessUnified(s, vp.path(QStringLiteral("main.cpp"))));
+    QVERIFY(p.preprocess(s, vp.path(QStringLiteral("main.cpp"))));
     QCOMPARE(codeTexts(s.tokens), QStringList({"int", "real_code", ";"}));
-    QVERIFY(s.branchResults.isEmpty());
+    QVERIFY(s.branchResultStack.isEmpty());
 
     QVERIFY(vp.put(QStringLiteral("main2.cpp"), {
         QStringLiteral("#if 0"),
@@ -524,13 +524,13 @@ void TestUnifiedDirectivePipeline::test_inactive_splice_and_directive_skip()
     }));
     CppPreprocessor p2;
     CppPreprocessor::Session s2;
-    QVERIFY(p2.preprocessUnified(s2, vp.path(QStringLiteral("main2.cpp"))));
+    QVERIFY(p2.preprocess(s2, vp.path(QStringLiteral("main2.cpp"))));
     QCOMPARE(codeTexts(s2.tokens), QStringList({"int", "after_dead", ";"}));
-    QVERIFY(!p2.getDefine(s2, QStringLiteral("DEAD_FN")));
-    QVERIFY(s2.branchResults.isEmpty());
+    QVERIFY(!s2.macroIndex.contains(QStringLiteral("DEAD_FN")));
+    QVERIFY(s2.branchResultStack.isEmpty());
 }
 
-void TestUnifiedDirectivePipeline::test_include_guards_and_pragma_once()
+void TestDirectivePipeline::test_include_guards_and_pragma_once()
 {
     VirtualProject vp;
     QVERIFY(vp.init());
@@ -565,7 +565,7 @@ void TestUnifiedDirectivePipeline::test_include_guards_and_pragma_once()
     p.addIncludePath(vp.dir.path());
     p.addProjectFile(vp.path(QStringLiteral("main.cpp")));
     CppPreprocessor::Session s;
-    const bool batch_ok = p.preprocessUnified(s, vp.path(QStringLiteral("main.cpp")));
+    const bool batch_ok = p.preprocess(s, vp.path(QStringLiteral("main.cpp")));
     QVERIFY(batch_ok);
     QCOMPARE(countText(s.tokens, QStringLiteral("guarded_once")), 1);
     QCOMPARE(countText(s.tokens, QStringLiteral("pragma_once_val")), 1);
@@ -592,12 +592,12 @@ void TestUnifiedDirectivePipeline::test_include_guards_and_pragma_once()
     p2.addIncludePath(vp.dir.path());
     p2.addProjectFile(vp.path(QStringLiteral("ngmain.cpp")));
     CppPreprocessor::Session s2;
-    const bool b2_ok = p2.preprocessUnified(s2, vp.path(QStringLiteral("ngmain.cpp")));
+    const bool b2_ok = p2.preprocess(s2, vp.path(QStringLiteral("ngmain.cpp")));
     QVERIFY(b2_ok);
     QCOMPARE(countText(s2.tokens, QStringLiteral("ng_value")), 1);
 }
 
-void TestUnifiedDirectivePipeline::test_include_next_and_has_include()
+void TestDirectivePipeline::test_include_next_and_has_include()
 {
     VirtualProject vp;
     QVERIFY(vp.init());
@@ -627,7 +627,7 @@ void TestUnifiedDirectivePipeline::test_include_next_and_has_include()
     p.addIncludePath(vp.path(QStringLiteral("d2")));
     vp.attach(p);
     CppPreprocessor::Session s;
-    const bool batch_ok = p.preprocessUnified(s, vp.path(QStringLiteral("main.cpp")));
+    const bool batch_ok = p.preprocess(s, vp.path(QStringLiteral("main.cpp")));
     QVERIFY(batch_ok);
     const QStringList ct = codeTexts(s.tokens);
     QVERIFY(ct.contains(QStringLiteral("has_next_true")));
@@ -645,12 +645,12 @@ void TestUnifiedDirectivePipeline::test_include_next_and_has_include()
     }));
     QVERIFY(vp.put(QStringLiteral("m2.cpp"), {QStringLiteral("#include <wrap2.h>")}));
     CppPreprocessor::Session s2;
-    const bool b2_ok = p.preprocessUnified(s2, vp.path(QStringLiteral("m2.cpp")));
+    const bool b2_ok = p.preprocess(s2, vp.path(QStringLiteral("m2.cpp")));
     QVERIFY(b2_ok);
     QVERIFY(codeTexts(s2.tokens).contains(QStringLiteral("next_probe_ok")));
 }
 
-void TestUnifiedDirectivePipeline::test_compatibility_filter_and_pairing()
+void TestDirectivePipeline::test_compatibility_filter_and_pairing()
 {
     VirtualProject vp;
     QVERIFY(vp.init());
@@ -659,18 +659,18 @@ void TestUnifiedDirectivePipeline::test_compatibility_filter_and_pairing()
     }));
     CppPreprocessor p;
     CppPreprocessor::Session s;
-    const bool batch_ok = p.preprocessUnified(s, vp.path(QStringLiteral("main.cpp")));
+    const bool batch_ok = p.preprocess(s, vp.path(QStringLiteral("main.cpp")));
     QVERIFY(batch_ok);
     const QStringList expected{"int", "a", ";", "int", "b", ";", "int", "c", ";",
                                "typedef", "int", "T", ";", "int", "d", ";"};
     QCOMPARE(codeTexts(s.tokens), expected);
 
     for (int i = 0; i < s.tokens.size(); ++i) {
-        const UnifiedToken &t = s.tokens.at(i);
+        const PreprocessedToken &t = s.tokens.at(i);
         if (t.kind == Kind::Operator && (t.text == QLatin1String("(") || t.text == QLatin1String("["))) {
-            QVERIFY(t.matchIndex > i);
-            QVERIFY(s.tokens.at(t.matchIndex).kind == Kind::Operator);
-            QVERIFY(t.matchIndex - i <= 3);
+            QVERIFY(t.matchingBracketIndex > i);
+            QVERIFY(s.tokens.at(t.matchingBracketIndex).kind == Kind::Operator);
+            QVERIFY(t.matchingBracketIndex - i <= 3);
         }
         if (t.text == QStringLiteral("int") && i == 0)
             QVERIFY(t.atBol);
@@ -678,12 +678,12 @@ void TestUnifiedDirectivePipeline::test_compatibility_filter_and_pairing()
 
     QVERIFY(vp.put(QStringLiteral("attr2.cpp"), {QStringLiteral("int alignas_value = alignas;")}));
     CppPreprocessor::Session s2;
-    const bool b2_ok = p.preprocessUnified(s2, vp.path(QStringLiteral("attr2.cpp")));
+    const bool b2_ok = p.preprocess(s2, vp.path(QStringLiteral("attr2.cpp")));
     QVERIFY(b2_ok);
     QVERIFY(codeTexts(s2.tokens).contains(QStringLiteral("alignas")));
 }
 
-void TestUnifiedDirectivePipeline::test_directive_operands_not_extension_filtered()
+void TestDirectivePipeline::test_directive_operands_not_extension_filtered()
 {
     CppPreprocessor p;
 
@@ -709,13 +709,13 @@ void TestUnifiedDirectivePipeline::test_directive_operands_not_extension_filtere
                               QStringLiteral("int after[2];"),
                               QStringLiteral("after[0] = after[1];")}));
         CppPreprocessor::Session s;
-        QVERIFY(p.preprocessUnified(s, vp.path(file)));
+        QVERIFY(p.preprocess(s, vp.path(file)));
         QCOMPARE(codeTexts(s.tokens), expectedAfter);
         QCOMPARE(preprocessorTokenCount(s.tokens), i == 2 ? 0 : 1);
         if (i == 3)
-            QVERIFY(p.getDefine(s, QStringLiteral("YYY")) != nullptr);
-        QVERIFY(p.getDefine(s, QStringLiteral("after")) == nullptr);
-        QVERIFY(p.getDefine(s, QStringLiteral("int")) == nullptr);
+            QVERIFY(s.macroIndex.contains(QStringLiteral("YYY")));
+        QVERIFY(!s.macroIndex.contains(QStringLiteral("after")));
+        QVERIFY(!s.macroIndex.contains(QStringLiteral("int")));
     }
 
     {
@@ -729,15 +729,15 @@ void TestUnifiedDirectivePipeline::test_directive_operands_not_extension_filtere
             QStringLiteral("int namedAfter[5];")
         }));
         CppPreprocessor::Session s;
-        QVERIFY(p.preprocessUnified(s, vp.path(QStringLiteral("named.cpp"))));
+        QVERIFY(p.preprocess(s, vp.path(QStringLiteral("named.cpp"))));
         QCOMPARE(codeTexts(s.tokens), QStringList({
             QStringLiteral("int"), QStringLiteral("namedAfter"), QStringLiteral("["),
             QStringLiteral("5"), QStringLiteral("]"), QStringLiteral(";")
         }));
-        const PDefine n1 = p.getDefine(s, QStringLiteral("N1"));
-        const PDefine n2 = p.getDefine(s, QStringLiteral("N2"));
-        const PDefine n3 = p.getDefine(s, QStringLiteral("N3"));
-        const PDefine n4 = p.getDefine(s, QStringLiteral("N4"));
+        const PDefine n1 = s.macroIndex.value(QStringLiteral("N1"));
+        const PDefine n2 = s.macroIndex.value(QStringLiteral("N2"));
+        const PDefine n3 = s.macroIndex.value(QStringLiteral("N3"));
+        const PDefine n4 = s.macroIndex.value(QStringLiteral("N4"));
         QVERIFY(n1 && n2 && n3 && n4);
         QCOMPARE(n1->value, QStringLiteral("[["));
         QCOMPARE(n2->value, QStringLiteral("[[ XXX"));
@@ -757,20 +757,20 @@ void TestUnifiedDirectivePipeline::test_directive_operands_not_extension_filtere
             QStringLiteral("int afterClosedSplice[4];")
         }));
         CppPreprocessor::Session s;
-        QVERIFY(p.preprocessUnified(s, vp.path(QStringLiteral("splice.cpp"))));
+        QVERIFY(p.preprocess(s, vp.path(QStringLiteral("splice.cpp"))));
         QCOMPARE(codeTexts(s.tokens), QStringList({
             QStringLiteral("int"), QStringLiteral("afterSplice"), QStringLiteral("["),
             QStringLiteral("3"), QStringLiteral("]"), QStringLiteral(";"),
             QStringLiteral("int"), QStringLiteral("afterClosedSplice"), QStringLiteral("["),
             QStringLiteral("4"), QStringLiteral("]"), QStringLiteral(";")
         }));
-        const PDefine u = p.getDefine(s, QStringLiteral("U"));
-        const PDefine v = p.getDefine(s, QStringLiteral("V"));
+        const PDefine u = s.macroIndex.value(QStringLiteral("U"));
+        const PDefine v = s.macroIndex.value(QStringLiteral("V"));
         QVERIFY(u && v);
         QVERIFY(u->value.startsWith(QStringLiteral("[[")));
         QVERIFY(u->value.contains(QStringLiteral("XXX")));
         QCOMPARE(v->value, QStringLiteral("TAIL"));
-        QVERIFY(p.getDefine(s, QStringLiteral("TAIL")) == nullptr);
+        QVERIFY(!s.macroIndex.contains(QStringLiteral("TAIL")));
     }
 
     {
@@ -789,7 +789,7 @@ void TestUnifiedDirectivePipeline::test_directive_operands_not_extension_filtere
             QStringLiteral("#define F __attribute__((x)) 7")
         }));
         CppPreprocessor::Session s;
-        QVERIFY(p.preprocessUnified(s, vp.path(QStringLiteral("others.cpp"))));
+        QVERIFY(p.preprocess(s, vp.path(QStringLiteral("others.cpp"))));
         QCOMPARE(codeTexts(s.tokens), QStringList({
             QStringLiteral("int"), QStringLiteral("afterAttr"), QStringLiteral("["),
             QStringLiteral("6"), QStringLiteral("]"), QStringLiteral(";"),
@@ -799,12 +799,12 @@ void TestUnifiedDirectivePipeline::test_directive_operands_not_extension_filtere
             QStringLiteral("int"), QStringLiteral("afterPragma"), QStringLiteral(";"),
             QStringLiteral("int"), QStringLiteral("afterExt"), QStringLiteral(";")
         }));
-        const PDefine a = p.getDefine(s, QStringLiteral("A"));
-        const PDefine b = p.getDefine(s, QStringLiteral("B"));
-        const PDefine c = p.getDefine(s, QStringLiteral("C"));
-        const PDefine d = p.getDefine(s, QStringLiteral("D"));
-        const PDefine e = p.getDefine(s, QStringLiteral("E"));
-        const PDefine f = p.getDefine(s, QStringLiteral("F"));
+        const PDefine a = s.macroIndex.value(QStringLiteral("A"));
+        const PDefine b = s.macroIndex.value(QStringLiteral("B"));
+        const PDefine c = s.macroIndex.value(QStringLiteral("C"));
+        const PDefine d = s.macroIndex.value(QStringLiteral("D"));
+        const PDefine e = s.macroIndex.value(QStringLiteral("E"));
+        const PDefine f = s.macroIndex.value(QStringLiteral("F"));
         QVERIFY(a && b && c && d && e && f);
         QCOMPARE(a->args, QStringLiteral("(unclosed"));
         QCOMPARE(a->value, QString());
@@ -816,7 +816,7 @@ void TestUnifiedDirectivePipeline::test_directive_operands_not_extension_filtere
     }
 }
 
-void TestUnifiedDirectivePipeline::test_code_extension_filter_rollback()
+void TestDirectivePipeline::test_code_extension_filter_rollback()
 {
     CppPreprocessor p;
     {
@@ -835,7 +835,7 @@ void TestUnifiedDirectivePipeline::test_code_extension_filter_rollback()
             QStringLiteral("int arr[3]; arr[0] = 1;")
         }));
         CppPreprocessor::Session s;
-        QVERIFY(p.preprocessUnified(s, vp.path(QStringLiteral("code.cpp"))));
+        QVERIFY(p.preprocess(s, vp.path(QStringLiteral("code.cpp"))));
         QCOMPARE(codeTexts(s.tokens), QStringList({
             QStringLiteral("int"), QStringLiteral("a"), QStringLiteral(";"),
             QStringLiteral("int"), QStringLiteral("b"), QStringLiteral("["),
@@ -850,12 +850,12 @@ void TestUnifiedDirectivePipeline::test_code_extension_filter_rollback()
             QStringLiteral("0"), QStringLiteral("]"), QStringLiteral("="),
             QStringLiteral("1"), QStringLiteral(";")
         }));
-        const PDefine attr = p.getDefine(s, QStringLiteral("ATTR"));
+        const PDefine attr = s.macroIndex.value(QStringLiteral("ATTR"));
         QVERIFY(attr != nullptr);
         QVERIFY(attr->value.isEmpty());
         bool checkedFirst = false;
         for (int i = 0; i < s.tokens.size(); ++i) {
-            const UnifiedToken &t = s.tokens.at(i);
+            const PreprocessedToken &t = s.tokens.at(i);
             if (t.kind == Kind::FileBoundary || t.kind == Kind::Preprocessor)
                 continue;
             if (!checkedFirst) {
@@ -865,8 +865,8 @@ void TestUnifiedDirectivePipeline::test_code_extension_filter_rollback()
             }
             if (t.kind == Kind::Operator
                     && (t.text == QLatin1String("(") || t.text == QLatin1String("["))) {
-                QVERIFY(t.matchIndex > i && t.matchIndex < s.tokens.size());
-                QVERIFY(s.tokens.at(t.matchIndex).matchIndex == i);
+                QVERIFY(t.matchingBracketIndex > i && t.matchingBracketIndex < s.tokens.size());
+                QVERIFY(s.tokens.at(t.matchingBracketIndex).matchingBracketIndex == i);
             }
         }
         QVERIFY(checkedFirst);
@@ -884,16 +884,16 @@ void TestUnifiedDirectivePipeline::test_code_extension_filter_rollback()
             QStringLiteral("int parentAfterInclude[7];")
         }));
         CppPreprocessor::Session s;
-        QVERIFY(p.preprocessUnified(s, vp.path(QStringLiteral("main.cpp"))));
+        QVERIFY(p.preprocess(s, vp.path(QStringLiteral("main.cpp"))));
         QCOMPARE(codeTexts(s.tokens), QStringList({
             QStringLiteral("int"), QStringLiteral("parentAfterInclude"), QStringLiteral("["),
             QStringLiteral("7"), QStringLiteral("]"), QStringLiteral(";")
         }));
         for (int i = 0; i < s.tokens.size(); ++i) {
-            const UnifiedToken &t = s.tokens.at(i);
+            const PreprocessedToken &t = s.tokens.at(i);
             if (t.kind == Kind::Operator
                     && (t.text == QLatin1String("[") || t.text == QLatin1String("("))) {
-                QVERIFY(t.matchIndex > i && t.matchIndex < s.tokens.size());
+                QVERIFY(t.matchingBracketIndex > i && t.matchingBracketIndex < s.tokens.size());
             }
         }
     }
@@ -907,14 +907,160 @@ void TestUnifiedDirectivePipeline::test_code_extension_filter_rollback()
             QStringLiteral("int afterUnclosed;")
         }));
         CppPreprocessor::Session s;
-        QVERIFY(p.preprocessUnified(s, vp.path(QStringLiteral("unclosed_attr.cpp"))));
+        QVERIFY(p.preprocess(s, vp.path(QStringLiteral("unclosed_attr.cpp"))));
         QCOMPARE(codeTexts(s.tokens), QStringList({
             QStringLiteral("int"), QStringLiteral("before"), QStringLiteral(";")
         }));
     }
 }
 
-void TestUnifiedDirectivePipeline::test_cross_file_and_file_end_pairs()
+void TestDirectivePipeline::test_directive_end_skip_and_inactive_noncond_skip()
+{
+    CppPreprocessor p;
+    {
+        VirtualProject vp;
+        QVERIFY(vp.init());
+        QVERIFY(vp.put(QStringLiteral("main.cpp"), {
+            QStringLiteral("#define A 1"),
+            QStringLiteral("#define B 2"),
+            QStringLiteral("#if A"),
+            QStringLiteral("int inTrue = A;"),
+            QStringLiteral("#else extra tokens ignored"),
+            QStringLiteral("int neverInElse;"),
+            QStringLiteral("#endif /* multi-line comment after endif"),
+            QStringLiteral("   || __need_XXX was not defined before */"),
+            QStringLiteral("#pragma once extra tokens here"),
+            QStringLiteral("#undef A 123 + trailing tokens"),
+            QStringLiteral("int after = B;"),
+            QStringLiteral("#ifndef ALREADY_DEFINED"),
+            QStringLiteral("int inIfndef;"),
+            QStringLiteral("#endif"),
+            QStringLiteral("int endVal = AFTER_UNDEF_FALLBACK;")
+        }));
+        CppPreprocessor::Session s;
+        QVERIFY(p.preprocess(s, vp.path(QStringLiteral("main.cpp"))));
+        QVERIFY(!s.macroIndex.contains(QStringLiteral("A")));
+        QVERIFY(s.macroIndex.contains(QStringLiteral("B")));
+        QVERIFY(!codeTexts(s.tokens).contains(QStringLiteral("neverInElse")));
+        QVERIFY(!codeTexts(s.tokens).contains(QStringLiteral("__need_XXX")));
+        QCOMPARE(codeTexts(s.tokens), QStringList({
+            QStringLiteral("int"), QStringLiteral("inTrue"), QStringLiteral("="), QStringLiteral("1"), QStringLiteral(";"),
+            QStringLiteral("int"), QStringLiteral("after"), QStringLiteral("="), QStringLiteral("2"), QStringLiteral(";"),
+            QStringLiteral("int"), QStringLiteral("inIfndef"), QStringLiteral(";"),
+            QStringLiteral("int"), QStringLiteral("endVal"), QStringLiteral("="), QStringLiteral("AFTER_UNDEF_FALLBACK"), QStringLiteral(";")
+        }));
+    }
+
+    {
+        // Non-active branch: non-conditional directives (with weird trailing tokens/comments)
+        // are skipped without running handlers or producing #define display tokens;
+        // only conditional directives stop the skip so nested branches stay balanced.
+        VirtualProject vp2;
+        QVERIFY(vp2.init());
+        QVERIFY(vp2.put(QStringLiteral("dead.cpp"), {
+            QStringLiteral("#if 0"),
+            QStringLiteral("#define DEAD1"),
+            QStringLiteral("/* comment containing fake directives:"),
+            QStringLiteral("#define FAKE_IN_COMMENT 1"),
+            QStringLiteral("#endif"),
+            QStringLiteral("*/"),
+            QStringLiteral("#if 1"),
+            QStringLiteral("int innerNever;"),
+            QStringLiteral("#endif"),
+            QStringLiteral("#else"),
+            QStringLiteral("int outerElseReached;"),
+            QStringLiteral("#endif"),
+            QStringLiteral("int done = 5;")
+        }));
+        CppPreprocessor::Session s2;
+        QVERIFY(p.preprocess(s2, vp2.path(QStringLiteral("dead.cpp"))));
+        QVERIFY(!s2.macroIndex.contains(QStringLiteral("DEAD1")));
+        QVERIFY(!s2.macroIndex.contains(QStringLiteral("FAKE_IN_COMMENT")));
+        QCOMPARE(codeTexts(s2.tokens), QStringList({
+            QStringLiteral("int"), QStringLiteral("outerElseReached"), QStringLiteral(";"),
+            QStringLiteral("int"), QStringLiteral("done"), QStringLiteral("="), QStringLiteral("5"), QStringLiteral(";")
+        }));
+    }
+}
+
+void TestDirectivePipeline::test_first_only_operand_directives_skip_tail()
+{
+    VirtualProject vp;
+    QVERIFY(vp.init());
+    QVERIFY(vp.put(QStringLiteral("first_only.cpp"), {
+        QStringLiteral("#define PRESENT 1"),
+        QStringLiteral("#ifdef /* block comment before name */ PRESENT trailing tokens ignored"),
+        QStringLiteral("int inIfdef;"),
+        QStringLiteral("#ifdef PRESENT /* comment after name */"),
+        QStringLiteral("int inIfdef2;"),
+        QStringLiteral("#endif tail ignored"),
+        QStringLiteral("#ifndef PRESENT other trailing"),
+        QStringLiteral("int neverIfndef;"),
+        QStringLiteral("#else extra"),
+        QStringLiteral("int inElseOfIfndef;"),
+        QStringLiteral("#endif more"),
+        QStringLiteral("#pragma once trailing words"),
+        QStringLiteral("int afterPragma = PRESENT;")
+    }));
+    CppPreprocessor p;
+    CppPreprocessor::Session s;
+    QVERIFY(p.preprocess(s, vp.path(QStringLiteral("first_only.cpp"))));
+    QCOMPARE(codeTexts(s.tokens), QStringList({
+        QStringLiteral("int"), QStringLiteral("inIfdef"), QStringLiteral(";"),
+        QStringLiteral("int"), QStringLiteral("inIfdef2"), QStringLiteral(";"),
+        QStringLiteral("int"), QStringLiteral("inElseOfIfndef"), QStringLiteral(";"),
+        QStringLiteral("int"), QStringLiteral("afterPragma"), QStringLiteral("="), QStringLiteral("1"), QStringLiteral(";")
+    }));
+}
+
+void TestDirectivePipeline::test_multiline_comment_in_directive_matches_gcc()
+{
+    CppPreprocessor p;
+    VirtualProject vp;
+    QVERIFY(vp.init());
+    QVERIFY(vp.put(QStringLiteral("m.cpp"), {
+        QStringLiteral("#define FOO 1"),
+        QStringLiteral("#ifdef /* c1"),
+        QStringLiteral("c2 */ FOO"),
+        QStringLiteral("int branch2 = 111;"),
+        QStringLiteral("#endif"),
+        QStringLiteral("#ifdef FOO /* trailing comment"),
+        QStringLiteral("second line of trailing comment */"),
+        QStringLiteral("int branch3 = 333;"),
+        QStringLiteral("#endif"),
+        QStringLiteral("#ifdef /* c1"),
+        QStringLiteral("c2 */ NEVER_DEFINED_XYZ"),
+        QStringLiteral("int neverBranch = 444;"),
+        QStringLiteral("#else"),
+        QStringLiteral("int elseBranch = 222;"),
+        QStringLiteral("#endif"),
+        QStringLiteral("#define M /* body comment"),
+        QStringLiteral("more comment */ 42"),
+        QStringLiteral("int v = M;"),
+        QStringLiteral("/*"),
+        QStringLiteral("*/ #define X 7"),
+        QStringLiteral("int a = X;"),
+        QStringLiteral("int before; /* c"),
+        QStringLiteral("*/ #define Y 9"),
+        QStringLiteral("int b = Y;")
+    }));
+    CppPreprocessor::Session s;
+    QVERIFY(p.preprocess(s, vp.path(QStringLiteral("m.cpp"))));
+    const PDefine mDef = s.macroIndex.value(QStringLiteral("M"));
+    QVERIFY(mDef != nullptr);
+    QCOMPARE(mDef->value, QStringLiteral("42"));
+    QVERIFY(s.macroIndex.contains(QStringLiteral("X")));
+    QVERIFY(!s.macroIndex.contains(QStringLiteral("Y")));
+    const QStringList ct = codeTexts(s.tokens);
+    QVERIFY(ct.contains(QStringLiteral("branch2")));
+    QVERIFY(ct.contains(QStringLiteral("branch3")));
+    QVERIFY(!ct.contains(QStringLiteral("neverBranch")));
+    QVERIFY(ct.contains(QStringLiteral("elseBranch")));
+    QVERIFY(ct.contains(QStringLiteral("42")));
+    QVERIFY(ct.contains(QStringLiteral("7")));
+}
+
+void TestDirectivePipeline::test_cross_file_and_file_end_pairs()
 {
     VirtualProject vp;
     QVERIFY(vp.init());
@@ -923,25 +1069,25 @@ void TestUnifiedDirectivePipeline::test_cross_file_and_file_end_pairs()
     {
         CppPreprocessor p;
         CppPreprocessor::Session s;
-        const bool batch_ok = p.preprocessUnified(s, vp.path(QStringLiteral("main.cpp")));
+        const bool batch_ok = p.preprocess(s, vp.path(QStringLiteral("main.cpp")));
         QVERIFY(batch_ok);
         int openIdx = -1;
         for (int i = 0; i < s.tokens.size(); ++i)
             if (s.tokens.at(i).text == QStringLiteral("{")) openIdx = i;
         QVERIFY(openIdx >= 0);
-        const UnifiedToken &openTok = s.tokens.at(openIdx);
-        QCOMPARE(s.tokens.at(openTok.matchIndex).kind, Kind::FileBoundary);
-        UnifiedTokenCursor cursor(s.tokens);
-        cursor.restore(UnifiedTokenCheckpoint{openIdx, 0});
-        QCOMPARE(cursor.matchStatus(), UnifiedTokenCursor::MatchStatus::FileEnd);
-        QCOMPARE(cursor.skipToMatch(), UnifiedTokenCursor::MatchStatus::FileEnd);
+        const PreprocessedToken &openTok = s.tokens.at(openIdx);
+        QCOMPARE(s.tokens.at(openTok.matchingBracketIndex).kind, Kind::FileBoundary);
+        TokenCursor cursor(s.tokens);
+        cursor.restore(TokenCheckpoint{openIdx, 0});
+        QCOMPARE(cursor.matchScope(), TokenCursor::MatchScope::FileEnd);
+        QCOMPARE(cursor.skipToMatch(), TokenCursor::MatchScope::FileEnd);
         QVERIFY(cursor.isFileBoundaryToken());
     }
     {
         QVERIFY(vp.put(QStringLiteral("main.cpp"), {QStringLiteral("#include \"a.h\""), QStringLiteral("}")}));
         CppPreprocessor p;
         CppPreprocessor::Session s;
-        const bool batch_ok = p.preprocessUnified(s, vp.path(QStringLiteral("main.cpp")));
+        const bool batch_ok = p.preprocess(s, vp.path(QStringLiteral("main.cpp")));
         QVERIFY(batch_ok);
         int openIdx = -1, closeIdx = -1;
         for (int i = 0; i < s.tokens.size(); ++i) {
@@ -949,16 +1095,16 @@ void TestUnifiedDirectivePipeline::test_cross_file_and_file_end_pairs()
             if (s.tokens.at(i).text == QStringLiteral("}")) closeIdx = i;
         }
         QVERIFY(openIdx >= 0 && closeIdx > openIdx);
-        UnifiedTokenCursor cursor(s.tokens);
-        cursor.restore(UnifiedTokenCheckpoint{openIdx, 0});
-        QCOMPARE(cursor.matchStatus(), UnifiedTokenCursor::MatchStatus::CrossFile);
-        QCOMPARE(cursor.skipToMatch(), UnifiedTokenCursor::MatchStatus::CrossFile);
+        TokenCursor cursor(s.tokens);
+        cursor.restore(TokenCheckpoint{openIdx, 0});
+        QCOMPARE(cursor.matchScope(), TokenCursor::MatchScope::CrossFile);
+        QCOMPARE(cursor.skipToMatch(), TokenCursor::MatchScope::CrossFile);
         QVERIFY(cursor.isFileBoundaryToken());
         QVERIFY(cursor.index() < s.tokens.size());
     }
 }
 
-void TestUnifiedDirectivePipeline::test_freeze_has_no_generation_side_effects()
+void TestDirectivePipeline::test_freeze_has_no_generation_side_effects()
 {
     VirtualProject vp;
     QVERIFY(vp.init());
@@ -979,26 +1125,26 @@ void TestUnifiedDirectivePipeline::test_freeze_has_no_generation_side_effects()
         ver = vp.versions.value(fn, 1);
         return true;
     }, [](const QString &) { return 1; });
-    UnifiedMacroEngine::resetCountersForTest();
-    const bool batch_ok = p.preprocessUnified(s, vp.path(QStringLiteral("main.cpp")));
+    MacroEngine::resetCountersForTest();
+    const bool batch_ok = p.preprocess(s, vp.path(QStringLiteral("main.cpp")));
     QVERIFY(batch_ok);
 
     const int bufferSize = s.tokens.size();
-    const int macroExpansions = UnifiedMacroEngine::macroExpansionCountForTest();
+    const int macroExpansions = MacroEngine::macroExpansionCountForTest();
     const int fileCallbacksBefore = fileCallbacks;
     const auto countsMain = p.eventCounts(vp.path(QStringLiteral("main.cpp")));
     const auto countsInc = p.eventCounts(vp.path(QStringLiteral("inc.h")));
 
-    UnifiedTokenCursor cursor(s.tokens);
+    TokenCursor cursor(s.tokens);
     while (!cursor.atEnd()) {
         cursor.peek(1);
         cursor.currentText();
-        UnifiedTokenCursor::Checkpoint cp = cursor.checkpoint();
+        TokenCursor::Checkpoint cp = cursor.checkpoint();
         cursor.advance();
         cursor.restore(cp);
         if (cursor.currentText() == QStringLiteral(">"))
             cursor.consumeGreater();
-        cursor.matchStatus();
+        cursor.matchScope();
         if (cursor.currentText() == QStringLiteral("{") || cursor.currentText() == QStringLiteral("(")) {
             cursor.skipToMatch();
             cursor.restore(cp);
@@ -1010,7 +1156,7 @@ void TestUnifiedDirectivePipeline::test_freeze_has_no_generation_side_effects()
 
     QCOMPARE(s.tokens.size(), bufferSize);
     QCOMPARE(s.tokens.size(), bufferSize);
-    QCOMPARE(UnifiedMacroEngine::macroExpansionCountForTest(), macroExpansions);
+    QCOMPARE(MacroEngine::macroExpansionCountForTest(), macroExpansions);
     QCOMPARE(fileCallbacks, fileCallbacksBefore);
     const auto afterMain = p.eventCounts(vp.path(QStringLiteral("main.cpp")));
     const auto afterInc = p.eventCounts(vp.path(QStringLiteral("inc.h")));
@@ -1020,7 +1166,7 @@ void TestUnifiedDirectivePipeline::test_freeze_has_no_generation_side_effects()
     QCOMPARE(afterInc.replay, countsInc.replay);
 }
 
-void TestUnifiedDirectivePipeline::test_replay_hit_omits_subtree_and_restores_define()
+void TestDirectivePipeline::test_replay_hit_omits_subtree_and_restores_define()
 {
     VirtualProject vp;
     QVERIFY(vp.init());
@@ -1036,12 +1182,12 @@ void TestUnifiedDirectivePipeline::test_replay_hit_omits_subtree_and_restores_de
     p.addIncludePath(vp.path(QStringLiteral("sys")));
     p.addProjectFile(vp.path(QStringLiteral("main.cpp")));
     CppPreprocessor::Session s1;
-    const bool b1_ok = p.preprocessUnified(s1, vp.path(QStringLiteral("main.cpp")));
+    const bool b1_ok = p.preprocess(s1, vp.path(QStringLiteral("main.cpp")));
     QVERIFY(b1_ok);
     QCOMPARE(p.eventCounts(vp.path(QStringLiteral("sys/sys.h"))).scan, 1);
 
     CppPreprocessor::Session s2;
-    const bool b2_ok = p.preprocessUnified(s2, vp.path(QStringLiteral("main.cpp")));
+    const bool b2_ok = p.preprocess(s2, vp.path(QStringLiteral("main.cpp")));
     QVERIFY(b2_ok);
     QCOMPARE(p.eventCounts(vp.path(QStringLiteral("sys/sys.h"))).scan, 1);
     QCOMPARE(p.eventCounts(vp.path(QStringLiteral("sys/sys.h"))).replay, 1);
@@ -1051,7 +1197,7 @@ void TestUnifiedDirectivePipeline::test_replay_hit_omits_subtree_and_restores_de
     QVERIFY(s2.replayedFiles.contains(vp.path(QStringLiteral("sys/sys.h"))));
 }
 
-void TestUnifiedDirectivePipeline::test_replay_into_fresh_session()
+void TestDirectivePipeline::test_replay_into_fresh_session()
 {
     VirtualProject vp;
     QVERIFY(vp.init());
@@ -1067,29 +1213,29 @@ void TestUnifiedDirectivePipeline::test_replay_into_fresh_session()
     p.addProjectFile(vp.path(QStringLiteral("b.cpp")));
     {
         CppPreprocessor::Session first;
-        const bool b1_ok = p.preprocessUnified(first, vp.path(QStringLiteral("a.cpp")));
+        const bool b1_ok = p.preprocess(first, vp.path(QStringLiteral("a.cpp")));
         QVERIFY(b1_ok);
-        QVERIFY(p.getDefine(first, QStringLiteral("INTERNAL_OUT")));
+        QVERIFY(first.macroIndex.contains(QStringLiteral("INTERNAL_OUT")));
     }
     CppPreprocessor::Session second;
-    const bool b2_ok = p.preprocessUnified(second, vp.path(QStringLiteral("b.cpp")));
+    const bool b2_ok = p.preprocess(second, vp.path(QStringLiteral("b.cpp")));
     QVERIFY(b2_ok);
     QCOMPARE(p.eventCounts(vp.path(QStringLiteral("internal.h"))).scan, 1);
     QCOMPARE(p.eventCounts(vp.path(QStringLiteral("internal.h"))).replay, 1);
-    PDefine restored = p.getDefine(second, QStringLiteral("INTERNAL_OUT"));
+    PDefine restored = second.macroIndex.value(QStringLiteral("INTERNAL_OUT"));
     QVERIFY(restored);
     QCOMPARE(restored->value, QStringLiteral("1"));
     QCOMPARE(codeTexts(second.tokens), QStringList({"int", "replayed", "=", "1", ";"}));
 }
 
-void TestUnifiedDirectivePipeline::test_repeated_unprotected_replay_data()
+void TestDirectivePipeline::test_repeated_unprotected_replay_data()
 {
     QTest::addColumn<bool>("indirect");
     QTest::newRow("direct") << false;
     QTest::newRow("indirect") << true;
 }
 
-void TestUnifiedDirectivePipeline::test_repeated_unprotected_replay()
+void TestDirectivePipeline::test_repeated_unprotected_replay()
 {
     QFETCH(bool, indirect);
     VirtualProject vp;
@@ -1114,29 +1260,29 @@ void TestUnifiedDirectivePipeline::test_repeated_unprotected_replay()
     }
     {
         CppPreprocessor::Session s1;
-        const bool b1_ok = p.preprocessUnified(s1, main);
+        const bool b1_ok = p.preprocess(s1, main);
         QVERIFY(b1_ok);
         QCOMPARE(p.eventCounts(header).scan, 2);
         QVERIFY(p.findReplayRecord(header));
         QCOMPARE(p.findReplayRecord(header)->occurrenceCount(), 2);
         QCOMPARE(countText(s1.tokens, QStringLiteral("first_occurrence")), 1);
         QCOMPARE(countText(s1.tokens, QStringLiteral("second_occurrence")), 1);
-        QVERIFY(!p.getDefine(s1, QStringLiteral("REPEAT_ACTIVE")));
+        QVERIFY(!s1.macroIndex.contains(QStringLiteral("REPEAT_ACTIVE")));
     }
     {
         CppPreprocessor::Session s2;
-        const bool b2_ok = p.preprocessUnified(s2, main);
+        const bool b2_ok = p.preprocess(s2, main);
         QVERIFY(b2_ok);
         QCOMPARE(p.eventCounts(header).scan, 2);
         QCOMPARE(p.eventCounts(header).replay, 2);
         QCOMPARE(countText(s2.tokens, QStringLiteral("first_occurrence")), 0);
         QCOMPARE(countText(s2.tokens, QStringLiteral("second_occurrence")), 0);
-        QVERIFY(!p.getDefine(s2, QStringLiteral("REPEAT_ACTIVE")));
+        QVERIFY(!s2.macroIndex.contains(QStringLiteral("REPEAT_ACTIVE")));
         QVERIFY(s2.replayedFiles.contains(header));
         }
 }
 
-void TestUnifiedDirectivePipeline::test_replay_restart_discards_unfrozen_batch()
+void TestDirectivePipeline::test_replay_restart_discards_unfrozen_batch()
 {
     {
         VirtualProject vp;
@@ -1151,7 +1297,7 @@ void TestUnifiedDirectivePipeline::test_replay_restart_discards_unfrozen_batch()
         vp.attach(p);
         {
             CppPreprocessor::Session s1;
-            const bool b1_ok = p.preprocessUnified(s1, main);
+            const bool b1_ok = p.preprocess(s1, main);
             QVERIFY(b1_ok);
             QCOMPARE(p.eventCounts(header).scan, 2);
         }
@@ -1161,14 +1307,14 @@ void TestUnifiedDirectivePipeline::test_replay_restart_discards_unfrozen_batch()
             QStringLiteral("#include <repeat.h>")
         }, 2));
         CppPreprocessor::Session s2;
-        const bool b2_ok = p.preprocessUnified(s2, main);
+        const bool b2_ok = p.preprocess(s2, main);
         QVERIFY(b2_ok);
         QCOMPARE(p.eventCounts(header).scan, 4);
         QCOMPARE(p.eventCounts(header).replay, 0);
         QCOMPARE(p.eventCounts(header).invalidate, 1);
         QCOMPARE(countText(s2.tokens, QStringLiteral("first_occurrence")), 1);
         QCOMPARE(countText(s2.tokens, QStringLiteral("second_occurrence")), 1);
-        QVERIFY(!p.getDefine(s2, QStringLiteral("REPEAT_ACTIVE")));
+        QVERIFY(!s2.macroIndex.contains(QStringLiteral("REPEAT_ACTIVE")));
         QCOMPARE(boundaryCount(s2.tokens), 5);
     }
     {
@@ -1184,13 +1330,13 @@ void TestUnifiedDirectivePipeline::test_replay_restart_discards_unfrozen_batch()
         vp.attach(p);
         {
             CppPreprocessor::Session s1;
-            const bool b1_ok = p.preprocessUnified(s1, main);
+            const bool b1_ok = p.preprocess(s1, main);
             QVERIFY(b1_ok);
             QCOMPARE(p.eventCounts(header).scan, 2);
         }
         QVERIFY(vp.put(QStringLiteral("main.cpp"), {QStringLiteral("#include <repeat.h>")}, 2));
         CppPreprocessor::Session s2;
-        const bool b2_ok = p.preprocessUnified(s2, main);
+        const bool b2_ok = p.preprocess(s2, main);
         QVERIFY(b2_ok);
         QCOMPARE(p.eventCounts(header).scan, 3);
         QCOMPARE(p.eventCounts(header).replay, 1);
@@ -1202,7 +1348,7 @@ void TestUnifiedDirectivePipeline::test_replay_restart_discards_unfrozen_batch()
     }
 }
 
-void TestUnifiedDirectivePipeline::test_replay_unmatched_pair_file_end()
+void TestDirectivePipeline::test_replay_unmatched_pair_file_end()
 {
     {
         VirtualProject vp;
@@ -1216,20 +1362,20 @@ void TestUnifiedDirectivePipeline::test_replay_unmatched_pair_file_end()
         p.addIncludePath(vp.path(QStringLiteral("sys")));
         p.addProjectFile(vp.path(QStringLiteral("main.cpp")));
         CppPreprocessor::Session s1;
-        const bool b1_ok = p.preprocessUnified(s1, vp.path(QStringLiteral("main.cpp")));
+        const bool b1_ok = p.preprocess(s1, vp.path(QStringLiteral("main.cpp")));
         QVERIFY(b1_ok);
         CppPreprocessor::Session s2;
-        const bool b2_ok = p.preprocessUnified(s2, vp.path(QStringLiteral("main.cpp")));
+        const bool b2_ok = p.preprocess(s2, vp.path(QStringLiteral("main.cpp")));
         QVERIFY(b2_ok);
         QCOMPARE(boundaryCount(s2.tokens), 1);
         int openIdx = -1;
         for (int i = 0; i < s2.tokens.size(); ++i)
             if (s2.tokens.at(i).text == QStringLiteral("{")) openIdx = i;
         QVERIFY(openIdx >= 0);
-        QCOMPARE(s2.tokens.at(openIdx).matchIndex, s2.tokens.size());
-        UnifiedTokenCursor cursor(s2.tokens);
-        cursor.restore(UnifiedTokenCheckpoint{openIdx, 0});
-        QCOMPARE(cursor.matchStatus(), UnifiedTokenCursor::MatchStatus::FileEnd);
+        QCOMPARE(s2.tokens.at(openIdx).matchingBracketIndex, s2.tokens.size());
+        TokenCursor cursor(s2.tokens);
+        cursor.restore(TokenCheckpoint{openIdx, 0});
+        QCOMPARE(cursor.matchScope(), TokenCursor::MatchScope::FileEnd);
         cursor.skipToMatch();
         QVERIFY(cursor.atEnd());
     }
@@ -1247,28 +1393,28 @@ void TestUnifiedDirectivePipeline::test_replay_unmatched_pair_file_end()
         p.addIncludePath(vp.path(QStringLiteral("sys")));
         p.addProjectFile(vp.path(QStringLiteral("main.cpp")));
         CppPreprocessor::Session s1;
-        const bool b1_ok = p.preprocessUnified(s1, vp.path(QStringLiteral("main.cpp")));
+        const bool b1_ok = p.preprocess(s1, vp.path(QStringLiteral("main.cpp")));
         QVERIFY(b1_ok);
         CppPreprocessor::Session s2;
-        const bool b2_ok = p.preprocessUnified(s2, vp.path(QStringLiteral("main.cpp")));
+        const bool b2_ok = p.preprocess(s2, vp.path(QStringLiteral("main.cpp")));
         QVERIFY(b2_ok);
         QCOMPARE(boundaryCount(s2.tokens), 3);
         int openIdx = -1;
         for (int i = 0; i < s2.tokens.size(); ++i)
             if (s2.tokens.at(i).text == QStringLiteral("{")) openIdx = i;
         QVERIFY(openIdx >= 0);
-        const int match = s2.tokens.at(openIdx).matchIndex;
+        const int match = s2.tokens.at(openIdx).matchingBracketIndex;
         QCOMPARE(s2.tokens.at(match).kind, Kind::FileBoundary);
-        UnifiedTokenCursor cursor(s2.tokens);
-        cursor.restore(UnifiedTokenCheckpoint{openIdx, 0});
-        QCOMPARE(cursor.matchStatus(), UnifiedTokenCursor::MatchStatus::FileEnd);
-        QCOMPARE(cursor.skipToMatch(), UnifiedTokenCursor::MatchStatus::FileEnd);
+        TokenCursor cursor(s2.tokens);
+        cursor.restore(TokenCheckpoint{openIdx, 0});
+        QCOMPARE(cursor.matchScope(), TokenCursor::MatchScope::FileEnd);
+        QCOMPARE(cursor.skipToMatch(), TokenCursor::MatchScope::FileEnd);
         QCOMPARE(cursor.index(), match);
         QVERIFY(cursor.isFileBoundaryToken());
     }
 }
 
-void TestUnifiedDirectivePipeline::test_event_counts_skip_scan_invalidate()
+void TestDirectivePipeline::test_event_counts_skip_scan_invalidate()
 {
     const QString dir = QFileInfo(QStringLiteral("resources/preprocessor/replay")).absoluteFilePath();
     if (QFileInfo::exists(dir + QStringLiteral("/config3.h"))) {
@@ -1280,7 +1426,7 @@ void TestUnifiedDirectivePipeline::test_event_counts_skip_scan_invalidate()
             p.addProjectFile(dir + QStringLiteral("/b4.cpp"));
             p.addProjectFile(dir + QStringLiteral("/b5.cpp"));
             for (const QString &r : roots) {
-                const bool b_ok = p.preprocessUnified(s, r);
+                const bool b_ok = p.preprocess(s, r);
                 if (!b_ok)
                     return CppPreprocessor::EventCounts();
             }
@@ -1305,13 +1451,13 @@ void TestUnifiedDirectivePipeline::test_event_counts_skip_scan_invalidate()
     pu.addIncludePath(vp.dir.path());
     vp.attach(pu);
     CppPreprocessor::Session su1, su2;
-    QVERIFY(pu.preprocessUnified(su1, vp.path(QStringLiteral("m.cpp"))));
-    QVERIFY(pu.preprocessUnified(su2, vp.path(QStringLiteral("m.cpp"))));
+    QVERIFY(pu.preprocess(su1, vp.path(QStringLiteral("m.cpp"))));
+    QVERIFY(pu.preprocess(su2, vp.path(QStringLiteral("m.cpp"))));
     const auto cu = pu.eventCounts(vp.path(QStringLiteral("once.h")));
     QVERIFY(cu.skip >= 1);
 }
 
-void TestUnifiedDirectivePipeline::test_layout_contract_view()
+void TestDirectivePipeline::test_layout_contract_view()
 {
     VirtualProject vp;
     QVERIFY(vp.init());
@@ -1326,11 +1472,11 @@ void TestUnifiedDirectivePipeline::test_layout_contract_view()
     }));
     CppPreprocessor p;
     CppPreprocessor::Session uniSession;
-    const bool batch_ok = p.preprocessUnified(uniSession, vp.path(QStringLiteral("main.cpp")));
+    const bool batch_ok = p.preprocess(uniSession, vp.path(QStringLiteral("main.cpp")));
     QVERIFY(batch_ok);
     const int sizeBefore = uniSession.tokens.size();
 
-    const PreprocessorTest::PreprocessSnapshot snap = PreprocessorTest::fromUnifiedBatch(uniSession.tokens);
+    const PreprocessorTest::PreprocessSnapshot snap = PreprocessorTest::snapshotFromTokens(uniSession.tokens);
     QCOMPARE(snap.tokens.size(), sizeBefore);
     QCOMPARE(PreprocessorTest::codeTokenTexts(snap.tokens),
              QStringList({"const", "char", "*", "r", "=", "R\"(multi\nline)\"", ";",
@@ -1358,10 +1504,10 @@ void TestUnifiedDirectivePipeline::test_layout_contract_view()
     }));
     CppPreprocessor p2;
     CppPreprocessor::Session sm2;
-    const bool b2_ok = p2.preprocessUnified(sm2, vp2.path(QStringLiteral("m.cpp")));
+    const bool b2_ok = p2.preprocess(sm2, vp2.path(QStringLiteral("m.cpp")));
     QVERIFY(b2_ok);
     const PreprocessorTest::PreprocessSnapshot s2 = PreprocessorTest::toContractView(
-                PreprocessorTest::fromUnifiedBatch(sm2.tokens));
+                PreprocessorTest::snapshotFromTokens(sm2.tokens));
     PreprocessorTest::expectPreprocessLines(s2, {
         QStringLiteral("#include ") + vp2.path(QStringLiteral("m.cpp")) + QStringLiteral(":-1"),
         QStringLiteral("#define F(x) x"),
@@ -1370,7 +1516,7 @@ void TestUnifiedDirectivePipeline::test_layout_contract_view()
     QCOMPARE(s2, PreprocessorTest::toContractView(s2));
 }
 
-void TestUnifiedDirectivePipeline::test_cancel_and_resource_limits()
+void TestDirectivePipeline::test_cancel_and_resource_limits()
 {
     {
         VirtualProject vp;
@@ -1379,7 +1525,7 @@ void TestUnifiedDirectivePipeline::test_cancel_and_resource_limits()
         CppPreprocessor p;
         p.setStopRequestedHandler([]() { return true; });
         CppPreprocessor::Session s;
-        const bool batch_ok = p.preprocessUnified(s, vp.path(QStringLiteral("m.cpp")));
+        const bool batch_ok = p.preprocess(s, vp.path(QStringLiteral("m.cpp")));
         QVERIFY(!batch_ok);
         }
     {
@@ -1398,7 +1544,7 @@ void TestUnifiedDirectivePipeline::test_cancel_and_resource_limits()
         }, [](const QString &) { return 1; });
         p.setStopRequestedHandler([&stop]() { return stop; });
         CppPreprocessor::Session s;
-        const bool batch_ok = p.preprocessUnified(s, vp.path(QStringLiteral("m.cpp")));
+        const bool batch_ok = p.preprocess(s, vp.path(QStringLiteral("m.cpp")));
         QVERIFY(!batch_ok);
         }
     {
@@ -1409,14 +1555,14 @@ void TestUnifiedDirectivePipeline::test_cancel_and_resource_limits()
         CppPreprocessor p;
         p.setMaxIncludeNestingDepth(5);
         CppPreprocessor::Session s;
-        const bool batch_ok = p.preprocessUnified(s, vp.path(QStringLiteral("m.cpp")));
+        const bool batch_ok = p.preprocess(s, vp.path(QStringLiteral("m.cpp")));
         QVERIFY(batch_ok);
         QVERIFY(countText(s.tokens, QStringLiteral("a_in")) >= 1);
         QVERIFY(p.eventCounts(vp.path(QStringLiteral("a.h"))).skip >= 1);
     }
 }
 
-void TestUnifiedDirectivePipeline::test_replay_stream_isolation()
+void TestDirectivePipeline::test_replay_stream_isolation()
 {
     VirtualProject vp;
     QVERIFY(vp.init());
@@ -1437,10 +1583,10 @@ void TestUnifiedDirectivePipeline::test_replay_stream_isolation()
         QStringLiteral("#include <repeat.h>")
     }, 1));
 
-    int unifiedFileReads = 0;
+    int fileReadsCount = 0;
     auto installStream = [&](CppPreprocessor &p) {
         p.setOnGetFileStream([&](const QString &fn, QStringList &out, int &v) {
-            ++unifiedFileReads;
+            ++fileReadsCount;
             v = vp.versions.value(fn, 1);
             out = vp.contents.value(fn);
             return vp.contents.contains(fn);
@@ -1453,11 +1599,11 @@ void TestUnifiedDirectivePipeline::test_replay_stream_isolation()
     installStream(p);
 
     CppPreprocessor::Session s1;
-    QVERIFY(p.preprocessUnified(s1, main));
+    QVERIFY(p.preprocess(s1, main));
     QCOMPARE(p.eventCounts(sysHeader).scan, 2);
 
     CppPreprocessor::Session s2;
-    QVERIFY(p.preprocessUnified(s2, main));
+    QVERIFY(p.preprocess(s2, main));
     QVERIFY(p.eventCounts(sysHeader).replay >= 1);
 
     QVERIFY(vp.put(QStringLiteral("main.cpp"), {
@@ -1466,15 +1612,15 @@ void TestUnifiedDirectivePipeline::test_replay_stream_isolation()
         QStringLiteral("#include <repeat.h>")
     }, 2));
     CppPreprocessor::Session s3;
-    QVERIFY(p.preprocessUnified(s3, main));
+    QVERIFY(p.preprocess(s3, main));
     QVERIFY(!codeTexts(s3.tokens).isEmpty());
 
     QVERIFY(vp.put(QStringLiteral("main.cpp"), {
         QStringLiteral("#include <repeat.h>")
     }, 3));
     CppPreprocessor::Session s4;
-    QVERIFY(p.preprocessUnified(s4, main));
-    QVERIFY(unifiedFileReads > 0);
+    QVERIFY(p.preprocess(s4, main));
+    QVERIFY(fileReadsCount > 0);
 
     CppPreprocessor pl1, pl2;
     for (CppPreprocessor *pl : {&pl1, &pl2}) {
@@ -1483,13 +1629,13 @@ void TestUnifiedDirectivePipeline::test_replay_stream_isolation()
         installStream(*pl);
     }
     CppPreprocessor::Session us1, us2;
-    QVERIFY(pl1.preprocessUnified(us1, main));
-    QVERIFY(pl2.preprocessUnified(us2, main));
+    QVERIFY(pl1.preprocess(us1, main));
+    QVERIFY(pl2.preprocess(us2, main));
     QCOMPARE(codeTexts(us1.tokens), codeTexts(us2.tokens));
     QVERIFY(!codeTexts(us1.tokens).isEmpty());
 }
 
-void TestUnifiedDirectivePipeline::test_existing_golden_matrix()
+void TestDirectivePipeline::test_baseline_corpus_boundary_and_token_checks()
 {
     struct Case { const char *source; int cxxMacro; };
     const Case cases[] = {
@@ -1512,22 +1658,20 @@ void TestUnifiedDirectivePipeline::test_existing_golden_matrix()
         if (c.cxxMacro)
             uni.addHardDefineByLine(QStringLiteral("#define __cplusplus %1").arg(c.cxxMacro));
         CppPreprocessor::Session us;
-        const bool batch_ok = uni.preprocessUnified(us, src);
+        const bool batch_ok = uni.preprocess(us, src);
         QVERIFY(batch_ok);
 
         const PreprocessorTest::PreprocessSnapshot uniSnap =
-                PreprocessorTest::fromUnifiedBatch(us.tokens);
+                PreprocessorTest::snapshotFromTokens(us.tokens);
         const QString sourcePath = QString::fromLatin1(c.source);
 
         QVERIFY(boundaryCount(us.tokens) >= 1);
         QVERIFY(boundaryCount(us.tokens) % 2 == 1);
-        QCOMPARE(PreprocessorTest::toContractView(uniSnap),
-                 PreprocessorTest::toContractView(uniSnap));
         QVERIFY(!PreprocessorTest::codeTokenTexts(uniSnap.tokens).isEmpty());
 
         if (sourcePath.contains(QStringLiteral("preprocessor-comments-1"))) {
             bool foundDefine = false;
-            for (const UnifiedToken &t : us.tokens) {
+            for (const PreprocessedToken &t : us.tokens) {
                 if (t.kind == Kind::Preprocessor && t.text.startsWith(QStringLiteral("#define TEST"))) {
                     foundDefine = true;
                     QVERIFY(t.text.contains(QStringLiteral("1+")));
@@ -1538,7 +1682,7 @@ void TestUnifiedDirectivePipeline::test_existing_golden_matrix()
             QVERIFY(codeTexts(us.tokens).contains(QStringLiteral("puts")));
             QVERIFY(codeTexts(us.tokens).contains(QStringLiteral("main")));
             bool foundPutDefine = false;
-            for (const UnifiedToken &t : us.tokens) {
+            for (const PreprocessedToken &t : us.tokens) {
                 if (t.kind == Kind::Preprocessor && t.text.startsWith(QStringLiteral("#define PUTS"))) {
                     foundPutDefine = true;
                     QVERIFY(t.text.contains(QStringLiteral("puts")));

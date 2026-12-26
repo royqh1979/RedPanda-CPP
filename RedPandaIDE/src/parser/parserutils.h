@@ -28,7 +28,7 @@
 #include <functional>
 #include "cpptypes.h"
 #include "cppscopes.h"
-#include "unifiedtoken.h"
+#include "preprocessedtoken.h"
 
 using GetFileStreamFunc = std::function<bool (const QString&, QStringList&, int &)>;
 using GetFileVersionFunc = std::function<int (const QString&)>;
@@ -55,9 +55,9 @@ struct Define {
     QString filename;
     bool hardCoded;// if true, don't free memory (points to hard defines)
     QStringList paramNames; // parameter names in order ("..." for variadics)
-    UnifiedReplacementList unifiedReplacement; // views into value
+    MacroReplacementList replacementEntries; // views into value
     SourcePosition sourcePosition;
-    int runtimePaintDepth = 0;
+    int activeExpansionDepth = 0;
 };
 
 using PDefine = std::shared_ptr<Define>;
@@ -93,7 +93,7 @@ public:
 
     static quint32 hashKey(QStringView view)
     {
-        return unifiedIdentifierHash(view);
+        return hashIdentifierText(view);
     }
 
     void insert(const QString &key, const T &value)
@@ -111,6 +111,7 @@ public:
                 s.hash = h;
                 s.state = 1;
                 ++mSize;
+                mKeyIndices.push_back(static_cast<int>(i));
                 return;
             }
             if (s.hash == h && s.key == key) {
@@ -163,6 +164,16 @@ public:
         return removeImpl(key, hashKey(key));
     }
 
+    template <typename F>
+    void forEach(const F &fn) const
+    {
+        for (int idx : mKeyIndices) {
+            const Slot &s = mSlots[idx];
+            if (s.state == 1)
+                fn(s.key, s.value);
+        }
+    }
+
     int size() const { return mSize; }
     bool isEmpty() const { return mSize == 0; }
 
@@ -175,6 +186,7 @@ public:
             s.state = 0;
         }
         mSize = 0;
+        mKeyIndices.clear();
     }
 
 private:
@@ -208,6 +220,7 @@ private:
     }
 
     std::vector<Slot> mSlots;
+    std::vector<int> mKeyIndices; // indices of slots ever assigned a key (state 0 -> 1 only)
     int mCapacity = 0;
     int mSize = 0;
 };
@@ -679,8 +692,8 @@ public:
     ParsedFileInfo(const QString& fileName): mFileName {fileName} { }
     ParsedFileInfo(const ParsedFileInfo&)=delete;
     ParsedFileInfo& operator=(const ParsedFileInfo&)=delete;
-    void setBranchVisibility(const QMap<int, bool> &branches) { mBranches = branches; }
-    bool isLineVisible(int line) const;
+    void setBranchActiveByLine(const QMap<int, bool> &branches) { mBranchActiveByLine = branches; }
+    bool isLineInActiveBranch(int line) const;
     void addInclude(const QString &fileName) { mIncludes.insert(fileName); }
     void addDirectInclude(const QString &fileName) { mDirectIncludes.append(fileName); }
     bool including(const QString &fileName) const { return mIncludes.contains(fileName); }
@@ -729,7 +742,7 @@ private:
     QSet<QString> mUsings; // namespaces it usings
     WeakStatementMap mStatements; // but we don't save temporary statements (full name as key)
     CppScopes mScopes; // int is start line of the statement scope
-    QMap<int,bool> mBranches;
+    QMap<int,bool> mBranchActiveByLine;
     QDateTime mLastModified;
     qint64 mFileSize = -1;
     int mContentVersion = 0;
@@ -822,7 +835,8 @@ QString getHeaderFilename(const QString& relativeTo, const QString& line,
 
 QString getLocalHeaderFilename(const QString& relativeTo, const QString& fileName);
 
-QString getSystemHeaderFilename(const QString& fileName, const QStringList& includePaths);
+QString getSystemHeaderFilename(const QString& fileName, const QStringList& includePaths,
+                               int fromIndex = 0);
 bool isSystemHeaderFile(const QString& fileName, const QSet<QString>& includePaths);
 bool isHFile(const QString& filename);
 bool isCFile(const QString& filename);

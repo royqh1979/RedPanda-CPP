@@ -315,7 +315,7 @@ lst.front().append
 - 未知 identifier 的现有回退；
 - IME preedit、word-wrap、选区和多视图。
 
-extractor 自身不生成 `matchIndex`；P4 构造 evaluator TokenList 时，其 `matchIndex` 必须与 evaluator 的括号跳过规则一致。独立函数和参数表达式不得被强制并入完整调用；只有接收者链需要调用返回类型时才保留相应实参。
+extractor 自身不生成 `matchingBracketIndex`；P4 构造 evaluator TokenList 时，其 `matchingBracketIndex` 必须与 evaluator 的括号跳过规则一致。独立函数和参数表达式不得被强制并入完整调用；只有接收者链需要调用返回类型时才保留相应实参。
 
 ## 10. 性能验收
 

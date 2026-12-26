@@ -14,7 +14,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-#include "unifiedsourcecursor.h"
+#include "sourcetokencursor.h"
 
 #include <cstring>
 #include <utility>
@@ -31,12 +31,12 @@ bool isValidRawDelimiterChar(QChar ch)
 
 } // namespace
 
-class UnifiedSourceCursor::SegmentAccumulator
+class SourceTokenCursor::SegmentAccumulator
 {
 public:
-    SegmentAccumulator(SourceManager &sources, const QStringList *lines,
+    SegmentAccumulator(TokenTextArena &sources, const QStringList *lines,
                        int line, int startCh)
-        : mSources(sources), mLines(lines), mStartLine(line),
+        : mTextArena(sources), mLines(lines), mStartLine(line),
           mStartCh(startCh), mSegLine(line), mSegStartCh(startCh)
     {
     }
@@ -59,11 +59,11 @@ public:
                                endCh - mStartCh);
         }
         appendSlice(mSegLine, mSegStartCh, endCh);
-        return mSources.storeSyntheticText(std::move(mText));
+        return mTextArena.copyText(std::move(mText));
     }
 
 private:
-    SourceManager &mSources;
+    TokenTextArena &mTextArena;
     void appendSlice(int line, int from, int to)
     {
         Q_ASSERT(from >= 0 && to >= from && to <= (*mLines)[line].size());
@@ -81,24 +81,24 @@ private:
 };
 
 
-UnifiedSourceCursor::UnifiedSourceCursor(SourceManager &syntheticTexts, const QStringList &lines,
+SourceTokenCursor::SourceTokenCursor(TokenTextArena &textArena, const QStringList &lines,
                                          const QString &fileName, SourcePosition start,
-                                         StopRequestedHandler stopRequested, bool directiveHeads)
-    : mSources(&syntheticTexts),
+                                         StopRequestedHandler stopRequested, bool mergeDirectiveHeadTokens)
+    : mTextArena(&textArena),
       mLines(&lines),
       mFileName(fileName),
       mStopRequested(std::move(stopRequested)),
-      mDirectiveHeads(directiveHeads),
+      mMergeDirectiveHeadTokens(mergeDirectiveHeadTokens),
       mLine(start.line),
-      mCol(start.ch),
+      mCol(start.column),
       mLogicalLine(start.line)
 {
-    Q_ASSERT(start.line >= 0 && start.ch >= 0);
+    Q_ASSERT(start.line >= 0 && start.column >= 0);
     if (!mLines->isEmpty() && start.line < mLines->size())
-        Q_ASSERT(start.ch <= (*mLines)[start.line].size());
+        Q_ASSERT(start.column <= (*mLines)[start.line].size());
 }
 
-const UnifiedToken *UnifiedSourceCursor::nextToken()
+const PreprocessedToken *SourceTokenCursor::nextToken()
 {
     if (mStopped)
         return nullptr;
@@ -109,7 +109,7 @@ const UnifiedToken *UnifiedSourceCursor::nextToken()
     return nextTokenImpl() ? &mCurrentToken : nullptr;
 }
 
-const UnifiedToken *UnifiedSourceCursor::peekToken()
+const PreprocessedToken *SourceTokenCursor::peekToken()
 {
     if (mStopped)
         return nullptr;
@@ -121,41 +121,67 @@ const UnifiedToken *UnifiedSourceCursor::peekToken()
     return &mCurrentToken;
 }
 
-bool UnifiedSourceCursor::skipToDirective()
+namespace {
+
+bool isBranchDirectiveText(QStringView rest)
 {
+    auto cmdEq = [rest](QStringView word) {
+        if (!rest.startsWith(word))
+            return false;
+        if (rest.size() == word.size())
+            return true;
+        const QChar c = rest.at(word.size());
+        return !(c.isLetterOrNumber() || c == QLatin1Char('_'));
+    };
+    return cmdEq(QStringView(QStringLiteral("if")))
+            || cmdEq(QStringView(QStringLiteral("ifdef")))
+            || cmdEq(QStringView(QStringLiteral("ifndef")))
+            || cmdEq(QStringView(QStringLiteral("elif")))
+            || cmdEq(QStringView(QStringLiteral("elifdef")))
+            || cmdEq(QStringView(QStringLiteral("elifndef")))
+            || cmdEq(QStringView(QStringLiteral("else")))
+            || cmdEq(QStringView(QStringLiteral("endif")));
+}
+
+} // namespace
+
+bool SourceTokenCursor::skipToBranchDirective()
+{
+    // Skips non-active lines to logical line ends without emitting tokens into a stream;
+    // stops only at BOL conditional directives (#if/#ifdef/#ifndef/#elif/#else/#endif...).
     if (mHasPeeked) {
-        // Keep an already-peeked BOL '#' so the caller processes that directive next.
-        if (mCurrentToken.kind == CppTokenizer::TokenKind::Preprocessor
-                && mCurrentToken.atBol)
+        if (mCurrentToken.kind == CppTokenizer::TokenKind::DirectiveHead
+                && mCurrentToken.atBol
+                && isBranchDirectiveText(mCurrentToken.text.mid(1)))
             return true;
         mHasPeeked = false;
+        if (mLine < mLines->size() && !mEof)
+            skipRestOfLogicalLine(mLogicalLine);
     }
     while (!mStopped && !mEof) {
-        // Drop pending whitespace from previously skipped lines so it never leaks to next token.
-        flushPendingToTrailing(mLine);
-        if (checkStopped())
-            return false;
-        if (!skipInterTokenTrivia())
-            return false;
-        if (mLine >= mLines->size() || mEof)
+        discardPendingWhitespace();
+        if (checkStopped() || !skipInterTokenTrivia() || mLine >= mLines->size() || mEof)
             return false;
         const QString &line = (*mLines)[mLine];
-        if (mCol < line.size() && line.at(mCol) == QLatin1Char('#') && mLogicalLine == mLine)
-            return true;
-        int end = line.size();
-        while (end > 0 && (line.at(end - 1) == QLatin1Char(' ')
-                           || line.at(end - 1) == QLatin1Char('\t')))
-            --end;
-        mCol = (end > 0 && mLine + 1 < mLines->size()
-                && line.at(end - 1) == QLatin1Char('\\'))
-                ? end - 1 : line.size();
+        if (mCol < line.size() && line.at(mCol) == QLatin1Char('#') && mLogicalLine != mLastTokenLogicalLine) {
+            int p = mCol + 1;
+            while (p < line.size() && (line.at(p) == QLatin1Char(' ') || line.at(p) == QLatin1Char('\t')))
+                ++p;
+            if (isBranchDirectiveText(QStringView(line.constData() + p, line.size() - p)))
+                return true;
+        }
+        skipRestOfLogicalLine(mLogicalLine);
     }
     return false;
 }
 
-void UnifiedSourceCursor::skipLogicalLine(int logicalLine)
+void SourceTokenCursor::skipRestOfLogicalLine(int logicalLine)
 {
-    mHasPeeked = false;
+    if (mHasPeeked) {
+        if (mLastTokenLogicalLine != logicalLine)
+            return;
+        mHasPeeked = false;
+    }
     while (!mEof && !mStopped && mLogicalLine == logicalLine) {
         if (!skipInterTokenTrivia())
             return;
@@ -166,17 +192,17 @@ void UnifiedSourceCursor::skipLogicalLine(int logicalLine)
     }
 }
 
-SourcePosition UnifiedSourceCursor::position() const
+SourcePosition SourceTokenCursor::physicalPosition() const
 {
     return SourcePosition{mLine, mCol};
 }
 
-bool UnifiedSourceCursor::stopped() const
+bool SourceTokenCursor::stopped() const
 {
     return mStopped;
 }
 
-bool UnifiedSourceCursor::nextTokenImpl()
+bool SourceTokenCursor::nextTokenImpl()
 {
     if (mStopped || mEof)
         return false;
@@ -206,14 +232,14 @@ bool UnifiedSourceCursor::nextTokenImpl()
         return scanStringOrCharLiteral(quoteOffset, ts);
 
     const QString &line = (*mLines)[mLine];
-    if (mDirectiveHeads && line.at(mCol) == QLatin1Char('#') && ts.logicalLine != mLastTokenLogicalLine)
+    if (mMergeDirectiveHeadTokens && line.at(mCol) == QLatin1Char('#') && ts.logicalLine != mLastTokenLogicalLine)
         return scanDirectiveHead(ts);
     if (cppIdStartCodePointLen(line.constData() + mCol) > 0)
         return scanIdentifier(ts);
 
     if (line.at(mCol).isDigit() || line.at(mCol) == QLatin1Char('.')) {
-        LogicalUnit numHead[2];
-        const int nh = readLogicalUnitsOnLine(mLine, mCol, numHead, 2);
+        LogicalChar numHead[2];
+        const int nh = readLogicalChars(mLine, mCol, numHead, 2);
         if (nh >= 1 && (numHead[0].ch.isDigit()
                         || (numHead[0].ch == QLatin1Char('.') && nh >= 2
                             && numHead[1].ch.isDigit()))) {
@@ -223,7 +249,7 @@ bool UnifiedSourceCursor::nextTokenImpl()
     return scanOperator(ts);
 }
 
-bool UnifiedSourceCursor::skipInterTokenTrivia()
+bool SourceTokenCursor::skipInterTokenTrivia()
 {
     if (checkStopped())
         return false;
@@ -242,7 +268,7 @@ bool UnifiedSourceCursor::skipInterTokenTrivia()
                 crossUnsplicedNewline();
                 continue;
             }
-            flushPendingToTrailing(mLine);
+            discardPendingWhitespace();
             mEof = true;
             return false;
         }
@@ -254,17 +280,17 @@ bool UnifiedSourceCursor::skipInterTokenTrivia()
                                        || line.at(p) == QLatin1Char('\t'))) {
                 ++p;
             }
-            appendRealWhitespace(mLine, mCol, p - mCol);
+            appendPendingSpaceChars(mLine, mCol, p - mCol);
             mCol = p;
             continue;
         }
 
         if (ch == QLatin1Char('/')) {
-            LogicalUnit head[2];
-            if (readLogicalUnitsOnLine(mLine, mCol, head, 2) == 2
+            LogicalChar head[2];
+            if (readLogicalChars(mLine, mCol, head, 2) == 2
                     && head[0].ch == QLatin1Char('/')) {
                 if (head[1].ch == QLatin1Char('/')) {
-                    advancePhysicalToUnitEnd(head[1]);
+                    advancePhysicalToCharEnd(head[1]);
                     while (true) {
                         if ((mCol & 255) == 0 && checkStopped())
                             return false;
@@ -278,7 +304,7 @@ bool UnifiedSourceCursor::skipInterTokenTrivia()
                     continue;
                 }
                 if (head[1].ch == QLatin1Char('*')) {
-                    advancePhysicalToUnitEnd(head[1]);
+                    advancePhysicalToCharEnd(head[1]);
                     if (!scanBlockComment())
                         return false;
                     continue;
@@ -290,8 +316,8 @@ bool UnifiedSourceCursor::skipInterTokenTrivia()
 }
 
 
-int UnifiedSourceCursor::readLogicalUnitsOnLine(int line, int col,
-                                                LogicalUnit *out, int maxOut) const
+int SourceTokenCursor::readLogicalChars(int line, int col,
+                                                LogicalChar *out, int maxOut) const
 {
     int count = 0;
     while (count < maxOut) {
@@ -313,16 +339,16 @@ int UnifiedSourceCursor::readLogicalUnitsOnLine(int line, int col,
     return count;
 }
 
-void UnifiedSourceCursor::advancePhysicalToUnitEnd(const LogicalUnit &lastUnit)
+void SourceTokenCursor::advancePhysicalToCharEnd(const LogicalChar &lastChar)
 {
-    while (mLine < lastUnit.line) {
+    while (mLine < lastChar.line) {
         ++mLine;
     }
-    mCol = lastUnit.col + 1;
+    mCol = lastChar.col + 1;
 }
 
-void UnifiedSourceCursor::consumeLogicalUnits(SegmentAccumulator &acc,
-                                              const LogicalUnit *units, int count)
+void SourceTokenCursor::advanceOverLogicalChars(SegmentAccumulator &acc,
+                                              const LogicalChar *units, int count)
 {
     if (count <= 0)
         return;
@@ -332,17 +358,17 @@ void UnifiedSourceCursor::consumeLogicalUnits(SegmentAccumulator &acc,
                            QString(), units[i].col);
         }
     }
-    advancePhysicalToUnitEnd(units[count - 1]);
+    advancePhysicalToCharEnd(units[count - 1]);
 }
 
-void UnifiedSourceCursor::cutSegmentAcrossSplices(SegmentAccumulator &acc)
+void SourceTokenCursor::cutTokenTextAcrossSplices(SegmentAccumulator &acc)
 {
     const int endChOnOldLine = mCol;
     skipSplices();
     acc.cutSegment(endChOnOldLine, mLine, QString(), mCol);
 }
 
-bool UnifiedSourceCursor::isSpliceBackslashAt(int line, int col) const
+bool SourceTokenCursor::isSpliceBackslashAt(int line, int col) const
 {
     if (line < 0 || line + 1 >= mLines->size() || col < 0)
         return false;
@@ -357,7 +383,7 @@ bool UnifiedSourceCursor::isSpliceBackslashAt(int line, int col) const
     return true;
 }
 
-bool UnifiedSourceCursor::skipSplices()
+bool SourceTokenCursor::skipSplices()
 {
     bool skipped = false;
     while (isSpliceBackslashAt(mLine, mCol)) {
@@ -369,70 +395,69 @@ bool UnifiedSourceCursor::skipSplices()
     return skipped;
 }
 
-void UnifiedSourceCursor::crossUnsplicedNewline()
+void SourceTokenCursor::crossUnsplicedNewline()
 {
     const int fromLine = mLine;
-    flushPendingToTrailing(fromLine);
+    discardPendingWhitespace();
     ++mLine;
     mCol = 0;
     mLogicalLine = mLine;
 }
 
-void UnifiedSourceCursor::appendRealWhitespace(int line, int startCh, int length)
+void SourceTokenCursor::appendPendingSpaceChars(int line, int startCh, int length)
 {
     if (length <= 0)
         return;
-    if (mPendingCanView) {
-        if (mPendingViewLength == 0) {
-            mPendingViewLine = line;
-            mPendingViewStart = startCh;
-            mPendingViewLength = length;
+    if (mPendingSpaceCanView) {
+        if (mPendingSpaceViewLength == 0) {
+            mPendingSpaceViewLine = line;
+            mPendingSpaceViewStart = startCh;
+            mPendingSpaceViewLength = length;
             return;
         }
-        if (line == mPendingViewLine
-                && mPendingViewStart + mPendingViewLength == startCh) {
-            mPendingViewLength += length;
+        if (line == mPendingSpaceViewLine
+                && mPendingSpaceViewStart + mPendingSpaceViewLength == startCh) {
+            mPendingSpaceViewLength += length;
             return;
         }
         materializePendingText();
     }
-    mPendingText.append((*mLines)[line].constData() + startCh, length);
+    mPendingSpaceText.append((*mLines)[line].constData() + startCh, length);
 }
 
-void UnifiedSourceCursor::materializePendingText()
+void SourceTokenCursor::materializePendingText()
 {
-    if (mPendingCanView && mPendingViewLength > 0) {
-        mPendingText.append((*mLines)[mPendingViewLine].constData() + mPendingViewStart,
-                            mPendingViewLength);
+    if (mPendingSpaceCanView && mPendingSpaceViewLength > 0) {
+        mPendingSpaceText.append((*mLines)[mPendingSpaceViewLine].constData() + mPendingSpaceViewStart,
+                            mPendingSpaceViewLength);
     }
-    mPendingCanView = false;
+    mPendingSpaceCanView = false;
 }
 
-QStringView UnifiedSourceCursor::takePendingWhitespace()
+QStringView SourceTokenCursor::takePendingWhitespace()
 {
     QStringView result;
-    if (mPendingCanView) {
-        if (mPendingViewLength > 0)
-            result = QStringView((*mLines)[mPendingViewLine].constData()
-                                 + mPendingViewStart, mPendingViewLength);
-    } else if (!mPendingText.isEmpty()) {
-        result = mSources->storeSyntheticText(mPendingText);
+    if (mPendingSpaceCanView) {
+        if (mPendingSpaceViewLength > 0)
+            result = QStringView((*mLines)[mPendingSpaceViewLine].constData()
+                                 + mPendingSpaceViewStart, mPendingSpaceViewLength);
+    } else if (!mPendingSpaceText.isEmpty()) {
+        result = mTextArena->copyText(mPendingSpaceText);
     }
-    mPendingText.clear();
-    mPendingCanView = true;
-    mPendingViewLength = 0;
+    mPendingSpaceText.clear();
+    mPendingSpaceCanView = true;
+    mPendingSpaceViewLength = 0;
     return result;
 }
 
-void UnifiedSourceCursor::flushPendingToTrailing(int line)
+void SourceTokenCursor::discardPendingWhitespace()
 {
-    Q_UNUSED(line);
-    mPendingText.clear();
-    mPendingCanView = true;
-    mPendingViewLength = 0;
+    mPendingSpaceText.clear();
+    mPendingSpaceCanView = true;
+    mPendingSpaceViewLength = 0;
 }
 
-bool UnifiedSourceCursor::checkStopped()
+bool SourceTokenCursor::checkStopped()
 {
     if (mStopped)
         return true;
@@ -450,7 +475,7 @@ bool UnifiedSourceCursor::checkStopped()
     return false;
 }
 
-bool UnifiedSourceCursor::scanBlockComment()
+bool SourceTokenCursor::scanBlockComment()
 {
     bool spaceCommitted = false;
     while (true) {
@@ -462,29 +487,33 @@ bool UnifiedSourceCursor::scanBlockComment()
             if (mLine + 1 < mLines->size()) {
                 if (!spaceCommitted) {
                     materializePendingText();
-                    mPendingText.append(QLatin1Char(' '));
+                    mPendingSpaceText.append(QLatin1Char(' '));
                     spaceCommitted = true;
                 }
-                crossUnsplicedNewline();
+                // A block comment is replaced by one space (Phase 3): newlines inside
+                // the comment do not split a directive's logical line. Keep mLogicalLine.
+                discardPendingWhitespace();
+                ++mLine;
+                mCol = 0;
                 continue;
             }
             if (!spaceCommitted) {
                 materializePendingText();
-                mPendingText.append(QLatin1Char(' '));
+                mPendingSpaceText.append(QLatin1Char(' '));
             }
-            flushPendingToTrailing(mLine);
+            discardPendingWhitespace();
             mEof = true;
             return false;
         }
         if (line.at(mCol) == QLatin1Char('*')) {
-            LogicalUnit closeUnits[2];
-            if (readLogicalUnitsOnLine(mLine, mCol, closeUnits, 2) == 2
+            LogicalChar closeUnits[2];
+            if (readLogicalChars(mLine, mCol, closeUnits, 2) == 2
                     && closeUnits[0].ch == QLatin1Char('*')
                     && closeUnits[1].ch == QLatin1Char('/')) {
-                advancePhysicalToUnitEnd(closeUnits[1]);
+                advancePhysicalToCharEnd(closeUnits[1]);
                 if (!spaceCommitted) {
                     materializePendingText();
-                    mPendingText.append(QLatin1Char(' '));
+                    mPendingSpaceText.append(QLatin1Char(' '));
                 }
                 return true;
             }
@@ -493,7 +522,7 @@ bool UnifiedSourceCursor::scanBlockComment()
     }
 }
 
-bool UnifiedSourceCursor::isValidRawPrefixAt(int line, int col, int &prefixLen) const
+bool SourceTokenCursor::isValidRawPrefixAt(int line, int col, int &prefixLen) const
 {
     if (line < 0 || line >= mLines->size())
         return false;
@@ -514,8 +543,8 @@ bool UnifiedSourceCursor::isValidRawPrefixAt(int line, int col, int &prefixLen) 
                 return false;
         }
     }
-    LogicalUnit head[4];
-    const int n = readLogicalUnitsOnLine(line, col, head, 4);
+    LogicalChar head[4];
+    const int n = readLogicalChars(line, col, head, 4);
     int len = -1;
     if (n >= 4 && head[0].ch == QLatin1Char('u')
             && head[1].ch == QLatin1Char('8')
@@ -535,8 +564,8 @@ bool UnifiedSourceCursor::isValidRawPrefixAt(int line, int col, int &prefixLen) 
         return false;
     }
 
-    LogicalUnit delimUnits[18];
-    const int dn = readLogicalUnitsOnLine(head[len].line, head[len].col + 1,
+    LogicalChar delimUnits[18];
+    const int dn = readLogicalChars(head[len].line, head[len].col + 1,
                                           delimUnits, 18);
     int idx = 0;
     while (idx < dn && delimUnits[idx].ch != QLatin1Char('(')) {
@@ -550,10 +579,10 @@ bool UnifiedSourceCursor::isValidRawPrefixAt(int line, int col, int &prefixLen) 
     return true;
 }
 
-bool UnifiedSourceCursor::scanRawString(int prefixLen, const TokenStart &ts)
+bool SourceTokenCursor::scanRawString(int prefixLen, const TokenStart &ts)
 {
-    LogicalUnit openUnits[24];
-    const int openCap = readLogicalUnitsOnLine(mLine, mCol, openUnits, 24);
+    LogicalChar openUnits[24];
+    const int openCap = readLogicalChars(mLine, mCol, openUnits, 24);
     int openParenIdx = -1;
     for (int i = prefixLen + 1; i < openCap; ++i) {
         if (openUnits[i].ch == QLatin1Char('(')) {
@@ -569,15 +598,15 @@ bool UnifiedSourceCursor::scanRawString(int prefixLen, const TokenStart &ts)
     const QString terminator = QLatin1String(")") + delimiter + QLatin1String("\"");
     Q_ASSERT(terminator.size() <= 18);
 
-    SegmentAccumulator acc(*mSources, mLines, mLine, ts.position.ch);
-    consumeLogicalUnits(acc, openUnits, openParenIdx + 1);
+    SegmentAccumulator acc(*mTextArena, mLines, mLine, ts.position.column);
+    advanceOverLogicalChars(acc, openUnits, openParenIdx + 1);
 
     const QString newlineSep = QStringLiteral("\n");
     while (true) {
         if ((mCol & 1023) == 0 && checkStopped())
             return false;
         if (isSpliceBackslashAt(mLine, mCol)) {
-            cutSegmentAcrossSplices(acc);
+            cutTokenTextAcrossSplices(acc);
             continue;
         }
         const QString &line = (*mLines)[mLine];
@@ -594,8 +623,8 @@ bool UnifiedSourceCursor::scanRawString(int prefixLen, const TokenStart &ts)
             continue;
         }
         if (line.at(mCol) == QLatin1Char(')')) {
-            LogicalUnit closeUnits[18];
-            const int got = readLogicalUnitsOnLine(mLine, mCol, closeUnits,
+            LogicalChar closeUnits[18];
+            const int got = readLogicalChars(mLine, mCol, closeUnits,
                                                    terminator.size());
             if (got == terminator.size()) {
                 bool match = true;
@@ -606,7 +635,7 @@ bool UnifiedSourceCursor::scanRawString(int prefixLen, const TokenStart &ts)
                     }
                 }
                 if (match) {
-                    consumeLogicalUnits(acc, closeUnits, got);
+                    advanceOverLogicalChars(acc, closeUnits, got);
                     if (!readUdlSuffix(acc))
                         return false;
                     const QStringView spelling = acc.finish(mCol);
@@ -618,26 +647,26 @@ bool UnifiedSourceCursor::scanRawString(int prefixLen, const TokenStart &ts)
     }
 }
 
-bool UnifiedSourceCursor::scanStringOrCharLiteral(int quoteOffset, const TokenStart &ts)
+bool SourceTokenCursor::scanStringOrCharLiteral(int quoteOffset, const TokenStart &ts)
 {
-    LogicalUnit openUnits[3];
+    LogicalChar openUnits[3];
     const int openCount = quoteOffset + 1;
-    const int got = readLogicalUnitsOnLine(mLine, mCol, openUnits, openCount);
+    const int got = readLogicalChars(mLine, mCol, openUnits, openCount);
     Q_ASSERT(got == openCount);
     const QChar quote = openUnits[quoteOffset].ch;
     const CppTokenizer::TokenKind kind = quote == QLatin1Char('\'')
             ? CppTokenizer::TokenKind::CharacterLiteral
             : CppTokenizer::TokenKind::StringLiteral;
 
-    SegmentAccumulator acc(*mSources, mLines, mLine, ts.position.ch);
-    consumeLogicalUnits(acc, openUnits, openCount);
+    SegmentAccumulator acc(*mTextArena, mLines, mLine, ts.position.column);
+    advanceOverLogicalChars(acc, openUnits, openCount);
 
     bool escapedNext = false;
     while (true) {
         if ((mCol & 1023) == 0 && checkStopped())
             return false;
         if (isSpliceBackslashAt(mLine, mCol)) {
-            cutSegmentAcrossSplices(acc);
+            cutTokenTextAcrossSplices(acc);
             continue;
         }
         const QString &line = (*mLines)[mLine];
@@ -660,7 +689,7 @@ bool UnifiedSourceCursor::scanStringOrCharLiteral(int quoteOffset, const TokenSt
     return finishToken(kind, spelling, ts);
 }
 
-int UnifiedSourceCursor::literalQuoteOffsetAt(int line, int col, bool &isChar) const
+int SourceTokenCursor::literalQuoteOffsetAt(int line, int col, bool &isChar) const
 {
     if (line < 0 || line >= mLines->size())
         return -1;
@@ -678,8 +707,8 @@ int UnifiedSourceCursor::literalQuoteOffsetAt(int line, int col, bool &isChar) c
                 && c1 != QLatin1Char('"') && c1 != QLatin1Char('\''))
             return -1;
     }
-    LogicalUnit u[3];
-    const int n = readLogicalUnitsOnLine(line, col, u, 3);
+    LogicalChar u[3];
+    const int n = readLogicalChars(line, col, u, 3);
     isChar = false;
     auto isQuote = [](QChar c) {
         return c == QLatin1Char('"') || c == QLatin1Char('\'');
@@ -701,19 +730,19 @@ int UnifiedSourceCursor::literalQuoteOffsetAt(int line, int col, bool &isChar) c
     return -1;
 }
 
-bool UnifiedSourceCursor::readUdlSuffix(SegmentAccumulator &acc)
+bool SourceTokenCursor::readUdlSuffix(SegmentAccumulator &acc)
 {
     while (true) {
         if (checkStopped())
             return false;
         if (isSpliceBackslashAt(mLine, mCol)) {
-            LogicalUnit nextUnit[1];
-            if (readLogicalUnitsOnLine(mLine, mCol, nextUnit, 1) != 1)
+            LogicalChar nextUnit[1];
+            if (readLogicalChars(mLine, mCol, nextUnit, 1) != 1)
                 return true;
             const QString &nextLine = (*mLines)[nextUnit[0].line];
             if (cppIdPartCodePointLen(nextLine.constData() + nextUnit[0].col) <= 0)
                 return true;
-            cutSegmentAcrossSplices(acc);
+            cutTokenTextAcrossSplices(acc);
             continue;
         }
         if (mLine >= mLines->size())
@@ -728,14 +757,14 @@ bool UnifiedSourceCursor::readUdlSuffix(SegmentAccumulator &acc)
     }
 }
 
-bool UnifiedSourceCursor::scanIdentifier(const TokenStart &ts)
+bool SourceTokenCursor::scanIdentifier(const TokenStart &ts)
 {
-    SegmentAccumulator acc(*mSources, mLines, mLine, ts.position.ch);
+    SegmentAccumulator acc(*mTextArena, mLines, mLine, ts.position.column);
     while (true) {
         if (isSpliceBackslashAt(mLine, mCol)) {
             if (checkStopped())
                 return false;
-            cutSegmentAcrossSplices(acc);
+            cutTokenTextAcrossSplices(acc);
             continue;
         }
         const QString &line = (*mLines)[mLine];
@@ -750,22 +779,22 @@ bool UnifiedSourceCursor::scanIdentifier(const TokenStart &ts)
     return finishToken(CppTokenizer::TokenKind::Identifier, spelling, ts);
 }
 
-bool UnifiedSourceCursor::scanNumber(const TokenStart &ts)
+bool SourceTokenCursor::scanNumber(const TokenStart &ts)
 {
-    LogicalUnit head[2];
-    const int hn = readLogicalUnitsOnLine(mLine, mCol, head, 2);
+    LogicalChar head[2];
+    const int hn = readLogicalChars(mLine, mCol, head, 2);
     Q_ASSERT(hn >= 1);
     const bool hex = head[0].ch == QLatin1Char('0') && hn >= 2
             && (head[1].ch == QLatin1Char('x') || head[1].ch == QLatin1Char('X'));
     bool floating = head[0].ch == QLatin1Char('.');
     QChar previous;
 
-    SegmentAccumulator acc(*mSources, mLines, mLine, ts.position.ch);
+    SegmentAccumulator acc(*mTextArena, mLines, mLine, ts.position.column);
     while (true) {
         if (isSpliceBackslashAt(mLine, mCol)) {
             if (checkStopped())
                 return false;
-            cutSegmentAcrossSplices(acc);
+            cutTokenTextAcrossSplices(acc);
             continue;
         }
         const QString &line = (*mLines)[mLine];
@@ -803,7 +832,7 @@ bool UnifiedSourceCursor::scanNumber(const TokenStart &ts)
     return finishToken(kind, spelling, ts);
 }
 
-bool UnifiedSourceCursor::scanDirectiveHead(const TokenStart &ts)
+bool SourceTokenCursor::scanDirectiveHead(const TokenStart &ts)
 {
     using Kind = CppTokenizer::TokenKind;
     const int startLine = mLine;
@@ -851,12 +880,12 @@ bool UnifiedSourceCursor::scanDirectiveHead(const TokenStart &ts)
 
     if (n > 0) {
         if (kwLine == startLine && kwCh == startCh + 1 && mLine == startLine)
-            return finishToken(Kind::Preprocessor,
+            return finishToken(Kind::DirectiveHead,
                                QStringView(startLineText.constData() + startCh, mCol - startCh), ts);
-        QChar *buf = mSources->allocate(n + 1);
+        QChar *buf = mTextArena->allocateChars(n + 1);
         buf[0] = QLatin1Char('#');
         std::memcpy(buf + 1, chars, static_cast<size_t>(n) * sizeof(QChar));
-        return finishToken(Kind::Preprocessor, QStringView(buf, n + 1), ts);
+        return finishToken(Kind::DirectiveHead, QStringView(buf, n + 1), ts);
     }
 
     mLine = startLine;
@@ -865,13 +894,13 @@ bool UnifiedSourceCursor::scanDirectiveHead(const TokenStart &ts)
     if (startCh + 1 < startLineText.size() && startLineText.at(startCh + 1) == QLatin1Char('#'))
         return scanOperator(ts);
     mCol = startCh + 1;
-    return finishToken(Kind::Preprocessor, QStringView(startLineText.constData() + startCh, 1), ts);
+    return finishToken(Kind::DirectiveHead, QStringView(startLineText.constData() + startCh, 1), ts);
 }
 
-bool UnifiedSourceCursor::scanOperator(const TokenStart &ts)
+bool SourceTokenCursor::scanOperator(const TokenStart &ts)
 {
-    LogicalUnit u[3];
-    const int n = readLogicalUnitsOnLine(mLine, mCol, u, 3);
+    LogicalChar u[3];
+    const int n = readLogicalChars(mLine, mCol, u, 3);
     const QChar first = u[0].ch;
     const QChar second = n > 1 ? u[1].ch : QChar();
     const QChar third = n > 2 ? u[2].ch : QChar();
@@ -924,7 +953,7 @@ bool UnifiedSourceCursor::scanOperator(const TokenStart &ts)
         break;
     }
 
-    const LogicalUnit &last = u[unitCount - 1];
+    const LogicalChar &last = u[unitCount - 1];
     QStringView spelling;
     if (u[0].line == last.line) {
         spelling = QStringView((*mLines)[u[0].line].constData() + u[0].col,
@@ -933,25 +962,25 @@ bool UnifiedSourceCursor::scanOperator(const TokenStart &ts)
         QString text;
         for (int i = 0; i < unitCount; ++i)
             text.append(u[i].ch);
-        spelling = mSources->storeSyntheticText(std::move(text));
+        spelling = mTextArena->copyText(std::move(text));
     }
-    advancePhysicalToUnitEnd(last);
+    advancePhysicalToCharEnd(last);
     return finishToken(CppTokenizer::TokenKind::Operator, spelling, ts);
 }
 
-bool UnifiedSourceCursor::finishToken(CppTokenizer::TokenKind kind,
+bool SourceTokenCursor::finishToken(CppTokenizer::TokenKind kind,
                                       const QStringView &spelling,
                                       const TokenStart &ts)
 {
     mCurrentToken.kind = kind;
     mCurrentToken.text = spelling;
     mCurrentToken.fileName = mFileName;
-    mCurrentToken.pos = ts.position;
+    mCurrentToken.position = ts.position;
     mCurrentToken.leadingSpace = ts.leadingSpace;
     mCurrentToken.atBol = ts.logicalLine != mLastTokenLogicalLine;
-    mCurrentToken.matchIndex = -1;
+    mCurrentToken.matchingBracketIndex = -1;
     mCurrentToken.noExpand = false;
-    mCurrentToken.hash = kind == CppTokenizer::TokenKind::Identifier ? unifiedIdentifierHash(spelling) : 0;
+    mCurrentToken.identifierHash = kind == CppTokenizer::TokenKind::Identifier ? hashIdentifierText(spelling) : 0;
     mLastTokenLogicalLine = ts.logicalLine;
     return true;
 }

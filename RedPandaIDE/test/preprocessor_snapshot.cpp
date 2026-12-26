@@ -4,7 +4,7 @@
 #include <QTest>
 #include <algorithm>
 
-#include "src/parser/unifiedtoken.h"
+#include "src/parser/preprocessedtoken.h"
 
 #include <qsynedit/cppidentifier.h>
 
@@ -17,7 +17,7 @@ bool TokenItem::operator==(const TokenItem &other) const
             && fileName == other.fileName
             && line == other.line
             && ch == other.ch
-            && matchIndex == other.matchIndex
+            && matchingBracketIndex == other.matchingBracketIndex
             && atBol == other.atBol
             && leadingWhitespace == other.leadingWhitespace
             && boundaryKind == other.boundaryKind
@@ -71,6 +71,7 @@ const char *kindName(CppTokenizer::TokenKind kind)
     case CppTokenizer::TokenKind::CharacterLiteral: return "CharacterLiteral";
     case CppTokenizer::TokenKind::Operator: return "Operator";
     case CppTokenizer::TokenKind::Preprocessor: return "Preprocessor";
+    case CppTokenizer::TokenKind::DirectiveHead: return "DirectiveHead";
     case CppTokenizer::TokenKind::FileBoundary: return "FileBoundary";
     case CppTokenizer::TokenKind::FileEnd: return "FileEnd";
     }
@@ -83,7 +84,7 @@ QString itemSummary(const TokenItem &t)
             .arg(QLatin1String(kindName(t.kind)))
             .arg(QStringLiteral("'%1'").arg(t.text))
             .arg(QStringLiteral("'%1'").arg(t.fileName))
-            .arg(t.line).arg(t.ch).arg(t.matchIndex)
+            .arg(t.line).arg(t.ch).arg(t.matchingBracketIndex)
             .arg(t.atBol).arg(QStringLiteral("'%1'").arg(t.leadingWhitespace))
             .arg(static_cast<int>(t.boundaryKind)).arg(t.boundaryTargetLine);
 }
@@ -489,17 +490,17 @@ private:
                 mUnmatchedBraces.append(index);
             } else if (text == QLatin1String("}") && !mUnmatchedBraces.isEmpty()) {
                 opening = mUnmatchedBraces.takeLast();
-                mResult[opening].matchIndex = index;
+                mResult[opening].matchingBracketIndex = index;
             } else if (text == QLatin1String("[")) {
                 mUnmatchedBrackets.append(index);
             } else if (text == QLatin1String("]") && !mUnmatchedBrackets.isEmpty()) {
                 opening = mUnmatchedBrackets.takeLast();
-                mResult[opening].matchIndex = index;
+                mResult[opening].matchingBracketIndex = index;
             } else if (text == QLatin1String("(")) {
                 mUnmatchedParens.append(index);
             } else if (text == QLatin1String(")") && !mUnmatchedParens.isEmpty()) {
                 opening = mUnmatchedParens.takeLast();
-                mResult[opening].matchIndex = index;
+                mResult[opening].matchingBracketIndex = index;
             }
         }
 
@@ -509,7 +510,7 @@ private:
         item.fileName = mCurrentFile;
         item.line = startFileLine;
         item.ch = startFileCh;
-        item.matchIndex = opening;
+        item.matchingBracketIndex = opening;
         fillGeometry(mBuffer, mLineStarts, startOffset, item);
         resetBoundaryFields(item);
         mResult.append(item);
@@ -531,7 +532,7 @@ private:
                         break;
                     }
                 }
-                mResult[index].matchIndex = match;
+                mResult[index].matchingBracketIndex = match;
             }
         }
     }
@@ -574,25 +575,25 @@ TokenSnapshot referenceTokenize(const QStringList &resultLines)
     return ReferenceLexer(resultLines).run();
 }
 
-PreprocessSnapshot fromUnifiedBatch(const QVector<UnifiedToken> &tokens)
+PreprocessSnapshot snapshotFromTokens(const QVector<PreprocessedToken> &tokens)
 {
     PreprocessSnapshot snapshot;
-    for (const UnifiedToken &t : tokens) {
+    for (const PreprocessedToken &t : tokens) {
         TokenItem item;
         item.kind = t.kind;
         item.text = t.text.toString();
         item.fileName = t.fileName;
-        item.matchIndex = t.matchIndex;
+        item.matchingBracketIndex = t.matchingBracketIndex;
         if (t.kind == CppTokenizer::TokenKind::FileBoundary) {
             item.line = -1;
             item.ch = -1;
             item.leadingWhitespace.clear();
             item.atBol = true;
-            item.boundaryTargetLine = t.pos.line;
-            item.boundaryKind = t.pos.line == 0 ? BoundaryKind::Enter : BoundaryKind::Return;
+            item.boundaryTargetLine = t.position.line;
+            item.boundaryKind = t.position.line == 0 ? BoundaryKind::Enter : BoundaryKind::Return;
         } else {
-            item.line = t.pos.line;
-            item.ch = t.pos.ch;
+            item.line = t.position.line;
+            item.ch = t.position.column;
             item.leadingWhitespace = t.leadingSpace.toString();
             item.atBol = t.atBol;
             resetBoundaryFields(item);

@@ -14,8 +14,8 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-#ifndef UNIFIEDSOURCECURSOR_H
-#define UNIFIEDSOURCECURSOR_H
+#ifndef SOURCETOKENCURSOR_H
+#define SOURCETOKENCURSOR_H
 
 #include <functional>
 #include <optional>
@@ -24,33 +24,33 @@
 #include <QString>
 #include <QStringView>
 
-#include "unifiedsourcemanager.h"
-#include "unifiedtoken.h"
+#include "tokentextarena.h"
+#include "preprocessedtoken.h"
 
 
-class UnifiedSourceCursor
+class SourceTokenCursor
 {
 public:
     using StopRequestedHandler = std::function<bool()>;
 
-    UnifiedSourceCursor(SourceManager &syntheticTexts, const QStringList &lines, const QString &fileName,
+    SourceTokenCursor(TokenTextArena &textArena, const QStringList &lines, const QString &fileName,
                         SourcePosition start = SourcePosition{0, 0},
-                        StopRequestedHandler stopRequested = {}, bool directiveHeads = false);
-    UnifiedSourceCursor(const UnifiedSourceCursor &) = delete;
-    UnifiedSourceCursor &operator=(const UnifiedSourceCursor &) = delete;
+                        StopRequestedHandler stopRequested = {}, bool mergeDirectiveHeadTokens = false);
+    SourceTokenCursor(const SourceTokenCursor &) = delete;
+    SourceTokenCursor &operator=(const SourceTokenCursor &) = delete;
 
-    const UnifiedToken *nextToken();
-    const UnifiedToken *peekToken();
-    bool skipToDirective();
-    void skipLogicalLine(int logicalLine);
-    SourcePosition position() const;
+    const PreprocessedToken *nextToken();
+    const PreprocessedToken *peekToken();
+    bool skipToBranchDirective();
+    void skipRestOfLogicalLine(int logicalLine);
+    SourcePosition physicalPosition() const;
     bool stopped() const;
-    int tokenLogicalLine() const { return mLastTokenLogicalLine; }
+    int lastTokenLogicalLine() const { return mLastTokenLogicalLine; }
 
 private:
     class SegmentAccumulator;
 
-    struct LogicalUnit {
+    struct LogicalChar {
         QChar ch;
         int line = -1;
         int col = -1;
@@ -64,17 +64,17 @@ private:
 
     bool nextTokenImpl();
     bool skipInterTokenTrivia();
-    int readLogicalUnitsOnLine(int line, int col, LogicalUnit *out, int maxOut) const;
-    void advancePhysicalToUnitEnd(const LogicalUnit &lastUnit);
-    void consumeLogicalUnits(SegmentAccumulator &acc, const LogicalUnit *units, int count);
-    void cutSegmentAcrossSplices(SegmentAccumulator &acc);
+    int readLogicalChars(int line, int col, LogicalChar *out, int maxOut) const;
+    void advancePhysicalToCharEnd(const LogicalChar &lastChar);
+    void advanceOverLogicalChars(SegmentAccumulator &acc, const LogicalChar *units, int count);
+    void cutTokenTextAcrossSplices(SegmentAccumulator &acc);
     bool isSpliceBackslashAt(int line, int col) const;
     bool skipSplices();
     void crossUnsplicedNewline();
-    void appendRealWhitespace(int line, int startCh, int length);
+    void appendPendingSpaceChars(int line, int startCh, int length);
     void materializePendingText();
     QStringView takePendingWhitespace();
-    void flushPendingToTrailing(int line);
+    void discardPendingWhitespace();
     bool checkStopped();
     bool scanBlockComment();
     bool scanRawString(int prefixLen, const TokenStart &ts);
@@ -89,11 +89,11 @@ private:
     bool finishToken(CppTokenizer::TokenKind kind, const QStringView &text,
                      const TokenStart &ts);
 
-    SourceManager *mSources;
+    TokenTextArena *mTextArena;
     const QStringList *mLines;
     QString mFileName;
     StopRequestedHandler mStopRequested;
-    bool mDirectiveHeads = false;
+    bool mMergeDirectiveHeadTokens = false;
 
     int mLine = 0;
     int mCol = 0;
@@ -103,13 +103,13 @@ private:
     bool mStopped = false;
     int mStopCheckCountdown = 0;
 
-    QString mPendingText;
-    bool mPendingCanView = true;
-    int mPendingViewLine = -1;
-    int mPendingViewStart = 0;
-    int mPendingViewLength = 0;
-    UnifiedToken mCurrentToken;
+    QString mPendingSpaceText;
+    bool mPendingSpaceCanView = true;
+    int mPendingSpaceViewLine = -1;
+    int mPendingSpaceViewStart = 0;
+    int mPendingSpaceViewLength = 0;
+    PreprocessedToken mCurrentToken;
     bool mHasPeeked = false;
 };
 
-#endif // UNIFIEDSOURCECURSOR_H
+#endif // SOURCETOKENCURSOR_H

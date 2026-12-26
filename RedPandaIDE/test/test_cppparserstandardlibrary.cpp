@@ -1,5 +1,5 @@
 #include <QTest>
-#include "src/parser/unifiedtoken.h"
+#include "src/parser/preprocessedtoken.h"
 #include <algorithm>
 #include <QElapsedTimer>
 #include <QFile>
@@ -71,7 +71,7 @@ int includeGuardDefineLine(const QString &fileName)
 
 #ifdef REDPANDA_PARSER_STDLIB_TEST
 namespace {
-bool hasTokenSequence(const QVector<UnifiedToken> &tokens,
+bool hasTokenSequence(const QVector<PreprocessedToken> &tokens,
                       std::initializer_list<const char *> expected)
 {
     const int n = expected.size();
@@ -306,9 +306,9 @@ void TestCppParserStandardLibrary::test_standard_library_string()
         QSKIP("This test requires the libstdc++ basic_string implementation");
 
     CppParser::parseFileBlocking(mParser, main, "");
-    const QVector<UnifiedToken> &tokens = mParser->unifiedTokensForTest();
+    const QVector<PreprocessedToken> &tokens = mParser->sessionTokensForTest();
     int basicStringTokens = 0;
-    for (const UnifiedToken &token : tokens) {
+    for (const PreprocessedToken &token : tokens) {
         if (token.text == QLatin1String("basic_string"))
             ++basicStringTokens;
     }
@@ -320,7 +320,7 @@ void TestCppParserStandardLibrary::test_standard_library_string()
     int definitionTokenIndex = -1;
 
     for (int i = 0; i < tokens.count(); ++i) {
-        const UnifiedToken &token = tokens[i];
+        const PreprocessedToken &token = tokens[i];
         if (token.text == QLatin1String("basic_string")) {
             if (token.fileName.endsWith("bits/stringfwd.h", Qt::CaseInsensitive))
                 forwardDeclarationTokens = true;
@@ -447,12 +447,12 @@ void TestCppParserStandardLibrary::test_standard_library_nested_include_guard_vi
     QCOMPARE(mParser->preprocessorEventCountsForTest(stringFile).scan, 1);
     int guardLine = includeGuardDefineLine(stringFile);
     QVERIFY(guardLine >= 0);
-    QVERIFY(mParser->isLineVisible(stringFile, guardLine));
+    QVERIFY(mParser->isLineInActiveBranch(stringFile, guardLine));
 
     CppParser::parseFileBlocking(mParser, bitsStdcpp, main);
-    QVERIFY(mParser->isLineVisible(stringFile, guardLine));
+    QVERIFY(mParser->isLineInActiveBranch(stringFile, guardLine));
     CppParser::parseFileBlocking(mParser, stringFile, main);
-    QVERIFY(mParser->isLineVisible(stringFile, guardLine));
+    QVERIFY(mParser->isLineInActiveBranch(stringFile, guardLine));
 }
 
 void TestCppParserStandardLibrary::test_standard_library_direct_c_header_context()
@@ -475,7 +475,7 @@ void TestCppParserStandardLibrary::test_standard_library_direct_c_header_context
     const int guardDefineLine = includeGuardDefineLine(stdioFile);
     if (guardDefineLine >= 0) {
         QVERIFY(stdioInfo->includeProtected());
-        QVERIFY(mParser->isLineVisible(stdioFile, guardDefineLine));
+        QVERIFY(mParser->isLineInActiveBranch(stdioFile, guardDefineLine));
     }
 
     QFile source(stdioFile);
@@ -496,10 +496,10 @@ void TestCppParserStandardLibrary::test_standard_library_direct_c_header_context
         QSKIP("The selected stdio.h wrapper does not define _iobuf");
     QVERIFY(structEndLine > structLine);
     QSet<int> tokenLines;
-    for (const UnifiedToken &token : mParser->unifiedTokensForTest()) {
+    for (const PreprocessedToken &token : mParser->sessionTokensForTest()) {
         if (token.fileName == stdioFile && token.kind != CppTokenizer::TokenKind::FileBoundary
                 && token.kind != CppTokenizer::TokenKind::FileEnd) {
-            tokenLines.insert(token.pos.line);
+            tokenLines.insert(token.position.line);
         }
     }
     for (int line = structLine; line <= structEndLine; ++line) {
@@ -507,7 +507,7 @@ void TestCppParserStandardLibrary::test_standard_library_direct_c_header_context
         if (sourceLine.isEmpty() || sourceLine.startsWith('#'))
             continue;
         QByteArray message = QString("%1:%2").arg(stdioFile).arg(line).toUtf8();
-        QVERIFY2(mParser->isLineVisible(stdioFile, line) == tokenLines.contains(line),
+        QVERIFY2(mParser->isLineInActiveBranch(stdioFile, line) == tokenLines.contains(line),
                  message.constData());
     }
 }
@@ -572,10 +572,10 @@ void TestCppParserStandardLibrary::test_standard_library_header_guard_context_vi
     if (headerName == "stdarg.h") {
         // GCC's wrapper includes the next stdarg.h first, which defines
         // _STDARG_H and makes this wrapper's guarded body inactive.
-        QVERIFY(!mParser->isLineVisible(headerFile, guardDefineLine));
+        QVERIFY(!mParser->isLineInActiveBranch(headerFile, guardDefineLine));
         return;
     }
-    QVERIFY2(mParser->isLineVisible(headerFile, guardDefineLine), headerName.constData());
+    QVERIFY2(mParser->isLineInActiveBranch(headerFile, guardDefineLine), headerName.constData());
     if (info->includeProtected())
         QCOMPARE(mParser->preprocessorEventCountsForTest(headerFile).scan, 1);
 }
@@ -1633,13 +1633,13 @@ void TestCppParserStandardLibrary::test_standard_library_algorithm_eval_profile(
             PStatement statement = weak.lock();
             if (statement && statement->kind == StatementKind::Lambda
                     && statement->definition.range.start.line == line) {
-                expressionStart = statement->definition.range.start.ch - expressionText.indexOf('[');
+                expressionStart = statement->definition.range.start.column - expressionText.indexOf('[');
                 break;
             }
         }
         CppTokenizer tokenizer;
         tokenizer.tokenize({expressionText});
-        tokenizer.relocateTokens(main, SourcePosition{line, expressionStart});
+        tokenizer.rebaseTokenPositions(main, SourcePosition{line, expressionStart});
         EvalResult result = evaluator.evaluate(tokenizer, scope, &evaluation);
         qWarning() << "STDLIB_ALGORITHM_EVAL" << test.name
                    << timer.nsecsElapsed() - started << result.isValid() << result.type.toString();
@@ -2235,14 +2235,14 @@ void TestCppParserStandardLibrary::test_standard_library_extension_token_audit()
         QString sample;
     };
     QMap<QString, Entry> entries;
-    for (const UnifiedToken &token : mParser->unifiedTokensForTest()) {
+    for (const PreprocessedToken &token : mParser->sessionTokensForTest()) {
         if (token.kind != CppTokenizer::TokenKind::Identifier
                 || !token.text.startsWith(QLatin1String("__")))
             continue;
         Entry &entry = entries[token.text.toString()];
         ++entry.count;
         if (entry.sample.isEmpty())
-            entry.sample = QString("%1:%2").arg(token.fileName).arg(token.pos.line + 1);
+            entry.sample = QString("%1:%2").arg(token.fileName).arg(token.position.line + 1);
     }
 
     QFile output(outputPath);

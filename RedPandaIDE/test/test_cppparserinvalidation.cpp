@@ -451,8 +451,8 @@ void TestCppParserInvalidation::test_file_info_for_boundary_children()
     QVERIFY(rootInfo->findScopeAtLine(0));
     QVERIFY(innerInfo->findScopeAtLine(0));
     QVERIFY(rootInfo->usings().contains("Root"));
-    QVERIFY(rootInfo->isLineVisible(3));
-    QVERIFY(!rootInfo->isLineVisible(5));
+    QVERIFY(rootInfo->isLineInActiveBranch(3));
+    QVERIFY(!rootInfo->isLineInActiveBranch(5));
     QVERIFY(mParser->findReplayRecord(root));
     QVERIFY(!mParser->findReplayRecord(inner));
 
@@ -462,8 +462,8 @@ void TestCppParserInvalidation::test_file_info_for_boundary_children()
     QVERIFY(rootInfo && innerInfo);
     QVERIFY(rootInfo->findScopeAtLine(0));
     QVERIFY(innerInfo->findScopeAtLine(0));
-    QVERIFY(rootInfo->isLineVisible(3));
-    QVERIFY(!rootInfo->isLineVisible(5));
+    QVERIFY(rootInfo->isLineInActiveBranch(3));
+    QVERIFY(!rootInfo->isLineInActiveBranch(5));
     QVERIFY(rootInfo->statements().contains("Root::rootFunction"));
     QVERIFY(innerInfo->statements().contains("Inner::innerFunction"));
 

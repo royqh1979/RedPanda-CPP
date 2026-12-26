@@ -35,7 +35,8 @@ public:
         StringLiteral,
         CharacterLiteral,
         Operator,
-        Preprocessor,
+        Preprocessor, // full directive line (CppTokenizer) or macro directive statement token (session tokens)
+        DirectiveHead, // '#' or '#name' directive head token from SourceTokenCursor in directive mode
         FileBoundary,
         FileEnd
     };
@@ -43,7 +44,7 @@ public:
     struct Token {
         QString text;
         SourcePosition position;
-        int matchIndex = -1;
+        int matchingBracketIndex = -1;
         TokenKind kind = TokenKind::Operator;
         QString fileName;
     };
@@ -58,11 +59,11 @@ public:
     void tokenize(const QStringList &buffer);
     void setTokens(const TokenList &tokens);
     static TokenKind numberTokenKind(const QString &text);
-    void relocateTokens(const QString &fileName, const SourcePosition &start);
+    void rebaseTokenPositions(const QString &fileName, const SourcePosition &start);
     const Token &operator[](int index) const { return mTokenList[index]; }
     int tokenCount() const { return mTokenList.count(); }
     const TokenList &tokens() const { return mTokenList; }
-    const QStringList &sourceLines() const { return mBufferLines; }
+    const QStringList &sourceLines() const { return mSourceLines; }
     static const Token &fileEndToken() {
         static const Token token = [] {
             Token result;
@@ -81,16 +82,16 @@ private:
     int nextFileBoundary(int tokenIndex) const;
 
     void skipWhitespace();
-    void skipAttribute();
-    void skipGnuAttribute();
+    void skipSquareBracketAttribute();
+    void skipParenExtension();
     void skipQuoted(QChar quote);
     void skipRawString();
     QString readIdentifier();
     QString readNumber(TokenKind &kind);
     QString readLiteral(TokenKind &kind);
-    QString readPreprocessor();
+    QString readDirectiveLine();
     QString readOperator();
-    void readFileBoundary(const QString &text, int tokenIndex);
+    void applyIncludeMarkerText(const QString &text);
 
     bool atEnd() const { return *mCurrent == 0; }
     bool startsWith(const char *text) const;
@@ -98,8 +99,8 @@ private:
     void advance();
 
 private:
-    QStringList mBufferLines;
-    QString mBuffer;
+    QStringList mSourceLines;
+    QString mJoinedText;
     const QChar *mCurrent = nullptr;
     SourcePosition mCurrentPosition;
     QString mCurrentFile;

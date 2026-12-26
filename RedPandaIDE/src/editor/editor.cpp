@@ -17,7 +17,7 @@
 #include "editor.h"
 #include "cppexpressionextractor.h"
 #include "../parser/cppdeclarationparser.h"
-#include "../parser/unifiedtoken.h"
+#include "../parser/preprocessedtoken.h"
 
 #include <QtCore/QFileInfo>
 #include <QFont>
@@ -1149,7 +1149,7 @@ void Editor::prepareHighlightTokens(
     QVector<PStatement> statements(tokens.size());
     bool useTrace = mParser && mParser->enabled() && !mParser->parsing()
             && highlightSyntaxer->language() == QSynedit::ProgrammingLanguage::CPP
-            && mParser->isLineVisible(mFilename, line)
+            && mParser->isLineInActiveBranch(mFilename, line)
             && !mParser->isIncludeLine(lineText(line));
     if (useTrace) {
         QVector<CppExpressionInputToken> input;
@@ -1242,7 +1242,7 @@ void Editor::prepareHighlightToken(
 
     if (mParser) {
         // ifdef lines
-        if (!mParser->isLineVisible(mFilename, line)) {
+        if (!mParser->isLineInActiveBranch(mFilename, line)) {
             background = highlightSyntaxer->commentAttribute()->background();
             if (tokenType != QSynedit::TokenType::Space)
                 foreground = highlightSyntaxer->commentAttribute()->foreground();
@@ -2872,8 +2872,8 @@ Editor::CompletionContext Editor::completionContextAt(const QSynedit::CharPos &p
             statementText += ';';
             CppTokenizer tokenizer;
             tokenizer.tokenize({statementText});
-            QVector<UnifiedToken> unifiedViews = toUnifiedTokenViews(tokenizer.tokens());
-            UnifiedTokenCursor cursor(unifiedViews);
+            QVector<PreprocessedToken> tokenViews = toTokenList(tokenizer.tokens());
+            TokenCursor cursor(tokenViews);
             CppDeclarationParser parser(cursor, mParser->parsingOptions());
             DeclarationInfo declaration;
             if (!parser.parseDeclaration(declaration))
@@ -2882,7 +2882,7 @@ Editor::CompletionContext Editor::completionContextAt(const QSynedit::CharPos &p
                 if (candidate.name != tokens[current].text)
                     continue;
                 if ((candidate.namePosition.line == 0
-                     && candidate.namePosition.ch == currentOffset)
+                     && candidate.namePosition.column == currentOffset)
                         || !candidate.qualifier.isEmpty()) {
                     declarator = true;
                     break;
@@ -4963,11 +4963,11 @@ void Editor::gotoDeclaration(const CharPos &pos)
     if (declaration.fileName == mFilename && declaration.range.start.line == pos.line) {
         StatementOccurrence definition = statementDefinitionForNavigation(statement);
         if (definition.range.start.isValid())
-            openFileInContext(definition.fileName, CharPos{definition.range.start.ch, definition.range.start.line});
+            openFileInContext(definition.fileName, CharPos{definition.range.start.column, definition.range.start.line});
         else
-            openFileInContext(declaration.fileName, CharPos{declaration.range.start.ch, declaration.range.start.line});
+            openFileInContext(declaration.fileName, CharPos{declaration.range.start.column, declaration.range.start.line});
     } else {
-        openFileInContext(declaration.fileName, CharPos{declaration.range.start.ch, declaration.range.start.line});
+        openFileInContext(declaration.fileName, CharPos{declaration.range.start.column, declaration.range.start.line});
     }
 }
 
@@ -4991,11 +4991,11 @@ void Editor::gotoDefinition(const CharPos &pos)
     if (definition.fileName == mFilename && definition.range.start.line == pos.line) {
         StatementOccurrence declaration = statementDeclarationForNavigation(statement, mFilename);
         if (declaration.range.start.isValid())
-            openFileInContext(declaration.fileName, CharPos{declaration.range.start.ch, declaration.range.start.line});
+            openFileInContext(declaration.fileName, CharPos{declaration.range.start.column, declaration.range.start.line});
         else
-            openFileInContext(definition.fileName, CharPos{definition.range.start.ch, definition.range.start.line});
+            openFileInContext(definition.fileName, CharPos{definition.range.start.column, definition.range.start.line});
     } else {
-        openFileInContext(definition.fileName, CharPos{definition.range.start.ch, definition.range.start.line});
+        openFileInContext(definition.fileName, CharPos{definition.range.start.column, definition.range.start.line});
     }
 }
 

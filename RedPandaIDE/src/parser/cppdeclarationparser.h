@@ -19,7 +19,7 @@
 
 #include <QSet>
 #include <functional>
-#include "unifiedtoken.h"
+#include "preprocessedtoken.h"
 #include "cpptypes.h"
 
 using SyntheticNameGenerator = std::function<QString()>;
@@ -40,7 +40,7 @@ struct LambdaInfo {
 class CppDeclarationParser
 {
 public:
-    explicit CppDeclarationParser(UnifiedTokenCursor &cursor,
+    explicit CppDeclarationParser(TokenCursor &cursor,
                                   const CppParsingOptions &options = {},
                                   SyntheticNameGenerator syntheticNameGenerator = {});
 
@@ -54,8 +54,8 @@ public:
     bool parseFunctionSuffix(TypeDerivation &function);
     bool parseParameter(ParameterInfo &result);
     bool parseTemplateArguments(TypeInfo &result);
-    bool parseTemplatePattern(DeclaratorInfo &result, const UnifiedTokenCursor::Checkpoint &nameStart,
-                              const UnifiedTokenCursor::Checkpoint &nameEnd);
+    bool parseTemplatePattern(DeclaratorInfo &result, const TokenCursor::Checkpoint &nameStart,
+                              const TokenCursor::Checkpoint &nameEnd);
     QString parseQualifiedNameText();
     void setCurrentClassName(const QString &className);
     QString currentClassName() const { return mClassName; }
@@ -71,9 +71,9 @@ private:
     QString parseOperatorName();
     QString readBalancedToken(const QString &opening, const QString &closing,
                               bool useSourceText = false, bool requireNormalized = false);
-    QString readConsumedText(const UnifiedTokenCursor::Checkpoint &start);
-    QString normalizeParameterText(const UnifiedTokenCursor::Checkpoint &start,
-                                   const UnifiedTokenCursor::Checkpoint &end,
+    QString readConsumedText(const TokenCursor::Checkpoint &start);
+    QString normalizeParameterText(const TokenCursor::Checkpoint &start,
+                                   const TokenCursor::Checkpoint &end,
                                    const SourcePosition &namePosition,
                                    bool &changed);
     QString normalizedTemplateParameter(const QString &name) const;
@@ -95,7 +95,7 @@ private:
         QString encoded;
     };
 
-    UnifiedTokenCursor &mCursor;
+    TokenCursor &mCursor;
     QString mClassName;
     QVector<TemplateParameterEntry> mTemplateParameters;
     SyntheticNameGenerator mSyntheticNameGenerator;

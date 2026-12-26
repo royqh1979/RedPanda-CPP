@@ -108,12 +108,12 @@ public:
     CppPreprocessor::EventCounts preprocessorEventCountsForTest(const QString &fileName) const {
         return mPreprocessor->eventCounts(fileName);
     }
-    const QVector<UnifiedToken> &unifiedTokensForTest() const { static const QVector<UnifiedToken> sEmpty; return mUnifiedSessionForTest ? mUnifiedSessionForTest->tokens : sEmpty; }
+    const QVector<PreprocessedToken> &sessionTokensForTest() const { static const QVector<PreprocessedToken> sEmpty; return mPreprocessSessionForTest ? mPreprocessSessionForTest->tokens : sEmpty; }
     const QSet<QString> &projectFiles() const { return mProjectFiles; }
     static void resetApplicationExitFlagForTest();
 #endif
     bool isFileParsedInContext(const QString &fileName, const QString &contextFileName) const;
-    bool isLineVisible(const QString& fileName, int line) const;
+    bool isLineInActiveBranch(const QString& fileName, int line) const;
     bool isIncludeLine(const QString &line) const;
     bool isIncludeNextLine(const QString &line) const;
     bool isProjectHeaderFile(const QString& fileName) const;
@@ -164,7 +164,7 @@ private:
     PParseFileCommand retrievePendingParseFileCommand();
     void internalParse(const QString& fileName);
     void collectPreprocessorStatements(
-            const QVector<UnifiedToken> &tokens,
+            const QVector<PreprocessedToken> &tokens,
             const QHash<QString, QStringList> &boundaryAncestors);
     void internalParseHardDefines();
     bool shouldStopParsing() const;
@@ -173,10 +173,10 @@ private:
     void invalidateSingleFile(const QString& fileName);
     void removeStatementsInFile(
             const QString &fileName,
-            const QHash<QString, PParsedFileInfo> &previousFileInfos = {},
+            const QHash<QString, PParsedFileInfo> &baselineFileInfos = {},
             const QSet<QString> *preservedFiles = nullptr);
     void cleanStatementsForBatch(const QString &fileName,
-                                       const QHash<QString, PParsedFileInfo> &previousFileInfos,
+                                       const QHash<QString, PParsedFileInfo> &baselineFileInfos,
                                        const QSet<QString> &processedFiles,
                                        const QSet<QString> &replayedFiles);
     void invalidateOutsideBoundaryFiles(const QString &fileName);
@@ -245,7 +245,7 @@ private:
     QSet<QString> mDeferredInvalidationFiles;
     QHash<QString, PParsedFileInfo> mDeferredFileInfoSnapshots;
 #ifdef REDPANDA_PARSER_TEST
-    std::shared_ptr<CppPreprocessor::Session> mUnifiedSessionForTest;
+    std::shared_ptr<CppPreprocessor::Session> mPreprocessSessionForTest;
 #endif
 
     friend class CppFileParserThread;

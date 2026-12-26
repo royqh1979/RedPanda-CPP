@@ -14,21 +14,22 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-#ifndef TEST_UNIFIEDMACROENGINE_H
-#define TEST_UNIFIEDMACROENGINE_H
+#ifndef TEST_MACROENGINE_H
+#define TEST_MACROENGINE_H
 
 #include <QObject>
 
-class TestUnifiedMacroEngine : public QObject
+class TestMacroEngine : public QObject
 {
     Q_OBJECT
 private slots:
     void test_define_parameter_cells();
     void test_compile_replacement_entries();
     void test_object_function_empty_and_word_boundaries();
+    void test_object_replacement_reuse_positions_and_paint();
     void test_rescan_and_no_expand();
     void test_multiline_invocation();
-    void test_stringize_exact_whitespace();
+    void test_stringize_whitespace_collapse();
     void test_stringize_escaping();
     void test_paste_and_rescan();
     void test_paste_edges_chain_and_invalid();
@@ -42,4 +43,4 @@ private slots:
     void test_condition_builtins();
 };
 
-#endif // TEST_UNIFIEDMACROENGINE_H
+#endif // TEST_MACROENGINE_H

@@ -28,6 +28,8 @@ private slots:
     void test_unguarded_recursive_include_visibility();
     void test_include_nonexistent();
     void test_include_next();
+    void test_include_path_normalization();
+    void test_system_header_dir_boundary();
     void test_undef_external();
     void test_ignored_directives();
     void test_include_order_quote();
@@ -94,11 +96,11 @@ private slots:
     void test_removed_occurrence_restarts_once();
     void test_protected_repeat_ignores_later_environment();
 private:
-    static QString expandMacrosInSession(CppPreprocessor::Session &s, const QString &text);
+    static PreprocessorTest::TokenSnapshot expandMacrosInSession(CppPreprocessor::Session &s, const QString &text);
     // Absolute path of resources/preprocessor/<name>
     static QString scenarioPath(const QString& name);
     // Result lines with the scenario dir replaced by "<DIR>"
-    static PreprocessorTest::TokenSnapshot runUnifiedTokens(CppPreprocessor &p, CppPreprocessor::Session &session, const QString &fileName);
+    static PreprocessorTest::TokenSnapshot runPreprocessTokens(CppPreprocessor &p, CppPreprocessor::Session &session, const QString &fileName);
     static PreprocessorTest::TokenSnapshot normalizedTokens(const PreprocessorTest::TokenSnapshot &tokens, const QString &scenarioDir);
     static QStringList readGolden(const QString& fileName);
     // Preprocess <dir>/<mainFile> and return the normalized result lines.

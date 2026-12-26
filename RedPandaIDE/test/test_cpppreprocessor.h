@@ -37,7 +37,7 @@ private slots:
     // group C: macro expansion edges
     void test_stringize_with_spaces();
     void test_stringize_escaping();
-    void test_token_paste_edges();
+    void test_token_paste_edges_rejected_like_gcc();
     void test_token_paste_chain();
     void test_named_args_with_varargs();
     void test_args_comma_in_parens();
@@ -62,7 +62,7 @@ private slots:
     void test_and_or_keywords();
     void test_char_constant_in_if();
     void test_elifdef_elifndef_supported();
-    void test_elifdef_elifndef_unsupported();
+    void test_elifdef_elifndef_pre_cpp23_ignored_like_gcc();
     void test_elifdef_cpp23_detection();
     void test_conditional1_resource();
     // group E: directives (single-file)
@@ -80,8 +80,8 @@ private slots:
     void test_macro_engine_condition_contract();
     void test_stringize_comment_separator();
 private:
-    QString expandMacrosUnified(CppPreprocessor &p, const QString &text);
-    bool evalConditionUnified(CppPreprocessor &p, const QString &expr);
+    PreprocessorTest::TokenSnapshot expandMacros(CppPreprocessor &p, const QString &text);
+    bool evalCondition(CppPreprocessor &p, const QString &expr);
     // Run the full preprocess pipeline over in-memory content
     // (line splicing + comment removal + directive handling + macro expansion).
     static PreprocessorTest::PreprocessSnapshot preprocessContent(CppPreprocessor& p, CppPreprocessor::Session &session,

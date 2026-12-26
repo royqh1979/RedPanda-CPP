@@ -911,7 +911,7 @@ void TestCppStatementBuilder::test_statement_builder_registers_nested_body_scope
     QCOMPARE(fileInfo.findScopeAt(methodDeclaration.bodyRange.end), method);
     QCOMPARE(fileInfo.findScopeAt(classDeclaration.bodyRange.end), c);
     QVERIFY(!fileInfo.findScopeAt({namespaceDeclaration.bodyRange.end.line,
-                                   namespaceDeclaration.bodyRange.end.ch + 1}));
+                                   namespaceDeclaration.bodyRange.end.column + 1}));
 }
 
 void TestCppStatementBuilder::test_statement_builder_scope_uses_recovered_file_end()
@@ -1413,9 +1413,9 @@ void TestCppStatementBuilder::test_template_forward_declaration_with_default_arg
 
     CppTokenizer relocated;
     relocated.tokenize({"template<typename T, typename D = default_delete<T>> class unique_ptr;"});
-    relocated.relocateTokens("/tmp/relocated.h", {10, 0});
-    QVector<UnifiedToken> unifiedViews = toUnifiedTokenViews(relocated.tokens());
-    UnifiedTokenCursor cursor(unifiedViews);
+    relocated.rebaseTokenPositions("/tmp/relocated.h", {10, 0});
+    QVector<PreprocessedToken> tokenViews = toTokenList(relocated.tokens());
+    TokenCursor cursor(tokenViews);
     CppDeclarationParser parser(cursor);
     DeclarationInfo declaration;
     QVERIFY(parser.parseDeclaration(declaration));

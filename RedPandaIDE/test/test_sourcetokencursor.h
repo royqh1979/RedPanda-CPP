@@ -1,9 +1,9 @@
-#ifndef TEST_UNIFIEDSOURCECURSOR_H
-#define TEST_UNIFIEDSOURCECURSOR_H
+#ifndef TEST_SOURCETOKENCURSOR_H
+#define TEST_SOURCETOKENCURSOR_H
 
 #include <QObject>
 
-class TestUnifiedSourceCursor : public QObject
+class TestSourceTokenCursor : public QObject
 {
     Q_OBJECT
 private slots:
@@ -24,6 +24,8 @@ private slots:
     void test_start_position();
     void test_utf16_positions_after_literals();
     void test_stop_requested();
+    void test_skip_logical_line_peek_and_idempotent();
+    void test_multiline_comment_keeps_logical_line();
 };
 
-#endif // TEST_UNIFIEDSOURCECURSOR_H
+#endif // TEST_SOURCETOKENCURSOR_H

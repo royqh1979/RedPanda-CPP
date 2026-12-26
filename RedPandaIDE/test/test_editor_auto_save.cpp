@@ -7,6 +7,8 @@
 #include <qsynedit/syntaxer/cpp.h>
 #include <qsynedit/formatter/cppformatter.h>
 
+Q_DECLARE_METATYPE(AutoSaveStrategy)
+
 void TestEditorManagerAutoSave::init()
 {
     mEditorSettings->setEnableAutoSave(false);
@@ -162,14 +164,14 @@ void TestEditorManagerAutoSave::test_project_target()
 
 void TestEditorManagerAutoSave::test_timestamp_strategies_data()
 {
-    QTest::addColumn<int>("strategy");
-    QTest::newRow("unix") << static_cast<int>(assAppendUnixTimestamp);
-    QTest::newRow("formatted") << static_cast<int>(assAppendFormatedTimeStamp);
+    QTest::addColumn<AutoSaveStrategy>("strategy");
+    QTest::newRow("unix") << assAppendUnixTimestamp;
+    QTest::newRow("formatted") << assAppendFormatedTimeStamp;
 }
 
 void TestEditorManagerAutoSave::test_timestamp_strategies()
 {
-    QFETCH(int, strategy);
+    QFETCH(AutoSaveStrategy, strategy);
     QTemporaryDir tmp;
     QVERIFY(tmp.isValid());
     QString filename = tmp.filePath("sample.cpp");
@@ -177,7 +179,7 @@ void TestEditorManagerAutoSave::test_timestamp_strategies()
     QVERIFY(editor);
     replaceContent(editor, "int changed;");
     mEditorSettings->setEnableAutoSave(true);
-    mEditorSettings->setAutoSaveStrategy(static_cast<AutoSaveStrategy>(strategy));
+    mEditorSettings->setAutoSaveStrategy(strategy);
 
     mManager->onAutoSaveTimeout();
 
