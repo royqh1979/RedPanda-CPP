@@ -37,7 +37,7 @@ private slots:
     // group C: macro expansion edges
     void test_stringize_with_spaces();
     void test_stringize_escaping();
-    void test_token_paste_edges();
+    void test_token_paste_edges_rejected_like_gcc();
     void test_token_paste_chain();
     void test_named_args_with_varargs();
     void test_args_comma_in_parens();

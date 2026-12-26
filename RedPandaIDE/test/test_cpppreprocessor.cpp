@@ -573,17 +573,58 @@ void TestCppPreprocessor::test_stringize_escaping()
     expectExpandedTokens(expandMacros(p, "S(\"q\")"), "\"\\\"q\\\"\"");
 }
 
-void TestCppPreprocessor::test_token_paste_edges()
+void TestCppPreprocessor::test_token_paste_edges_rejected_like_gcc()
 {
-    // PINNED: '##' at the start/end of the macro body degenerates to
-    // plain argument substitution.
-    CppPreprocessor p;
-    p.addHardDefineByLine("#define P(a) ##a");
-    p.addHardDefineByLine("#define Q(a) a##");
-    expectExpandedTokens(expandMacros(p, "P(x)"), "x");
-    expectExpandedTokens(expandMacros(p, "Q(x)"), "x");
+    // GCC rejects #define bodies with ## at either end, leaves prior definitions
+    // intact, and does not expand uses of the rejected macro. Code token lists below
+    // match GCC 15.3 -E output.
+    {
+        CppPreprocessor p;
+        CppPreprocessor::Session session;
+        const PreprocessorTest::PreprocessSnapshot snap = preprocessContent(p, session, {
+            "#define P(a) ##a", "#define Q(a) a##",
+            "int x = P(1);", "int y = Q(2);"
+        });
+        QCOMPARE(PreprocessorTest::codeTokenTexts(snap.tokens),
+                 QStringList({"int", "x", "=", "P", "(", "1", ")", ";",
+                              "int", "y", "=", "Q", "(", "2", ")", ";"}));
+        QVERIFY(!session.macroIndex.contains(QStringLiteral("P")));
+        QVERIFY(!session.macroIndex.contains(QStringLiteral("Q")));
+    }
+    {
+        CppPreprocessor p;
+        CppPreprocessor::Session session;
+        const PreprocessorTest::PreprocessSnapshot snap = preprocessContent(p, session, {
+            "#define A ##x", "#define B y##", "A B"
+        });
+        QCOMPARE(PreprocessorTest::codeTokenTexts(snap.tokens),
+                 QStringList({"A", "B"}));
+        QVERIFY(!session.macroIndex.contains(QStringLiteral("A")));
+        QVERIFY(!session.macroIndex.contains(QStringLiteral("B")));
+    }
+    {
+        CppPreprocessor p;
+        CppPreprocessor::Session session;
+        const PreprocessorTest::PreprocessSnapshot snap = preprocessContent(p, session, {
+            "#define P 5", "#define P(a) ##a", "P P(1);"
+        });
+        QCOMPARE(PreprocessorTest::codeTokenTexts(snap.tokens),
+                 QStringList({"5", "5", "(", "1", ")", ";"}));
+        const PDefine prev = session.macroIndex.value(QStringLiteral("P"));
+        QVERIFY(prev != nullptr);
+        QVERIFY(prev->args.isEmpty());
+        QCOMPARE(prev->value, QStringLiteral("5"));
+    }
+    {
+        CppPreprocessor p;
+        CppPreprocessor::Session session;
+        const PreprocessorTest::PreprocessSnapshot snap = preprocessContent(p, session, {
+            "#define CAT(a,b) a##b", "CAT(x,y)"
+        });
+        QCOMPARE(PreprocessorTest::codeTokenTexts(snap.tokens),
+                 QStringList({"xy"}));
+    }
 }
-
 void TestCppPreprocessor::test_token_paste_chain()
 {
     // Consecutive '##' operators chain the arguments together.

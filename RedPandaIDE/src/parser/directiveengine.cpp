@@ -776,6 +776,12 @@ void DirectiveEngine::processDefineDirective(const QVector<PreprocessedToken> &o
         idx = closeIdx + 1;
     }
 
+    // Like GCC, reject a macro whose replacement body starts or ends with '##'
+    // and leave any previous definition untouched.
+    if (idx < kept.size() && (isOp(kept.at(idx), QLatin1String("##"))
+                             || isOp(kept.last(), QLatin1String("##"))))
+        return;
+
     const QStringView valueView = concatTokenRangeArena(mSession.tokenPool, kept,
                                                         idx, kept.size(), false);
     const QString value = valueView.trimmed().toString();
