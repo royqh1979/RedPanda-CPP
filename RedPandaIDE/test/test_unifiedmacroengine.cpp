@@ -210,6 +210,33 @@ void TestUnifiedMacroEngine::test_compile_replacement_entries()
     }
 }
 
+void TestUnifiedMacroEngine::test_object_replacement_reuse_positions_and_paint()
+{
+    DefineMap defs{
+        {QStringLiteral("N"), makeDef(QStringLiteral("N"), QString(), QStringLiteral("a+b"))},
+        {QStringLiteral("PAIR"), makeDef(QStringLiteral("PAIR"), QString(), QStringLiteral("N + N"))},
+        {QStringLiteral("E"), makeDef(QStringLiteral("E"), QString(), QString())},
+        {QStringLiteral("SELF"), makeDef(QStringLiteral("SELF"), QString(), QStringLiteral("SELF + 1"))},
+    };
+    UnifiedMacroEngine engine = makeEngine(defs);
+
+    const QVector<UnifiedToken> twice = engine.expandTokens(lexLine(QStringLiteral("N  N")));
+    expectTokens(twice, QStringLiteral("a+b  a+b"));
+    QCOMPARE(twice.at(0).leadingSpace, QStringView());
+    QCOMPARE(twice.at(3).leadingSpace, QStringView(QStringLiteral("  ")));
+    QVERIFY(twice.at(0).pos.ch != twice.at(3).pos.ch);
+    QCOMPARE(twice.at(3).pos.ch, 5);
+    QCOMPARE(twice.at(0).fileName, QStringLiteral("/virtual/macro_input.cpp"));
+
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("PAIR"))),
+                 QStringLiteral("a+b + a+b"));
+    const QVector<UnifiedToken> emptyExpand = engine.expandTokens(lexLine(QStringLiteral("E x E")));
+    QCOMPARE(texts(emptyExpand), QStringList({QStringLiteral("x")}));
+    expectTokens(engine.expandTokens(lexLine(QStringLiteral("SELF"))),
+                 QStringLiteral("SELF + 1"));
+    QCOMPARE(defs.value(QStringLiteral("SELF"))->runtimePaintDepth, 0);
+}
+
 void TestUnifiedMacroEngine::test_object_function_empty_and_word_boundaries()
 {
     DefineMap defs{

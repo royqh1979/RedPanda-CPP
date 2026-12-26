@@ -465,13 +465,15 @@ const UnifiedToken *UnifiedMacroEngine::nextNonEolToken(int floor)
     return nextItem(floor);
 }
 
-const UnifiedReplacementList &UnifiedMacroEngine::replacementFor(const PDefine &define)
+UnifiedMacroEngine::PooledReplacement &UnifiedMacroEngine::pooledReplacementFor(const PDefine &define)
 {
-    auto it = mPooledReplacements.constFind(define.get());
-    if (it != mPooledReplacements.constEnd())
-        return it.value().entries;
+    auto it = mPooledReplacements.find(define.get());
+    if (it != mPooledReplacements.end())
+        return it.value();
 
-    UnifiedReplacementList copy = define->unifiedReplacement;
+    PooledReplacement pooled;
+    pooled.define = define;
+    pooled.entries = define->unifiedReplacement;
     if (!define->value.isEmpty()) {
         const QStringView base = mPool->storeSyntheticText(define->value);
         const int valueSize = define->value.size();
@@ -483,14 +485,25 @@ const UnifiedReplacementList &UnifiedMacroEngine::replacementFor(const PDefine &
             if (off >= 0 && off + view.size() <= valueSize)
                 view = base.mid(static_cast<int>(off), view.size());
         };
-        for (UnifiedReplacementEntry &entry : copy) {
+        for (UnifiedReplacementEntry &entry : pooled.entries) {
             rebind(entry.token.text);
             rebind(entry.token.leadingSpace);
             rebind(entry.whitespaceBefore);
         }
     }
-    PooledReplacement pooled{define, std::move(copy)};
-    return mPooledReplacements.insert(define.get(), std::move(pooled)).value().entries;
+    if (define->args.isEmpty()) {
+        pooled.objectTokens.reserve(pooled.entries.size());
+        for (const UnifiedReplacementEntry &entry : pooled.entries) {
+            if (entry.kind == UnifiedReplacementEntry::Kind::Text)
+                pooled.objectTokens.append(entry.token);
+        }
+    }
+    return mPooledReplacements.insert(define.get(), std::move(pooled)).value();
+}
+
+const UnifiedReplacementList &UnifiedMacroEngine::replacementFor(const PDefine &define)
+{
+    return pooledReplacementFor(define).entries;
 }
 
 const PDefine *UnifiedMacroEngine::lookupDefine(QStringView name, quint32 hash)
@@ -633,42 +646,33 @@ void UnifiedMacroEngine::processToken(const UnifiedToken &token,
     PDefine define = found ? *found : PDefine();
     if (define && !token.noExpand && !isPainted(define.get())) {
         if (define->args.isEmpty()) {
-            const UnifiedReplacementList &repl = replacementFor(define);
-            ArenaBuilder ab;
-            SourcePosition effPos = token.pos;
-            effPos.ch = qMax(0, effPos.ch + chShift);
-            for (const UnifiedReplacementEntry &entry : repl) {
-                if (entry.kind != UnifiedReplacementEntry::Kind::Text)
-                    continue;
-                mTokenArena.append(ab, entry.token);
-            }
-            if (ab.count == 0) {
+            QVector<UnifiedToken> &obj = pooledReplacementFor(define).objectTokens;
+            if (obj.isEmpty()) {
                 pendingWhitespace += token.leadingSpace;
             } else {
+                SourcePosition effPos = token.pos;
+                effPos.ch = qMax(0, effPos.ch + chShift);
                 if (pendingWhitespace.isEmpty()) {
-                    ab.head->items[0].leadingSpace = token.leadingSpace;
+                    obj[0].leadingSpace = token.leadingSpace;
                 } else {
-                    ab.head->items[0].leadingSpace = concatIntoArena(*mPool, pendingWhitespace,
-                                                                    token.leadingSpace);
+                    obj[0].leadingSpace = concatIntoArena(*mPool, pendingWhitespace,
+                                                          token.leadingSpace);
                     pendingWhitespace.clear();
                 }
 #ifdef REDPANDA_PARSER_TEST
                 ++sMacroExpansionCount;
 #endif
                 SourcePosition cursor = effPos;
-                int idx = 0;
-                for (TokenBlock *blk = ab.head; blk; blk = blk->next) {
-                    for (int j = 0; j < blk->count; ++j, ++idx) {
-                        UnifiedToken &t = blk->items[j];
-                        t.fileName = token.fileName;
-                        if (idx == 0) {
-                            t.pos = effPos;
-                        } else {
-                            advancePosByText(cursor, t.leadingSpace);
-                            t.pos = cursor;
-                        }
-                        advancePosByText(cursor, t.text);
+                for (int i = 0; i < obj.size(); ++i) {
+                    UnifiedToken &t = obj[i];
+                    t.fileName = token.fileName;
+                    if (i == 0) {
+                        t.pos = effPos;
+                    } else {
+                        advancePosByText(cursor, t.leadingSpace);
+                        t.pos = cursor;
                     }
+                    advancePosByText(cursor, t.text);
                 }
                 if (!fromMacro) {
                     const int endCh = cursor.line == token.pos.line
@@ -677,7 +681,9 @@ void UnifiedMacroEngine::processToken(const UnifiedToken &token,
                     mLineChShift = (mShiftLine == token.pos.line) ? mLineChShift + delta : delta;
                     mShiftLine = token.pos.line;
                 }
-                pushArenaFrame(ab, true, define.get());
+                // Safe to share obj across frames: runtimePaintDepth prevents the same
+                // Define from being re-entered while a frame referencing obj is active.
+                pushRefFrame(obj, false, true, define.get());
             }
             return;
         }

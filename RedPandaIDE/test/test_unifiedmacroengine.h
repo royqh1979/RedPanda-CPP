@@ -26,6 +26,7 @@ private slots:
     void test_define_parameter_cells();
     void test_compile_replacement_entries();
     void test_object_function_empty_and_word_boundaries();
+    void test_object_replacement_reuse_positions_and_paint();
     void test_rescan_and_no_expand();
     void test_multiline_invocation();
     void test_stringize_exact_whitespace();

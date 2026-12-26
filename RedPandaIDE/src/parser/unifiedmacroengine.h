@@ -23,7 +23,6 @@
 #include <optional>
 
 #include <QHash>
-#include <QMap>
 #include <QString>
 #include <QStringList>
 #include <QStringView>
@@ -141,6 +140,8 @@ private:
                             const QVector<ArgRange> &args,
                             const QString &callFileName,
                             const SourcePosition &callPosition);
+    struct PooledReplacement;
+    PooledReplacement &pooledReplacementFor(const PDefine &define);
     const UnifiedReplacementList &replacementFor(const PDefine &define);
     UnifiedToken mergeTokens(const UnifiedToken &first, const UnifiedToken &second);
     QStringView stringizeToArena(const QVector<UnifiedToken> &tokens, int from, int to) const;
@@ -162,8 +163,9 @@ private:
     struct PooledReplacement {
         PDefine define;
         UnifiedReplacementList entries;
+        QVector<UnifiedToken> objectTokens;
     };
-    QMap<const Define *, PooledReplacement> mPooledReplacements;
+    QHash<const Define *, PooledReplacement> mPooledReplacements;
     CppCompilerType mCompilerType = CppCompilerType::GCC;
     bool mConditionMode = false;
     bool mConditionArgumentExpansion = false;
