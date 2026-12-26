@@ -458,23 +458,29 @@ bool CppParser::parseFile(const QString &fileName, const QString &contextFilenam
 {
     if (!mEnabled || sApplicationExiting.load())
         return false;
+    {
+        QMutexLocker locker(&mMutex);
+        if (mParsing || mBlockingWaiters > 0) {
+            mLastParseFileCommand = std::make_unique<ParseFileCommand>();
+            mLastParseFileCommand->fileName = fileName;
+            mLastParseFileCommand->contextFilename = contextFilename;
+            mLastParseFileCommand->updateView = updateView;
+            return false;
+        }
+        if (mLockCount > 0)
+            return false;
+        mStopParsing.store(false);
+        mParsing = true;
+        updateSerialId();
+    }
+    return doParseFile(fileName, contextFilename, updateView);
+}
+
+bool CppParser::doParseFile(const QString &fileName, const QString &contextFilename,
+                            bool updateView)
+{
     Session session;
     {
-        {
-            QMutexLocker locker(&mMutex);
-            if (mParsing) {
-                mLastParseFileCommand = std::make_unique<ParseFileCommand>();
-                mLastParseFileCommand->fileName = fileName;
-                mLastParseFileCommand->contextFilename = contextFilename;
-                mLastParseFileCommand->updateView = updateView;
-                return false;
-            }
-            if (mLockCount > 0)
-                return false;
-            mStopParsing.store(false);
-            mParsing = true;
-            updateSerialId();
-        }
         if (updateView)
             emit onBusy();
         emit parseStarted();
@@ -1082,8 +1088,16 @@ CppParsingOptions CppParser::doParsingOptions() const
 
 bool CppParser::parsing() const
 {
-    QMutexLocker locker(&mMutex);
-    return mParsing;
+    bool result = false;
+    {
+        QMutexLocker locker(&mMutex);
+        result = mParsing;
+    }
+#ifdef REDPANDA_PARSER_TEST
+    if (mAfterParsingReadHookForTest)
+        mAfterParsingReadHookForTest();
+#endif
+    return result;
 }
 
 void CppParser::resetForReuse()
@@ -1711,18 +1725,48 @@ void CppParser::updateSerialId()
     mSerialId = QString("%1:%2").arg(mParserId).arg(++mSerialCount);
 }
 
+bool CppParser::parseFileBlocking(const QString &fileName,
+                                 const QString &contextFilename, bool updateView)
+{
+    {
+        QMutexLocker locker(&mMutex);
+        if (!mEnabled || sApplicationExiting.load())
+            return false;
+        ++mBlockingWaiters;
+    }
+    auto decBlockingWaiters = finally([this] {
+        QMutexLocker locker(&mMutex);
+        --mBlockingWaiters;
+    });
+    while (true) {
+        {
+            QMutexLocker locker(&mMutex);
+            if (!mEnabled || sApplicationExiting.load())
+                return false;
+            if (mLockCount > 0)
+                return false;
+            if (!mParsing) {
+                mStopParsing.store(false);
+                mParsing = true;
+                mLastParseFileCommand.reset();
+                updateSerialId();
+                break;
+            }
+        }
+#ifdef REDPANDA_PARSER_TEST
+        if (mBlockingWaitHookForTest)
+            mBlockingWaitHookForTest();
+#endif
+        QThread::msleep(10);
+    }
+    return doParseFile(fileName, contextFilename, updateView);
+}
+
 void CppParser::parseFileBlocking(PCppParser parser, const QString &fileName,
                                   const QString &contextFilename, bool updateView)
 {
-    if (!parser || !parser->enabled())
-        return;
-    while (parser->parsing()) {
-        QThread::msleep(100);
-        QCoreApplication *app = QCoreApplication::instance();
-        if (app)
-            app->processEvents();
-    }
-    parser->parseFile(fileName, contextFilename, updateView);
+    if (parser)
+        parser->parseFileBlocking(fileName, contextFilename, updateView);
 }
 
 void CppParser::parseFileNonBlocking(PCppParser parser, const QString &fileName,
