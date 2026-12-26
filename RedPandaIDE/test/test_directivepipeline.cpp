@@ -1635,7 +1635,7 @@ void TestDirectivePipeline::test_replay_stream_isolation()
     QVERIFY(!codeTexts(us1.tokens).isEmpty());
 }
 
-void TestDirectivePipeline::test_existing_golden_matrix()
+void TestDirectivePipeline::test_baseline_corpus_boundary_and_token_checks()
 {
     struct Case { const char *source; int cxxMacro; };
     const Case cases[] = {
@@ -1667,8 +1667,6 @@ void TestDirectivePipeline::test_existing_golden_matrix()
 
         QVERIFY(boundaryCount(us.tokens) >= 1);
         QVERIFY(boundaryCount(us.tokens) % 2 == 1);
-        QCOMPARE(PreprocessorTest::toContractView(uniSnap),
-                 PreprocessorTest::toContractView(uniSnap));
         QVERIFY(!PreprocessorTest::codeTokenTexts(uniSnap.tokens).isEmpty());
 
         if (sourcePath.contains(QStringLiteral("preprocessor-comments-1"))) {

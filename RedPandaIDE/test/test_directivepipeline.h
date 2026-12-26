@@ -50,7 +50,7 @@ private slots:
     void test_layout_contract_view();
     void test_cancel_and_resource_limits();
     void test_replay_stream_isolation();
-    void test_existing_golden_matrix();
+    void test_baseline_corpus_boundary_and_token_checks();
 };
 
 #endif // TEST_DIRECTIVEPIPELINE_H
