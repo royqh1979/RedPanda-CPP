@@ -80,7 +80,7 @@ private slots:
     void test_macro_engine_condition_contract();
     void test_stringize_comment_separator();
 private:
-    QString expandMacros(CppPreprocessor &p, const QString &text);
+    PreprocessorTest::TokenSnapshot expandMacros(CppPreprocessor &p, const QString &text);
     bool evalCondition(CppPreprocessor &p, const QString &expr);
     // Run the full preprocess pipeline over in-memory content
     // (line splicing + comment removal + directive handling + macro expansion).

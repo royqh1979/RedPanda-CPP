@@ -103,7 +103,7 @@ QStringList TestCppPreprocessorInclude::readGolden(const QString &fileName)
     return lines;
 }
 
-QString TestCppPreprocessorInclude::expandMacrosInSession(CppPreprocessor::Session &s, const QString &text)
+PreprocessorTest::TokenSnapshot TestCppPreprocessorInclude::expandMacrosInSession(CppPreprocessor::Session &s, const QString &text)
 {
     TokenTextArena pool;
     const QStringList lines{text};
@@ -114,13 +114,7 @@ QString TestCppPreprocessorInclude::expandMacrosInSession(CppPreprocessor::Sessi
     MacroEngine engine(pool, [&s](QStringView name) -> PDefine {
         return s.macroIndex.value(name, PDefine());
     });
-    QVector<PreprocessedToken> expanded = engine.expandTokens(std::move(input));
-    QString out;
-    for (const PreprocessedToken &t : expanded) {
-        out.append(t.leadingSpace);
-        out.append(t.text);
-    }
-    return out.trimmed();
+    return PreprocessorTest::snapshotFromTokens(engine.expandTokens(std::move(input))).tokens;
 }
 
 void TestCppPreprocessorInclude::test_basic_include()
@@ -1124,7 +1118,10 @@ void TestCppPreprocessorInclude::test_replay_same_user_macros()
     CppPreprocessor::EventCounts counts = p.eventCounts(header);
     QCOMPARE(counts.scan, 1);
     QCOMPARE(counts.replay, 1);
-    QCOMPARE(expandMacrosInSession(pSession,"MACRO_RESULT"), QString("1"));
+    const PreprocessorTest::TokenSnapshot expandedMACRO_RESULT = expandMacrosInSession(pSession, "MACRO_RESULT");
+    QCOMPARE(expandedMACRO_RESULT.size(), 1);
+    QCOMPARE(expandedMACRO_RESULT.first().kind, CppTokenizer::TokenKind::IntegerLiteral);
+    QCOMPARE(expandedMACRO_RESULT.first().text, QStringLiteral("1"));
 }
 
 void TestCppPreprocessorInclude::test_user_macro_change_forces_rescan()
@@ -1317,7 +1314,10 @@ void TestCppPreprocessorInclude::test_file_info_and_replay_record_partition()
     QCOMPARE(p.eventCounts(root).scan, 1);
     QCOMPARE(p.eventCounts(root).replay, 1);
     QCOMPARE(p.eventCounts(inner).scan, 1);
-    QCOMPARE(expandMacrosInSession(pSession,"INNER_VALUE"), QString("2"));
+    const PreprocessorTest::TokenSnapshot expandedINNER_VALUE = expandMacrosInSession(pSession, "INNER_VALUE");
+    QCOMPARE(expandedINNER_VALUE.size(), 1);
+    QCOMPARE(expandedINNER_VALUE.first().kind, CppTokenizer::TokenKind::IntegerLiteral);
+    QCOMPARE(expandedINNER_VALUE.first().text, QStringLiteral("2"));
     QVERIFY(!pSession.macroIndex.contains(QStringLiteral("ROOT_VALUE")));
 }
 
@@ -1450,7 +1450,10 @@ void TestCppPreprocessorInclude::test_header_internal_define_undef_replays()
     tokens_pSession = runPreprocessTokens(p, pSession, dir + "/internal_b.cpp");
     QCOMPARE(p.eventCounts(header).scan, 1);
     QCOMPARE(p.eventCounts(header).replay, 1);
-    QCOMPARE(expandMacrosInSession(pSession,"INTERNAL_OUT"), QString("1"));
+    const PreprocessorTest::TokenSnapshot expandedINTERNAL_OUT = expandMacrosInSession(pSession, "INTERNAL_OUT");
+    QCOMPARE(expandedINTERNAL_OUT.size(), 1);
+    QCOMPARE(expandedINTERNAL_OUT.first().kind, CppTokenizer::TokenKind::IntegerLiteral);
+    QCOMPARE(expandedINTERNAL_OUT.first().text, QStringLiteral("1"));
 }
 
 void TestCppPreprocessorInclude::test_indirect_user_header_macro_change_forces_rescan()

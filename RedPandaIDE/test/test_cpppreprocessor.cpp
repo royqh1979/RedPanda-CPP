@@ -16,9 +16,25 @@ void expectResultSnapshot(const PreprocessorTest::PreprocessSnapshot &actual,
 }
 
 
+void expectExpandedTokens(const PreprocessorTest::TokenSnapshot &actual, const QString &expectedExpr)
+{
+    TokenTextArena pool;
+    const QStringList lines{expectedExpr};
+    SourceTokenCursor cursor(pool, lines, QString());
+    QVector<PreprocessedToken> expectedTokens;
+    while (const PreprocessedToken *t = cursor.nextToken())
+        expectedTokens.append(*t);
+    const PreprocessorTest::TokenSnapshot expected = PreprocessorTest::snapshotFromTokens(expectedTokens).tokens;
+    QCOMPARE(actual.size(), expected.size());
+    for (int i = 0; i < actual.size(); ++i) {
+        QCOMPARE(actual.at(i).kind, expected.at(i).kind);
+        QCOMPARE(actual.at(i).text, expected.at(i).text);
+    }
 }
 
-QString TestCppPreprocessor::expandMacros(CppPreprocessor &p, const QString &text)
+}
+
+PreprocessorTest::TokenSnapshot TestCppPreprocessor::expandMacros(CppPreprocessor &p, const QString &text)
 {
     CppPreprocessor::Session s;
     for (const PDefine &d : p.hardDefines())
@@ -33,12 +49,7 @@ QString TestCppPreprocessor::expandMacros(CppPreprocessor &p, const QString &tex
         return s.macroIndex.value(name, PDefine());
     });
     engine.setCompilerType(p.parsingOptions().compilerType);
-    QString out;
-    for (const PreprocessedToken &t : engine.expandTokens(std::move(input))) {
-        out.append(t.leadingSpace);
-        out.append(t.text);
-    }
-    return out.trimmed();
+    return PreprocessorTest::snapshotFromTokens(engine.expandTokens(std::move(input))).tokens;
 }
 
 bool TestCppPreprocessor::evalCondition(CppPreprocessor &p, const QString &expr)
@@ -92,18 +103,15 @@ void TestCppPreprocessor::test_macro_replace_2()
     preprocessor.addHardDefineByLine("#define SCAN(x)     x");
     preprocessor.addHardDefineByLine("#define EXAMPLE_()  EXAMPLE");
     preprocessor.addHardDefineByLine("#define EXAMPLE(n)  EXAMPLE_ EMPTY()(n-1) (n)");
-    QCOMPARE("EXAMPLE_ ()(5-1) (5)",
-             expandMacros(preprocessor, "EXAMPLE(5)"));
-    QCOMPARE("EXAMPLE_ ()(5-1-1) (5-1) (5)",
-             expandMacros(preprocessor, "SCAN(EXAMPLE(5))"));
+    expectExpandedTokens(expandMacros(preprocessor, "EXAMPLE(5)"), "EXAMPLE_ ()(5-1) (5)");
+    expectExpandedTokens(expandMacros(preprocessor, "SCAN(EXAMPLE(5))"), "EXAMPLE_ ()(5-1-1) (5-1) (5)");
 }
 
 void TestCppPreprocessor::test_macro_replace_3()
 {
     CppPreprocessor preprocessor;
     preprocessor.addHardDefineByLine("#define TEST 123");
-    QCOMPARE("ttt 123 123",
-             expandMacros(preprocessor, "ttt TEST TEST"));
+    expectExpandedTokens(expandMacros(preprocessor, "ttt TEST TEST"), "ttt 123 123");
 }
 
 void TestCppPreprocessor::test_macro_replace_4()
@@ -111,10 +119,8 @@ void TestCppPreprocessor::test_macro_replace_4()
     CppPreprocessor preprocessor;
     preprocessor.addHardDefineByLine("#define N TEST");
     preprocessor.addHardDefineByLine("#define TEST N");
-    QCOMPARE("ttt TEST TEST",
-             expandMacros(preprocessor, "ttt TEST TEST"));
-    QCOMPARE("ttt N N",
-             expandMacros(preprocessor, "ttt N N"));
+    expectExpandedTokens(expandMacros(preprocessor, "ttt TEST TEST"), "ttt TEST TEST");
+    expectExpandedTokens(expandMacros(preprocessor, "ttt N N"), "ttt N N");
 }
 
 void TestCppPreprocessor::test_macro_replace_5()
@@ -122,8 +128,7 @@ void TestCppPreprocessor::test_macro_replace_5()
     CppPreprocessor preprocessor;
     preprocessor.addHardDefineByLine("#define NNN 123");
     preprocessor.addHardDefineByLine("#define TEST NNN");
-    QCOMPARE("ttt 123 123",
-             expandMacros(preprocessor, "ttt TEST TEST"));
+    expectExpandedTokens(expandMacros(preprocessor, "ttt TEST TEST"), "ttt 123 123");
 }
 
 void TestCppPreprocessor::test_macro_replace_6()
@@ -508,12 +513,9 @@ void TestCppPreprocessor::test_macro_not_expanded_in_string()
 {
     CppPreprocessor p;
     p.addHardDefineByLine("#define X 1");
-    QCOMPARE(expandMacros(p, "const char* s = \"X\";"),
-             "const char* s = \"X\";");
-    QCOMPARE(expandMacros(p, "char c = 'X';"),
-             "char c = 'X';");
-    QCOMPARE(expandMacros(p, "int a = X;"),
-             "int a = 1;");
+    expectExpandedTokens(expandMacros(p, "const char* s = \"X\";"), "const char* s = \"X\";");
+    expectExpandedTokens(expandMacros(p, "char c = 'X';"), "char c = 'X';");
+    expectExpandedTokens(expandMacros(p, "int a = X;"), "int a = 1;");
 }
 
 void TestCppPreprocessor::test_raw_string_pipeline_canary()
@@ -555,7 +557,7 @@ void TestCppPreprocessor::test_stringize_with_spaces()
     // become a single space).
     CppPreprocessor p;
     p.addHardDefineByLine("#define S(x) #x");
-    QCOMPARE(expandMacros(p, "S(a  b)"), "\"a  b\"");
+    expectExpandedTokens(expandMacros(p, "S(a  b)"), "\"a  b\"");
 }
 
 void TestCppPreprocessor::test_stringize_escaping()
@@ -566,9 +568,9 @@ void TestCppPreprocessor::test_stringize_escaping()
     // deliberately left unexpanded.
     CppPreprocessor p;
     p.addHardDefineByLine("#define S(x) #x");
-    QCOMPARE(expandMacros(p, "S(a\"b)"), "S(a\"b)");
-    QCOMPARE(expandMacros(p, "S(a\\b)"), "\"a\\\\b\"");
-    QCOMPARE(expandMacros(p, "S(\"q\")"), "\"\\\"q\\\"\"");
+    expectExpandedTokens(expandMacros(p, "S(a\"b)"), "S(a\"b)");
+    expectExpandedTokens(expandMacros(p, "S(a\\b)"), "\"a\\\\b\"");
+    expectExpandedTokens(expandMacros(p, "S(\"q\")"), "\"\\\"q\\\"\"");
 }
 
 void TestCppPreprocessor::test_token_paste_edges()
@@ -578,8 +580,8 @@ void TestCppPreprocessor::test_token_paste_edges()
     CppPreprocessor p;
     p.addHardDefineByLine("#define P(a) ##a");
     p.addHardDefineByLine("#define Q(a) a##");
-    QCOMPARE(expandMacros(p, "P(x)"), "x");
-    QCOMPARE(expandMacros(p, "Q(x)"), "x");
+    expectExpandedTokens(expandMacros(p, "P(x)"), "x");
+    expectExpandedTokens(expandMacros(p, "Q(x)"), "x");
 }
 
 void TestCppPreprocessor::test_token_paste_chain()
@@ -587,7 +589,7 @@ void TestCppPreprocessor::test_token_paste_chain()
     // Consecutive '##' operators chain the arguments together.
     CppPreprocessor p;
     p.addHardDefineByLine("#define CAT3(a,b,c) a##b##c");
-    QCOMPARE(expandMacros(p, "CAT3(x,y,z)"), "xyz");
+    expectExpandedTokens(expandMacros(p, "CAT3(x,y,z)"), "xyz");
 }
 
 void TestCppPreprocessor::test_named_args_with_varargs()
@@ -595,7 +597,7 @@ void TestCppPreprocessor::test_named_args_with_varargs()
     // Named parameters and __VA_ARGS__ can be mixed.
     CppPreprocessor p;
     p.addHardDefineByLine("#define LOG(fmt, ...) printf(fmt, __VA_ARGS__)");
-    QCOMPARE(expandMacros(p, "LOG(\"%d\", 1)"), "printf(\"%d\", 1)");
+    expectExpandedTokens(expandMacros(p, "LOG(\"%d\", 1)"), "printf(\"%d\", 1)");
 }
 
 void TestCppPreprocessor::test_args_comma_in_parens()
@@ -603,16 +605,16 @@ void TestCppPreprocessor::test_args_comma_in_parens()
     // Commas inside parentheses do not split macro arguments.
     CppPreprocessor p;
     p.addHardDefineByLine("#define F(a,b) a+b");
-    QCOMPARE(expandMacros(p, "F((1,2),3)"), "(1,2)+3");
+    expectExpandedTokens(expandMacros(p, "F((1,2),3)"), "(1,2)+3");
 }
 
 void TestCppPreprocessor::test_args_comma_in_braces_and_brackets()
 {
     CppPreprocessor p;
     p.addHardDefineByLine("#define SECOND(a,b) b");
-    QCOMPARE(expandMacros(p, "SECOND({1,2})"), "2}");
-    QCOMPARE(expandMacros(p, "SECOND([1,2])"), "2]");
-    QCOMPARE(expandMacros(p, "SECOND((1,2),3)"), "3");
+    expectExpandedTokens(expandMacros(p, "SECOND({1,2})"), "2}");
+    expectExpandedTokens(expandMacros(p, "SECOND([1,2])"), "2]");
+    expectExpandedTokens(expandMacros(p, "SECOND((1,2),3)"), "3");
 }
 
 void TestCppPreprocessor::test_args_comma_in_template_angle()
@@ -624,9 +626,9 @@ void TestCppPreprocessor::test_args_comma_in_template_angle()
     // once silently dropped, producing garbage).
     CppPreprocessor p;
     p.addHardDefineByLine("#define F(a,b) a+b");
-    QCOMPARE(expandMacros(p, "F(std::pair<int,int>, 3)"), "F(std::pair<int,int>, 3)");
-    QCOMPARE(expandMacros(p, "F(1)"), "F(1)");
-    QCOMPARE(expandMacros(p, "F(1,2)"), "1+2");
+    expectExpandedTokens(expandMacros(p, "F(std::pair<int,int>, 3)"), "F(std::pair<int,int>, 3)");
+    expectExpandedTokens(expandMacros(p, "F(1)"), "F(1)");
+    expectExpandedTokens(expandMacros(p, "F(1,2)"), "1+2");
 }
 
 void TestCppPreprocessor::test_zero_param_macro()
@@ -635,15 +637,15 @@ void TestCppPreprocessor::test_zero_param_macro()
     // non-empty parentheses are a mismatch and stay unexpanded.
     CppPreprocessor p;
     p.addHardDefineByLine("#define Z() 42");
-    QCOMPARE(expandMacros(p, "Z()"), "42");
-    QCOMPARE(expandMacros(p, "Z(1)"), "Z(1)");
+    expectExpandedTokens(expandMacros(p, "Z()"), "42");
+    expectExpandedTokens(expandMacros(p, "Z(1)"), "Z(1)");
 }
 
 void TestCppPreprocessor::test_empty_args()
 {
     CppPreprocessor p;
     p.addHardDefineByLine("#define F(a,b) a+b");
-    QCOMPARE(expandMacros(p, "F(,)"), "+");
+    expectExpandedTokens(expandMacros(p, "F(,)"), "+");
 }
 
 void TestCppPreprocessor::test_empty_varargs()
@@ -651,8 +653,8 @@ void TestCppPreprocessor::test_empty_varargs()
     // The space before '#' is kept (stringize). Variadic arguments may be empty.
     CppPreprocessor p;
     p.addHardDefineByLine("#define OUTER(...) WORD #__VA_ARGS__");
-    QCOMPARE(expandMacros(p, "OUTER()"), "WORD \"\"");
-    QCOMPARE(expandMacros(p, "OUTER(x)"), "WORD \"x\"");
+    expectExpandedTokens(expandMacros(p, "OUTER()"), "WORD \"\"");
+    expectExpandedTokens(expandMacros(p, "OUTER(x)"), "WORD \"x\"");
 }
 
 void TestCppPreprocessor::test_chain_rescan_object_to_function()
@@ -662,7 +664,7 @@ void TestCppPreprocessor::test_chain_rescan_object_to_function()
     CppPreprocessor p;
     p.addHardDefineByLine("#define A B");
     p.addHardDefineByLine("#define B(x) x+1");
-    QCOMPARE(expandMacros(p, "A(5)"), "5+1");
+    expectExpandedTokens(expandMacros(p, "A(5)"), "5+1");
 }
 
 void TestCppPreprocessor::test_mutual_recursion_function_macros()
@@ -672,7 +674,7 @@ void TestCppPreprocessor::test_mutual_recursion_function_macros()
     CppPreprocessor p;
     p.addHardDefineByLine("#define F(x) G(x)");
     p.addHardDefineByLine("#define G(x) F(x)");
-    QCOMPARE(expandMacros(p, "F(1)"), "F(1)");
+    expectExpandedTokens(expandMacros(p, "F(1)"), "F(1)");
 }
 
 void TestCppPreprocessor::test_redefine_overwrites()
@@ -680,7 +682,7 @@ void TestCppPreprocessor::test_redefine_overwrites()
     CppPreprocessor p;
     p.addHardDefineByLine("#define X 1");
     p.addHardDefineByLine("#define X 2");
-    QCOMPARE(expandMacros(p, "X"), "2");
+    expectExpandedTokens(expandMacros(p, "X"), "2");
 }
 
 void TestCppPreprocessor::test_empty_body_macro()
@@ -689,8 +691,8 @@ void TestCppPreprocessor::test_empty_body_macro()
     // spaces are both kept.
     CppPreprocessor p;
     p.addHardDefineByLine("#define E");
-    QCOMPARE(expandMacros(p, "a E b"), "a  b");
-    QCOMPARE(expandMacros(p, "E"), "");
+    expectExpandedTokens(expandMacros(p, "a E b"), "a  b");
+    expectExpandedTokens(expandMacros(p, "E"), "");
 }
 
 void TestCppPreprocessor::test_macro_word_boundaries()
@@ -698,10 +700,10 @@ void TestCppPreprocessor::test_macro_word_boundaries()
     // Macros only expand as whole identifiers.
     CppPreprocessor p;
     p.addHardDefineByLine("#define N 12");
-    QCOMPARE(expandMacros(p, "x N y"), "x 12 y");
-    QCOMPARE(expandMacros(p, "NxN"), "NxN");
-    QCOMPARE(expandMacros(p, "N12"), "N12");
-    QCOMPARE(expandMacros(p, "N N"), "12 12");
+    expectExpandedTokens(expandMacros(p, "x N y"), "x 12 y");
+    expectExpandedTokens(expandMacros(p, "NxN"), "NxN");
+    expectExpandedTokens(expandMacros(p, "N12"), "N12");
+    expectExpandedTokens(expandMacros(p, "N N"), "12 12");
 }
 
 void TestCppPreprocessor::test_if_undefined_identifier()
@@ -1054,10 +1056,10 @@ void TestCppPreprocessor::test_unicode_and_dollar_macros()
     CppPreprocessor p;
     p.addHardDefineByLine("#define $VALUE 7");
     p.addHardDefineByLine("#define 中文(参数) 参数 + $VALUE");
-    QCOMPARE(expandMacros(p, "中文(1)"), "1 + 7");
+    expectExpandedTokens(expandMacros(p, "中文(1)"), "1 + 7");
     const QString deseret = QString::fromUcs4(U"\U00010400");
     p.addHardDefineByLine("#define " + deseret + "(参数) 参数 + $VALUE");
-    QCOMPARE(expandMacros(p, deseret + "(2)"), "2 + 7");
+    expectExpandedTokens(expandMacros(p, deseret + "(2)"), "2 + 7");
 
     CppPreprocessor::Session pSession;
     expectResultSnapshot(preprocessContent(p, pSession, {
