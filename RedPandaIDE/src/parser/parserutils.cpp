@@ -578,15 +578,14 @@ bool isSystemHeaderFile(const QString &fileName, const QSet<QString> &includePat
     isFullName = fileName.startsWith("/");
 #endif
     if (isFullName) {
-        QFileInfo info(fileName);
-        // If it's a full file name, check if its directory is an include path
-        if (info.exists()) { // full file name
-            QDir dir = info.dir();
-            QString absPath = dir.absolutePath();
-            foreach (const QString& incPath, includePaths) {
-                if (absPath.startsWith(incPath, PATH_SENSITIVITY))
-                    return true;
-            }
+        // Pure lexical directory membership check with path separator boundaries.
+        const QString dirPath = QFileInfo(fileName).absolutePath();
+        for (const QString &incPath : includePaths) {
+            const QString prefix = incPath.endsWith(QLatin1Char('/'))
+                    ? incPath : incPath + QLatin1Char('/');
+            if (dirPath == incPath
+                    || dirPath.startsWith(prefix, PATH_SENSITIVITY))
+                return true;
         }
     } else {
         //check if it's in the include dir

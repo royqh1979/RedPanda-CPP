@@ -507,6 +507,27 @@ void TestCppPreprocessorInclude::test_include_path_normalization()
     QCOMPARE(code.count(QStringLiteral("from_inc_b")), 1);
 }
 
+void TestCppPreprocessorInclude::test_system_header_dir_boundary()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString incDir = tmp.filePath(QStringLiteral("inc"));
+    const QString siblingDir = tmp.filePath(QStringLiteral("inc2"));
+    QVERIFY(QDir().mkpath(incDir + QStringLiteral("/sub")));
+    QVERIFY(QDir().mkpath(siblingDir));
+    const QString directHeader = incDir + QStringLiteral("/a.h");
+    const QString nestedHeader = incDir + QStringLiteral("/sub/b.h");
+    const QString siblingHeader = siblingDir + QStringLiteral("/c.h");
+    QVERIFY(writeScenarioFile(directHeader, {QStringLiteral("int a;")}));
+    QVERIFY(writeScenarioFile(nestedHeader, {QStringLiteral("int b;")}));
+    QVERIFY(writeScenarioFile(siblingHeader, {QStringLiteral("int c;")}));
+
+    const QSet<QString> includePaths{QDir(incDir).absolutePath()};
+    QCOMPARE(isSystemHeaderFile(directHeader, includePaths), true);
+    QCOMPARE(isSystemHeaderFile(nestedHeader, includePaths), true);
+    QCOMPARE(isSystemHeaderFile(siblingHeader, includePaths), false);
+}
+
 void TestCppPreprocessorInclude::test_include_next()
 {
     // #include_next continues the search after the directory of the

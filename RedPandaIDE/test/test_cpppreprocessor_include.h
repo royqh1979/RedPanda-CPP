@@ -29,6 +29,7 @@ private slots:
     void test_include_nonexistent();
     void test_include_next();
     void test_include_path_normalization();
+    void test_system_header_dir_boundary();
     void test_undef_external();
     void test_ignored_directives();
     void test_include_order_quote();

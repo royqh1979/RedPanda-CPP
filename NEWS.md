@@ -1,5 +1,6 @@
 Red Panda C++ Version 4.0
 
+  - fix: Check system header include-directory membership with path separator boundaries.
   - fix: Normalize include directory paths when added so include_next and system header checks match them consistently.
   - fix: Collapse whitespace to a single space when stringizing macro arguments.
   - fix: Reject macro definitions with ## at either end of the replacement body while keeping previous definitions.
