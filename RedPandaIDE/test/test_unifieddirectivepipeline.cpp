@@ -983,6 +983,36 @@ void TestUnifiedDirectivePipeline::test_directive_end_skip_and_inactive_noncond_
     }
 }
 
+void TestUnifiedDirectivePipeline::test_first_only_operand_directives_skip_tail()
+{
+    VirtualProject vp;
+    QVERIFY(vp.init());
+    QVERIFY(vp.put(QStringLiteral("first_only.cpp"), {
+        QStringLiteral("#define PRESENT 1"),
+        QStringLiteral("#ifdef /* block comment before name */ PRESENT trailing tokens ignored"),
+        QStringLiteral("int inIfdef;"),
+        QStringLiteral("#ifdef PRESENT /* comment after name */"),
+        QStringLiteral("int inIfdef2;"),
+        QStringLiteral("#endif tail ignored"),
+        QStringLiteral("#ifndef PRESENT other trailing"),
+        QStringLiteral("int neverIfndef;"),
+        QStringLiteral("#else extra"),
+        QStringLiteral("int inElseOfIfndef;"),
+        QStringLiteral("#endif more"),
+        QStringLiteral("#pragma once trailing words"),
+        QStringLiteral("int afterPragma = PRESENT;")
+    }));
+    CppPreprocessor p;
+    CppPreprocessor::Session s;
+    QVERIFY(p.preprocessUnified(s, vp.path(QStringLiteral("first_only.cpp"))));
+    QCOMPARE(codeTexts(s.tokens), QStringList({
+        QStringLiteral("int"), QStringLiteral("inIfdef"), QStringLiteral(";"),
+        QStringLiteral("int"), QStringLiteral("inIfdef2"), QStringLiteral(";"),
+        QStringLiteral("int"), QStringLiteral("inElseOfIfndef"), QStringLiteral(";"),
+        QStringLiteral("int"), QStringLiteral("afterPragma"), QStringLiteral("="), QStringLiteral("1"), QStringLiteral(";")
+    }));
+}
+
 void TestUnifiedDirectivePipeline::test_cross_file_and_file_end_pairs()
 {
     VirtualProject vp;

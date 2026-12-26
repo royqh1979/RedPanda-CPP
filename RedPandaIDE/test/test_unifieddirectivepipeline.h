@@ -34,6 +34,7 @@ private slots:
     void test_include_next_and_has_include();
     void test_compatibility_filter_and_pairing();
     void test_directive_end_skip_and_inactive_noncond_skip();
+    void test_first_only_operand_directives_skip_tail();
     void test_directive_operands_not_extension_filtered();
     void test_code_extension_filter_rollback();
     void test_cross_file_and_file_end_pairs();

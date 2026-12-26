@@ -371,14 +371,26 @@ void UnifiedDirectiveEngine::processDirective(UnifiedToken hashToken, int localL
                 || cmd == DirectiveCommand::Ifndef || cmd == DirectiveCommand::Define
                 || cmd == DirectiveCommand::Undef || cmd == DirectiveCommand::Include
                 || cmd == DirectiveCommand::IncludeNext);
+    const bool allOperands = cmd == DirectiveCommand::If || cmd == DirectiveCommand::Elif
+            || cmd == DirectiveCommand::Define || cmd == DirectiveCommand::Include
+            || cmd == DirectiveCommand::IncludeNext;
     if (skipDeadOperands) {
         fs.cursor->skipLogicalLine(localLine);
-    } else {
+    } else if (allOperands) {
         while (const UnifiedToken *peek = fs.cursor->peekToken()) {
             if (fs.cursor->tokenLogicalLine() != localLine)
                 break;
             operands.append(*peek);
             fs.cursor->nextToken();
+        }
+    } else if (cmd == DirectiveCommand::Undef || cmd == DirectiveCommand::Pragma
+               || cmd == DirectiveCommand::Ifdef || cmd == DirectiveCommand::Ifndef
+               || cmd == DirectiveCommand::Elifdef || cmd == DirectiveCommand::Elifndef) {
+        if (const UnifiedToken *peek = fs.cursor->peekToken()) {
+            if (fs.cursor->tokenLogicalLine() == localLine) {
+                operands.append(*peek);
+                fs.cursor->nextToken();
+            }
         }
     }
 
