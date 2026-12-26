@@ -14,8 +14,8 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-#ifndef UNIFIEDMACROENGINE_H
-#define UNIFIEDMACROENGINE_H
+#ifndef MACROENGINE_H
+#define MACROENGINE_H
 
 #include <vector>
 #include <memory>
@@ -29,25 +29,25 @@
 #include <QVector>
 
 #include "parserutils.h"
-#include "unifiedsourcemanager.h"
-#include "unifiedtoken.h"
+#include "tokentextarena.h"
+#include "preprocessedtoken.h"
 
-class UnifiedConditionTokenCursor;
+class ConditionTokenCursor;
 
-class UnifiedMacroEngine
+class MacroEngine
 {
 public:
     using DefineLookup = std::function<PDefine(QStringView)>;
-    using HasIncludeOperand = std::function<bool(const QVector<UnifiedToken> &, bool)>;
+    using HasIncludeOperand = std::function<bool(const QVector<PreprocessedToken> &, bool)>;
 
-    UnifiedMacroEngine(SourceManager &syntheticTexts, DefineLookup lookup,
+    MacroEngine(TokenTextArena &textArena, DefineLookup lookup,
                        const QStringViewHashMap<PDefine> *macroIndex = nullptr);
 
-    static QStringList splitParameterCells(const QVector<UnifiedToken> &tokens);
+    static QStringList splitParameterCells(const QVector<PreprocessedToken> &tokens);
     static void compileReplacementList(const PDefine &define);
 
-    QVector<UnifiedToken> expandTokens(QVector<UnifiedToken> tokens);
-    QVector<UnifiedToken> expandConditionTokens(const QVector<UnifiedToken> &tokens);
+    QVector<PreprocessedToken> expandTokens(QVector<PreprocessedToken> tokens);
+    QVector<PreprocessedToken> expandConditionTokens(const QVector<PreprocessedToken> &tokens);
 
     void setCompilerType(CppCompilerType type) { mCompilerType = type; }
     void setHasIncludeHandler(const HasIncludeOperand &handler) { mHasIncludeHandler = handler; }
@@ -61,15 +61,15 @@ public:
 #endif
 
 private:
-    friend class UnifiedConditionTokenCursor;
+    friend class ConditionTokenCursor;
 
     struct TokenBlock {
         std::unique_ptr<char[]> mem;
-        UnifiedToken *items = nullptr;
+        PreprocessedToken *items = nullptr;
         TokenBlock *next = nullptr;
         // Active item count in the current arena round; count <= constructed always holds.
         int count = 0;
-        // Lifetime high-water of placement-constructed UnifiedToken slots in this block.
+        // Lifetime high-water of placement-constructed PreprocessedToken slots in this block.
         // Slots [0, constructed) stay alive until ~TokenArena() and are reused by assignment.
         int constructed = 0;
     };
@@ -86,14 +86,14 @@ private:
         ~TokenArena();
         TokenBlock *acquireBlock();
         void reset();
-        UnifiedToken &append(ArenaBuilder &b, const UnifiedToken &t);
-        UnifiedToken &emplace(ArenaBuilder &b);
-        void appendRange(ArenaBuilder &b, const UnifiedToken *src, int n);
-        UnifiedToken *at(ArenaBuilder &b, int index);
+        PreprocessedToken &append(ArenaBuilder &b, const PreprocessedToken &t);
+        PreprocessedToken &emplace(ArenaBuilder &b);
+        void appendRange(ArenaBuilder &b, const PreprocessedToken *src, int n);
+        PreprocessedToken *at(ArenaBuilder &b, int index);
     };
 
     struct Frame {
-        const UnifiedToken *items = nullptr;
+        const PreprocessedToken *items = nullptr;
         int count = 0;
         int pos = 0;
         bool fromMacro = false;
@@ -103,26 +103,26 @@ private:
         int blockPos = 0;
     };
 
-    QVector<UnifiedToken> expandSequence(QVector<UnifiedToken> tokens);
+    QVector<PreprocessedToken> expandSequence(QVector<PreprocessedToken> tokens);
 
-    void pushRefFrame(const QVector<UnifiedToken> &tokens, bool inputLines, bool fromMacro,
+    void pushRefFrame(const QVector<PreprocessedToken> &tokens, bool inputLines, bool fromMacro,
                       Define *expandingMacro = nullptr);
     void pushArenaFrame(const ArenaBuilder &b, bool fromMacro, Define *expandingMacro);
     void popFrame();
     void popFramesTo(int baseFrameDepth);
-    const UnifiedToken *nextFromFrames(int baseFrameDepth, bool *crossedEol = nullptr, bool *itemFromMacro = nullptr);
+    const PreprocessedToken *nextFromFrames(int baseFrameDepth, bool *crossedEol = nullptr, bool *itemFromMacro = nullptr);
 
     const PDefine *lookupDefine(QStringView name, quint32 hash = 0);
     bool hasActiveExpansion(const Define *define) const;
-    void appendWithPendingLeadingSpace(QVector<UnifiedToken> &out, const UnifiedToken &token,
+    void appendWithPendingLeadingSpace(QVector<PreprocessedToken> &out, const PreprocessedToken &token,
                              QString &pendingLeadingSpace, int posChShift = 0);
 
-    void expandOrEmitToken(const UnifiedToken &token, QVector<UnifiedToken> &out,
+    void expandOrEmitToken(const PreprocessedToken &token, QVector<PreprocessedToken> &out,
                       QString &pendingLeadingSpace, int baseFrameDepth, bool fromMacro);
-    void expandFunctionLike(const UnifiedToken &openParen,
-                            const UnifiedToken &nameToken,
+    void expandFunctionLike(const PreprocessedToken &openParen,
+                            const PreprocessedToken &nameToken,
                             const PDefine &define,
-                            QVector<UnifiedToken> &out,
+                            QVector<PreprocessedToken> &out,
                             QString &pendingLeadingSpace, int baseFrameDepth,
                             bool fromMacro);
     struct ArgRange {
@@ -130,28 +130,28 @@ private:
         int to = 0;
         bool isEmpty() const { return from == to; }
     };
-    bool collectArgs(QVector<UnifiedToken> &collected,
+    bool collectArgs(QVector<PreprocessedToken> &collected,
                      QVector<ArgRange> &args, int baseFrameDepth);
     bool argumentCountMatches(const PDefine &define,
                               const QVector<ArgRange> &args) const;
     ArenaBuilder buildFunctionReplacement(const PDefine &define,
-                            const QVector<UnifiedToken> &collected,
+                            const QVector<PreprocessedToken> &collected,
                             const QVector<ArgRange> &args,
                             const QString &callFileName,
                             const SourcePosition &callPosition);
     struct PreparedReplacement;
     PreparedReplacement &preparedReplacementFor(const PDefine &define);
-    const UnifiedReplacementList &replacementEntriesFor(const PDefine &define);
-    UnifiedToken mergeTokens(const UnifiedToken &first, const UnifiedToken &second);
-    QStringView stringizeToArena(const QVector<UnifiedToken> &tokens, int from, int to) const;
+    const MacroReplacementList &replacementEntriesFor(const PDefine &define);
+    PreprocessedToken mergeTokens(const PreprocessedToken &first, const PreprocessedToken &second);
+    QStringView stringizeToArena(const QVector<PreprocessedToken> &tokens, int from, int to) const;
 
-    UnifiedToken makeNumberToken(bool one, QStringView leadingSpace);
-    void handleDefined(QVector<UnifiedToken> &out, QStringView leadingSpace, int baseFrameDepth);
-    void handleHasInclude(QVector<UnifiedToken> &out, QStringView leadingSpace, bool includeNext, int baseFrameDepth);
-    void handleHasBuiltin(QVector<UnifiedToken> &out, QStringView leadingSpace, int baseFrameDepth);
-    void skipFunctionAndEmitZero(QVector<UnifiedToken> &out, QStringView leadingSpace, int baseFrameDepth);
+    PreprocessedToken makeNumberToken(bool one, QStringView leadingSpace);
+    void handleDefined(QVector<PreprocessedToken> &out, QStringView leadingSpace, int baseFrameDepth);
+    void handleHasInclude(QVector<PreprocessedToken> &out, QStringView leadingSpace, bool includeNext, int baseFrameDepth);
+    void handleHasBuiltin(QVector<PreprocessedToken> &out, QStringView leadingSpace, int baseFrameDepth);
+    void skipFunctionAndEmitZero(QVector<PreprocessedToken> &out, QStringView leadingSpace, int baseFrameDepth);
 
-    SourceManager *mPool;
+    TokenTextArena *mPool;
     DefineLookup mLookup;
     const QStringViewHashMap<PDefine> *mMacroIndex = nullptr;
     PDefine mLookupScratch;
@@ -161,8 +161,8 @@ private:
     int mPublicCallDepth = 0;
     struct PreparedReplacement {
         PDefine define;
-        UnifiedReplacementList entries;
-        QVector<UnifiedToken> objectTokens;
+        MacroReplacementList entries;
+        QVector<PreprocessedToken> objectTokens;
     };
     QHash<const Define *, PreparedReplacement> mPreparedReplacements;
     CppCompilerType mCompilerType = CppCompilerType::GCC;
@@ -172,28 +172,28 @@ private:
     int mShiftLine = -1;
 };
 
-class UnifiedConditionTokenCursor
+class ConditionTokenCursor
 {
 public:
-    UnifiedConditionTokenCursor(UnifiedMacroEngine &engine,
-                                QVector<UnifiedToken> input);
-    ~UnifiedConditionTokenCursor();
-    UnifiedConditionTokenCursor(const UnifiedConditionTokenCursor &) = delete;
-    UnifiedConditionTokenCursor &operator=(const UnifiedConditionTokenCursor &) = delete;
+    ConditionTokenCursor(MacroEngine &engine,
+                                QVector<PreprocessedToken> input);
+    ~ConditionTokenCursor();
+    ConditionTokenCursor(const ConditionTokenCursor &) = delete;
+    ConditionTokenCursor &operator=(const ConditionTokenCursor &) = delete;
 
-    const UnifiedToken *next();
+    const PreprocessedToken *next();
     bool atEnd() const;
 
 private:
     void ensureTokenBuffered() const;
 
-    UnifiedMacroEngine *mEngine;
+    MacroEngine *mEngine;
     int mBaseFrameDepth = 0;
     bool mSavedConditionMode = false;
-    QVector<UnifiedToken> mInputTokens;
-    mutable QVector<UnifiedToken> mOut;
+    QVector<PreprocessedToken> mInputTokens;
+    mutable QVector<PreprocessedToken> mOut;
     mutable int mOutPos = 0;
     mutable QString mPendingWs;
 };
 
-#endif // UNIFIEDMACROENGINE_H
+#endif // MACROENGINE_H

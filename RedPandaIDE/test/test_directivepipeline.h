@@ -14,12 +14,12 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-#ifndef TEST_UNIFIEDDIRECTIVEPIPELINE_H
-#define TEST_UNIFIEDDIRECTIVEPIPELINE_H
+#ifndef TEST_DIRECTIVEPIPELINE_H
+#define TEST_DIRECTIVEPIPELINE_H
 
 #include <QObject>
 
-class TestUnifiedDirectivePipeline : public QObject
+class TestDirectivePipeline : public QObject
 {
     Q_OBJECT
 private slots:
@@ -53,4 +53,4 @@ private slots:
     void test_existing_golden_matrix();
 };
 
-#endif // TEST_UNIFIEDDIRECTIVEPIPELINE_H
+#endif // TEST_DIRECTIVEPIPELINE_H

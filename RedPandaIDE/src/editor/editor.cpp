@@ -17,7 +17,7 @@
 #include "editor.h"
 #include "cppexpressionextractor.h"
 #include "../parser/cppdeclarationparser.h"
-#include "../parser/unifiedtoken.h"
+#include "../parser/preprocessedtoken.h"
 
 #include <QtCore/QFileInfo>
 #include <QFont>
@@ -2872,8 +2872,8 @@ Editor::CompletionContext Editor::completionContextAt(const QSynedit::CharPos &p
             statementText += ';';
             CppTokenizer tokenizer;
             tokenizer.tokenize({statementText});
-            QVector<UnifiedToken> unifiedViews = toUnifiedTokenViews(tokenizer.tokens());
-            UnifiedTokenCursor cursor(unifiedViews);
+            QVector<PreprocessedToken> tokenViews = toTokenList(tokenizer.tokens());
+            TokenCursor cursor(tokenViews);
             CppDeclarationParser parser(cursor, mParser->parsingOptions());
             DeclarationInfo declaration;
             if (!parser.parseDeclaration(declaration))

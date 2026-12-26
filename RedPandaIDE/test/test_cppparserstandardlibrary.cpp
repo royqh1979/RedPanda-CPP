@@ -1,5 +1,5 @@
 #include <QTest>
-#include "src/parser/unifiedtoken.h"
+#include "src/parser/preprocessedtoken.h"
 #include <algorithm>
 #include <QElapsedTimer>
 #include <QFile>
@@ -71,7 +71,7 @@ int includeGuardDefineLine(const QString &fileName)
 
 #ifdef REDPANDA_PARSER_STDLIB_TEST
 namespace {
-bool hasTokenSequence(const QVector<UnifiedToken> &tokens,
+bool hasTokenSequence(const QVector<PreprocessedToken> &tokens,
                       std::initializer_list<const char *> expected)
 {
     const int n = expected.size();
@@ -306,9 +306,9 @@ void TestCppParserStandardLibrary::test_standard_library_string()
         QSKIP("This test requires the libstdc++ basic_string implementation");
 
     CppParser::parseFileBlocking(mParser, main, "");
-    const QVector<UnifiedToken> &tokens = mParser->unifiedTokensForTest();
+    const QVector<PreprocessedToken> &tokens = mParser->sessionTokensForTest();
     int basicStringTokens = 0;
-    for (const UnifiedToken &token : tokens) {
+    for (const PreprocessedToken &token : tokens) {
         if (token.text == QLatin1String("basic_string"))
             ++basicStringTokens;
     }
@@ -320,7 +320,7 @@ void TestCppParserStandardLibrary::test_standard_library_string()
     int definitionTokenIndex = -1;
 
     for (int i = 0; i < tokens.count(); ++i) {
-        const UnifiedToken &token = tokens[i];
+        const PreprocessedToken &token = tokens[i];
         if (token.text == QLatin1String("basic_string")) {
             if (token.fileName.endsWith("bits/stringfwd.h", Qt::CaseInsensitive))
                 forwardDeclarationTokens = true;
@@ -496,7 +496,7 @@ void TestCppParserStandardLibrary::test_standard_library_direct_c_header_context
         QSKIP("The selected stdio.h wrapper does not define _iobuf");
     QVERIFY(structEndLine > structLine);
     QSet<int> tokenLines;
-    for (const UnifiedToken &token : mParser->unifiedTokensForTest()) {
+    for (const PreprocessedToken &token : mParser->sessionTokensForTest()) {
         if (token.fileName == stdioFile && token.kind != CppTokenizer::TokenKind::FileBoundary
                 && token.kind != CppTokenizer::TokenKind::FileEnd) {
             tokenLines.insert(token.position.line);
@@ -2235,7 +2235,7 @@ void TestCppParserStandardLibrary::test_standard_library_extension_token_audit()
         QString sample;
     };
     QMap<QString, Entry> entries;
-    for (const UnifiedToken &token : mParser->unifiedTokensForTest()) {
+    for (const PreprocessedToken &token : mParser->sessionTokensForTest()) {
         if (token.kind != CppTokenizer::TokenKind::Identifier
                 || !token.text.startsWith(QLatin1String("__")))
             continue;

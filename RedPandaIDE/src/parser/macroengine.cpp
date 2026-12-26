@@ -14,13 +14,13 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-#include "unifiedmacroengine.h"
+#include "macroengine.h"
 
 #include <cstring>
 #include <utility>
 
-#include "unifiedconditionevaluator.h"
-#include "unifiedsourcecursor.h"
+#include "conditionevaluator.h"
+#include "sourcetokencursor.h"
 
 namespace {
 
@@ -120,20 +120,20 @@ const QVector<AltToken> &alternativeTokens()
     return table;
 }
 
-bool isOperator(const UnifiedToken &t, QLatin1String text)
+bool isOperator(const PreprocessedToken &t, QLatin1String text)
 {
     return t.kind == CppTokenizer::TokenKind::Operator && t.text == text;
 }
 
 } // namespace
 
-UnifiedMacroEngine::UnifiedMacroEngine(SourceManager &syntheticTexts, DefineLookup lookup,
+MacroEngine::MacroEngine(TokenTextArena &textArena, DefineLookup lookup,
                                        const QStringViewHashMap<PDefine> *macroIndex)
-    : mPool(&syntheticTexts), mLookup(std::move(lookup)), mMacroIndex(macroIndex)
+    : mPool(&textArena), mLookup(std::move(lookup)), mMacroIndex(macroIndex)
 {
 }
 
-QStringList UnifiedMacroEngine::splitParameterCells(const QVector<UnifiedToken> &tokens)
+QStringList MacroEngine::splitParameterCells(const QVector<PreprocessedToken> &tokens)
 {
     QStringList result;
     int depth = 0;
@@ -145,7 +145,7 @@ QStringList UnifiedMacroEngine::splitParameterCells(const QVector<UnifiedToken> 
         current.clear();
         hasContent = false;
     };
-    for (const UnifiedToken &token : tokens) {
+    for (const PreprocessedToken &token : tokens) {
         if (token.kind == CppTokenizer::TokenKind::Operator) {
             if (token.text == QLatin1String("(") || token.text == QLatin1String("{")
                     || token.text == QLatin1String("[")) {
@@ -169,7 +169,7 @@ QStringList UnifiedMacroEngine::splitParameterCells(const QVector<UnifiedToken> 
     return result;
 }
 
-void UnifiedMacroEngine::compileReplacementList(const PDefine &define)
+void MacroEngine::compileReplacementList(const PDefine &define)
 {
     if (!define)
         return;
@@ -181,18 +181,18 @@ void UnifiedMacroEngine::compileReplacementList(const PDefine &define)
         define->paramNames.clear();
     }
 
-    UnifiedReplacementList result;
-    SourceManager tempPool;
+    MacroReplacementList result;
+    TokenTextArena tempPool;
     const QStringList lines{define->value};
-    UnifiedSourceCursor cursor(tempPool, lines, QString());
+    SourceTokenCursor cursor(tempPool, lines, QString());
 
     bool pendingStringize = false;
     QStringView stringizeLeadingSpace;
     bool pendingPaste = false;
     int varOptDepth = -1;
 
-    while (const UnifiedToken *next = cursor.nextToken()) {
-        const UnifiedToken &raw = *next;
+    while (const PreprocessedToken *next = cursor.nextToken()) {
+        const PreprocessedToken &raw = *next;
         const int start = raw.position.ch;
         const int len = raw.text.size();
         Q_ASSERT(raw.position.line == 0);
@@ -213,7 +213,7 @@ void UnifiedMacroEngine::compileReplacementList(const PDefine &define)
         }
         if (isOperator(raw, QLatin1String("##"))) {
             if (!result.isEmpty()
-                    && result.last().kind == UnifiedReplacementEntry::Kind::Argument)
+                    && result.last().kind == MacroReplacementEntry::Kind::Argument)
                 result.last().pasteAfter = true;
             pendingPaste = true;
             pendingStringize = false;
@@ -221,8 +221,8 @@ void UnifiedMacroEngine::compileReplacementList(const PDefine &define)
         }
         if (raw.kind == CppTokenizer::TokenKind::Identifier
                 && raw.text == QLatin1String("__VA_OPT__")) {
-            UnifiedReplacementEntry entry;
-            entry.kind = UnifiedReplacementEntry::Kind::VarOptBegin;
+            MacroReplacementEntry entry;
+            entry.kind = MacroReplacementEntry::Kind::VarOptBegin;
             result.append(entry);
             varOptDepth = 0;
             pendingStringize = false;
@@ -240,8 +240,8 @@ void UnifiedMacroEngine::compileReplacementList(const PDefine &define)
             } else if (raw.text == QLatin1String(")")) {
                 --varOptDepth;
                 if (varOptDepth == 0) {
-                    UnifiedReplacementEntry entry;
-                    entry.kind = UnifiedReplacementEntry::Kind::VarOptEnd;
+                    MacroReplacementEntry entry;
+                    entry.kind = MacroReplacementEntry::Kind::VarOptEnd;
                     result.append(entry);
                     pendingStringize = false;
                     pendingPaste = false;
@@ -262,16 +262,16 @@ void UnifiedMacroEngine::compileReplacementList(const PDefine &define)
                 argIndex = define->paramNames.indexOf(QStringLiteral("..."));
         }
 
-        UnifiedReplacementEntry entry;
+        MacroReplacementEntry entry;
         if (argIndex >= 0) {
-            entry.kind = UnifiedReplacementEntry::Kind::Argument;
+            entry.kind = MacroReplacementEntry::Kind::Argument;
             entry.argumentIndex = argIndex;
             entry.stringize = pendingStringize;
             entry.pasteBefore = pendingPaste;
             entry.leadingSpace = pendingPaste ? QStringView()
                     : (pendingStringize ? stringizeLeadingSpace : wsView);
         } else {
-            entry.kind = UnifiedReplacementEntry::Kind::Text;
+            entry.kind = MacroReplacementEntry::Kind::Text;
             entry.token = raw;
             entry.token.text = spellingView;
             entry.token.fileName.clear();
@@ -284,10 +284,10 @@ void UnifiedMacroEngine::compileReplacementList(const PDefine &define)
         pendingStringize = false;
         pendingPaste = false;
     }
-    define->unifiedReplacement = result;
+    define->replacementEntries = result;
 }
 
-void UnifiedMacroEngine::pushRefFrame(const QVector<UnifiedToken> &tokens, bool inputLines,
+void MacroEngine::pushRefFrame(const QVector<PreprocessedToken> &tokens, bool inputLines,
                                       bool fromMacro, Define *expandingMacro)
 {
     if (expandingMacro)
@@ -295,7 +295,7 @@ void UnifiedMacroEngine::pushRefFrame(const QVector<UnifiedToken> &tokens, bool 
     mFrames.append(Frame{tokens.constData(), tokens.size(), 0, fromMacro, inputLines, expandingMacro});
 }
 
-void UnifiedMacroEngine::pushArenaFrame(const ArenaBuilder &b, bool fromMacro, Define *expandingMacro)
+void MacroEngine::pushArenaFrame(const ArenaBuilder &b, bool fromMacro, Define *expandingMacro)
 {
     if (b.count <= 0)
         return;
@@ -307,19 +307,19 @@ void UnifiedMacroEngine::pushArenaFrame(const ArenaBuilder &b, bool fromMacro, D
     mFrames.append(f);
 }
 
-UnifiedMacroEngine::TokenArena::~TokenArena()
+MacroEngine::TokenArena::~TokenArena()
 {
     // Destroy each placement-constructed slot exactly once across all pool blocks.
     for (const std::unique_ptr<TokenBlock> &b : mBlocks) {
         for (int i = 0; i < b->constructed; ++i)
-            b->items[i].~UnifiedToken();
+            b->items[i].~PreprocessedToken();
     }
 }
 
-void UnifiedMacroEngine::TokenArena::reset()
+void MacroEngine::TokenArena::reset()
 {
     // Intentionally no destructors and no memory release here. Every slot in
-    // [0, constructed) still holds a live UnifiedToken (only operator= is used
+    // [0, constructed) still holds a live PreprocessedToken (only operator= is used
     // on reuse, which releases the old fileName ref itself), and reset() runs only
     // when all frames are popped so slots in [count, constructed) are unreferenced.
     // Invariant future code must preserve: never explicitly destruct or placement-new
@@ -329,7 +329,7 @@ void UnifiedMacroEngine::TokenArena::reset()
     mNextBlock = 0;
 }
 
-UnifiedMacroEngine::TokenBlock *UnifiedMacroEngine::TokenArena::acquireBlock()
+MacroEngine::TokenBlock *MacroEngine::TokenArena::acquireBlock()
 {
     if (mNextBlock < mBlocks.size()) {
         TokenBlock *b = mBlocks[mNextBlock++].get();
@@ -338,18 +338,18 @@ UnifiedMacroEngine::TokenBlock *UnifiedMacroEngine::TokenArena::acquireBlock()
         return b;
     }
     std::unique_ptr<TokenBlock> b = std::unique_ptr<TokenBlock>(new TokenBlock());
-    const qsizetype bytes = static_cast<qsizetype>(kBlockTokens) * static_cast<qsizetype>(sizeof(UnifiedToken));
+    const qsizetype bytes = static_cast<qsizetype>(kBlockTokens) * static_cast<qsizetype>(sizeof(PreprocessedToken));
     b->mem.reset(new char[static_cast<size_t>(bytes) + 64]);
-    const uintptr_t align = static_cast<uintptr_t>(alignof(UnifiedToken));
+    const uintptr_t align = static_cast<uintptr_t>(alignof(PreprocessedToken));
     const uintptr_t addr = (reinterpret_cast<uintptr_t>(b->mem.get()) + align - 1) & ~(align - 1);
-    b->items = reinterpret_cast<UnifiedToken *>(addr);
+    b->items = reinterpret_cast<PreprocessedToken *>(addr);
     TokenBlock *raw = b.get();
     mBlocks.push_back(std::move(b));
     ++mNextBlock;
     return raw;
 }
 
-UnifiedToken &UnifiedMacroEngine::TokenArena::append(ArenaBuilder &b, const UnifiedToken &t)
+PreprocessedToken &MacroEngine::TokenArena::append(ArenaBuilder &b, const PreprocessedToken &t)
 {
     if (!b.cur || b.cur->count >= kBlockTokens) {
         TokenBlock *nb = acquireBlock();
@@ -360,19 +360,19 @@ UnifiedToken &UnifiedMacroEngine::TokenArena::append(ArenaBuilder &b, const Unif
         b.cur = nb;
     }
     const int idx = b.cur->count++;
-    UnifiedToken *p = &b.cur->items[idx];
+    PreprocessedToken *p = &b.cur->items[idx];
     if (idx < b.cur->constructed) {
-        // Slot already holds a live UnifiedToken: assign, do not placement-new over it.
+        // Slot already holds a live PreprocessedToken: assign, do not placement-new over it.
         *p = t;
     } else {
-        new (p) UnifiedToken(t);
+        new (p) PreprocessedToken(t);
         ++b.cur->constructed;
     }
     ++b.count;
     return *p;
 }
 
-UnifiedToken &UnifiedMacroEngine::TokenArena::emplace(ArenaBuilder &b)
+PreprocessedToken &MacroEngine::TokenArena::emplace(ArenaBuilder &b)
 {
     if (!b.cur || b.cur->count >= kBlockTokens) {
         TokenBlock *nb = acquireBlock();
@@ -383,24 +383,24 @@ UnifiedToken &UnifiedMacroEngine::TokenArena::emplace(ArenaBuilder &b)
         b.cur = nb;
     }
     const int idx = b.cur->count++;
-    UnifiedToken *p = &b.cur->items[idx];
+    PreprocessedToken *p = &b.cur->items[idx];
     if (idx < b.cur->constructed) {
-        *p = UnifiedToken();
+        *p = PreprocessedToken();
     } else {
-        new (p) UnifiedToken();
+        new (p) PreprocessedToken();
         ++b.cur->constructed;
     }
     ++b.count;
     return *p;
 }
 
-void UnifiedMacroEngine::TokenArena::appendRange(ArenaBuilder &b, const UnifiedToken *src, int n)
+void MacroEngine::TokenArena::appendRange(ArenaBuilder &b, const PreprocessedToken *src, int n)
 {
     for (int i = 0; i < n; ++i)
         append(b, src[i]);
 }
 
-UnifiedToken *UnifiedMacroEngine::TokenArena::at(ArenaBuilder &b, int index)
+PreprocessedToken *MacroEngine::TokenArena::at(ArenaBuilder &b, int index)
 {
     for (TokenBlock *blk = b.head; blk; blk = blk->next) {
         if (index < blk->count)
@@ -410,7 +410,7 @@ UnifiedToken *UnifiedMacroEngine::TokenArena::at(ArenaBuilder &b, int index)
     return nullptr;
 }
 
-void UnifiedMacroEngine::popFrame()
+void MacroEngine::popFrame()
 {
     if (mFrames.isEmpty())
         return;
@@ -420,13 +420,13 @@ void UnifiedMacroEngine::popFrame()
         --expandingMacro->activeExpansionDepth;
 }
 
-void UnifiedMacroEngine::popFramesTo(int baseFrameDepth)
+void MacroEngine::popFramesTo(int baseFrameDepth)
 {
     while (mFrames.size() > baseFrameDepth)
         popFrame();
 }
 
-const UnifiedToken *UnifiedMacroEngine::nextFromFrames(int baseFrameDepth, bool *crossedEol, bool *itemFromMacro)
+const PreprocessedToken *MacroEngine::nextFromFrames(int baseFrameDepth, bool *crossedEol, bool *itemFromMacro)
 {
     while (mFrames.size() > baseFrameDepth) {
         Frame &top = mFrames.last();
@@ -438,7 +438,7 @@ const UnifiedToken *UnifiedMacroEngine::nextFromFrames(int baseFrameDepth, bool 
                 }
                 if (!top.curBlock)
                     break;
-                const UnifiedToken *p = &top.curBlock->items[top.blockPos++];
+                const PreprocessedToken *p = &top.curBlock->items[top.blockPos++];
                 ++top.pos;
                 if (crossedEol)
                     *crossedEol = false;
@@ -460,7 +460,7 @@ const UnifiedToken *UnifiedMacroEngine::nextFromFrames(int baseFrameDepth, bool 
     return nullptr;
 }
 
-UnifiedMacroEngine::PreparedReplacement &UnifiedMacroEngine::preparedReplacementFor(const PDefine &define)
+MacroEngine::PreparedReplacement &MacroEngine::preparedReplacementFor(const PDefine &define)
 {
     auto it = mPreparedReplacements.find(define.get());
     if (it != mPreparedReplacements.end())
@@ -468,9 +468,9 @@ UnifiedMacroEngine::PreparedReplacement &UnifiedMacroEngine::preparedReplacement
 
     PreparedReplacement pooled;
     pooled.define = define;
-    pooled.entries = define->unifiedReplacement;
+    pooled.entries = define->replacementEntries;
     if (!define->value.isEmpty()) {
-        const QStringView base = mPool->storeSyntheticText(define->value);
+        const QStringView base = mPool->copyText(define->value);
         const int valueSize = define->value.size();
         const QChar *valueData = define->value.constData();
         auto rebind = [&](QStringView &view) {
@@ -480,7 +480,7 @@ UnifiedMacroEngine::PreparedReplacement &UnifiedMacroEngine::preparedReplacement
             if (off >= 0 && off + view.size() <= valueSize)
                 view = base.mid(static_cast<int>(off), view.size());
         };
-        for (UnifiedReplacementEntry &entry : pooled.entries) {
+        for (MacroReplacementEntry &entry : pooled.entries) {
             rebind(entry.token.text);
             rebind(entry.token.leadingSpace);
             rebind(entry.leadingSpace);
@@ -488,20 +488,20 @@ UnifiedMacroEngine::PreparedReplacement &UnifiedMacroEngine::preparedReplacement
     }
     if (define->args.isEmpty()) {
         pooled.objectTokens.reserve(pooled.entries.size());
-        for (const UnifiedReplacementEntry &entry : pooled.entries) {
-            if (entry.kind == UnifiedReplacementEntry::Kind::Text)
+        for (const MacroReplacementEntry &entry : pooled.entries) {
+            if (entry.kind == MacroReplacementEntry::Kind::Text)
                 pooled.objectTokens.append(entry.token);
         }
     }
     return mPreparedReplacements.insert(define.get(), std::move(pooled)).value();
 }
 
-const UnifiedReplacementList &UnifiedMacroEngine::replacementEntriesFor(const PDefine &define)
+const MacroReplacementList &MacroEngine::replacementEntriesFor(const PDefine &define)
 {
     return preparedReplacementFor(define).entries;
 }
 
-const PDefine *UnifiedMacroEngine::lookupDefine(QStringView name, quint32 hash)
+const PDefine *MacroEngine::lookupDefine(QStringView name, quint32 hash)
 {
 #ifdef REDPANDA_PARSER_TEST
     ++sMacroLookupCount;
@@ -514,27 +514,27 @@ const PDefine *UnifiedMacroEngine::lookupDefine(QStringView name, quint32 hash)
     return mLookupScratch ? &mLookupScratch : nullptr;
 }
 
-bool UnifiedMacroEngine::hasActiveExpansion(const Define *define) const
+bool MacroEngine::hasActiveExpansion(const Define *define) const
 {
     return define && define->activeExpansionDepth > 0;
 }
 
-static QStringView concatIntoArena(SourceManager &pool, QStringView a, QStringView b)
+static QStringView concatIntoArena(TokenTextArena &pool, QStringView a, QStringView b)
 {
     const qsizetype n1 = a.size();
     const qsizetype n2 = b.size();
-    QChar *dst = pool.allocate(n1 + n2);
+    QChar *dst = pool.allocateChars(n1 + n2);
     std::memcpy(dst, a.data(), static_cast<size_t>(n1) * sizeof(QChar));
     std::memcpy(dst + n1, b.data(), static_cast<size_t>(n2) * sizeof(QChar));
     return QStringView(dst, n1 + n2);
 }
 
-void UnifiedMacroEngine::appendWithPendingLeadingSpace(QVector<UnifiedToken> &out,
-                                             const UnifiedToken &token,
+void MacroEngine::appendWithPendingLeadingSpace(QVector<PreprocessedToken> &out,
+                                             const PreprocessedToken &token,
                                              QString &pendingLeadingSpace, int posChShift)
 {
     out.append(token);
-    UnifiedToken &dst = out.last();
+    PreprocessedToken &dst = out.last();
     if (posChShift != 0)
         dst.position.ch = qMax(0, dst.position.ch + posChShift);
     if (!pendingLeadingSpace.isEmpty()) {
@@ -543,12 +543,12 @@ void UnifiedMacroEngine::appendWithPendingLeadingSpace(QVector<UnifiedToken> &ou
     }
 }
 
-QVector<UnifiedToken> UnifiedMacroEngine::expandTokens(QVector<UnifiedToken> tokens)
+QVector<PreprocessedToken> MacroEngine::expandTokens(QVector<PreprocessedToken> tokens)
 {
     ++mPublicCallDepth;
     const bool savedConditionMode = mConditionMode;
     mConditionMode = false;
-    QVector<UnifiedToken> result = expandSequence(std::move(tokens));
+    QVector<PreprocessedToken> result = expandSequence(std::move(tokens));
     mConditionMode = savedConditionMode;
     --mPublicCallDepth;
     if (mPublicCallDepth == 0 && mFrames.isEmpty())
@@ -556,12 +556,12 @@ QVector<UnifiedToken> UnifiedMacroEngine::expandTokens(QVector<UnifiedToken> tok
     return result;
 }
 
-QVector<UnifiedToken> UnifiedMacroEngine::expandConditionTokens(const QVector<UnifiedToken> &tokens)
+QVector<PreprocessedToken> MacroEngine::expandConditionTokens(const QVector<PreprocessedToken> &tokens)
 {
     ++mPublicCallDepth;
     const bool savedConditionMode = mConditionMode;
     mConditionMode = true;
-    QVector<UnifiedToken> result = expandSequence(tokens);
+    QVector<PreprocessedToken> result = expandSequence(tokens);
     mConditionMode = savedConditionMode;
     --mPublicCallDepth;
     if (mPublicCallDepth == 0 && mFrames.isEmpty())
@@ -569,9 +569,9 @@ QVector<UnifiedToken> UnifiedMacroEngine::expandConditionTokens(const QVector<Un
     return result;
 }
 
-QVector<UnifiedToken> UnifiedMacroEngine::expandSequence(QVector<UnifiedToken> tokens)
+QVector<PreprocessedToken> MacroEngine::expandSequence(QVector<PreprocessedToken> tokens)
 {
-    QVector<UnifiedToken> result;
+    QVector<PreprocessedToken> result;
     if (tokens.isEmpty())
         return result;
     result.reserve(tokens.size());
@@ -584,7 +584,7 @@ QVector<UnifiedToken> UnifiedMacroEngine::expandSequence(QVector<UnifiedToken> t
     mShiftLine = -1;
     while (mFrames.size() > baseFrameDepth) {
         bool itemFromMacro = false;
-        const UnifiedToken *item = nextFromFrames(baseFrameDepth, nullptr, &itemFromMacro);
+        const PreprocessedToken *item = nextFromFrames(baseFrameDepth, nullptr, &itemFromMacro);
         if (!item)
             break;
         expandOrEmitToken(*item, result, pendingLeadingSpace, baseFrameDepth, itemFromMacro);
@@ -593,8 +593,8 @@ QVector<UnifiedToken> UnifiedMacroEngine::expandSequence(QVector<UnifiedToken> t
     return result;
 }
 
-void UnifiedMacroEngine::expandOrEmitToken(const UnifiedToken &token,
-                                      QVector<UnifiedToken> &out,
+void MacroEngine::expandOrEmitToken(const PreprocessedToken &token,
+                                      QVector<PreprocessedToken> &out,
                                       QString &pendingLeadingSpace, int baseFrameDepth, bool fromMacro)
 {
     const int chShift = (!fromMacro && mShiftLine == token.position.line && mLineChShift != 0)
@@ -623,7 +623,7 @@ void UnifiedMacroEngine::expandOrEmitToken(const UnifiedToken &token,
         }
         if ((token.text == QLatin1String("__has_feature")
                 || token.text == QLatin1String("__building_module"))
-                && UnifiedConditionEvaluator::isConditionOperatorSupported(mCompilerType, token.text)) {
+                && ConditionEvaluator::isConditionOperatorSupported(mCompilerType, token.text)) {
             skipFunctionAndEmitZero(out, token.leadingSpace, baseFrameDepth);
             return;
         }
@@ -641,7 +641,7 @@ void UnifiedMacroEngine::expandOrEmitToken(const UnifiedToken &token,
     PDefine define = found ? *found : PDefine();
     if (define && !token.noExpand && !hasActiveExpansion(define.get())) {
         if (define->args.isEmpty()) {
-            QVector<UnifiedToken> &obj = preparedReplacementFor(define).objectTokens;
+            QVector<PreprocessedToken> &obj = preparedReplacementFor(define).objectTokens;
             if (obj.isEmpty()) {
                 pendingLeadingSpace += token.leadingSpace;
             } else {
@@ -659,7 +659,7 @@ void UnifiedMacroEngine::expandOrEmitToken(const UnifiedToken &token,
 #endif
                 SourcePosition cursor = effPos;
                 for (int i = 0; i < obj.size(); ++i) {
-                    UnifiedToken &t = obj[i];
+                    PreprocessedToken &t = obj[i];
                     t.fileName = token.fileName;
                     if (i == 0) {
                         t.position = effPos;
@@ -684,9 +684,9 @@ void UnifiedMacroEngine::expandOrEmitToken(const UnifiedToken &token,
         }
 
         bool nextFromMacro = false;
-        const UnifiedToken *next = nextFromFrames(baseFrameDepth, nullptr, &nextFromMacro);
+        const PreprocessedToken *next = nextFromFrames(baseFrameDepth, nullptr, &nextFromMacro);
         if (next && isOperator(*next, QLatin1String("("))) {
-            UnifiedToken nameToken = token;
+            PreprocessedToken nameToken = token;
             nameToken.position.ch = qMax(0, nameToken.position.ch + chShift);
             expandFunctionLike(*next, nameToken, define, out, pendingLeadingSpace, baseFrameDepth, fromMacro);
             return;
@@ -704,7 +704,7 @@ void UnifiedMacroEngine::expandOrEmitToken(const UnifiedToken &token,
         // Any identifier left unexpanded after macro substitution (undefined,
         // self-painted, or carrying noExpand) evaluates as 0 in a condition.
         appendWithPendingLeadingSpace(out, token, pendingLeadingSpace, chShift);
-        UnifiedToken &dst = out.last();
+        PreprocessedToken &dst = out.last();
         dst.kind = CppTokenizer::TokenKind::IntegerLiteral;
         dst.text = token.text == QLatin1String("true")
                 ? QStringView(oneText()) : QStringView(zeroText());
@@ -717,22 +717,22 @@ void UnifiedMacroEngine::expandOrEmitToken(const UnifiedToken &token,
         out.last().noExpand = true;
 }
 
-void UnifiedMacroEngine::expandFunctionLike(const UnifiedToken &openParen,
-                                            const UnifiedToken &nameToken,
+void MacroEngine::expandFunctionLike(const PreprocessedToken &openParen,
+                                            const PreprocessedToken &nameToken,
                                             const PDefine &define,
-                                            QVector<UnifiedToken> &out,
+                                            QVector<PreprocessedToken> &out,
                                             QString &pendingLeadingSpace, int baseFrameDepth,
                                             bool fromMacro)
 {
     QVector<ArgRange> args;
-    QVector<UnifiedToken> collected;
+    QVector<PreprocessedToken> collected;
     const bool collectedOk = collectArgs(collected, args, baseFrameDepth);
     const bool ok = collectedOk && argumentCountMatches(define, args);
     if (!ok) {
         appendWithPendingLeadingSpace(out, nameToken, pendingLeadingSpace);
         ArenaBuilder pb;
         mTokenArena.append(pb, openParen);
-        for (const UnifiedToken &t : collected)
+        for (const PreprocessedToken &t : collected)
             mTokenArena.append(pb, t);
         pushArenaFrame(pb, false, nullptr);
         return;
@@ -743,7 +743,7 @@ void UnifiedMacroEngine::expandFunctionLike(const UnifiedToken &openParen,
     if (!fromMacro) {
         int span = 0;
         if (subOut.count > 0) {
-            const UnifiedToken &last = subOut.cur->items[subOut.cur->count - 1];
+            const PreprocessedToken &last = subOut.cur->items[subOut.cur->count - 1];
             span = (last.position.line == nameToken.position.line)
                     ? (last.position.ch + last.text.size() - nameToken.position.ch) : 0;
         }
@@ -768,7 +768,7 @@ void UnifiedMacroEngine::expandFunctionLike(const UnifiedToken &openParen,
     }
 }
 
-bool UnifiedMacroEngine::argumentCountMatches(
+bool MacroEngine::argumentCountMatches(
         const PDefine &define, const QVector<ArgRange> &args) const
 {
     if (define->paramNames.isEmpty())
@@ -780,7 +780,7 @@ bool UnifiedMacroEngine::argumentCountMatches(
     return args.size() >= namedCount;
 }
 
-bool UnifiedMacroEngine::collectArgs(QVector<UnifiedToken> &collected,
+bool MacroEngine::collectArgs(QVector<PreprocessedToken> &collected,
                                      QVector<ArgRange> &args, int baseFrameDepth)
 {
     int depth = 1;
@@ -789,13 +789,13 @@ bool UnifiedMacroEngine::collectArgs(QVector<UnifiedToken> &collected,
 
     while (true) {
         bool crossedEol = false;
-        const UnifiedToken *item = nextFromFrames(baseFrameDepth, &crossedEol);
+        const PreprocessedToken *item = nextFromFrames(baseFrameDepth, &crossedEol);
         if (!item)
             return false;
         if (crossedEol)
             pendingJoinWs = true;
         collected.append(*item);
-        UnifiedToken &token = collected.last();
+        PreprocessedToken &token = collected.last();
         if (pendingJoinWs) {
             if (token.leadingSpace.isEmpty())
                 token.leadingSpace = QStringView(spaceText());
@@ -804,7 +804,7 @@ bool UnifiedMacroEngine::collectArgs(QVector<UnifiedToken> &collected,
         if (token.kind == CppTokenizer::TokenKind::StringLiteral
                 && token.text.contains(QLatin1Char('\n'))) {
             const QStringView view = token.text;
-            QChar *buf = mPool->allocate(view.size());
+            QChar *buf = mPool->allocateChars(view.size());
             qsizetype written = 0;
             int i = 0;
             while (i < view.size()) {
@@ -836,15 +836,15 @@ bool UnifiedMacroEngine::collectArgs(QVector<UnifiedToken> &collected,
     }
 }
 
-UnifiedMacroEngine::ArenaBuilder UnifiedMacroEngine::buildFunctionReplacement(
-        const PDefine &define, const QVector<UnifiedToken> &collected,
+MacroEngine::ArenaBuilder MacroEngine::buildFunctionReplacement(
+        const PDefine &define, const QVector<PreprocessedToken> &collected,
         const QVector<ArgRange> &args,
         const QString &callFileName, const SourcePosition &callPosition)
 {
     ArenaBuilder out;
     const int varIndex = define->paramNames.indexOf(QStringLiteral("..."));
     bool varArgsEmpty = false;
-    QVector<UnifiedToken> variadic;
+    QVector<PreprocessedToken> variadic;
     if (varIndex >= 0) {
         varArgsEmpty = true;
         for (int i = varIndex; i < args.size(); ++i) {
@@ -852,7 +852,7 @@ UnifiedMacroEngine::ArenaBuilder UnifiedMacroEngine::buildFunctionReplacement(
             if (!r.isEmpty())
                 varArgsEmpty = false;
             if (i > varIndex) {
-                UnifiedToken comma;
+                PreprocessedToken comma;
                 comma.kind = CppTokenizer::TokenKind::Operator;
                 comma.text = QStringView(commaText());
                 comma.position = callPosition;
@@ -865,22 +865,22 @@ UnifiedMacroEngine::ArenaBuilder UnifiedMacroEngine::buildFunctionReplacement(
 
     const int rawArgCount = varIndex >= 0 ? varIndex + 1 : args.size();
     struct ArgCache {
-        QVector<UnifiedToken> expanded;
+        QVector<PreprocessedToken> expanded;
         QStringView stringified;
         bool hasExpanded = false;
         bool hasStringified = false;
     };
     QVector<ArgCache> argCaches(rawArgCount);
-    const UnifiedReplacementList &repl = replacementEntriesFor(define);
+    const MacroReplacementList &repl = replacementEntriesFor(define);
     int varOptSkip = 0;
 
-    for (const UnifiedReplacementEntry &entry : repl) {
+    for (const MacroReplacementEntry &entry : repl) {
         switch (entry.kind) {
-        case UnifiedReplacementEntry::Kind::VarOptBegin:
+        case MacroReplacementEntry::Kind::VarOptBegin:
             if (varArgsEmpty)
                 ++varOptSkip;
             continue;
-        case UnifiedReplacementEntry::Kind::VarOptEnd:
+        case MacroReplacementEntry::Kind::VarOptEnd:
             if (varOptSkip > 0)
                 --varOptSkip;
             continue;
@@ -892,7 +892,7 @@ UnifiedMacroEngine::ArenaBuilder UnifiedMacroEngine::buildFunctionReplacement(
 
         const bool hasPrevOut = out.count > 0;
         const int outStart = out.count;
-        if (entry.kind == UnifiedReplacementEntry::Kind::Text) {
+        if (entry.kind == MacroReplacementEntry::Kind::Text) {
             mTokenArena.append(out, entry.token);
         } else {
             int argumentIndex = entry.argumentIndex;
@@ -900,7 +900,7 @@ UnifiedMacroEngine::ArenaBuilder UnifiedMacroEngine::buildFunctionReplacement(
                 argumentIndex = varIndex;
             const bool validArgument = argumentIndex >= 0
                     && argumentIndex < rawArgCount;
-            const QVector<UnifiedToken> *src = &collected;
+            const QVector<PreprocessedToken> *src = &collected;
             int from = 0, to = 0;
             if (validArgument) {
                 if (varIndex >= 0 && argumentIndex == varIndex) {
@@ -912,7 +912,7 @@ UnifiedMacroEngine::ArenaBuilder UnifiedMacroEngine::buildFunctionReplacement(
                 }
             }
             if (entry.stringize) {
-                UnifiedToken &dst = mTokenArena.emplace(out);
+                PreprocessedToken &dst = mTokenArena.emplace(out);
                 dst.kind = CppTokenizer::TokenKind::StringLiteral;
                 if (validArgument && argCaches[argumentIndex].hasStringified) {
                     dst.text = argCaches[argumentIndex].stringified;
@@ -935,9 +935,9 @@ UnifiedMacroEngine::ArenaBuilder UnifiedMacroEngine::buildFunctionReplacement(
                     argCaches[argumentIndex].hasExpanded = true;
                     mExpandingConditionArgument = previousArgumentExpansion;
                 }
-                const QVector<UnifiedToken> &ex = argCaches[argumentIndex].expanded;
+                const QVector<PreprocessedToken> &ex = argCaches[argumentIndex].expanded;
                 if (!ex.isEmpty()) {
-                    UnifiedToken &first = mTokenArena.append(out, ex.at(0));
+                    PreprocessedToken &first = mTokenArena.append(out, ex.at(0));
                     first.leadingSpace = entry.leadingSpace;
                     mTokenArena.appendRange(out, ex.constData() + 1, ex.size() - 1);
                 }
@@ -948,19 +948,19 @@ UnifiedMacroEngine::ArenaBuilder UnifiedMacroEngine::buildFunctionReplacement(
 
         if (entry.pasteBefore && hasPrevOut) {
             if (out.count == outStart) {
-                const UnifiedToken &lastTok = *mTokenArena.at(out, out.count - 1);
+                const PreprocessedToken &lastTok = *mTokenArena.at(out, out.count - 1);
                 if (isOperator(lastTok, QLatin1String(","))) {
                     --out.cur->count;
                     --out.count;
                 }
             } else if (varIndex >= 0 && entry.argumentIndex >= varIndex) {
-                UnifiedToken &first = *mTokenArena.at(out, outStart);
+                PreprocessedToken &first = *mTokenArena.at(out, outStart);
                 if (first.leadingSpace.isEmpty())
                     first.leadingSpace = QStringView(spaceText());
             } else {
-                UnifiedToken *prevTok = mTokenArena.at(out, outStart - 1);
-                UnifiedToken *curTok = mTokenArena.at(out, outStart);
-                UnifiedToken merged = mergeTokens(*prevTok, *curTok);
+                PreprocessedToken *prevTok = mTokenArena.at(out, outStart - 1);
+                PreprocessedToken *curTok = mTokenArena.at(out, outStart);
+                PreprocessedToken merged = mergeTokens(*prevTok, *curTok);
                 const int tailCount = out.count - outStart;
                 for (int i = 0; i < tailCount - 1; ++i)
                     *mTokenArena.at(out, outStart + i) = std::move(*mTokenArena.at(out, outStart + i + 1));
@@ -975,7 +975,7 @@ UnifiedMacroEngine::ArenaBuilder UnifiedMacroEngine::buildFunctionReplacement(
     int idx = 0;
     for (TokenBlock *blk = out.head; blk; blk = blk->next) {
         for (int j = 0; j < blk->count; ++j, ++idx) {
-            UnifiedToken &t = blk->items[j];
+            PreprocessedToken &t = blk->items[j];
             t.fileName = callFileName;
             if (idx == 0) {
                 t.position = callPosition;
@@ -989,42 +989,42 @@ UnifiedMacroEngine::ArenaBuilder UnifiedMacroEngine::buildFunctionReplacement(
     return out;
 }
 
-UnifiedToken UnifiedMacroEngine::mergeTokens(const UnifiedToken &first,
-                                             const UnifiedToken &second)
+PreprocessedToken MacroEngine::mergeTokens(const PreprocessedToken &first,
+                                             const PreprocessedToken &second)
 {
     QString merged;
     merged.reserve(first.text.size() + second.text.size());
     merged.append(first.text);
     merged.append(second.text);
     const QStringList lines{merged};
-    UnifiedSourceCursor cursor(*mPool, lines, QString());
+    SourceTokenCursor cursor(*mPool, lines, QString());
     CppTokenizer::TokenKind firstKind = CppTokenizer::TokenKind::FileEnd;
     QStringView firstText;
     bool hasFirst = false;
-    if (const UnifiedToken *t = cursor.nextToken()) {
+    if (const PreprocessedToken *t = cursor.nextToken()) {
         firstKind = t->kind;
         firstText = t->text;
         hasFirst = true;
     }
     const bool hasAfter = cursor.nextToken() != nullptr;
 
-    UnifiedToken token;
+    PreprocessedToken token;
     token.leadingSpace = first.leadingSpace;
     token.fileName = first.fileName;
     token.position = first.position;
     if (hasFirst && !hasAfter) {
         token.kind = firstKind;
-        token.text = mPool->storeSyntheticText(firstText);
+        token.text = mPool->copyText(firstText);
     } else {
         token.kind = CppTokenizer::TokenKind::Operator;
-        token.text = mPool->storeSyntheticText(merged);
+        token.text = mPool->copyText(merged);
     }
     if (token.kind == CppTokenizer::TokenKind::Identifier)
         token.identifierHash = hashIdentifierText(token.text);
     return token;
 }
 
-QStringView UnifiedMacroEngine::stringizeToArena(const QVector<UnifiedToken> &tokens, int from, int to) const
+QStringView MacroEngine::stringizeToArena(const QVector<PreprocessedToken> &tokens, int from, int to) const
 {
     qsizetype chars = 0;
     qsizetype escapes = 0;
@@ -1036,12 +1036,12 @@ QStringView UnifiedMacroEngine::stringizeToArena(const QVector<UnifiedToken> &to
         }
     };
     for (int i = from; i < to; ++i) {
-        const UnifiedToken &token = tokens.at(i);
+        const PreprocessedToken &token = tokens.at(i);
         countPiece(token.leadingSpace);
         countPiece(token.text);
     }
     const qsizetype total = 2 + chars + escapes;
-    QChar *dst = mPool->allocate(total);
+    QChar *dst = mPool->allocateChars(total);
     qsizetype at = 0;
     dst[at++] = QLatin1Char('"');
     auto writePiece = [&](QStringView piece) {
@@ -1052,7 +1052,7 @@ QStringView UnifiedMacroEngine::stringizeToArena(const QVector<UnifiedToken> &to
         }
     };
     for (int i = from; i < to; ++i) {
-        const UnifiedToken &token = tokens.at(i);
+        const PreprocessedToken &token = tokens.at(i);
         writePiece(token.leadingSpace);
         writePiece(token.text);
     }
@@ -1060,25 +1060,25 @@ QStringView UnifiedMacroEngine::stringizeToArena(const QVector<UnifiedToken> &to
     return QStringView(dst, total);
 }
 
-UnifiedToken UnifiedMacroEngine::makeNumberToken(bool one, QStringView leadingSpace)
+PreprocessedToken MacroEngine::makeNumberToken(bool one, QStringView leadingSpace)
 {
-    UnifiedToken token;
+    PreprocessedToken token;
     token.kind = CppTokenizer::TokenKind::IntegerLiteral;
     token.text = one ? QStringView(oneText()) : QStringView(zeroText());
     token.leadingSpace = leadingSpace;
     return token;
 }
 
-void UnifiedMacroEngine::handleDefined(QVector<UnifiedToken> &out,
+void MacroEngine::handleDefined(QVector<PreprocessedToken> &out,
                                        QStringView leadingSpace, int baseFrameDepth)
 {
-    const UnifiedToken *next = nextFromFrames(baseFrameDepth);
+    const PreprocessedToken *next = nextFromFrames(baseFrameDepth);
     QStringView name;
     quint32 nameHash = 0;
     bool ok = false;
     if (next != nullptr && isOperator(*next, QLatin1String("("))) {
-        const UnifiedToken *ident = nextFromFrames(baseFrameDepth);
-        const UnifiedToken *close = nextFromFrames(baseFrameDepth);
+        const PreprocessedToken *ident = nextFromFrames(baseFrameDepth);
+        const PreprocessedToken *close = nextFromFrames(baseFrameDepth);
         ok = ident != nullptr && close != nullptr
                 && ident->kind == CppTokenizer::TokenKind::Identifier
                 && isOperator(*close, QLatin1String(")"));
@@ -1095,25 +1095,25 @@ void UnifiedMacroEngine::handleDefined(QVector<UnifiedToken> &out,
 
     bool defined = false;
     if (ok) {
-        defined = UnifiedConditionEvaluator::isConditionOperatorSupported(mCompilerType, name)
+        defined = ConditionEvaluator::isConditionOperatorSupported(mCompilerType, name)
                 || lookupDefine(name, nameHash) != nullptr;
     }
     out.append(makeNumberToken(ok && defined, leadingSpace));
 }
 
-void UnifiedMacroEngine::handleHasInclude(QVector<UnifiedToken> &out,
+void MacroEngine::handleHasInclude(QVector<PreprocessedToken> &out,
                                           QStringView leadingSpace, bool includeNext, int baseFrameDepth)
 {
-    const UnifiedToken *next = nextFromFrames(baseFrameDepth);
+    const PreprocessedToken *next = nextFromFrames(baseFrameDepth);
     if (next == nullptr || !isOperator(*next, QLatin1String("("))) {
         out.append(makeNumberToken(false, leadingSpace));
         return;
     }
-    QVector<UnifiedToken> args;
+    QVector<PreprocessedToken> args;
     int depth = 1;
     bool ok = false;
     while (true) {
-        const UnifiedToken *token = nextFromFrames(baseFrameDepth);
+        const PreprocessedToken *token = nextFromFrames(baseFrameDepth);
         if (token == nullptr)
             break;
         if (token->kind == CppTokenizer::TokenKind::Operator) {
@@ -1135,19 +1135,19 @@ void UnifiedMacroEngine::handleHasInclude(QVector<UnifiedToken> &out,
     out.append(makeNumberToken(found, leadingSpace));
 }
 
-void UnifiedMacroEngine::handleHasBuiltin(QVector<UnifiedToken> &out,
+void MacroEngine::handleHasBuiltin(QVector<PreprocessedToken> &out,
                                           QStringView leadingSpace, int baseFrameDepth)
 {
-    const UnifiedToken *next = nextFromFrames(baseFrameDepth);
+    const PreprocessedToken *next = nextFromFrames(baseFrameDepth);
     if (next == nullptr || !isOperator(*next, QLatin1String("("))) {
         out.append(makeNumberToken(false, leadingSpace));
         return;
     }
-    QVector<UnifiedToken> args;
+    QVector<PreprocessedToken> args;
     int depth = 1;
     bool ok = false;
     while (true) {
-        const UnifiedToken *token = nextFromFrames(baseFrameDepth);
+        const PreprocessedToken *token = nextFromFrames(baseFrameDepth);
         if (token == nullptr)
             break;
         if (token->kind == CppTokenizer::TokenKind::Operator) {
@@ -1164,25 +1164,25 @@ void UnifiedMacroEngine::handleHasBuiltin(QVector<UnifiedToken> &out,
         args.append(*token);
     }
     QString name;
-    for (const UnifiedToken &t : args)
+    for (const PreprocessedToken &t : args)
         name += t.text;
     name = name.trimmed();
     const bool supported = ok
-            && UnifiedConditionEvaluator::isBuiltinSupportedInHasBuiltin(mCompilerType, name);
+            && ConditionEvaluator::isBuiltinSupportedInHasBuiltin(mCompilerType, name);
     out.append(makeNumberToken(supported, leadingSpace));
 }
 
-void UnifiedMacroEngine::skipFunctionAndEmitZero(QVector<UnifiedToken> &out,
+void MacroEngine::skipFunctionAndEmitZero(QVector<PreprocessedToken> &out,
                                                      QStringView leadingSpace, int baseFrameDepth)
 {
-    const UnifiedToken *next = nextFromFrames(baseFrameDepth);
+    const PreprocessedToken *next = nextFromFrames(baseFrameDepth);
     if (next == nullptr || !isOperator(*next, QLatin1String("("))) {
         out.append(makeNumberToken(false, leadingSpace));
         return;
     }
     int depth = 1;
     while (depth > 0) {
-        const UnifiedToken *token = nextFromFrames(baseFrameDepth);
+        const PreprocessedToken *token = nextFromFrames(baseFrameDepth);
         if (token == nullptr)
             break;
         if (token->kind == CppTokenizer::TokenKind::Operator) {
@@ -1195,8 +1195,8 @@ void UnifiedMacroEngine::skipFunctionAndEmitZero(QVector<UnifiedToken> &out,
     out.append(makeNumberToken(false, leadingSpace));
 }
 
-UnifiedConditionTokenCursor::UnifiedConditionTokenCursor(UnifiedMacroEngine &engine,
-                                                         QVector<UnifiedToken> input)
+ConditionTokenCursor::ConditionTokenCursor(MacroEngine &engine,
+                                                         QVector<PreprocessedToken> input)
     : mEngine(&engine), mBaseFrameDepth(engine.mFrames.size()),
       mSavedConditionMode(engine.mConditionMode),
       mInputTokens(std::move(input))
@@ -1205,7 +1205,7 @@ UnifiedConditionTokenCursor::UnifiedConditionTokenCursor(UnifiedMacroEngine &eng
     mEngine->pushRefFrame(mInputTokens, true, false, nullptr);
 }
 
-UnifiedConditionTokenCursor::~UnifiedConditionTokenCursor()
+ConditionTokenCursor::~ConditionTokenCursor()
 {
     mEngine->popFramesTo(mBaseFrameDepth);
     mEngine->mConditionMode = mSavedConditionMode;
@@ -1213,20 +1213,20 @@ UnifiedConditionTokenCursor::~UnifiedConditionTokenCursor()
         mEngine->mTokenArena.reset();
 }
 
-void UnifiedConditionTokenCursor::ensureTokenBuffered() const
+void ConditionTokenCursor::ensureTokenBuffered() const
 {
     while (mOutPos >= mOut.size() && mEngine->mFrames.size() > mBaseFrameDepth) {
         mOut.clear();
         mOutPos = 0;
         bool itemFromMacro = false;
-        const UnifiedToken *item = mEngine->nextFromFrames(mBaseFrameDepth, nullptr, &itemFromMacro);
+        const PreprocessedToken *item = mEngine->nextFromFrames(mBaseFrameDepth, nullptr, &itemFromMacro);
         if (!item)
             break;
         mEngine->expandOrEmitToken(*item, mOut, mPendingWs, mBaseFrameDepth, itemFromMacro);
     }
 }
 
-const UnifiedToken *UnifiedConditionTokenCursor::next()
+const PreprocessedToken *ConditionTokenCursor::next()
 {
     ensureTokenBuffered();
     if (mOutPos >= mOut.size())
@@ -1234,22 +1234,22 @@ const UnifiedToken *UnifiedConditionTokenCursor::next()
     return &mOut[mOutPos++];
 }
 
-bool UnifiedConditionTokenCursor::atEnd() const
+bool ConditionTokenCursor::atEnd() const
 {
     ensureTokenBuffered();
     return mOutPos >= mOut.size();
 }
 
 #ifdef REDPANDA_PARSER_TEST
-void UnifiedMacroEngine::resetCountersForTest()
+void MacroEngine::resetCountersForTest()
 {
     sArgumentPreExpansionCount = 0;
     sMacroExpansionCount = 0;
     sMacroLookupCount = 0;
     sMacroLookupKeyStringAllocations = 0;
 }
-int UnifiedMacroEngine::argumentPreExpansionCountForTest() { return sArgumentPreExpansionCount; }
-int UnifiedMacroEngine::macroExpansionCountForTest() { return sMacroExpansionCount; }
-int UnifiedMacroEngine::macroLookupCountForTest() { return sMacroLookupCount; }
-int UnifiedMacroEngine::macroLookupKeyStringAllocationsForTest() { return sMacroLookupKeyStringAllocations; }
+int MacroEngine::argumentPreExpansionCountForTest() { return sArgumentPreExpansionCount; }
+int MacroEngine::macroExpansionCountForTest() { return sMacroExpansionCount; }
+int MacroEngine::macroLookupCountForTest() { return sMacroLookupCount; }
+int MacroEngine::macroLookupKeyStringAllocationsForTest() { return sMacroLookupKeyStringAllocations; }
 #endif

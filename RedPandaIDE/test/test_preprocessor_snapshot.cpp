@@ -8,8 +8,8 @@
 
 #include "preprocessor_snapshot.h"
 #include "src/parser/cpppreprocessor.h"
-#include "src/parser/unifiedsourcecursor.h"
-#include "src/parser/unifiedtoken.h"
+#include "src/parser/sourcetokencursor.h"
+#include "src/parser/preprocessedtoken.h"
 
 using namespace PreprocessorTest;
 
@@ -33,7 +33,7 @@ TokenItem makeItem(CppTokenizer::TokenKind kind, const QString &text,
     return item;
 }
 
-void pairTokens(QVector<UnifiedToken> &tokens)
+void pairTokens(QVector<PreprocessedToken> &tokens)
 {
     QVector<int> braces, brackets, parens;
     for (int i = 0; i < tokens.size(); ++i) {
@@ -68,13 +68,13 @@ void pairTokens(QVector<UnifiedToken> &tokens)
 PreprocessSnapshot TestPreprocessorSnapshot::snapshotFromSourceLines(
         const QStringList &lines)
 {
-    SourceManager pool;
-    UnifiedSourceCursor cursor(pool, lines, QString());
-    QVector<UnifiedToken> tokens;
-    while (const UnifiedToken *t = cursor.nextToken())
+    TokenTextArena pool;
+    SourceTokenCursor cursor(pool, lines, QString());
+    QVector<PreprocessedToken> tokens;
+    while (const PreprocessedToken *t = cursor.nextToken())
         tokens.append(*t);
     pairTokens(tokens);
-    return fromUnifiedBatch(tokens);
+    return snapshotFromTokens(tokens);
 }
 
 PreprocessSnapshot TestPreprocessorSnapshot::snapshotFromVirtualFiles(
@@ -100,7 +100,7 @@ PreprocessSnapshot TestPreprocessorSnapshot::snapshotFromVirtualFiles(
     const bool ok = p.preprocess(s, rootPath);
     if (ok)
         mLastRootPath = rootPath;
-    return ok ? fromUnifiedBatch(s.tokens) : PreprocessSnapshot();
+    return ok ? snapshotFromTokens(s.tokens) : PreprocessSnapshot();
 }
 
 void TestPreprocessorSnapshot::test_simple_code_handwritten()
@@ -237,14 +237,14 @@ void TestPreprocessorSnapshot::test_attribute_and_extension_filtering()
     CppPreprocessor pp;
     CppPreprocessor::Session s;
     QVERIFY(pp.preprocess(s, path));
-    QVector<UnifiedToken> codeTokens;
-    for (const UnifiedToken &t : s.tokens) {
+    QVector<PreprocessedToken> codeTokens;
+    for (const PreprocessedToken &t : s.tokens) {
         if (t.kind != CppTokenizer::TokenKind::FileBoundary
                 && t.kind != CppTokenizer::TokenKind::Preprocessor)
             codeTokens.append(t);
     }
     pairTokens(codeTokens);
-    const TokenSnapshot actual = fromUnifiedBatch(codeTokens).tokens;
+    const TokenSnapshot actual = snapshotFromTokens(codeTokens).tokens;
     QCOMPARE(codeTokenTexts(actual), QStringList({
         "int", "value", ";", "inline", "int", "f", "(", ")", ";",
         "int", "a", ";", "typedef", "int", "T", ";", "int", "p", ";"
@@ -290,16 +290,16 @@ void TestPreprocessorSnapshot::test_sequence_queries()
     QCOMPARE(countWholeLineTokens(crossDirective, {"int", "a", ";"}), 0);
 }
 
-void TestPreprocessorSnapshot::test_unified_and_reference_equivalence()
+void TestPreprocessorSnapshot::test_snapshot_matches_reference_tokens()
 {
     const QList<QStringList> cases{
         {"const char* s = R\"(a // not a comment)\";", "auto x = std::vector<std::vector<int>>();"},
         {"template <typename T> struct S;", "template <typename T> struct S<T*> { void f() {} };"}
     };
     for (const QStringList &lines : cases) {
-        const TokenSnapshot unified = toContractView(snapshotFromSourceLines(lines).tokens);
+        const TokenSnapshot actual = toContractView(snapshotFromSourceLines(lines).tokens);
         const TokenSnapshot ref = toContractView(referenceTokenize(lines));
-        const QString diff = compareTokenSnapshots(unified, ref);
+        const QString diff = compareTokenSnapshots(actual, ref);
         QVERIFY2(diff.isEmpty(), qPrintable(diff));
     }
     QCOMPARE(codeTokenTexts(snapshotFromSourceLines({"/* none */", "    ", "\tint\tx;", ""}).tokens),
@@ -354,7 +354,7 @@ void TestPreprocessorSnapshot::test_compare_detects_mutations()
     QVERIFY(compareTokenSnapshots(more, base).contains(QStringLiteral("token count mismatch")));
 }
 
-void TestPreprocessorSnapshot::test_unified_contract_view()
+void TestPreprocessorSnapshot::test_snapshot_contract_view()
 {
     const PreprocessSnapshot raw = snapshotFromVirtualFiles({
         {"root.cpp", {"  int\tx  ", "#include \"h.h\"", "int after;"}},
@@ -401,9 +401,9 @@ void TestPreprocessorSnapshot::test_unified_contract_view()
     QVERIFY(!compareTokenSnapshots(mutated, view.tokens).isEmpty());
 }
 
-void TestPreprocessorSnapshot::test_from_unified_batch_layout()
+void TestPreprocessorSnapshot::test_snapshot_from_tokens_layout()
 {
-    const QString path = QStringLiteral("/virtual/unified_snap_main.cpp");
+    const QString path = QStringLiteral("/virtual/token_snap_main.cpp");
     CppPreprocessor p;
     p.setOnGetFileStream([](const QString &, QStringList &out, int &v) {
         out = QStringList{
@@ -419,7 +419,7 @@ void TestPreprocessorSnapshot::test_from_unified_batch_layout()
     QVERIFY(batch_ok);
     const int bufferSizeBefore = s.tokens.size();
 
-    const PreprocessSnapshot snap = fromUnifiedBatch(s.tokens);
+    const PreprocessSnapshot snap = snapshotFromTokens(s.tokens);
     QCOMPARE(snap.tokens.size(), bufferSizeBefore);
 
     bool foundMultiLineRaw = false;

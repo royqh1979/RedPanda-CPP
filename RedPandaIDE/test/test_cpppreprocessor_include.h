@@ -98,7 +98,7 @@ private:
     // Absolute path of resources/preprocessor/<name>
     static QString scenarioPath(const QString& name);
     // Result lines with the scenario dir replaced by "<DIR>"
-    static PreprocessorTest::TokenSnapshot runUnifiedTokens(CppPreprocessor &p, CppPreprocessor::Session &session, const QString &fileName);
+    static PreprocessorTest::TokenSnapshot runPreprocessTokens(CppPreprocessor &p, CppPreprocessor::Session &session, const QString &fileName);
     static PreprocessorTest::TokenSnapshot normalizedTokens(const PreprocessorTest::TokenSnapshot &tokens, const QString &scenarioDir);
     static QStringList readGolden(const QString& fileName);
     // Preprocess <dir>/<mainFile> and return the normalized result lines.

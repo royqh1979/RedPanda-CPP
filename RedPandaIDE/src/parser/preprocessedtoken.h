@@ -14,8 +14,8 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-#ifndef UNIFIEDTOKEN_H
-#define UNIFIEDTOKEN_H
+#ifndef PREPROCESSEDTOKEN_H
+#define PREPROCESSEDTOKEN_H
 
 #include <QString>
 #include <QStringView>
@@ -28,7 +28,7 @@ inline quint32 hashIdentifierText(QStringView view)
     return static_cast<quint32>(qHashBits(view.data(), static_cast<size_t>(view.size()) * sizeof(QChar)));
 }
 
-struct UnifiedToken {
+struct PreprocessedToken {
     CppTokenizer::TokenKind kind = CppTokenizer::TokenKind::Operator;
     QStringView text;
     QString fileName;
@@ -40,38 +40,38 @@ struct UnifiedToken {
     quint32 identifierHash = 0;
 };
 
-struct UnifiedTokenCheckpoint {
+struct TokenCheckpoint {
     int index = -1;
     int gtHalfConsumed = 0;
 };
 
-struct UnifiedTokenRange {
-    UnifiedTokenCheckpoint start;
-    UnifiedTokenCheckpoint end;
+struct TokenCheckpointRange {
+    TokenCheckpoint start;
+    TokenCheckpoint end;
 
     bool isValid() const;
 };
 
-struct UnifiedReplacementEntry {
+struct MacroReplacementEntry {
     enum class Kind { Text, Argument, VarOptBegin, VarOptEnd };
     Kind kind = Kind::Text;
-    UnifiedToken token;
+    PreprocessedToken token;
     int argumentIndex = -1;
     bool stringize = false;
     bool pasteBefore = false;
     bool pasteAfter = false;
     QStringView leadingSpace;
 };
-using UnifiedReplacementList = QVector<UnifiedReplacementEntry>;
+using MacroReplacementList = QVector<MacroReplacementEntry>;
 
 
-class UnifiedTokenCursor
+class TokenCursor
 {
 public:
-    using Checkpoint = UnifiedTokenCheckpoint;
+    using Checkpoint = TokenCheckpoint;
     enum class MatchScope { SameFile, FileEnd, CrossFile, Unmatched };
 
-    explicit UnifiedTokenCursor(const QVector<UnifiedToken> &tokens);
+    explicit TokenCursor(const QVector<PreprocessedToken> &tokens);
     bool atEnd() const
     {
         return mIndex > mEndIndex
@@ -79,9 +79,9 @@ public:
     }
     int index() const { return mIndex; }
     int gtHalfConsumed() const { return mGtHalfConsumed; }
-    UnifiedTokenCursor subCursor(Checkpoint start, Checkpoint end) const;
-    const UnifiedToken &current() const { return (mIndex < 0 || atEnd()) ? fileEndToken() : mTokens->at(mIndex); }
-    const UnifiedToken &peek(int offset = 1) const
+    TokenCursor subCursor(Checkpoint start, Checkpoint end) const;
+    const PreprocessedToken &current() const { return (mIndex < 0 || atEnd()) ? fileEndToken() : mTokens->at(mIndex); }
+    const PreprocessedToken &peek(int offset = 1) const
     {
         const int target = mIndex + offset;
         return (target < 0 || target >= mEndIndex) ? fileEndToken() : mTokens->at(target);
@@ -108,10 +108,10 @@ public:
     void advanceToFileEnd();
 
 private:
-    static const UnifiedToken &fileEndToken()
+    static const PreprocessedToken &fileEndToken()
     {
-        static const UnifiedToken sFileEnd = []() {
-            UnifiedToken token;
+        static const PreprocessedToken sFileEnd = []() {
+            PreprocessedToken token;
             token.kind = CppTokenizer::TokenKind::FileEnd;
             return token;
         }();
@@ -129,19 +129,19 @@ private:
         return true;
     }
 
-    const QVector<UnifiedToken> *mTokens;
+    const QVector<PreprocessedToken> *mTokens;
     int mIndex = 0;
     int mGtHalfConsumed = 0;
     int mEndIndex = 0;
     int mEndGtHalfConsumed = 0;
 };
 
-inline QVector<UnifiedToken> toUnifiedTokenViews(const CppTokenizer::TokenList &tokens)
+inline QVector<PreprocessedToken> toTokenList(const CppTokenizer::TokenList &tokens)
 {
-    QVector<UnifiedToken> result;
+    QVector<PreprocessedToken> result;
     result.reserve(tokens.size());
     for (const CppTokenizer::Token &t : tokens) {
-        UnifiedToken u;
+        PreprocessedToken u;
         u.kind = t.kind;
         u.text = QStringView(t.text);
         u.fileName = t.fileName;
@@ -152,4 +152,4 @@ inline QVector<UnifiedToken> toUnifiedTokenViews(const CppTokenizer::TokenList &
     return result;
 }
 
-#endif // UNIFIEDTOKEN_H
+#endif // PREPROCESSEDTOKEN_H

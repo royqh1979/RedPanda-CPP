@@ -14,8 +14,8 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-#ifndef UNIFIEDDIRECTIVEENGINE_H
-#define UNIFIEDDIRECTIVEENGINE_H
+#ifndef DIRECTIVEENGINE_H
+#define DIRECTIVEENGINE_H
 
 #include <memory>
 #include <vector>
@@ -26,8 +26,8 @@
 #include <QVector>
 
 #include "cpppreprocessor.h"
-#include "unifiedmacroengine.h"
-#include "unifiedsourcecursor.h"
+#include "macroengine.h"
+#include "sourcetokencursor.h"
 
 struct IncludeHeaderName {
     QString fileName;
@@ -35,23 +35,23 @@ struct IncludeHeaderName {
 };
 
 std::optional<IncludeHeaderName> readHeaderNameOperand(
-        const QVector<UnifiedToken> &operand);
+        const QVector<PreprocessedToken> &operand);
 
-class UnifiedDirectiveEngine
+class DirectiveEngine
 {
 public:
-    UnifiedDirectiveEngine(CppPreprocessor &owner,
+    DirectiveEngine(CppPreprocessor &owner,
                            CppPreprocessor::Session &session);
-    ~UnifiedDirectiveEngine();
-    UnifiedDirectiveEngine(const UnifiedDirectiveEngine &) = delete;
-    UnifiedDirectiveEngine &operator=(const UnifiedDirectiveEngine &) = delete;
+    ~DirectiveEngine();
+    DirectiveEngine(const DirectiveEngine &) = delete;
+    DirectiveEngine &operator=(const DirectiveEngine &) = delete;
 
     void run();
 
 private:
     struct FileFrame {
         PParsedFile parsedFile;
-        std::unique_ptr<UnifiedSourceCursor> cursor;
+        std::unique_ptr<SourceTokenCursor> cursor;
         int attrSpanStartIndex = -1;
         int attrFilterDepth = 0;
         QChar attrOpenChar;
@@ -69,35 +69,35 @@ private:
     void closeCurrentFileFrame();
 
 
-    bool isDirectiveStart(const UnifiedToken &token) const;
-    void processDirective(UnifiedToken directiveHead, int directiveLogicalLine);
+    bool isDirectiveStart(const PreprocessedToken &token) const;
+    void processDirective(PreprocessedToken directiveHead, int directiveLogicalLine);
     void emitActiveCodeSegment();
     void skipInactiveBranchSegment();
-    void emitCodeChunk(QVector<UnifiedToken> &chunk);
-    void processDefineDirective(const QVector<UnifiedToken> &operands, const UnifiedToken &directiveHead);
-    void processUndefDirective(const QVector<UnifiedToken> &operands, const UnifiedToken &directiveHead);
-    void processIncludeDirective(const QVector<UnifiedToken> &operands, bool fromNext, int directiveLogicalLine);
+    void emitCodeChunk(QVector<PreprocessedToken> &chunk);
+    void processDefineDirective(const QVector<PreprocessedToken> &operands, const PreprocessedToken &directiveHead);
+    void processUndefDirective(const QVector<PreprocessedToken> &operands, const PreprocessedToken &directiveHead);
+    void processIncludeDirective(const QVector<PreprocessedToken> &operands, bool fromNext, int directiveLogicalLine);
 
-    bool evaluateCondition(const QVector<UnifiedToken> &operands);
+    bool evaluateCondition(const QVector<PreprocessedToken> &operands);
     QString resolveHeaderPath(const IncludeHeaderName &header, bool fromNext,
                               const QString &relativeTo) const;
     void appendBoundaryToken(const QString &targetFileName,
                              int targetLine);
-    int appendToken(const UnifiedToken &token);
-    void appendCodeTokenFiltered(const UnifiedToken &token);
-    int appendTokenAfterAttrFilter(const UnifiedToken &token);
+    int appendToken(const PreprocessedToken &token);
+    void appendCodeTokenFiltered(const PreprocessedToken &token);
+    int appendTokenAfterAttrFilter(const PreprocessedToken &token);
     void rollbackUnclosedAttrFilter(FileFrame &fs);
     void finishTokenPairing();
 
     CppPreprocessor &mOwner;
     CppPreprocessor::Session &mSession;
-    UnifiedMacroEngine mMacroEngine;
+    MacroEngine mMacroEngine;
     std::vector<std::unique_ptr<FileFrame>> mFileFrames;
     QVector<int> mUnmatchedBraces;
     QVector<int> mUnmatchedBrackets;
     QVector<int> mUnmatchedParentheses;
     QVector<int> mBoundaryIndices;
-    QVector<UnifiedToken> mDirectiveOperands;
+    QVector<PreprocessedToken> mDirectiveOperands;
 };
 
-#endif // UNIFIEDDIRECTIVEENGINE_H
+#endif // DIRECTIVEENGINE_H

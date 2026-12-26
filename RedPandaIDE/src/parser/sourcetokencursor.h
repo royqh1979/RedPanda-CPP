@@ -14,8 +14,8 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-#ifndef UNIFIEDSOURCECURSOR_H
-#define UNIFIEDSOURCECURSOR_H
+#ifndef SOURCETOKENCURSOR_H
+#define SOURCETOKENCURSOR_H
 
 #include <functional>
 #include <optional>
@@ -24,23 +24,23 @@
 #include <QString>
 #include <QStringView>
 
-#include "unifiedsourcemanager.h"
-#include "unifiedtoken.h"
+#include "tokentextarena.h"
+#include "preprocessedtoken.h"
 
 
-class UnifiedSourceCursor
+class SourceTokenCursor
 {
 public:
     using StopRequestedHandler = std::function<bool()>;
 
-    UnifiedSourceCursor(SourceManager &syntheticTexts, const QStringList &lines, const QString &fileName,
+    SourceTokenCursor(TokenTextArena &textArena, const QStringList &lines, const QString &fileName,
                         SourcePosition start = SourcePosition{0, 0},
                         StopRequestedHandler stopRequested = {}, bool mergeDirectiveHeadTokens = false);
-    UnifiedSourceCursor(const UnifiedSourceCursor &) = delete;
-    UnifiedSourceCursor &operator=(const UnifiedSourceCursor &) = delete;
+    SourceTokenCursor(const SourceTokenCursor &) = delete;
+    SourceTokenCursor &operator=(const SourceTokenCursor &) = delete;
 
-    const UnifiedToken *nextToken();
-    const UnifiedToken *peekToken();
+    const PreprocessedToken *nextToken();
+    const PreprocessedToken *peekToken();
     bool skipToBranchDirective();
     void skipRestOfLogicalLine(int logicalLine);
     SourcePosition physicalPosition() const;
@@ -89,7 +89,7 @@ private:
     bool finishToken(CppTokenizer::TokenKind kind, const QStringView &text,
                      const TokenStart &ts);
 
-    SourceManager *mSources;
+    TokenTextArena *mTextArena;
     const QStringList *mLines;
     QString mFileName;
     StopRequestedHandler mStopRequested;
@@ -108,8 +108,8 @@ private:
     int mPendingSpaceViewLine = -1;
     int mPendingSpaceViewStart = 0;
     int mPendingSpaceViewLength = 0;
-    UnifiedToken mCurrentToken;
+    PreprocessedToken mCurrentToken;
     bool mHasPeeked = false;
 };
 
-#endif // UNIFIEDSOURCECURSOR_H
+#endif // SOURCETOKENCURSOR_H

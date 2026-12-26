@@ -6,7 +6,7 @@
 #include <QVector>
 #include "src/parser/cpptokenizer.h"
 
-struct UnifiedToken;
+struct PreprocessedToken;
 
 namespace PreprocessorTest {
 
@@ -41,7 +41,7 @@ struct PreprocessSnapshot {
     bool operator!=(const PreprocessSnapshot &other) const { return !(*this == other); }
 };
 
-PreprocessSnapshot fromUnifiedBatch(const QVector<UnifiedToken> &tokens);
+PreprocessSnapshot snapshotFromTokens(const QVector<PreprocessedToken> &tokens);
 PreprocessSnapshot toContractView(const PreprocessSnapshot &snapshot);
 TokenSnapshot toContractView(const TokenSnapshot &tokens);
 TokenSnapshot referenceTokenize(const QStringList &resultLines);

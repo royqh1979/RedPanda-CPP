@@ -15,8 +15,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "cpppreprocessor.h"
-#include "unifiedmacroengine.h"
-#include "unifieddirectiveengine.h"
+#include "macroengine.h"
+#include "directiveengine.h"
 
 #include <QFile>
 #include <QFileInfo>
@@ -314,7 +314,7 @@ void CppPreprocessor::registerMacroDefine(Session *session, const QString &fileN
         }
         session->macroIndex.insert(define->name, define);
     }
-    UnifiedMacroEngine::compileReplacementList(define);
+    MacroEngine::compileReplacementList(define);
 }
 
 void CppPreprocessor::splitDefineLine(const QString &input, QString &name, QString &args, QString &value)
@@ -429,7 +429,7 @@ void CppPreprocessor::runPreprocessPasses(Session &session, const QString &fileN
         else
             removeReplayRecord(fileName);
         openInclude(session, fileName);
-        UnifiedDirectiveEngine engine(*this, session);
+        DirectiveEngine engine(*this, session);
         engine.run();
 
         if (!session.restartRequested && !stopRequested()) {

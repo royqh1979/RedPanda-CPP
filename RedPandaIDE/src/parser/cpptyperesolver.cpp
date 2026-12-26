@@ -17,7 +17,7 @@
 #include "cpptyperesolver.h"
 #include "cppdeclarationparser.h"
 #include "cpptokencursor.h"
-#include "unifiedtoken.h"
+#include "preprocessedtoken.h"
 #include "cppexpressionevaluator.h"
 #include <qsynedit/cppidentifier.h>
 
@@ -3025,8 +3025,8 @@ TypeInfo CppTypeResolver::parseTypeText(const QString &text, EvaluationContext &
     traceTokenizeOrigin("parseTypeText");
     CppTokenizer tokenizer;
     tokenizer.tokenize({text});
-    QVector<UnifiedToken> unifiedViews = toUnifiedTokenViews(tokenizer.tokens());
-    UnifiedTokenCursor cursor(unifiedViews);
+    QVector<PreprocessedToken> tokenViews = toTokenList(tokenizer.tokens());
+    TokenCursor cursor(tokenViews);
     CppDeclarationParser parser(cursor);
     DeclSpecifierInfo specifiers;
     if (!parser.parseDeclSpecifierSeq(specifiers))

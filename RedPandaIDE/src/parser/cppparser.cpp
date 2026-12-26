@@ -109,7 +109,7 @@ void CppParser::internalParse(const QString &fileName)
     if (fileName.isEmpty() || shouldStopParsing())
         return;
 #ifdef REDPANDA_PARSER_TEST
-    mUnifiedSessionForTest.reset();
+    mPreprocessSessionForTest.reset();
 #endif
     QElapsedTimer timer;
     timer.start();
@@ -124,9 +124,9 @@ void CppParser::internalParse(const QString &fileName)
                             session.processedFiles, session.replayedFiles);
 
 #ifdef REDPANDA_PARSER_TEST
-    mUnifiedSessionForTest = sessionHolder;
+    mPreprocessSessionForTest = sessionHolder;
 #endif
-    UnifiedTokenCursor cursor(session.tokens);
+    TokenCursor cursor(session.tokens);
     CppStatementBuilder builder(*mStatementList, session.tokens, doParsingOptions());
     const QHash<QString, QStringList> &ancestors = session.boundaryAncestors;
     collectPreprocessorStatements(session.tokens, ancestors);
@@ -143,7 +143,7 @@ void CppParser::internalParse(const QString &fileName)
     while (!cursor.atEnd()) {
         if (shouldStopParsing())
             return;
-        const UnifiedToken &token = cursor.current();
+        const PreprocessedToken &token = cursor.current();
         if (token.kind == CppTokenizer::TokenKind::FileBoundary) {
             declarationFileTimes[currentFile] += declarationFileTimer.restart();
             currentFile = token.fileName;
@@ -198,13 +198,13 @@ void CppParser::internalParse(const QString &fileName)
 }
 
 void CppParser::collectPreprocessorStatements(
-        const QVector<UnifiedToken> &tokens,
+        const QVector<PreprocessedToken> &tokens,
         const QHash<QString, QStringList> &boundaryAncestors)
 {
     QHash<QString, int> occurrences;
     QString currentFile;
     QString currentAncestor;
-    for (const UnifiedToken &token : tokens) {
+    for (const PreprocessedToken &token : tokens) {
         if (shouldStopParsing())
             return;
         if (token.kind == CppTokenizer::TokenKind::FileBoundary) {
@@ -252,7 +252,7 @@ void CppParser::clearAnalysisResults()
     mActiveContextFilename.clear();
     internalParseHardDefines();
 #ifdef REDPANDA_PARSER_TEST
-    mUnifiedSessionForTest.reset();
+    mPreprocessSessionForTest.reset();
 #endif
 }
 
@@ -1635,8 +1635,8 @@ TypeInfo CppParser::parseTypeInfo(const QString &text) const
         return {};
     CppTokenizer tokenizer;
     tokenizer.tokenize({text + " __value;"});
-    QVector<UnifiedToken> unifiedViews = toUnifiedTokenViews(tokenizer.tokens());
-    UnifiedTokenCursor cursor(unifiedViews);
+    QVector<PreprocessedToken> tokenViews = toTokenList(tokenizer.tokens());
+    TokenCursor cursor(tokenViews);
     CppDeclarationParser parser(cursor);
     DeclarationInfo declaration;
     if (!parser.parseSimpleDeclaration(declaration) || declaration.declarators.isEmpty())

@@ -14,11 +14,11 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-#include "unifiedconditionevaluator.h"
+#include "conditionevaluator.h"
 
 #include <QSet>
 
-bool UnifiedConditionEvaluator::isConditionOperatorSupported(CppCompilerType type, QStringView name)
+bool ConditionEvaluator::isConditionOperatorSupported(CppCompilerType type, QStringView name)
 {
     const bool clang = type == CppCompilerType::Clang;
     const bool gcc = type == CppCompilerType::GCC;
@@ -30,7 +30,7 @@ bool UnifiedConditionEvaluator::isConditionOperatorSupported(CppCompilerType typ
     return false;
 }
 
-bool UnifiedConditionEvaluator::isBuiltinSupportedInHasBuiltin(CppCompilerType type, QStringView name)
+bool ConditionEvaluator::isBuiltinSupportedInHasBuiltin(CppCompilerType type, QStringView name)
 {
     static const char *const clangSupported[] = {
         "__is_array", "__is_trivially_destructible", "__is_trivially_constructible",
@@ -56,24 +56,24 @@ bool UnifiedConditionEvaluator::isBuiltinSupportedInHasBuiltin(CppCompilerType t
     return false;
 }
 
-UnifiedConditionEvaluator::UnifiedConditionEvaluator(UnifiedConditionTokenCursor &input)
+ConditionEvaluator::ConditionEvaluator(ConditionTokenCursor &input)
     : mInput(&input)
 {
 }
 
-bool UnifiedConditionEvaluator::evaluate(qlonglong &result)
+bool ConditionEvaluator::evaluate(qlonglong &result)
 {
     return parseExpression(result, true) && atEnd();
 }
 
-bool UnifiedConditionEvaluator::atEnd() const
+bool ConditionEvaluator::atEnd() const
 {
     if (mPeekedToken != nullptr)
         return false;
     return mInput->atEnd();
 }
 
-bool UnifiedConditionEvaluator::peekToken()
+bool ConditionEvaluator::peekToken()
 {
     if (mPeekedToken != nullptr)
         return true;
@@ -81,7 +81,7 @@ bool UnifiedConditionEvaluator::peekToken()
     return mPeekedToken != nullptr;
 }
 
-bool UnifiedConditionEvaluator::parseIntegerValue(QStringView text, qlonglong &result)
+bool ConditionEvaluator::parseIntegerValue(QStringView text, qlonglong &result)
 {
     qsizetype end = text.size();
     for (int suffix = 0; suffix < 3 && end > 0; ++suffix) {
@@ -123,7 +123,7 @@ bool UnifiedConditionEvaluator::parseIntegerValue(QStringView text, qlonglong &r
     return true;
 }
 
-bool UnifiedConditionEvaluator::parseCharLiteralValue(QStringView text, qlonglong &result)
+bool ConditionEvaluator::parseCharLiteralValue(QStringView text, qlonglong &result)
     {
         int pos = 1;
         if (pos >= text.length())
@@ -155,14 +155,14 @@ bool UnifiedConditionEvaluator::parseCharLiteralValue(QStringView text, qlonglon
         return pos + 1 == text.length() && text[pos] == '\'';
     }
 
-bool UnifiedConditionEvaluator::parsePrimary(qlonglong &result, bool evaluate)
+bool ConditionEvaluator::parsePrimary(qlonglong &result, bool evaluate)
     {
         if (consumeSpelling("(")) {
             return parseExpression(result, evaluate) && consumeSpelling(")");
         }
         if (!peekToken())
             return false;
-        const UnifiedToken *token = mPeekedToken;
+        const PreprocessedToken *token = mPeekedToken;
         mPeekedToken = nullptr;
         if (token->kind == CppTokenizer::TokenKind::IntegerLiteral)
             return parseIntegerValue(token->text, result);
@@ -171,7 +171,7 @@ bool UnifiedConditionEvaluator::parsePrimary(qlonglong &result, bool evaluate)
         return false;
     }
 
-bool UnifiedConditionEvaluator::parseUnary(qlonglong &result, bool evaluate)
+bool ConditionEvaluator::parseUnary(qlonglong &result, bool evaluate)
     {
         if (peekToken() && mPeekedToken->text.size() == 1) {
             const QChar c = mPeekedToken->text.at(0);
@@ -196,7 +196,7 @@ bool UnifiedConditionEvaluator::parseUnary(qlonglong &result, bool evaluate)
         return parsePrimary(result, evaluate);
     }
 
-bool UnifiedConditionEvaluator::parseMul(qlonglong &result, bool evaluate)
+bool ConditionEvaluator::parseMul(qlonglong &result, bool evaluate)
     {
         if (!parseUnary(result, evaluate))
             return false;
@@ -230,7 +230,7 @@ bool UnifiedConditionEvaluator::parseMul(qlonglong &result, bool evaluate)
         }
     }
 
-bool UnifiedConditionEvaluator::parseAdd(qlonglong &result, bool evaluate)
+bool ConditionEvaluator::parseAdd(qlonglong &result, bool evaluate)
     {
         if (!parseMul(result, evaluate))
             return false;
@@ -249,7 +249,7 @@ bool UnifiedConditionEvaluator::parseAdd(qlonglong &result, bool evaluate)
         }
     }
 
-bool UnifiedConditionEvaluator::parseShift(qlonglong &result, bool evaluate)
+bool ConditionEvaluator::parseShift(qlonglong &result, bool evaluate)
     {
         if (!parseAdd(result, evaluate))
             return false;
@@ -268,7 +268,7 @@ bool UnifiedConditionEvaluator::parseShift(qlonglong &result, bool evaluate)
         }
     }
 
-bool UnifiedConditionEvaluator::parseRelation(qlonglong &result, bool evaluate)
+bool ConditionEvaluator::parseRelation(qlonglong &result, bool evaluate)
     {
         if (!parseShift(result, evaluate))
             return false;
@@ -307,7 +307,7 @@ bool UnifiedConditionEvaluator::parseRelation(qlonglong &result, bool evaluate)
         }
     }
 
-bool UnifiedConditionEvaluator::parseEquality(qlonglong &result, bool evaluate)
+bool ConditionEvaluator::parseEquality(qlonglong &result, bool evaluate)
     {
         if (!parseRelation(result, evaluate))
             return false;
@@ -326,7 +326,7 @@ bool UnifiedConditionEvaluator::parseEquality(qlonglong &result, bool evaluate)
         }
     }
 
-bool UnifiedConditionEvaluator::parseBitAnd(qlonglong &result, bool evaluate)
+bool ConditionEvaluator::parseBitAnd(qlonglong &result, bool evaluate)
     {
         if (!parseEquality(result, evaluate))
             return false;
@@ -340,7 +340,7 @@ bool UnifiedConditionEvaluator::parseBitAnd(qlonglong &result, bool evaluate)
         return true;
     }
 
-bool UnifiedConditionEvaluator::parseBitXor(qlonglong &result, bool evaluate)
+bool ConditionEvaluator::parseBitXor(qlonglong &result, bool evaluate)
     {
         if (!parseBitAnd(result, evaluate))
             return false;
@@ -354,7 +354,7 @@ bool UnifiedConditionEvaluator::parseBitXor(qlonglong &result, bool evaluate)
         return true;
     }
 
-bool UnifiedConditionEvaluator::parseBitOr(qlonglong &result, bool evaluate)
+bool ConditionEvaluator::parseBitOr(qlonglong &result, bool evaluate)
     {
         if (!parseBitXor(result, evaluate))
             return false;
@@ -368,7 +368,7 @@ bool UnifiedConditionEvaluator::parseBitOr(qlonglong &result, bool evaluate)
         return true;
     }
 
-bool UnifiedConditionEvaluator::parseLogicAnd(qlonglong &result, bool evaluate)
+bool ConditionEvaluator::parseLogicAnd(qlonglong &result, bool evaluate)
     {
         if (!parseBitOr(result, evaluate))
             return false;
@@ -382,7 +382,7 @@ bool UnifiedConditionEvaluator::parseLogicAnd(qlonglong &result, bool evaluate)
         return true;
     }
 
-bool UnifiedConditionEvaluator::parseLogicOr(qlonglong &result, bool evaluate)
+bool ConditionEvaluator::parseLogicOr(qlonglong &result, bool evaluate)
     {
         if (!parseLogicAnd(result, evaluate))
             return false;
@@ -396,7 +396,7 @@ bool UnifiedConditionEvaluator::parseLogicOr(qlonglong &result, bool evaluate)
         return true;
     }
 
-bool UnifiedConditionEvaluator::parseExpression(qlonglong &result, bool evaluate)
+bool ConditionEvaluator::parseExpression(qlonglong &result, bool evaluate)
     {
         if (!parseLogicOr(result, evaluate))
             return false;

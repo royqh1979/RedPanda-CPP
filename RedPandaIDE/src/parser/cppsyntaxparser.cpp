@@ -23,7 +23,7 @@
 #endif
 
 namespace {
-QString readBalanced(UnifiedTokenCursor &cursor)
+QString readBalanced(TokenCursor &cursor)
 {
     QString result;
     int target = cursor.current().matchingBracketIndex;
@@ -58,9 +58,9 @@ void appendToken(QString &target, QStringView text)
     appendTokenImpl(target, text);
 }
 
-int matchedScopeClose(UnifiedTokenCursor &cursor)
+int matchedScopeClose(TokenCursor &cursor)
 {
-    if (cursor.matchScope() != UnifiedTokenCursor::MatchScope::SameFile)
+    if (cursor.matchScope() != TokenCursor::MatchScope::SameFile)
         return -1;
     int closeIndex = cursor.current().matchingBracketIndex;
     Q_ASSERT(closeIndex > cursor.index());
@@ -71,7 +71,7 @@ int matchedScopeClose(UnifiedTokenCursor &cursor)
 class ScopeRecovery
 {
 public:
-    ScopeRecovery(UnifiedTokenCursor &cursor, int closeIndex,
+    ScopeRecovery(TokenCursor &cursor, int closeIndex,
                   const QString &rootFileName, const char *scopeKind)
         : mCursor(cursor), mCloseIndex(closeIndex), mScopeKind(scopeKind),
           mInInclude(!rootFileName.isEmpty() && cursor.current().fileName != rootFileName)
@@ -95,7 +95,7 @@ public:
     }
 
 private:
-    UnifiedTokenCursor &mCursor;
+    TokenCursor &mCursor;
     int mCloseIndex;
     const char *mScopeKind;
     bool mInInclude;
@@ -103,7 +103,7 @@ private:
 }
 
 CppSyntaxParser::CppSyntaxParser(
-        UnifiedTokenCursor &cursor, const CppParsingOptions &options,
+        TokenCursor &cursor, const CppParsingOptions &options,
         AnonymousTypeNameGenerator anonymousTypeNameGenerator)
     : mCursor(cursor), mDeclarationParser(cursor, options, anonymousTypeNameGenerator),
       mRootFileName(cursor.current().fileName),
@@ -118,7 +118,7 @@ CppSyntaxParser::CppSyntaxParser(
 
 bool CppSyntaxParser::parseDeclaration(DeclarationInfo &result)
 {
-    UnifiedTokenCursor::Checkpoint checkpoint = mCursor.checkpoint();
+    TokenCursor::Checkpoint checkpoint = mCursor.checkpoint();
     SourcePosition start = mCursor.current().position;
     result = DeclarationInfo();
     result.fileName = mCursor.current().fileName;
@@ -147,7 +147,7 @@ bool CppSyntaxParser::parseDeclaration(DeclarationInfo &result)
     bool classDefinitionOrForwardDeclaration = result.specifiers.properties.testFlag(
                 DeclSpecifierProperty::Typedef);
     if (classKey && !classDefinitionOrForwardDeclaration) {
-        UnifiedTokenCursor::Checkpoint classStart = mCursor.checkpoint();
+        TokenCursor::Checkpoint classStart = mCursor.checkpoint();
         mCursor.advance();
         mDeclarationParser.parseQualifiedNameText();
         bool finalSpecifier = mCursor.consume("final");
@@ -198,9 +198,9 @@ bool CppSyntaxParser::parseClass(DeclarationInfo &result)
         result.classKey = ClassKey::Union;
 
     DeclaratorInfo declarator;
-    UnifiedTokenCursor::Checkpoint nameStart = mCursor.checkpoint();
+    TokenCursor::Checkpoint nameStart = mCursor.checkpoint();
     declarator.name = mDeclarationParser.parseQualifiedNameText();
-    UnifiedTokenCursor::Checkpoint nameEnd = mCursor.checkpoint();
+    TokenCursor::Checkpoint nameEnd = mCursor.checkpoint();
     declarator.position = mCursor.current().position;
     mDeclarationParser.parseTemplatePattern(declarator, nameStart, nameEnd);
     result.declarators.append(declarator);
@@ -619,7 +619,7 @@ bool CppSyntaxParser::parseBlock(DeclarationInfo &result)
             result.children.append(child);
             continue;
         }
-        UnifiedTokenCursor::Checkpoint checkpoint = mCursor.checkpoint();
+        TokenCursor::Checkpoint checkpoint = mCursor.checkpoint();
         if (parseDeclaration(child)) {
             result.children.append(child);
             continue;
@@ -649,13 +649,13 @@ bool CppSyntaxParser::parseFor(DeclarationInfo &result)
     if (!mCursor.consume("("))
         return false;
 
-    UnifiedTokenCursor::Checkpoint declarationStart = mCursor.checkpoint();
+    TokenCursor::Checkpoint declarationStart = mCursor.checkpoint();
     DeclaratorInfo loopVariable;
     if (mDeclarationParser.parseDeclSpecifierSeq(result.specifiers)
             && mDeclarationParser.parseDeclarator(loopVariable)
             && mCursor.consume(":")) {
         result.declarators.append(loopVariable);
-        UnifiedTokenCursor::Checkpoint expressionStart = mCursor.checkpoint();
+        TokenCursor::Checkpoint expressionStart = mCursor.checkpoint();
         result.rangeExpressionPosition = mCursor.current().position;
         result.rangeExpression = readUntil({")"});
         result.rangeExpressionTokens = {expressionStart.index, mCursor.index()};
@@ -665,7 +665,7 @@ bool CppSyntaxParser::parseFor(DeclarationInfo &result)
 
     mCursor.restore(declarationStart);
     DeclarationInfo initializer;
-    UnifiedTokenCursor::Checkpoint initializerStart = mCursor.checkpoint();
+    TokenCursor::Checkpoint initializerStart = mCursor.checkpoint();
     if (parseDeclaration(initializer)) {
         result.children.append(initializer);
     } else {
@@ -674,7 +674,7 @@ bool CppSyntaxParser::parseFor(DeclarationInfo &result)
         mCursor.consume(";");
     }
 
-    UnifiedTokenCursor::Checkpoint rangeStart = mCursor.checkpoint();
+    TokenCursor::Checkpoint rangeStart = mCursor.checkpoint();
     DeclSpecifierInfo rangeSpecifiers;
     DeclaratorInfo rangeVariable;
     if (mDeclarationParser.parseDeclSpecifierSeq(rangeSpecifiers)
@@ -682,7 +682,7 @@ bool CppSyntaxParser::parseFor(DeclarationInfo &result)
             && mCursor.consume(":")) {
         result.specifiers = rangeSpecifiers;
         result.declarators.append(rangeVariable);
-        UnifiedTokenCursor::Checkpoint expressionStart = mCursor.checkpoint();
+        TokenCursor::Checkpoint expressionStart = mCursor.checkpoint();
         result.rangeExpressionPosition = mCursor.current().position;
         result.rangeExpression = readUntil({")"});
         result.rangeExpressionTokens = {expressionStart.index, mCursor.index()};
@@ -708,7 +708,7 @@ bool CppSyntaxParser::parseCatch(DeclarationInfo &result)
         mCursor.advance();
     } else {
         DeclarationInfo exception;
-        UnifiedTokenCursor::Checkpoint exceptionStart = mCursor.checkpoint();
+        TokenCursor::Checkpoint exceptionStart = mCursor.checkpoint();
         if (parseDeclaration(exception))
             result.children.append(exception);
         else
@@ -726,7 +726,7 @@ bool CppSyntaxParser::parseControlBlock(DeclarationInfo &result)
     result.range.start = mCursor.current().position;
     mCursor.advance();
     if (mCursor.consume("(")) {
-        UnifiedTokenCursor::Checkpoint conditionStart = mCursor.checkpoint();
+        TokenCursor::Checkpoint conditionStart = mCursor.checkpoint();
         DeclarationInfo conditionDeclaration;
         if (parseDeclaration(conditionDeclaration)) {
             result.children.append(conditionDeclaration);

@@ -14,7 +14,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-#include "unifieddirectiveengine.h"
+#include "directiveengine.h"
 
 #include <algorithm>
 #include <cstring>
@@ -22,7 +22,7 @@
 
 #include <qt_utils/utils.h>
 
-#include "unifiedconditionevaluator.h"
+#include "conditionevaluator.h"
 
 namespace {
 
@@ -34,12 +34,12 @@ const QString &spaceString()
     return s;
 }
 
-bool isOp(const UnifiedToken &t, QLatin1String text)
+bool isOp(const PreprocessedToken &t, QLatin1String text)
 {
     return t.kind == Kind::Operator && t.text == text;
 }
 
-QStringView concatTokenRangeArena(SourceManager &pool, const QVector<UnifiedToken> &ops,
+QStringView concatTokenRangeArena(TokenTextArena &pool, const QVector<PreprocessedToken> &ops,
                                   int from, int to, bool skipFirstLeading)
 {
     qsizetype total = 0;
@@ -50,7 +50,7 @@ QStringView concatTokenRangeArena(SourceManager &pool, const QVector<UnifiedToke
     }
     if (total <= 0)
         return QStringView();
-    QChar *dst = pool.allocate(total);
+    QChar *dst = pool.allocateChars(total);
     qsizetype pos = 0;
     for (int i = from; i < to; ++i) {
         const QStringView ws = (i == from && skipFirstLeading) ? QStringView()
@@ -68,7 +68,7 @@ QStringView concatTokenRangeArena(SourceManager &pool, const QVector<UnifiedToke
     return QStringView(dst, total);
 }
 
-bool isAttributeParenKeyword(const UnifiedToken &t)
+bool isAttributeParenKeyword(const PreprocessedToken &t)
 {
     if (t.kind != Kind::Identifier)
         return false;
@@ -78,7 +78,7 @@ bool isAttributeParenKeyword(const UnifiedToken &t)
             || t.text == QLatin1String("_Pragma");
 }
 
-int findBalancedCloseIndex(const QVector<UnifiedToken> &tokens, int openIdx,
+int findBalancedCloseIndex(const QVector<PreprocessedToken> &tokens, int openIdx,
                            QChar openChar, QChar closeChar)
 {
     int depth = 0;
@@ -97,14 +97,14 @@ int findBalancedCloseIndex(const QVector<UnifiedToken> &tokens, int openIdx,
     return -1;
 }
 
-void filterDefineOperandTokens(const QVector<UnifiedToken> &in,
-                               QVector<UnifiedToken> &out)
+void filterDefineOperandTokens(const QVector<PreprocessedToken> &in,
+                               QVector<PreprocessedToken> &out)
 {
     out.clear();
     out.reserve(in.size());
     int i = 0;
     while (i < in.size()) {
-        const UnifiedToken &t = in.at(i);
+        const PreprocessedToken &t = in.at(i);
         const bool isParenKw = isAttributeParenKeyword(t);
         if (isParenKw || (t.kind == Kind::Identifier && t.text == QLatin1String("__extension__"))) {
             if (isParenKw && i + 1 < in.size() && isOp(in.at(i + 1), QLatin1String("("))) {
@@ -130,7 +130,7 @@ void filterDefineOperandTokens(const QVector<UnifiedToken> &in,
     }
 }
 
-bool startsWithAngleOrQuote(const QVector<UnifiedToken> &tokens)
+bool startsWithAngleOrQuote(const QVector<PreprocessedToken> &tokens)
 {
     if (tokens.isEmpty() || tokens.first().text.isEmpty())
         return false;
@@ -195,7 +195,7 @@ DirectiveCommand classifyDirective(QStringView command)
 } // namespace
 
 std::optional<IncludeHeaderName> readHeaderNameOperand(
-        const QVector<UnifiedToken> &operand)
+        const QVector<PreprocessedToken> &operand)
 {
     int ltIndex = -1;
     for (int i = 0; i < operand.size(); ++i) {
@@ -224,7 +224,7 @@ std::optional<IncludeHeaderName> readHeaderNameOperand(
         return std::nullopt;
     }
 
-    for (const UnifiedToken &t : operand) {
+    for (const PreprocessedToken &t : operand) {
         if (t.kind != Kind::StringLiteral)
             continue;
         const int q1 = t.text.indexOf(QLatin1Char('"'));
@@ -241,7 +241,7 @@ std::optional<IncludeHeaderName> readHeaderNameOperand(
     return std::nullopt;
 }
 
-UnifiedDirectiveEngine::UnifiedDirectiveEngine(CppPreprocessor &owner,
+DirectiveEngine::DirectiveEngine(CppPreprocessor &owner,
                                                CppPreprocessor::Session &session)
     : mOwner(owner),
       mSession(session),
@@ -251,10 +251,10 @@ UnifiedDirectiveEngine::UnifiedDirectiveEngine(CppPreprocessor &owner,
 {
     mMacroEngine.setCompilerType(mOwner.mParsingOptions.compilerType);
     mMacroEngine.setHasIncludeHandler(
-                [this](const QVector<UnifiedToken> &args, bool includeNext) -> bool {
+                [this](const QVector<PreprocessedToken> &args, bool includeNext) -> bool {
         if (args.isEmpty() || !mSession.currentFileInfo)
             return false;
-        QVector<UnifiedToken> operand = args;
+        QVector<PreprocessedToken> operand = args;
         if (!startsWithAngleOrQuote(args))
             operand = mMacroEngine.expandTokens(args);
         const std::optional<IncludeHeaderName> header = readHeaderNameOperand(operand);
@@ -267,9 +267,9 @@ UnifiedDirectiveEngine::UnifiedDirectiveEngine(CppPreprocessor &owner,
     });
 }
 
-UnifiedDirectiveEngine::~UnifiedDirectiveEngine() = default;
+DirectiveEngine::~DirectiveEngine() = default;
 
-void UnifiedDirectiveEngine::run()
+void DirectiveEngine::run()
 {
     if (mSession.includeStack.isEmpty() || mOwner.stopRequested()
             || mSession.restartRequested)
@@ -294,29 +294,29 @@ void UnifiedDirectiveEngine::run()
     finishTokenPairing();
 }
 
-void UnifiedDirectiveEngine::pushFileFrame(const PParsedFile &parsedFile)
+void DirectiveEngine::pushFileFrame(const PParsedFile &parsedFile)
 {
     std::unique_ptr<FileFrame> state = std::make_unique<FileFrame>();
     state->parsedFile = parsedFile;
-    state->cursor = std::make_unique<UnifiedSourceCursor>(
+    state->cursor = std::make_unique<SourceTokenCursor>(
                 mSession.tokenPool, state->parsedFile->buffer, parsedFile->fileName,
                 SourcePosition{0, 0},
                 [this]() { return mOwner.stopRequested() || mSession.restartRequested; }, true);
     mFileFrames.push_back(std::move(state));
 }
 
-void UnifiedDirectiveEngine::emitRootEnter()
+void DirectiveEngine::emitRootEnter()
 {
     PParsedFile root = mSession.includeStack.back();
     appendBoundaryToken(root->fileName, 0);
 }
 
-void UnifiedDirectiveEngine::appendBoundaryToken(
+void DirectiveEngine::appendBoundaryToken(
         const QString &targetFileName, int targetLine)
 {
     if (!mFileFrames.empty())
         rollbackUnclosedAttrFilter(*mFileFrames.back());
-    UnifiedToken token;
+    PreprocessedToken token;
     token.kind = Kind::FileBoundary;
     token.text = QStringView(spaceString());
     token.leadingSpace = QStringView();
@@ -326,7 +326,7 @@ void UnifiedDirectiveEngine::appendBoundaryToken(
     appendToken(token);
 }
 
-void UnifiedDirectiveEngine::closeCurrentFileFrame()
+void DirectiveEngine::closeCurrentFileFrame()
 {
     if (!mFileFrames.empty())
         rollbackUnclosedAttrFilter(*mFileFrames.back());
@@ -351,21 +351,21 @@ void UnifiedDirectiveEngine::closeCurrentFileFrame()
 
 
 
-bool UnifiedDirectiveEngine::isDirectiveStart(const UnifiedToken &token) const
+bool DirectiveEngine::isDirectiveStart(const PreprocessedToken &token) const
 {
     return token.kind == Kind::Preprocessor && token.atBol;
 }
 
-void UnifiedDirectiveEngine::processDirective(UnifiedToken directiveHead, int directiveLogicalLine)
+void DirectiveEngine::processDirective(PreprocessedToken directiveHead, int directiveLogicalLine)
 {
 
     FileFrame &fs = *mFileFrames.back();
-    UnifiedSourceCursor *const lineCursor = fs.cursor.get();
+    SourceTokenCursor *const lineCursor = fs.cursor.get();
     rollbackUnclosedAttrFilter(fs);
     mSession.currentDirectiveLogicalLine = directiveLogicalLine;
 
     mDirectiveOperands.clear();
-    QVector<UnifiedToken> &operands = mDirectiveOperands;
+    QVector<PreprocessedToken> &operands = mDirectiveOperands;
     const DirectiveCommand cmd = classifyDirective(directiveHead.text.mid(1));
     const bool branchTrue = mOwner.topBranchResult(mSession)
             == CppPreprocessor::BranchResult::Active;
@@ -380,7 +380,7 @@ void UnifiedDirectiveEngine::processDirective(UnifiedToken directiveHead, int di
     if (skipDeadOperands) {
         fs.cursor->skipRestOfLogicalLine(directiveLogicalLine);
     } else if (allOperands) {
-        while (const UnifiedToken *peek = fs.cursor->peekToken()) {
+        while (const PreprocessedToken *peek = fs.cursor->peekToken()) {
             if (fs.cursor->lastTokenLogicalLine() != directiveLogicalLine)
                 break;
             operands.append(*peek);
@@ -389,7 +389,7 @@ void UnifiedDirectiveEngine::processDirective(UnifiedToken directiveHead, int di
     } else if (cmd == DirectiveCommand::Undef || cmd == DirectiveCommand::Pragma
                || cmd == DirectiveCommand::Ifdef || cmd == DirectiveCommand::Ifndef
                || cmd == DirectiveCommand::Elifdef || cmd == DirectiveCommand::Elifndef) {
-        if (const UnifiedToken *peek = fs.cursor->peekToken()) {
+        if (const PreprocessedToken *peek = fs.cursor->peekToken()) {
             if (fs.cursor->lastTokenLogicalLine() == directiveLogicalLine) {
                 operands.append(*peek);
                 fs.cursor->nextToken();
@@ -425,7 +425,7 @@ void UnifiedDirectiveEngine::processDirective(UnifiedToken directiveHead, int di
             }
             const quint32 nameHash = operands.isEmpty() ? 0 : operands.first().identifierHash;
             bool defined = (!operands.isEmpty() && mSession.macroIndex.valuePtr(nameView, nameHash) != nullptr)
-                    || UnifiedConditionEvaluator::isConditionOperatorSupported(
+                    || ConditionEvaluator::isConditionOperatorSupported(
                         mOwner.mParsingOptions.compilerType, nameView);
             if (isIfndef)
                 defined = !defined;
@@ -503,12 +503,12 @@ void UnifiedDirectiveEngine::processDirective(UnifiedToken directiveHead, int di
 }
 
 
-void UnifiedDirectiveEngine::emitActiveCodeSegment()
+void DirectiveEngine::emitActiveCodeSegment()
 {
     FileFrame &frame = *mFileFrames.back();
-    QVector<UnifiedToken> chunk;
+    QVector<PreprocessedToken> chunk;
     while (true) {
-        const UnifiedToken *tok = frame.cursor->nextToken();
+        const PreprocessedToken *tok = frame.cursor->nextToken();
         if (!tok) {
             if (mOwner.stopRequested() || mSession.restartRequested)
                 return;
@@ -528,7 +528,7 @@ void UnifiedDirectiveEngine::emitActiveCodeSegment()
     }
 }
 
-void UnifiedDirectiveEngine::skipInactiveBranchSegment()
+void DirectiveEngine::skipInactiveBranchSegment()
 {
     FileFrame &frame = *mFileFrames.back();
     PParsedFile activeFile = mSession.includeStack.back();
@@ -543,7 +543,7 @@ void UnifiedDirectiveEngine::skipInactiveBranchSegment()
         return;
 
     // skipToBranchDirective only stops right before a BOL branch directive.
-    const UnifiedToken *tok = frame.cursor->nextToken();
+    const PreprocessedToken *tok = frame.cursor->nextToken();
     if (!tok) {
         if (!mOwner.stopRequested() && !mSession.restartRequested)
             closeCurrentFileFrame();
@@ -557,7 +557,7 @@ void UnifiedDirectiveEngine::skipInactiveBranchSegment()
     }
 }
 
-void UnifiedDirectiveEngine::emitCodeChunk(QVector<UnifiedToken> &chunk)
+void DirectiveEngine::emitCodeChunk(QVector<PreprocessedToken> &chunk)
 {
     if (chunk.isEmpty())
         return;
@@ -565,16 +565,16 @@ void UnifiedDirectiveEngine::emitCodeChunk(QVector<UnifiedToken> &chunk)
     if (current->guardClosed)
         current->contentAfterGuard = true;
     mMacroEngine.setCompilerType(mOwner.mParsingOptions.compilerType);
-    QVector<UnifiedToken> expanded = mMacroEngine.expandTokens(std::move(chunk));
-    for (const UnifiedToken &t : expanded)
+    QVector<PreprocessedToken> expanded = mMacroEngine.expandTokens(std::move(chunk));
+    for (const PreprocessedToken &t : expanded)
         appendCodeTokenFiltered(t);
 }
 
-int UnifiedDirectiveEngine::appendToken(const UnifiedToken &token)
+int DirectiveEngine::appendToken(const PreprocessedToken &token)
 {
     const int index = mSession.tokens.size();
     mSession.tokens.append(token);
-    UnifiedToken &stored = mSession.tokens[index];
+    PreprocessedToken &stored = mSession.tokens[index];
     stored.matchingBracketIndex = -1;
     if (token.kind == Kind::FileBoundary) {
         mBoundaryIndices.append(index);
@@ -609,7 +609,7 @@ int UnifiedDirectiveEngine::appendToken(const UnifiedToken &token)
     return index;
 }
 
-void UnifiedDirectiveEngine::rollbackUnclosedAttrFilter(FileFrame &fs)
+void DirectiveEngine::rollbackUnclosedAttrFilter(FileFrame &fs)
 {
     if (fs.attrSpanStartIndex >= 0) {
         const int start = fs.attrSpanStartIndex;
@@ -627,17 +627,17 @@ void UnifiedDirectiveEngine::rollbackUnclosedAttrFilter(FileFrame &fs)
     fs.attrCandidateIndex = -1;
 }
 
-inline int UnifiedDirectiveEngine::appendTokenAfterAttrFilter(const UnifiedToken &token)
+inline int DirectiveEngine::appendTokenAfterAttrFilter(const PreprocessedToken &token)
 {
     const int idx = appendToken(token);
     FileFrame &fs = *mFileFrames.back();
     if (!fs.attrHasPendingLeadingSpace)
         return idx;
     if (!fs.attrPendingLeadingSpace.isEmpty()) {
-        UnifiedToken &dst = mSession.tokens[idx];
+        PreprocessedToken &dst = mSession.tokens[idx];
         QString merged(fs.attrPendingLeadingSpace.toString());
         merged.append(dst.leadingSpace);
-        dst.leadingSpace = mSession.tokenPool.storeSyntheticText(merged);
+        dst.leadingSpace = mSession.tokenPool.copyText(merged);
     }
     if (fs.attrPendingAtBol)
         mSession.tokens[idx].atBol = true;
@@ -647,7 +647,7 @@ inline int UnifiedDirectiveEngine::appendTokenAfterAttrFilter(const UnifiedToken
     return idx;
 }
 
-inline void UnifiedDirectiveEngine::appendCodeTokenFiltered(const UnifiedToken &token)
+inline void DirectiveEngine::appendCodeTokenFiltered(const PreprocessedToken &token)
 {
     FileFrame &fs = *mFileFrames.back();
 
@@ -729,7 +729,7 @@ inline void UnifiedDirectiveEngine::appendCodeTokenFiltered(const UnifiedToken &
     appendTokenAfterAttrFilter(token);
 }
 
-void UnifiedDirectiveEngine::finishTokenPairing()
+void DirectiveEngine::finishTokenPairing()
 {
     auto closeUnmatched = [&](QVector<int> &stack) {
         for (int open : stack) {
@@ -745,10 +745,10 @@ void UnifiedDirectiveEngine::finishTokenPairing()
     closeUnmatched(mUnmatchedParentheses);
 }
 
-void UnifiedDirectiveEngine::processDefineDirective(const QVector<UnifiedToken> &operands,
-                                             const UnifiedToken &directiveHead)
+void DirectiveEngine::processDefineDirective(const QVector<PreprocessedToken> &operands,
+                                             const PreprocessedToken &directiveHead)
 {
-    QVector<UnifiedToken> kept;
+    QVector<PreprocessedToken> kept;
     filterDefineOperandTokens(operands, kept);
     if (kept.isEmpty())
         return;
@@ -793,7 +793,7 @@ void UnifiedDirectiveEngine::processDefineDirective(const QVector<UnifiedToken> 
             dispLen += kept.at(i).leadingSpace.size();
         dispLen += kept.at(i).text.size();
     }
-    QChar *dispBuf = mSession.tokenPool.allocate(dispLen);
+    QChar *dispBuf = mSession.tokenPool.allocateChars(dispLen);
     for (int k = 0; k < 8; ++k)
         dispBuf[k] = QLatin1Char("#define "[k]);
     qsizetype at = 8;
@@ -810,7 +810,7 @@ void UnifiedDirectiveEngine::processDefineDirective(const QVector<UnifiedToken> 
         }
     }
 
-    UnifiedToken token;
+    PreprocessedToken token;
     token.kind = Kind::Preprocessor;
     token.text = QStringView(dispBuf, dispLen);
     token.fileName = directiveHead.fileName;
@@ -820,8 +820,8 @@ void UnifiedDirectiveEngine::processDefineDirective(const QVector<UnifiedToken> 
     appendToken(token);
 }
 
-void UnifiedDirectiveEngine::processUndefDirective(const QVector<UnifiedToken> &operands,
-                                            const UnifiedToken &directiveHead)
+void DirectiveEngine::processUndefDirective(const QVector<PreprocessedToken> &operands,
+                                            const PreprocessedToken &directiveHead)
 {
     const QStringView nameView = operands.isEmpty() ? QStringView() : operands.first().text;
     const PDefine *found = operands.isEmpty()
@@ -837,9 +837,9 @@ void UnifiedDirectiveEngine::processUndefDirective(const QVector<UnifiedToken> &
         }
     }
 
-    UnifiedToken token;
+    PreprocessedToken token;
     token.kind = Kind::Preprocessor;
-    QChar *buf = mSession.tokenPool.allocate(7 + nameView.size());
+    QChar *buf = mSession.tokenPool.allocateChars(7 + nameView.size());
     for (int k = 0; k < 7; ++k)
         buf[k] = QLatin1Char("#undef "[k]);
     if (!nameView.isEmpty())
@@ -852,7 +852,7 @@ void UnifiedDirectiveEngine::processUndefDirective(const QVector<UnifiedToken> &
     appendToken(token);
 }
 
-void UnifiedDirectiveEngine::processIncludeDirective(const QVector<UnifiedToken> &operands,
+void DirectiveEngine::processIncludeDirective(const QVector<PreprocessedToken> &operands,
                                         bool fromNext, int directiveLogicalLine)
 {
     if (mOwner.topBranchResult(mSession) != CppPreprocessor::BranchResult::Active)
@@ -860,7 +860,7 @@ void UnifiedDirectiveEngine::processIncludeDirective(const QVector<UnifiedToken>
     if (operands.isEmpty())
         return;
 
-    QVector<UnifiedToken> operand = operands;
+    QVector<PreprocessedToken> operand = operands;
     if (!startsWithAngleOrQuote(operands)) {
         mMacroEngine.setCompilerType(mOwner.mParsingOptions.compilerType);
         operand = mMacroEngine.expandTokens(operands);
@@ -886,17 +886,17 @@ void UnifiedDirectiveEngine::processIncludeDirective(const QVector<UnifiedToken>
     pushFileFrame(child);
 }
 
-bool UnifiedDirectiveEngine::evaluateCondition(const QVector<UnifiedToken> &operands)
+bool DirectiveEngine::evaluateCondition(const QVector<PreprocessedToken> &operands)
 {
     mMacroEngine.setCompilerType(mOwner.mParsingOptions.compilerType);
-    UnifiedConditionTokenCursor cursor(mMacroEngine, operands);
-    UnifiedConditionEvaluator evaluator(cursor);
+    ConditionTokenCursor cursor(mMacroEngine, operands);
+    ConditionEvaluator evaluator(cursor);
     qlonglong result = 0;
     const bool valid = evaluator.evaluate(result);
     return valid && result != 0;
 }
 
-QString UnifiedDirectiveEngine::resolveHeaderPath(const IncludeHeaderName &header,
+QString DirectiveEngine::resolveHeaderPath(const IncludeHeaderName &header,
                                                   bool fromNext,
                                                   const QString &relativeTo) const
 {

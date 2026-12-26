@@ -28,7 +28,7 @@
 #include <functional>
 #include "cpptypes.h"
 #include "cppscopes.h"
-#include "unifiedtoken.h"
+#include "preprocessedtoken.h"
 
 using GetFileStreamFunc = std::function<bool (const QString&, QStringList&, int &)>;
 using GetFileVersionFunc = std::function<int (const QString&)>;
@@ -55,7 +55,7 @@ struct Define {
     QString filename;
     bool hardCoded;// if true, don't free memory (points to hard defines)
     QStringList paramNames; // parameter names in order ("..." for variadics)
-    UnifiedReplacementList unifiedReplacement; // views into value
+    MacroReplacementList replacementEntries; // views into value
     SourcePosition sourcePosition;
     int activeExpansionDepth = 0;
 };

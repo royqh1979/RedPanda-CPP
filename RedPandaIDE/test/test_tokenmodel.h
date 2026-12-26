@@ -1,9 +1,9 @@
-#ifndef TEST_UNIFIEDTOKENMODEL_H
-#define TEST_UNIFIEDTOKENMODEL_H
+#ifndef TEST_TOKENMODEL_H
+#define TEST_TOKENMODEL_H
 
 #include <QObject>
 
-class TestUnifiedTokenModel : public QObject
+class TestTokenModel : public QObject
 {
     Q_OBJECT
 private slots:
@@ -20,4 +20,4 @@ private slots:
     void test_string_view_hash_map_stable_slots();
 };
 
-#endif // TEST_UNIFIEDTOKENMODEL_H
+#endif // TEST_TOKENMODEL_H

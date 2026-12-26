@@ -21,8 +21,8 @@
 #include <QMap>
 #include <qsynedit/cppidentifier.h>
 #include "parserutils.h"
-#include "unifiedsourcemanager.h"
-#include "unifiedtoken.h"
+#include "tokentextarena.h"
+#include "preprocessedtoken.h"
 
 struct ParsedFile {
     int parentIncludeLogicalLine; // include directive line in parent file (logical line index)
@@ -46,7 +46,7 @@ struct ParsedFile {
 
 using PParsedFile = std::shared_ptr<ParsedFile>;
 
-class UnifiedDirectiveEngine;
+class DirectiveEngine;
 
 class CppPreprocessor
 {
@@ -127,11 +127,11 @@ private:
     friend class CppParser;
     friend class TestCppPreprocessor;
     friend class TestCppPreprocessorInclude;
-    friend class UnifiedDirectiveEngine;
-    friend class TestUnifiedMacroEngine;
-    friend class TestUnifiedDirectivePipeline;
+    friend class DirectiveEngine;
+    friend class TestMacroEngine;
+    friend class TestDirectivePipeline;
     friend class TestPreprocessorSnapshot;
-    friend class TestUnifiedTokenModel;
+    friend class TestTokenModel;
 
     enum class BranchResult {
         Active,
@@ -161,8 +161,8 @@ private:
         QSet<QString> baselineReplayRootFiles;
         QHash<QString, int> occurrenceCounts;
         bool restartRequested = false;
-        QVector<UnifiedToken> tokens; // session-owned Unified token list
-        SourceManager tokenPool; // backing storage for synthetic Unified token strings
+        QVector<PreprocessedToken> tokens; // session-owned token list
+        TokenTextArena tokenPool; // arena backing synthetic token strings
         QSet<QString> replayedFiles;
     };
 

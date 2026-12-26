@@ -243,7 +243,7 @@ bool isNonDeclarationStartKeyword(QStringView text)
 }
 
 CppDeclarationParser::CppDeclarationParser(
-        UnifiedTokenCursor &cursor, const CppParsingOptions &options,
+        TokenCursor &cursor, const CppParsingOptions &options,
         SyntheticNameGenerator syntheticNameGenerator)
     : mCursor(cursor), mSyntheticNameGenerator(std::move(syntheticNameGenerator)), mOptions(options)
 {
@@ -313,7 +313,7 @@ bool CppDeclarationParser::parseSimpleDeclaration(DeclarationInfo &result)
         int checkpoint;
         ~TemplateParameterScope() { parser->restoreTemplateParameters(checkpoint); }
     } templateParameterScope{this, checkpoint};
-    UnifiedTokenCursor::Checkpoint start = mCursor.checkpoint();
+    TokenCursor::Checkpoint start = mCursor.checkpoint();
     if (isNonDeclarationStartKeyword(mCursor.currentText())) {
 #ifdef REDPANDA_PARSER_DECLARATION_PROFILE
         ++declarationProfile.simpleFailures;
@@ -328,8 +328,8 @@ bool CppDeclarationParser::parseSimpleDeclaration(DeclarationInfo &result)
         int open = mCursor.peek(-2).matchingBracketIndex;
         if (open < 0)
             return false;
-        UnifiedTokenCursor::Checkpoint current = mCursor.checkpoint();
-        UnifiedTokenCursor::Checkpoint opening = current;
+        TokenCursor::Checkpoint current = mCursor.checkpoint();
+        TokenCursor::Checkpoint opening = current;
         opening.index = open;
         mCursor.restore(opening);
         QString className = mCursor.peek(-1).text.toString();
@@ -443,7 +443,7 @@ bool CppDeclarationParser::parseInitDeclaratorList(DeclarationInfo &result)
 
 bool CppDeclarationParser::parseStructuredBinding(DeclarationInfo &result)
 {
-    UnifiedTokenCursor::Checkpoint start = mCursor.checkpoint();
+    TokenCursor::Checkpoint start = mCursor.checkpoint();
     result.structuredBinding = true;
     mCursor.advance();
     while (!mCursor.atEnd() && mCursor.currentText() != QLatin1String("]")) {
@@ -470,7 +470,7 @@ bool CppDeclarationParser::parseStructuredBinding(DeclarationInfo &result)
     }
     if (mCursor.consume("=")) {
         SourcePosition initializerPosition = mCursor.current().position;
-        UnifiedTokenCursor::Checkpoint initializerStart = mCursor.checkpoint();
+        TokenCursor::Checkpoint initializerStart = mCursor.checkpoint();
         QString initializer = readUntilDelimiter({";"}, nullptr);
         TokenRange initializerTokens{initializerStart.index, mCursor.index()};
         for (DeclaratorInfo &declarator : result.declarators) {
@@ -485,7 +485,7 @@ bool CppDeclarationParser::parseStructuredBinding(DeclarationInfo &result)
 
 bool CppDeclarationParser::parseTemplatePrefix(DeclarationInfo &result)
 {
-    UnifiedTokenCursor::Checkpoint start = mCursor.checkpoint();
+    TokenCursor::Checkpoint start = mCursor.checkpoint();
     mCursor.consume("export");
     while (mCursor.consume("template")) {
         if (!mCursor.consume("<")) {
@@ -532,7 +532,7 @@ bool CppDeclarationParser::parseTemplatePrefix(DeclarationInfo &result)
                     mCursor.advance();
                 }
                 if (mCursor.consume("=")) {
-                    UnifiedTokenCursor::Checkpoint defaultStart = mCursor.checkpoint();
+                    TokenCursor::Checkpoint defaultStart = mCursor.checkpoint();
                     skipTemplateDefaultArgument(parameter.kind == TemplateParameterKind::NonType);
                     parameter.defaultArgumentText = readConsumedText(defaultStart);
                 }
@@ -549,7 +549,7 @@ bool CppDeclarationParser::parseTemplatePrefix(DeclarationInfo &result)
             }
         }
         if (mCursor.consume("requires")) {
-            UnifiedTokenCursor::Checkpoint requiresStart = mCursor.checkpoint();
+            TokenCursor::Checkpoint requiresStart = mCursor.checkpoint();
             skipTemplateRequiresClause();
             if (mOptions.supportsCppStandard(CppVersion::Cpp20))
                 result.templateRequiresClause = readConsumedText(requiresStart);
@@ -610,7 +610,7 @@ bool CppDeclarationParser::isConstructorDeclaration()
 #ifdef REDPANDA_PARSER_DECLARATION_PROFILE
     ++declarationProfile.constructorCheckCalls;
 #endif
-    UnifiedTokenCursor::Checkpoint checkpoint = mCursor.checkpoint();
+    TokenCursor::Checkpoint checkpoint = mCursor.checkpoint();
     QString previousPart;
     QString lastPart;
     int partCount = 0;
@@ -656,7 +656,7 @@ bool CppDeclarationParser::parseDeclSpecifierSeq(DeclSpecifierInfo &result, bool
 {
     DeclarationProfileScope profileScope(declarationProfile.specifiersMs,
                                          declarationProfile.specifiersSelfNs);
-    UnifiedTokenCursor::Checkpoint start = mCursor.checkpoint();
+    TokenCursor::Checkpoint start = mCursor.checkpoint();
     result = DeclSpecifierInfo();
     bool hasType = false;
     bool constructor = false;
@@ -754,7 +754,7 @@ bool CppDeclarationParser::parseDeclarator(DeclaratorInfo &result)
 {
     DeclarationProfileScope profileScope(declarationProfile.declaratorMs,
                                          declarationProfile.declaratorSelfNs);
-    UnifiedTokenCursor::Checkpoint start = mCursor.checkpoint();
+    TokenCursor::Checkpoint start = mCursor.checkpoint();
     result = DeclaratorInfo();
     result.position = mCursor.current().position;
     QVector<TypeDerivation> prefix;
@@ -777,7 +777,7 @@ bool CppDeclarationParser::parseDeclarator(DeclaratorInfo &result)
 
     if (!mCursor.atEnd()
             && mCursor.current().kind == CppTokenizer::TokenKind::Identifier) {
-        UnifiedTokenCursor::Checkpoint memberStart = mCursor.checkpoint();
+        TokenCursor::Checkpoint memberStart = mCursor.checkpoint();
         QString memberClass = parseQualifiedNameText();
         if (memberClass.endsWith("::") && mCursor.consume("*")) {
             memberClass.chop(2);
@@ -809,10 +809,10 @@ bool CppDeclarationParser::parseDeclarator(DeclaratorInfo &result)
             result.name = "~" + parseQualifiedNameText();
         } else if (mCursor.current().kind == CppTokenizer::TokenKind::Identifier
                    || isBuiltinType(mCursor.currentText())) {
-            UnifiedTokenCursor::Checkpoint nameStart = mCursor.checkpoint();
+            TokenCursor::Checkpoint nameStart = mCursor.checkpoint();
             result.namePosition = mCursor.current().position;
             QString qualified = parseQualifiedNameText();
-            UnifiedTokenCursor::Checkpoint nameEnd = mCursor.checkpoint();
+            TokenCursor::Checkpoint nameEnd = mCursor.checkpoint();
             int last = -1;
             int templateDepth = 0;
             for (int i = qualified.length() - 1; i > 0; --i) {
@@ -882,7 +882,7 @@ bool CppDeclarationParser::parseDeclarator(DeclaratorInfo &result)
 
 bool CppDeclarationParser::parseFunctionSuffix(TypeDerivation &function)
 {
-    UnifiedTokenCursor::Checkpoint suffixStart = mCursor.checkpoint();
+    TokenCursor::Checkpoint suffixStart = mCursor.checkpoint();
     function = TypeDerivation::function();
     mCursor.advance();
     bool valid = true;
@@ -899,7 +899,7 @@ bool CppDeclarationParser::parseFunctionSuffix(TypeDerivation &function)
                 function.parameters.append(parameter);
             }
             if (mCursor.consume("=")) {
-                UnifiedTokenCursor::Checkpoint defaultStart = mCursor.checkpoint();
+                TokenCursor::Checkpoint defaultStart = mCursor.checkpoint();
                 skipExpression({",", ")"}, nullptr);
                 function.parameters.last().defaultArgumentText = readConsumedText(defaultStart);
             }
@@ -937,7 +937,7 @@ bool CppDeclarationParser::parseFunctionSuffix(TypeDerivation &function)
     if (mCursor.consume("->"))
         applyTrailingReturn(function);
     if (mCursor.consume("requires")) {
-        UnifiedTokenCursor::Checkpoint requiresStart = mCursor.checkpoint();
+        TokenCursor::Checkpoint requiresStart = mCursor.checkpoint();
         skipRequiresClause();
         if (mOptions.supportsCppStandard(CppVersion::Cpp20))
             function.requiresClause = readConsumedText(requiresStart);
@@ -966,7 +966,7 @@ bool CppDeclarationParser::parseParameter(ParameterInfo &result)
 {
     DeclarationProfileScope profileScope(declarationProfile.parameterMs,
                                          declarationProfile.parameterSelfNs);
-    UnifiedTokenCursor::Checkpoint start = mCursor.checkpoint();
+    TokenCursor::Checkpoint start = mCursor.checkpoint();
     SourcePosition position = mCursor.current().position;
     DeclSpecifierInfo specifiers;
     if (!parseDeclSpecifierSeq(specifiers))
@@ -989,7 +989,7 @@ bool CppDeclarationParser::parseTypeName(TypeInfo &result)
 {
     DeclarationProfileScope profileScope(declarationProfile.typeNameMs,
                                          declarationProfile.typeNameSelfNs);
-    UnifiedTokenCursor::Checkpoint start = mCursor.checkpoint();
+    TokenCursor::Checkpoint start = mCursor.checkpoint();
     result = TypeInfo();
     QString prefix;
     if (mCursor.currentText() == QLatin1String("struct") || mCursor.currentText() == QLatin1String("class")
@@ -1064,13 +1064,13 @@ bool CppDeclarationParser::parseTemplateArguments(TypeInfo &result)
 {
     DeclarationProfileScope profileScope(declarationProfile.templateArgumentsMs,
                                          declarationProfile.templateArgumentsSelfNs);
-    UnifiedTokenCursor::Checkpoint start = mCursor.checkpoint();
+    TokenCursor::Checkpoint start = mCursor.checkpoint();
     if (!mCursor.consume("<"))
         return false;
 
-    auto appendArgument = [this, &result](UnifiedTokenCursor::Checkpoint argStart,
-                                         UnifiedTokenCursor::Checkpoint argEnd) {
-        UnifiedTokenCursor cursor = mCursor.subCursor(argStart, argEnd);
+    auto appendArgument = [this, &result](TokenCursor::Checkpoint argStart,
+                                         TokenCursor::Checkpoint argEnd) {
+        TokenCursor cursor = mCursor.subCursor(argStart, argEnd);
         CppDeclarationParser parser(cursor, mOptions);
         DeclSpecifierInfo specifiers;
         if (parser.parseDeclSpecifierSeq(specifiers)) {
@@ -1090,7 +1090,7 @@ bool CppDeclarationParser::parseTemplateArguments(TypeInfo &result)
                 return;
             }
         }
-        UnifiedTokenCursor textCursor = mCursor.subCursor(argStart, argEnd);
+        TokenCursor textCursor = mCursor.subCursor(argStart, argEnd);
         QString text;
         while (!textCursor.atEnd()) {
             appendToken(text, textCursor.currentText());
@@ -1101,7 +1101,7 @@ bool CppDeclarationParser::parseTemplateArguments(TypeInfo &result)
             result.templateArguments.append(TemplateArgument::fromConstant(text));
     };
 
-    UnifiedTokenCursor::Checkpoint argStart = mCursor.checkpoint();
+    TokenCursor::Checkpoint argStart = mCursor.checkpoint();
     int level = 1;
     while (!mCursor.atEnd()) {
         const QStringView text = mCursor.currentText();
@@ -1117,7 +1117,7 @@ bool CppDeclarationParser::parseTemplateArguments(TypeInfo &result)
                 continue;
             }
             if (text == QLatin1String(">") || text == QLatin1String(">>")) {
-                const UnifiedTokenCursor::Checkpoint beforeGreater = mCursor.checkpoint();
+                const TokenCursor::Checkpoint beforeGreater = mCursor.checkpoint();
                 mCursor.consumeGreater();
                 --level;
                 if (level == 0) {
@@ -1174,8 +1174,8 @@ QString CppDeclarationParser::parseOperatorName()
 }
 
 bool CppDeclarationParser::parseTemplatePattern(
-        DeclaratorInfo &result, const UnifiedTokenCursor::Checkpoint &nameStart,
-        const UnifiedTokenCursor::Checkpoint &nameEnd)
+        DeclaratorInfo &result, const TokenCursor::Checkpoint &nameStart,
+        const TokenCursor::Checkpoint &nameEnd)
 {
     if (!result.name.contains('<') || !result.name.endsWith('>'))
         return false;
@@ -1216,8 +1216,8 @@ QString CppDeclarationParser::parseQualifiedNameText()
     return result;
 }
 
-QString CppDeclarationParser::normalizeParameterText(const UnifiedTokenCursor::Checkpoint &start,
-                                                      const UnifiedTokenCursor::Checkpoint &end,
+QString CppDeclarationParser::normalizeParameterText(const TokenCursor::Checkpoint &start,
+                                                      const TokenCursor::Checkpoint &end,
                                                       const SourcePosition &namePosition,
                                                       bool &changed)
 {
@@ -1280,9 +1280,9 @@ QString CppDeclarationParser::normalizeParameterText(const UnifiedTokenCursor::C
     return result;
 }
 
-QString CppDeclarationParser::readConsumedText(const UnifiedTokenCursor::Checkpoint &start)
+QString CppDeclarationParser::readConsumedText(const TokenCursor::Checkpoint &start)
 {
-    UnifiedTokenCursor::Checkpoint end = mCursor.checkpoint();
+    TokenCursor::Checkpoint end = mCursor.checkpoint();
     QString result;
 
     mCursor.restore(start);
@@ -1319,7 +1319,7 @@ QString CppDeclarationParser::readBalancedToken(const QString &opening, const QS
         else
             ++declarationProfile.normalizedTextCalls;
 #endif
-        UnifiedTokenCursor::Checkpoint start = mCursor.checkpoint();
+        TokenCursor::Checkpoint start = mCursor.checkpoint();
         QString result;
         int level = 0;
         while (!mCursor.atEnd()) {
@@ -1362,9 +1362,9 @@ QString CppDeclarationParser::readBalancedToken(const QString &opening, const QS
         return QString();
     }
 
-    UnifiedTokenCursor::MatchScope status = mCursor.matchScope();
+    TokenCursor::MatchScope status = mCursor.matchScope();
     int target = mCursor.current().matchingBracketIndex;
-    if (status == UnifiedTokenCursor::MatchScope::CrossFile) {
+    if (status == TokenCursor::MatchScope::CrossFile) {
         QString result;
         while (!mCursor.atEnd()
                && mCursor.current().kind != CppTokenizer::TokenKind::FileBoundary) {
@@ -1390,7 +1390,7 @@ QString CppDeclarationParser::readBalancedToken(const QString &opening, const QS
 QString CppDeclarationParser::readUntilDelimiter(const QSet<QString> &delimiters,
                                                   DeclaratorInfo *declarator)
 {
-    UnifiedTokenCursor::Checkpoint start = mCursor.checkpoint();
+    TokenCursor::Checkpoint start = mCursor.checkpoint();
     skipExpression(delimiters, declarator);
     if (declarator)
         declarator->initializerTokens = {start.index, mCursor.index()};
@@ -1414,7 +1414,7 @@ void CppDeclarationParser::skipBalancedToken()
 }
 
 namespace {
-CppTokenizer::Token toCppToken(const UnifiedToken &t)
+CppTokenizer::Token toCppToken(const PreprocessedToken &t)
 {
     CppTokenizer::Token result;
     result.kind = t.kind;
@@ -1425,7 +1425,7 @@ CppTokenizer::Token toCppToken(const UnifiedToken &t)
     return result;
 }
 
-CppTokenizer::TokenList readLambdaReturnExpression(UnifiedTokenCursor cursor)
+CppTokenizer::TokenList readLambdaReturnExpression(TokenCursor cursor)
 {
     int bodyEnd = cursor.current().matchingBracketIndex;
     if (bodyEnd <= cursor.index())
@@ -1464,7 +1464,7 @@ CppTokenizer::TokenList readLambdaReturnExpression(UnifiedTokenCursor cursor)
 
 bool CppDeclarationParser::parseLambda(LambdaInfo &result)
 {
-    UnifiedTokenCursor::Checkpoint start = mCursor.checkpoint();
+    TokenCursor::Checkpoint start = mCursor.checkpoint();
     result = LambdaInfo();
     result.command = mSyntheticNameGenerator() + "_lambda";
     result.range.start = mCursor.current().position;
@@ -1528,7 +1528,7 @@ bool CppDeclarationParser::parseLambda(LambdaInfo &result)
         return false;
     }
 
-    UnifiedTokenCursor bodyCursor = mCursor;
+    TokenCursor bodyCursor = mCursor;
     auto body = std::make_shared<DeclarationInfo>();
     body->fileName = mCursor.current().fileName;
     CppSyntaxParser bodyParser(mCursor, mOptions, mSyntheticNameGenerator);
@@ -1566,7 +1566,7 @@ void CppDeclarationParser::skipExpression(const QSet<QString> &delimiters,
         }
         if (mCursor.currentText() == QLatin1String("<")
                 && mCursor.peek(-1).kind == CppTokenizer::TokenKind::Identifier) {
-            UnifiedTokenCursor::Checkpoint templateStart = mCursor.checkpoint();
+            TokenCursor::Checkpoint templateStart = mCursor.checkpoint();
             if (skipTemplateArguments())
                 continue;
             mCursor.restore(templateStart);
@@ -1631,7 +1631,7 @@ void CppDeclarationParser::skipTemplateRequiresClause()
             continue;
         }
         if (text == QLatin1String("<") && mCursor.peek(-1).kind == CppTokenizer::TokenKind::Identifier) {
-            UnifiedTokenCursor::Checkpoint templateStart = mCursor.checkpoint();
+            TokenCursor::Checkpoint templateStart = mCursor.checkpoint();
             if (skipTemplateArguments())
                 continue;
             mCursor.restore(templateStart);
@@ -1709,7 +1709,7 @@ void CppDeclarationParser::readNoexcept(NoexceptKind &kind, QString &expression)
     expression.clear();
     if (mCursor.currentText() != QLatin1String("("))
         return;
-    UnifiedTokenCursor::Checkpoint start = mCursor.checkpoint();
+    TokenCursor::Checkpoint start = mCursor.checkpoint();
     skipBalancedToken();
     kind = NoexceptKind::Expression;
     QString text = readConsumedText(start);
@@ -1718,7 +1718,7 @@ void CppDeclarationParser::readNoexcept(NoexceptKind &kind, QString &expression)
 
 void CppDeclarationParser::applyTrailingReturn(TypeDerivation &function)
 {
-    UnifiedTokenCursor::Checkpoint start = mCursor.checkpoint();
+    TokenCursor::Checkpoint start = mCursor.checkpoint();
     TypeInfo trailing;
     if (!parseTypeName(trailing))
         return;

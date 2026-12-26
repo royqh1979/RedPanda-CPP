@@ -4,7 +4,7 @@
 #include <QTest>
 #include <algorithm>
 
-#include "src/parser/unifiedtoken.h"
+#include "src/parser/preprocessedtoken.h"
 
 #include <qsynedit/cppidentifier.h>
 
@@ -574,10 +574,10 @@ TokenSnapshot referenceTokenize(const QStringList &resultLines)
     return ReferenceLexer(resultLines).run();
 }
 
-PreprocessSnapshot fromUnifiedBatch(const QVector<UnifiedToken> &tokens)
+PreprocessSnapshot snapshotFromTokens(const QVector<PreprocessedToken> &tokens)
 {
     PreprocessSnapshot snapshot;
-    for (const UnifiedToken &t : tokens) {
+    for (const PreprocessedToken &t : tokens) {
         TokenItem item;
         item.kind = t.kind;
         item.text = t.text.toString();

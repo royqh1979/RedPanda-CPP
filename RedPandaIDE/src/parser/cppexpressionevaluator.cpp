@@ -15,7 +15,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "cppexpressionevaluator.h"
-#include "unifiedtoken.h"
+#include "preprocessedtoken.h"
 
 #include "cppdeclarationparser.h"
 #include <qsynedit/cppidentifier.h>
@@ -739,8 +739,8 @@ TypeInfo CppExpressionEvaluator::parseTypeText(const QString &text) const
 {
     CppTokenizer tokenizer;
     tokenizer.tokenize({text});
-    QVector<UnifiedToken> unifiedViews = toUnifiedTokenViews(tokenizer.tokens());
-    UnifiedTokenCursor cursor(unifiedViews);
+    QVector<PreprocessedToken> tokenViews = toTokenList(tokenizer.tokens());
+    TokenCursor cursor(tokenViews);
     CppDeclarationParser parser(cursor);
     DeclSpecifierInfo specifiers;
     if (!parser.parseDeclSpecifierSeq(specifiers))

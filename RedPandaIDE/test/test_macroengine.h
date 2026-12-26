@@ -14,12 +14,12 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-#ifndef TEST_UNIFIEDMACROENGINE_H
-#define TEST_UNIFIEDMACROENGINE_H
+#ifndef TEST_MACROENGINE_H
+#define TEST_MACROENGINE_H
 
 #include <QObject>
 
-class TestUnifiedMacroEngine : public QObject
+class TestMacroEngine : public QObject
 {
     Q_OBJECT
 private slots:
@@ -43,4 +43,4 @@ private slots:
     void test_condition_builtins();
 };
 
-#endif // TEST_UNIFIEDMACROENGINE_H
+#endif // TEST_MACROENGINE_H

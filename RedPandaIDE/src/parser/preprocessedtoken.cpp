@@ -14,11 +14,11 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-#include "unifiedtoken.h"
+#include "preprocessedtoken.h"
 
 #include <utility>
 
-bool UnifiedTokenRange::isValid() const
+bool TokenCheckpointRange::isValid() const
 {
     if (start.index < 0 || end.index < start.index)
         return false;
@@ -30,14 +30,14 @@ bool UnifiedTokenRange::isValid() const
     return true;
 }
 
-UnifiedTokenCursor::UnifiedTokenCursor(const QVector<UnifiedToken> &tokens)
+TokenCursor::TokenCursor(const QVector<PreprocessedToken> &tokens)
     : mTokens(&tokens), mEndIndex(tokens.size())
 {
 }
 
-UnifiedTokenCursor UnifiedTokenCursor::subCursor(Checkpoint start, Checkpoint end) const
+TokenCursor TokenCursor::subCursor(Checkpoint start, Checkpoint end) const
 {
-    UnifiedTokenCursor cursor(*mTokens);
+    TokenCursor cursor(*mTokens);
     cursor.mIndex = start.index;
     cursor.mGtHalfConsumed = start.gtHalfConsumed;
     cursor.mEndIndex = end.index;
@@ -45,7 +45,7 @@ UnifiedTokenCursor UnifiedTokenCursor::subCursor(Checkpoint start, Checkpoint en
     return cursor;
 }
 
-void UnifiedTokenCursor::advance()
+void TokenCursor::advance()
 {
     if (atEnd())
         return;
@@ -53,17 +53,17 @@ void UnifiedTokenCursor::advance()
     mGtHalfConsumed = 0;
 }
 
-bool UnifiedTokenCursor::consume(const char *text)
+bool TokenCursor::consume(const char *text)
 {
     return consumeImpl<QLatin1String>(QLatin1String(text ? text : ""));
 }
 
-bool UnifiedTokenCursor::consume(QStringView text)
+bool TokenCursor::consume(QStringView text)
 {
     return consumeImpl(text);
 }
 
-bool UnifiedTokenCursor::consumeGreater()
+bool TokenCursor::consumeGreater()
 {
     if (atEnd())
         return false;
@@ -78,24 +78,24 @@ bool UnifiedTokenCursor::consumeGreater()
     return false;
 }
 
-void UnifiedTokenCursor::restore(Checkpoint checkpoint)
+void TokenCursor::restore(Checkpoint checkpoint)
 {
     mIndex = checkpoint.index;
     mGtHalfConsumed = checkpoint.gtHalfConsumed;
 }
 
-bool UnifiedTokenCursor::isFileBoundaryToken() const
+bool TokenCursor::isFileBoundaryToken() const
 {
     return isFileBoundaryToken(mIndex);
 }
 
-bool UnifiedTokenCursor::isFileBoundaryToken(int index) const
+bool TokenCursor::isFileBoundaryToken(int index) const
 {
     return index >= 0 && index < mTokens->size()
             && mTokens->at(index).kind == CppTokenizer::TokenKind::FileBoundary;
 }
 
-UnifiedTokenCursor::MatchScope UnifiedTokenCursor::matchScope() const
+TokenCursor::MatchScope TokenCursor::matchScope() const
 {
     if (atEnd() || mIndex < 0)
         return MatchScope::Unmatched;
@@ -109,7 +109,7 @@ UnifiedTokenCursor::MatchScope UnifiedTokenCursor::matchScope() const
     return MatchScope::CrossFile;
 }
 
-UnifiedTokenCursor::MatchScope UnifiedTokenCursor::skipToMatch()
+TokenCursor::MatchScope TokenCursor::skipToMatch()
 {
     const MatchScope status = matchScope();
     switch (status) {
@@ -127,7 +127,7 @@ UnifiedTokenCursor::MatchScope UnifiedTokenCursor::skipToMatch()
     return status;
 }
 
-void UnifiedTokenCursor::advanceToFileEnd()
+void TokenCursor::advanceToFileEnd()
 {
     int target = mTokens->size();
     for (int i = mIndex + 1; i < mTokens->size(); ++i) {

@@ -24,12 +24,12 @@ target_qt_plain_cpp(RedPandaIDE
     src/parser/cpptokenizer
     src/parser/cpptokencursor
     src/parser/cpptypes
-    src/parser/unifiedsourcemanager
-    src/parser/unifiedtoken
-    src/parser/unifiedsourcecursor
-    src/parser/unifiedmacroengine
-    src/parser/unifiedconditionevaluator
-    src/parser/unifieddirectiveengine
+    src/parser/tokentextarena
+    src/parser/preprocessedtoken
+    src/parser/sourcetokencursor
+    src/parser/macroengine
+    src/parser/conditionevaluator
+    src/parser/directiveengine
     src/parser/cppdeclarationparser
     src/parser/cppsyntaxparser
     src/parser/cppstatementbuilder
@@ -259,12 +259,12 @@ target_qt_plain_cpp(test-editor
     src/parser/cpptokenizer
     src/parser/cpptokencursor
     src/parser/cpptypes
-    src/parser/unifiedsourcemanager
-    src/parser/unifiedtoken
-    src/parser/unifiedsourcecursor
-    src/parser/unifiedmacroengine
-    src/parser/unifiedconditionevaluator
-    src/parser/unifieddirectiveengine
+    src/parser/tokentextarena
+    src/parser/preprocessedtoken
+    src/parser/sourcetokencursor
+    src/parser/macroengine
+    src/parser/conditionevaluator
+    src/parser/directiveengine
     src/parser/cppdeclarationparser
     src/parser/cppsyntaxparser
     src/parser/cppstatementbuilder
@@ -385,12 +385,12 @@ target_qt_plain_cpp(test-widgets
     src/parser/cpptokenizer
     src/parser/cpptokencursor
     src/parser/cpptypes
-    src/parser/unifiedsourcemanager
-    src/parser/unifiedtoken
-    src/parser/unifiedsourcecursor
-    src/parser/unifiedmacroengine
-    src/parser/unifiedconditionevaluator
-    src/parser/unifieddirectiveengine
+    src/parser/tokentextarena
+    src/parser/preprocessedtoken
+    src/parser/sourcetokencursor
+    src/parser/macroengine
+    src/parser/conditionevaluator
+    src/parser/directiveengine
     src/parser/cppdeclarationparser
     src/parser/cppsyntaxparser
     src/parser/cppstatementbuilder
@@ -606,12 +606,12 @@ target_qt_plain_cpp(test-refactor
     src/parser/cpptokenizer
     src/parser/cpptokencursor
     src/parser/cpptypes
-    src/parser/unifiedsourcemanager
-    src/parser/unifiedtoken
-    src/parser/unifiedsourcecursor
-    src/parser/unifiedmacroengine
-    src/parser/unifiedconditionevaluator
-    src/parser/unifieddirectiveengine
+    src/parser/tokentextarena
+    src/parser/preprocessedtoken
+    src/parser/sourcetokencursor
+    src/parser/macroengine
+    src/parser/conditionevaluator
+    src/parser/directiveengine
     src/parser/cppdeclarationparser
     src/parser/cppsyntaxparser
     src/parser/cppstatementbuilder
@@ -710,12 +710,12 @@ target_qt_plain_cpp(test-cppparser
     src/parser/cpptokenizer
     src/parser/cpptokencursor
     src/parser/cpptypes
-    src/parser/unifiedsourcemanager
-    src/parser/unifiedtoken
-    src/parser/unifiedsourcecursor
-    src/parser/unifiedmacroengine
-    src/parser/unifiedconditionevaluator
-    src/parser/unifieddirectiveengine
+    src/parser/tokentextarena
+    src/parser/preprocessedtoken
+    src/parser/sourcetokencursor
+    src/parser/macroengine
+    src/parser/conditionevaluator
+    src/parser/directiveengine
     src/parser/cppdeclarationparser
     src/parser/cppsyntaxparser
     src/parser/cppstatementbuilder
@@ -732,10 +732,10 @@ target_qt_plain_cpp(test-cppparser
 
 target_moc_classes(test-cppparser
     test/test_preprocessor_snapshot
-    test/test_unifiedtokenmodel
-    test/test_unifiedsourcecursor
-    test/test_unifiedmacroengine
-    test/test_unifieddirectivepipeline
+    test/test_tokenmodel
+    test/test_sourcetokencursor
+    test/test_macroengine
+    test/test_directivepipeline
     test/test_cppparser
     test/test_cppparserinvalidation
     test/test_cppparsertyntax

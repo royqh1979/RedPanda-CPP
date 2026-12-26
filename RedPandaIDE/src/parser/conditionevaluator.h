@@ -14,8 +14,8 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-#ifndef UNIFIEDCONDITIONEVALUATOR_H
-#define UNIFIEDCONDITIONEVALUATOR_H
+#ifndef CONDITIONEVALUATOR_H
+#define CONDITIONEVALUATOR_H
 
 #include <optional>
 
@@ -23,12 +23,12 @@
 #include <QStringView>
 
 #include "cpptypes.h"
-#include "unifiedmacroengine.h"
+#include "macroengine.h"
 
-class UnifiedConditionEvaluator
+class ConditionEvaluator
 {
 public:
-    explicit UnifiedConditionEvaluator(UnifiedConditionTokenCursor &input);
+    explicit ConditionEvaluator(ConditionTokenCursor &input);
 
     bool evaluate(qlonglong &result);
     bool atEnd() const;
@@ -63,8 +63,8 @@ private:
         return true;
     }
 
-    UnifiedConditionTokenCursor *mInput;
-    const UnifiedToken *mPeekedToken = nullptr;
+    ConditionTokenCursor *mInput;
+    const PreprocessedToken *mPeekedToken = nullptr;
 };
 
-#endif // UNIFIEDCONDITIONEVALUATOR_H
+#endif // CONDITIONEVALUATOR_H

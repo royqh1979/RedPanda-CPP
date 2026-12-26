@@ -19,10 +19,10 @@ private slots:
     void test_attribute_and_extension_filtering();
     void test_preprocessor_tokens();
     void test_sequence_queries();
-    void test_unified_and_reference_equivalence();
+    void test_snapshot_matches_reference_tokens();
     void test_compare_detects_mutations();
-    void test_unified_contract_view();
-    void test_from_unified_batch_layout();
+    void test_snapshot_contract_view();
+    void test_snapshot_from_tokens_layout();
 
 private:
     QString mLastRootPath;

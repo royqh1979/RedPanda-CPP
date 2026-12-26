@@ -9,7 +9,7 @@ CppTokenizer 只负责纯 token 切分；语法合并和解析决策由 Parser �
 ### Token 模型
 
 - Token 使用值语义，由 `QVector<Token>` 连续存储；不再为每个 token 单独分配 `shared_ptr`。`addToken()` 按值接收文本并移动构造 Token，调用点也移动局部 QString，避免局部 Token 和 append 的重复复制；FileBoundary 改从向量中保存的文本读取边界信息。Token 声明为 `Q_RELOCATABLE_TYPE`，QVector 扩容时可整体重定位，避免逐个复制含 QString 的 Token。
-- 标识符字符判断统一复用 QSynEdit 公共层的 `isCppIdStartChar()` / `isCppIdPartChar()`：首字符接受 `_`、`$` 和 Unicode `XID_Start`，后续字符接受 `$` 和 Unicode `XID_Continue`。CppTokenizer、UnifiedSourceCursor、Preprocessor、声明/类型文本边界及 IDE 查询不得各自维护不同的字母或下划线判断；需要按完整码点扫描时使用 `cppIdStartCodePointLen()` / `cppIdPartCodePointLen()`，不得把 UTF-16 代理项对拆成两个标识符字符。
+- 标识符字符判断统一复用 QSynEdit 公共层的 `isCppIdStartChar()` / `isCppIdPartChar()`：首字符接受 `_`、`$` 和 Unicode `XID_Start`，后续字符接受 `$` 和 Unicode `XID_Continue`。CppTokenizer、SourceTokenCursor、Preprocessor、声明/类型文本边界及 IDE 查询不得各自维护不同的字母或下划线判断；需要按完整码点扫描时使用 `cppIdStartCodePointLen()` / `cppIdPartCodePointLen()`，不得把 UTF-16 代理项对拆成两个标识符字符。
 - 对外提供最小词法类别：标识符、整数字面量、浮点数字面量、字符串/字符字面量、运算符或标点、预处理结果中的文件边界标记。关键字仍按文本判断，不为每个关键字建立 Token 类型。整数与浮点数按词法结构分类，包括指数、十六进制浮点和后缀；符号运算符不并入数字。
 - 所有字面量都保留原文。Token 只存在于本次解析的 Session 中，保存字符串等原文不会增加 Registry 或 Statement 的长期内存负担；Token 类别用于解析判断，是否使用内容由 Parser 决定。
 - 参数默认值不做通用表达式求值。Parameter Statement 不保存默认值；函数 ParameterInfo 以 `defaultArgumentText` 保存原文，供有限重载筛选和构造转换使用；函数 `args` 中的默认值文本只用于兼容和展示，不参与签名比较。

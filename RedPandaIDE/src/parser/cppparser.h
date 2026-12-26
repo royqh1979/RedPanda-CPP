@@ -108,7 +108,7 @@ public:
     CppPreprocessor::EventCounts preprocessorEventCountsForTest(const QString &fileName) const {
         return mPreprocessor->eventCounts(fileName);
     }
-    const QVector<UnifiedToken> &unifiedTokensForTest() const { static const QVector<UnifiedToken> sEmpty; return mUnifiedSessionForTest ? mUnifiedSessionForTest->tokens : sEmpty; }
+    const QVector<PreprocessedToken> &sessionTokensForTest() const { static const QVector<PreprocessedToken> sEmpty; return mPreprocessSessionForTest ? mPreprocessSessionForTest->tokens : sEmpty; }
     const QSet<QString> &projectFiles() const { return mProjectFiles; }
     static void resetApplicationExitFlagForTest();
 #endif
@@ -164,7 +164,7 @@ private:
     PParseFileCommand retrievePendingParseFileCommand();
     void internalParse(const QString& fileName);
     void collectPreprocessorStatements(
-            const QVector<UnifiedToken> &tokens,
+            const QVector<PreprocessedToken> &tokens,
             const QHash<QString, QStringList> &boundaryAncestors);
     void internalParseHardDefines();
     bool shouldStopParsing() const;
@@ -245,7 +245,7 @@ private:
     QSet<QString> mDeferredInvalidationFiles;
     QHash<QString, PParsedFileInfo> mDeferredFileInfoSnapshots;
 #ifdef REDPANDA_PARSER_TEST
-    std::shared_ptr<CppPreprocessor::Session> mUnifiedSessionForTest;
+    std::shared_ptr<CppPreprocessor::Session> mPreprocessSessionForTest;
 #endif
 
     friend class CppFileParserThread;
