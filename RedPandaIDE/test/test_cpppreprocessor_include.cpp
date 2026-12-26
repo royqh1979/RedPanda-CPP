@@ -470,6 +470,43 @@ void TestCppPreprocessorInclude::test_include_nonexistent()
                  "int after;"}));
 }
 
+void TestCppPreprocessorInclude::test_include_path_normalization()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString dirA = tmp.filePath(QStringLiteral("incA"));
+    const QString dirB = tmp.filePath(QStringLiteral("incB"));
+    QVERIFY(QDir().mkpath(dirA));
+    QVERIFY(QDir().mkpath(dirB));
+    QVERIFY(writeScenarioFile(dirA + QStringLiteral("/n.h"),
+            {QStringLiteral("int from_inc_a;"),
+             QStringLiteral("#if __has_include_next(<n.h>)"),
+             QStringLiteral("#include_next <n.h>"),
+             QStringLiteral("#endif")}));
+    QVERIFY(writeScenarioFile(dirB + QStringLiteral("/n.h"),
+            {QStringLiteral("int from_inc_b;")}));
+    const QString mainPath = tmp.filePath(QStringLiteral("main.cpp"));
+    QVERIFY(writeScenarioFile(mainPath, {QStringLiteral("#include <n.h>")}));
+
+    CppPreprocessor p;
+    // Configure paths with redundant segments, trailing slashes, and a duplicate.
+    p.addIncludePath(dirA + QStringLiteral("/./"));
+    p.addIncludePath(dirB + QStringLiteral("/"));
+    p.addIncludePath(dirB);
+    p.addIncludePath(QString());
+    QCOMPARE(p.includePathList(), QStringList({QDir(dirA).absolutePath(), QDir(dirB).absolutePath()}));
+
+    CppPreprocessor::Session s;
+    QVERIFY(p.preprocess(s, mainPath));
+    QStringList code;
+    for (const PreprocessedToken &t : s.tokens) {
+        if (t.kind == CppTokenizer::TokenKind::Identifier)
+            code.append(t.text.toString());
+    }
+    QCOMPARE(code.count(QStringLiteral("from_inc_a")), 1);
+    QCOMPARE(code.count(QStringLiteral("from_inc_b")), 1);
+}
+
 void TestCppPreprocessorInclude::test_include_next()
 {
     // #include_next continues the search after the directory of the

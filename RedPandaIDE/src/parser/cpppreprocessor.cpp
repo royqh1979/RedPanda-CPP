@@ -20,6 +20,7 @@
 
 #include <QFile>
 #include <QFileInfo>
+#include <QDir>
 #include <QDebug>
 #include <QElapsedTimer>
 #include <QMessageBox>
@@ -458,9 +459,12 @@ void CppPreprocessor::runPreprocessPasses(Session &session, const QString &fileN
 
 void CppPreprocessor::addIncludePath(const QString &fileName)
 {
-    if (!mIncludePaths.contains(fileName)) {
-        mIncludePaths.insert(fileName);
-        mIncludePathList.append(fileName);
+    if (fileName.isEmpty())
+        return;
+    const QString path = QDir(fileName).absolutePath();
+    if (!mIncludePaths.contains(path)) {
+        mIncludePaths.insert(path);
+        mIncludePathList.append(path);
     }
 }
 

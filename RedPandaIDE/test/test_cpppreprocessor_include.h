@@ -28,6 +28,7 @@ private slots:
     void test_unguarded_recursive_include_visibility();
     void test_include_nonexistent();
     void test_include_next();
+    void test_include_path_normalization();
     void test_undef_external();
     void test_ignored_directives();
     void test_include_order_quote();
