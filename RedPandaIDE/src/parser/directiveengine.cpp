@@ -506,7 +506,8 @@ void DirectiveEngine::processDirective(PreprocessedToken directiveHead, int dire
 void DirectiveEngine::emitActiveCodeSegment()
 {
     FileFrame &frame = *mFileFrames.back();
-    QVector<PreprocessedToken> chunk;
+    QVector<PreprocessedToken> &chunk = mCodeChunk;
+    chunk.clear();
     while (true) {
         const PreprocessedToken *tok = frame.cursor->nextToken();
         if (!tok) {
@@ -557,7 +558,7 @@ void DirectiveEngine::skipInactiveBranchSegment()
     }
 }
 
-void DirectiveEngine::emitCodeChunk(QVector<PreprocessedToken> &chunk)
+void DirectiveEngine::emitCodeChunk(const QVector<PreprocessedToken> &chunk)
 {
     if (chunk.isEmpty())
         return;
@@ -565,8 +566,8 @@ void DirectiveEngine::emitCodeChunk(QVector<PreprocessedToken> &chunk)
     if (current->guardClosed)
         current->contentAfterGuard = true;
     mMacroEngine.setCompilerType(mOwner.mParsingOptions.compilerType);
-    QVector<PreprocessedToken> expanded = mMacroEngine.expandTokens(std::move(chunk));
-    for (const PreprocessedToken &t : expanded)
+    mMacroEngine.expandTokensInto(mExpandedCodeChunk, chunk);
+    for (const PreprocessedToken &t : mExpandedCodeChunk)
         appendCodeTokenFiltered(t);
 }
 

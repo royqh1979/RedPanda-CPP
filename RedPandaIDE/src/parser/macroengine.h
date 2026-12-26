@@ -47,6 +47,7 @@ public:
     static void compileReplacementList(const PDefine &define);
 
     QVector<PreprocessedToken> expandTokens(QVector<PreprocessedToken> tokens);
+    void expandTokensInto(QVector<PreprocessedToken> &out, const QVector<PreprocessedToken> &input);
     QVector<PreprocessedToken> expandConditionTokens(const QVector<PreprocessedToken> &tokens);
 
     void setCompilerType(CppCompilerType type) { mCompilerType = type; }
@@ -103,7 +104,9 @@ private:
         int blockPos = 0;
     };
 
-    QVector<PreprocessedToken> expandSequence(const PreprocessedToken *items, int count);
+    void runExpansion(const PreprocessedToken *items, int count, bool conditionMode,
+                      QVector<PreprocessedToken> &out);
+    void expandSequence(const PreprocessedToken *items, int count, QVector<PreprocessedToken> &out);
 
     void pushRefFrame(const PreprocessedToken *items, int count, bool inputLines, bool fromMacro,
                       Define *expandingMacro = nullptr);
