@@ -2,6 +2,8 @@
 #include <QTemporaryDir>
 #include "test_cppparsertyntax.h"
 
+Q_DECLARE_METATYPE(StatementKind)
+
 void TestCppParserSyntax::test_identifier_syntax()
 {
     parseSyntaxResource(mParser, "identifiers.cpp");
@@ -204,59 +206,59 @@ void TestCppParserSyntax::test_gnu_declaration_extensions_data()
     QTest::addColumn<QString>("declaration");
     QTest::addColumn<QString>("symbol");
     QTest::addColumn<QString>("expectedType");
-    QTest::addColumn<int>("expectedKind");
+    QTest::addColumn<StatementKind>("expectedKind");
     QTest::addColumn<bool>("expectedInline");
     QTest::addColumn<bool>("expectedVolatile");
     QTest::addColumn<bool>("clangOnly");
 
     QTest::newRow("inline-long")
             << "__inline__ int function();" << "function" << "int"
-            << static_cast<int>(StatementKind::Function) << true << false << false;
+            << StatementKind::Function << true << false << false;
     QTest::newRow("inline-short")
             << "__inline int function();" << "function" << "int"
-            << static_cast<int>(StatementKind::Function) << true << false << false;
+            << StatementKind::Function << true << false << false;
     QTest::newRow("volatile")
             << "__volatile__ int value;" << "value" << "volatile int"
-            << static_cast<int>(StatementKind::Variable) << false << true << false;
+            << StatementKind::Variable << false << true << false;
     QTest::newRow("decltype-standard-control")
             << "decltype(1) inferred;" << "inferred" << "int"
-            << static_cast<int>(StatementKind::Variable) << false << false << false;
+            << StatementKind::Variable << false << false << false;
     QTest::newRow("typeof")
             << "__typeof__(1) inferred;" << "inferred" << "int"
-            << static_cast<int>(StatementKind::Variable) << false << false << false;
+            << StatementKind::Variable << false << false << false;
     QTest::newRow("typeof-short")
             << "__typeof(1) inferred;" << "inferred" << "int"
-            << static_cast<int>(StatementKind::Variable) << false << false << false;
+            << StatementKind::Variable << false << false << false;
     QTest::newRow("declspec")
             << "__declspec(noinline) int function();" << "function" << "int"
-            << static_cast<int>(StatementKind::Function) << false << false << false;
+            << StatementKind::Function << false << false << false;
     QTest::newRow("cdecl")
             << "__cdecl int function();" << "function" << "int"
-            << static_cast<int>(StatementKind::Function) << false << false << false;
+            << StatementKind::Function << false << false << false;
     QTest::newRow("stdcall")
             << "__stdcall int function();" << "function" << "int"
-            << static_cast<int>(StatementKind::Function) << false << false << false;
+            << StatementKind::Function << false << false << false;
     QTest::newRow("thiscall")
             << "__thiscall int function();" << "function" << "int"
-            << static_cast<int>(StatementKind::Function) << false << false << false;
+            << StatementKind::Function << false << false << false;
     QTest::newRow("fastcall")
             << "__fastcall int function();" << "function" << "int"
-            << static_cast<int>(StatementKind::Function) << false << false << false;
+            << StatementKind::Function << false << false << false;
     QTest::newRow("vectorcall")
             << "__vectorcall int function();" << "function" << "int"
-            << static_cast<int>(StatementKind::Function) << false << false << true;
+            << StatementKind::Function << false << false << true;
     QTest::newRow("forceinline")
             << "__forceinline int function();" << "function" << "int"
-            << static_cast<int>(StatementKind::Function) << true << false << true;
+            << StatementKind::Function << true << false << true;
     QTest::newRow("ptr64")
             << "int *__ptr64 value;" << "value" << "int *"
-            << static_cast<int>(StatementKind::Variable) << false << false << true;
+            << StatementKind::Variable << false << false << true;
     QTest::newRow("unaligned")
             << "__unaligned int value;" << "value" << "int"
-            << static_cast<int>(StatementKind::Variable) << false << false << true;
+            << StatementKind::Variable << false << false << true;
     QTest::newRow("asm-label")
             << "int function() __asm__(\"label\");" << "function" << "int"
-            << static_cast<int>(StatementKind::Function) << false << false << false;
+            << StatementKind::Function << false << false << false;
 }
 
 void TestCppParserSyntax::test_gnu_declaration_extensions()
@@ -264,7 +266,7 @@ void TestCppParserSyntax::test_gnu_declaration_extensions()
     QFETCH(QString, declaration);
     QFETCH(QString, symbol);
     QFETCH(QString, expectedType);
-    QFETCH(int, expectedKind);
+    QFETCH(StatementKind, expectedKind);
     QFETCH(bool, expectedInline);
     QFETCH(bool, expectedVolatile);
     QFETCH(bool, clangOnly);
@@ -294,7 +296,7 @@ void TestCppParserSyntax::test_gnu_declaration_extensions()
             continue;
         }
         QVERIFY(statement);
-        QCOMPARE(static_cast<int>(statement->kind), expectedKind);
+        QCOMPARE(statement->kind, expectedKind);
         if (declaration.contains("decltype") || declaration.contains("__typeof")) {
             CppTokenizer tokenizer;
             tokenizer.tokenize({symbol});

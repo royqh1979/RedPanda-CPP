@@ -749,9 +749,8 @@ void TestMacroEngine::test_condition_short_circuit_and_characters()
 
 void TestMacroEngine::test_condition_builtins()
 {
-    using CppCompilerTypeType = CppCompilerType;
-    const CppCompilerTypeType gcc = CppCompilerType::GCC;
-    const CppCompilerTypeType clang = CppCompilerType::Clang;
+    const CppCompilerType gcc = CppCompilerType::GCC;
+    const CppCompilerType clang = CppCompilerType::Clang;
 
     QVERIFY(ConditionEvaluator::isConditionOperatorSupported(gcc, QStringLiteral("__has_builtin")));
     QVERIFY(ConditionEvaluator::isConditionOperatorSupported(gcc, QStringLiteral("__has_include")));

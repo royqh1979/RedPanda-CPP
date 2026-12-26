@@ -4,6 +4,8 @@
 #include "test_problemcasevalidator.h"
 #include "src/problems/problemcasevalidator.h"
 
+Q_DECLARE_METATYPE(ProblemCaseValidateType)
+
 static POJProblemCase makeCase(const QString &output, const QString &expected)
 {
     auto problemCase = std::make_shared<OJProblemCase>();
@@ -254,7 +256,7 @@ void TestProblemCaseValidator::test_large_expected_file()
 void TestProblemCaseValidator::test_large_expected_file_profile_data()
 {
     QTest::addColumn<int>("lineCount");
-    QTest::addColumn<int>("type");
+    QTest::addColumn<ProblemCaseValidateType>("type");
     QTest::addColumn<bool>("differentAtEnd");
     for (int lineCount : {10000, 100000, 500000}) {
         for (ProblemCaseValidateType type : {ProblemCaseValidateType::Exact,
@@ -265,7 +267,7 @@ void TestProblemCaseValidator::test_large_expected_file_profile_data()
                         .arg(lineCount).arg(static_cast<int>(type))
                         .arg(different ? "last difference" : "equal");
                 QTest::newRow(name.toUtf8().constData())
-                        << lineCount << static_cast<int>(type) << different;
+                        << lineCount << type << different;
             }
         }
     }
@@ -274,7 +276,7 @@ void TestProblemCaseValidator::test_large_expected_file_profile_data()
 void TestProblemCaseValidator::test_large_expected_file_profile()
 {
     QFETCH(int, lineCount);
-    QFETCH(int, type);
+    QFETCH(ProblemCaseValidateType, type);
     QFETCH(bool, differentAtEnd);
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
@@ -285,7 +287,7 @@ void TestProblemCaseValidator::test_large_expected_file_profile()
     auto problemCase = makeCase(output, "wrong inline");
     problemCase->setExpectedOutputFileName(writeExpectedFile(directory, expected));
     ProblemCaseValidator validator;
-    ProblemCaseValidateType validateType = static_cast<ProblemCaseValidateType>(type);
+    ProblemCaseValidateType validateType = type;
     QBENCHMARK {
         validator.validate(problemCase, validateType);
     }
