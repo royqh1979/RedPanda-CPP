@@ -593,7 +593,7 @@ PreprocessSnapshot snapshotFromTokens(const QVector<PreprocessedToken> &tokens)
             item.boundaryKind = t.position.line == 0 ? BoundaryKind::Enter : BoundaryKind::Return;
         } else {
             item.line = t.position.line;
-            item.ch = t.position.ch;
+            item.ch = t.position.column;
             item.leadingWhitespace = t.leadingSpace.toString();
             item.atBol = t.atBol;
             resetBoundaryFields(item);

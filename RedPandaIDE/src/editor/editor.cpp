@@ -2882,7 +2882,7 @@ Editor::CompletionContext Editor::completionContextAt(const QSynedit::CharPos &p
                 if (candidate.name != tokens[current].text)
                     continue;
                 if ((candidate.namePosition.line == 0
-                     && candidate.namePosition.ch == currentOffset)
+                     && candidate.namePosition.column == currentOffset)
                         || !candidate.qualifier.isEmpty()) {
                     declarator = true;
                     break;
@@ -4963,11 +4963,11 @@ void Editor::gotoDeclaration(const CharPos &pos)
     if (declaration.fileName == mFilename && declaration.range.start.line == pos.line) {
         StatementOccurrence definition = statementDefinitionForNavigation(statement);
         if (definition.range.start.isValid())
-            openFileInContext(definition.fileName, CharPos{definition.range.start.ch, definition.range.start.line});
+            openFileInContext(definition.fileName, CharPos{definition.range.start.column, definition.range.start.line});
         else
-            openFileInContext(declaration.fileName, CharPos{declaration.range.start.ch, declaration.range.start.line});
+            openFileInContext(declaration.fileName, CharPos{declaration.range.start.column, declaration.range.start.line});
     } else {
-        openFileInContext(declaration.fileName, CharPos{declaration.range.start.ch, declaration.range.start.line});
+        openFileInContext(declaration.fileName, CharPos{declaration.range.start.column, declaration.range.start.line});
     }
 }
 
@@ -4991,11 +4991,11 @@ void Editor::gotoDefinition(const CharPos &pos)
     if (definition.fileName == mFilename && definition.range.start.line == pos.line) {
         StatementOccurrence declaration = statementDeclarationForNavigation(statement, mFilename);
         if (declaration.range.start.isValid())
-            openFileInContext(declaration.fileName, CharPos{declaration.range.start.ch, declaration.range.start.line});
+            openFileInContext(declaration.fileName, CharPos{declaration.range.start.column, declaration.range.start.line});
         else
-            openFileInContext(definition.fileName, CharPos{definition.range.start.ch, definition.range.start.line});
+            openFileInContext(definition.fileName, CharPos{definition.range.start.column, definition.range.start.line});
     } else {
-        openFileInContext(definition.fileName, CharPos{definition.range.start.ch, definition.range.start.line});
+        openFileInContext(definition.fileName, CharPos{definition.range.start.column, definition.range.start.line});
     }
 }
 

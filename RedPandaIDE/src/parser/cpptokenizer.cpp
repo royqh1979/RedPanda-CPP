@@ -124,7 +124,7 @@ void CppTokenizer::rebaseTokenPositions(const QString &fileName, const SourcePos
     for (Token &token : mTokenList) {
         token.fileName = fileName;
         if (token.position.line == 0)
-            token.position.ch += start.ch;
+            token.position.column += start.column;
         token.position.line += start.line;
     }
 }
@@ -291,7 +291,7 @@ void CppTokenizer::skipWhitespace()
         const QChar *whitespaceStart = mCurrent;
         while (mCurrent->isSpace() && *mCurrent != '\n')
             ++mCurrent;
-        mCurrentPosition.ch += mCurrent - whitespaceStart;
+        mCurrentPosition.column += mCurrent - whitespaceStart;
     }
 }
 
@@ -389,7 +389,7 @@ QString CppTokenizer::readIdentifier()
             break;
         mCurrent += length;
     }
-    mCurrentPosition.ch += mCurrent - identifierStart;
+    mCurrentPosition.column += mCurrent - identifierStart;
     return mJoinedText.mid(start, mCurrent - mJoinedText.constData() - start);
 }
 
@@ -411,7 +411,7 @@ QString CppTokenizer::readNumber(TokenKind &kind)
             previous = ch;
             if (identifierLength > 0) {
                 mCurrent += identifierLength;
-                mCurrentPosition.ch += identifierLength;
+                mCurrentPosition.column += identifierLength;
             } else {
                 advance();
             }
@@ -462,7 +462,7 @@ QString CppTokenizer::readLiteral(TokenKind &kind)
         if (length == 0)
             break;
         mCurrent += length;
-        mCurrentPosition.ch += length;
+        mCurrentPosition.column += length;
     }
     return mJoinedText.mid(start, mCurrent - mJoinedText.constData() - start);
 }
@@ -542,7 +542,7 @@ QString CppTokenizer::readOperator()
         break;
     }
     QString result = mJoinedText.mid(start, length);
-    mCurrentPosition.ch += length;
+    mCurrentPosition.column += length;
     mCurrent += length;
     return result;
 }
@@ -593,9 +593,9 @@ void CppTokenizer::advance()
                                        tokenizerProfile.advanceCalls);
     if (*mCurrent == '\n') {
         ++mCurrentPosition.line;
-        mCurrentPosition.ch = 0;
+        mCurrentPosition.column = 0;
     } else {
-        ++mCurrentPosition.ch;
+        ++mCurrentPosition.column;
     }
     if (!atEnd())
         ++mCurrent;

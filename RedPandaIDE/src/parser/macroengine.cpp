@@ -50,10 +50,10 @@ void advancePosByText(SourcePosition &cursor, QStringView text)
 {
     const int nl = text.lastIndexOf(QLatin1Char('\n'));
     if (nl < 0) {
-        cursor.ch += text.size();
+        cursor.column += text.size();
     } else {
         cursor.line += text.count(QLatin1Char('\n'));
-        cursor.ch = text.size() - nl - 1;
+        cursor.column = text.size() - nl - 1;
     }
 }
 
@@ -193,7 +193,7 @@ void MacroEngine::compileReplacementList(const PDefine &define)
 
     while (const PreprocessedToken *next = cursor.nextToken()) {
         const PreprocessedToken &raw = *next;
-        const int start = raw.position.ch;
+        const int start = raw.position.column;
         const int len = raw.text.size();
         Q_ASSERT(raw.position.line == 0);
         Q_ASSERT(start >= 0 && start + len <= define->value.size());
@@ -536,7 +536,7 @@ void MacroEngine::appendWithPendingLeadingSpace(QVector<PreprocessedToken> &out,
     out.append(token);
     PreprocessedToken &dst = out.last();
     if (posChShift != 0)
-        dst.position.ch = qMax(0, dst.position.ch + posChShift);
+        dst.position.column = qMax(0, dst.position.column + posChShift);
     if (!pendingLeadingSpace.isEmpty()) {
         dst.leadingSpace = concatIntoArena(*mPool, pendingLeadingSpace, dst.leadingSpace);
         pendingLeadingSpace.clear();
@@ -646,7 +646,7 @@ void MacroEngine::expandOrEmitToken(const PreprocessedToken &token,
                 pendingLeadingSpace += token.leadingSpace;
             } else {
                 SourcePosition effPos = token.position;
-                effPos.ch = qMax(0, effPos.ch + chShift);
+                effPos.column = qMax(0, effPos.column + chShift);
                 if (pendingLeadingSpace.isEmpty()) {
                     obj[0].leadingSpace = token.leadingSpace;
                 } else {
@@ -671,8 +671,8 @@ void MacroEngine::expandOrEmitToken(const PreprocessedToken &token,
                 }
                 if (!fromMacro) {
                     const int endCh = cursor.line == token.position.line
-                            ? cursor.ch : token.position.ch + token.text.size();
-                    const int delta = endCh - token.position.ch - token.text.size();
+                            ? cursor.column : token.position.column + token.text.size();
+                    const int delta = endCh - token.position.column - token.text.size();
                     mLineChShift = (mShiftLine == token.position.line) ? mLineChShift + delta : delta;
                     mShiftLine = token.position.line;
                 }
@@ -687,7 +687,7 @@ void MacroEngine::expandOrEmitToken(const PreprocessedToken &token,
         const PreprocessedToken *next = nextFromFrames(baseFrameDepth, nullptr, &nextFromMacro);
         if (next && isOperator(*next, QLatin1String("("))) {
             PreprocessedToken nameToken = token;
-            nameToken.position.ch = qMax(0, nameToken.position.ch + chShift);
+            nameToken.position.column = qMax(0, nameToken.position.column + chShift);
             expandFunctionLike(*next, nameToken, define, out, pendingLeadingSpace, baseFrameDepth, fromMacro);
             return;
         }
@@ -745,7 +745,7 @@ void MacroEngine::expandFunctionLike(const PreprocessedToken &openParen,
         if (subOut.count > 0) {
             const PreprocessedToken &last = subOut.cur->items[subOut.cur->count - 1];
             span = (last.position.line == nameToken.position.line)
-                    ? (last.position.ch + last.text.size() - nameToken.position.ch) : 0;
+                    ? (last.position.column + last.text.size() - nameToken.position.column) : 0;
         }
         const int delta = span - nameToken.text.size();
         mLineChShift = (mShiftLine == nameToken.position.line) ? mLineChShift + delta : delta;

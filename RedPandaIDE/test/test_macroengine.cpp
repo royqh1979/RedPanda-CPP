@@ -224,8 +224,8 @@ void TestMacroEngine::test_object_replacement_reuse_positions_and_paint()
     expectTokens(twice, QStringLiteral("a+b  a+b"));
     QCOMPARE(twice.at(0).leadingSpace, QStringView());
     QCOMPARE(twice.at(3).leadingSpace, QStringView(QStringLiteral("  ")));
-    QVERIFY(twice.at(0).position.ch != twice.at(3).position.ch);
-    QCOMPARE(twice.at(3).position.ch, 5);
+    QVERIFY(twice.at(0).position.column != twice.at(3).position.column);
+    QCOMPARE(twice.at(3).position.column, 5);
     QCOMPARE(twice.at(0).fileName, QStringLiteral("/virtual/macro_input.cpp"));
 
     expectTokens(engine.expandTokens(lexLine(QStringLiteral("PAIR"))),

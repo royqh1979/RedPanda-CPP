@@ -90,12 +90,12 @@ SourceTokenCursor::SourceTokenCursor(TokenTextArena &textArena, const QStringLis
       mStopRequested(std::move(stopRequested)),
       mMergeDirectiveHeadTokens(mergeDirectiveHeadTokens),
       mLine(start.line),
-      mCol(start.ch),
+      mCol(start.column),
       mLogicalLine(start.line)
 {
-    Q_ASSERT(start.line >= 0 && start.ch >= 0);
+    Q_ASSERT(start.line >= 0 && start.column >= 0);
     if (!mLines->isEmpty() && start.line < mLines->size())
-        Q_ASSERT(start.ch <= (*mLines)[start.line].size());
+        Q_ASSERT(start.column <= (*mLines)[start.line].size());
 }
 
 const PreprocessedToken *SourceTokenCursor::nextToken()
@@ -598,7 +598,7 @@ bool SourceTokenCursor::scanRawString(int prefixLen, const TokenStart &ts)
     const QString terminator = QLatin1String(")") + delimiter + QLatin1String("\"");
     Q_ASSERT(terminator.size() <= 18);
 
-    SegmentAccumulator acc(*mTextArena, mLines, mLine, ts.position.ch);
+    SegmentAccumulator acc(*mTextArena, mLines, mLine, ts.position.column);
     advanceOverLogicalChars(acc, openUnits, openParenIdx + 1);
 
     const QString newlineSep = QStringLiteral("\n");
@@ -658,7 +658,7 @@ bool SourceTokenCursor::scanStringOrCharLiteral(int quoteOffset, const TokenStar
             ? CppTokenizer::TokenKind::CharacterLiteral
             : CppTokenizer::TokenKind::StringLiteral;
 
-    SegmentAccumulator acc(*mTextArena, mLines, mLine, ts.position.ch);
+    SegmentAccumulator acc(*mTextArena, mLines, mLine, ts.position.column);
     advanceOverLogicalChars(acc, openUnits, openCount);
 
     bool escapedNext = false;
@@ -759,7 +759,7 @@ bool SourceTokenCursor::readUdlSuffix(SegmentAccumulator &acc)
 
 bool SourceTokenCursor::scanIdentifier(const TokenStart &ts)
 {
-    SegmentAccumulator acc(*mTextArena, mLines, mLine, ts.position.ch);
+    SegmentAccumulator acc(*mTextArena, mLines, mLine, ts.position.column);
     while (true) {
         if (isSpliceBackslashAt(mLine, mCol)) {
             if (checkStopped())
@@ -789,7 +789,7 @@ bool SourceTokenCursor::scanNumber(const TokenStart &ts)
     bool floating = head[0].ch == QLatin1Char('.');
     QChar previous;
 
-    SegmentAccumulator acc(*mTextArena, mLines, mLine, ts.position.ch);
+    SegmentAccumulator acc(*mTextArena, mLines, mLine, ts.position.column);
     while (true) {
         if (isSpliceBackslashAt(mLine, mCol)) {
             if (checkStopped())

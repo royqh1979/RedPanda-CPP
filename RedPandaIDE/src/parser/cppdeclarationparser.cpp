@@ -1262,7 +1262,7 @@ QString CppDeclarationParser::normalizeParameterText(const TokenCursor::Checkpoi
                         qWarning().noquote() << QString(
                                 "Cannot normalize template parameter '%1' in %2 at %3:%4 (previous token '%5')")
                                 .arg(text, mCursor.current().fileName)
-                                .arg(mCursor.current().position.line).arg(mCursor.current().position.ch)
+                                .arg(mCursor.current().position.line).arg(mCursor.current().position.column)
                                 .arg(previous);
                     }
                 }

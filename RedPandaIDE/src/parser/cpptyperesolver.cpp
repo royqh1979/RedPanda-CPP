@@ -176,7 +176,7 @@ QString substituteIdentifier(QString text, const QString &name, const QString &r
     for (int i = tokenizer.tokenCount() - 1; i >= 0; --i) {
         const auto &token = tokenizer[i];
         if (token.kind == CppTokenizer::TokenKind::Identifier && token.text == name)
-            text.replace(token.position.ch, name.size(), replacement);
+            text.replace(token.position.column, name.size(), replacement);
     }
     return text;
 }
@@ -1260,8 +1260,8 @@ ConstraintSatisfaction CppTypeResolver::evaluateConstructibleExpression(
         }
         if (tokens[i].text != "," || angleLevel != 0)
             continue;
-        parts.append(argumentsText.mid(partStart, tokens[i].position.ch - partStart));
-        partStart = tokens[i].position.ch + 1;
+        parts.append(argumentsText.mid(partStart, tokens[i].position.column - partStart));
+        partStart = tokens[i].position.column + 1;
     }
     parts.append(argumentsText.mid(partStart));
     if (parts.isEmpty())
@@ -4343,8 +4343,8 @@ QString CppTypeResolver::evaluateConstantValue(
             }
             if (tokens[i].text != "," || angleLevel != 0)
                 continue;
-            argumentParts.append(argumentsText.mid(partStart, tokens[i].position.ch - partStart));
-            partStart = tokens[i].position.ch + 1;
+            argumentParts.append(argumentsText.mid(partStart, tokens[i].position.column - partStart));
+            partStart = tokens[i].position.column + 1;
         }
         argumentParts.append(argumentsText.mid(partStart));
         TypeInfo firstArgument;

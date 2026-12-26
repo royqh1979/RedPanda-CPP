@@ -13,7 +13,7 @@ CppTokenizer 只负责纯 token 切分；语法合并和解析决策由 Parser �
 - 对外提供最小词法类别：标识符、整数字面量、浮点数字面量、字符串/字符字面量、运算符或标点、预处理结果中的文件边界标记。关键字仍按文本判断，不为每个关键字建立 Token 类型。整数与浮点数按词法结构分类，包括指数、十六进制浮点和后缀；符号运算符不并入数字。
 - 所有字面量都保留原文。Token 只存在于本次解析的 Session 中，保存字符串等原文不会增加 Registry 或 Statement 的长期内存负担；Token 类别用于解析判断，是否使用内容由 Parser 决定。
 - 参数默认值不做通用表达式求值。Parameter Statement 不保存默认值；函数 ParameterInfo 以 `defaultArgumentText` 保存原文，供有限重载筛选和构造转换使用；函数 `args` 中的默认值文本只用于兼容和展示，不参与签名比较。
-- Token 记录由 0 基 line/ch 组成的 SourcePosition，并保留 `matchingBracketIndex`。同一行内的嵌套声明、lambda 和块必须能通过 ch 区分；不另建一套偏移坐标。Tokenizer 的源缓冲区同时被 `mCurrent` 原始指针引用，读取时不得使用非 const `QString::operator[]`，否则可能 detach 并使指针失效；只读访问统一使用 `at()` 或其它不触发 detach 的接口。
+- Token 记录由 0 基 line/column 组成的 SourcePosition，并保留 `matchingBracketIndex`。同一行内的嵌套声明、lambda 和块必须能通过 column 区分；不另建一套偏移坐标。Tokenizer 的源缓冲区同时被 `mCurrent` 原始指针引用，读取时不得使用非 const `QString::operator[]`，否则可能 detach 并使指针失效；只读访问统一使用 `at()` 或其它不触发 detach 的接口。
 - 标识符、运算符和连续非换行空白直接批量推进指针并一次更新 column；只有换行才逐行更新位置。Tokenizer 的输入已由 Preprocessor 去除注释，`skipWhitespace()` 不再承担注释解析。直接使用原始 cppreference 资源的测试入口必须先调用相同的注释替换，不能为了让原始输入绕过预处理而在生产 Tokenizer 中保留无效注释分支。
 - Tokenizer 计算 `()`、`[]`、`{}` 配对，不计算 `<>` 配对。未闭合结构是正常输入状态，不能中止后续切分；文件内未配对结构以当前文件尾作为虚拟匹配位置。根文件尾由不进入 token 列表的静态 FileEnd 哨兵表示，Cursor 在该位置返回哨兵而不越界；include 文件尾继续使用 FileBoundary 标记。
 - matchingBracketIndex 按整个预处理 TU 的 token 流计算，使 Parser 能识别配对目标是否越过 include 文件边界。本 Parser 不支持跨文件配对；发现后记录诊断并跳到当前文件结束。include 文件随后返回包含者继续分析，根文件则自然分析到文件尾。
@@ -163,13 +163,13 @@ expression 的类型必须首先由表达式求值独立确定，结构化绑定
 
 ### 源码位置与范围查询
 
-SourcePosition 由 0 基 line/ch 组成，SourceRange 使用包含端点的起止位置。Statement 分别记录声明和定义范围；class/namespace/function 的作用域使用 bodyRange。未闭合到文件尾时，范围在文件内最后 token 处结束，不产生无效跨文件位置。
+SourcePosition 由 0 基 line/column 组成，SourceRange 使用包含端点的起止位置。Statement 分别记录声明和定义范围；class/namespace/function 的作用域使用 bodyRange。未闭合到文件尾时，范围在文件内最后 token 处结束，不产生无效跨文件位置。
 
 CppScope 保存完整 SourceRange 和父索引。查询先按起点二分找到最后一个起点不大于目标位置的 scope；若目标超出其结束位置，则沿父索引向外层回退，直到找到包含目标的范围或到达全局。复杂度为 O(log 节点数 + 嵌套深度)，不需要通用 interval tree。
 
 构建期不再按 parent Statement 全表搜索。`StatementBuildContext::parentScopeIndex` 随递归构建栈传递，`addScope()` 返回新节点索引并写入 childContext；文件切换时索引随 fileInfo 清空。Class/Function/Block/Namespace/Lambda 都先登记祖先 scope 再构建后代，祖先起点不晚于后代，活动祖先索引不会被有序插入移动。Lambda 先登记 operator() body scope，再构建 children，返回类型等派生信息最后补。`mScopes` 的排序与 parentIndex 只服务位置查询，不使用 `lastScope()` 表示构建父节点。
 
-测试必须同时校验声明/定义位置、body 范围、嵌套和兄弟范围、范围外的全局位置，以及同一行内按 ch 区分的作用域。文件结束和 include 返回路径也纳入范围测试。
+测试必须同时校验声明/定义位置、body 范围、嵌套和兄弟范围、范围外的全局位置，以及同一行内按 column 区分的作用域。文件结束和 include 返回路径也纳入范围测试。
 
 ### 局部作用域、using 与 auto
 
@@ -252,7 +252,7 @@ Resolver 接口按“返回什么、执行什么动作”区分：
 
 CppParser 的正确性承诺以当前主文件为单位：每次解析后，当前主文件及其 include 闭包中的语句、可见性、作用域和表达式分析结果必须准确。`visibleStatement()` 继续按 declaration/definition 的实际文件及当前主文件的 include 闭包判断，不改为 FileInfo 的 statement 索引，也不承担跨 TU 的 statement 合并或项目符号管理。
 
-项目级 Find Occurrences/Refactor 由调用方逐个将 TU 主文件交给 Parser 重新解析并查找；Parser 不提供文件列表解析入口或项目符号表，也不要求不同 TU 共享 Statement 对象。只有查找从头文件发起时，才额外把该头文件作为主文件解析一次以确定目标；之后仍逐个解析项目 TU。项目查找覆盖当前各 TU 的 include 闭包，不搜索未被任何 TU 包含的其他头文件，也不把注释或字符串中的同名文本当作语义引用。同一头文件经多个 TU 命中相同位置时，结果按文件及 0 起始 line/ch 去重。
+项目级 Find Occurrences/Refactor 由调用方逐个将 TU 主文件交给 Parser 重新解析并查找；Parser 不提供文件列表解析入口或项目符号表，也不要求不同 TU 共享 Statement 对象。只有查找从头文件发起时，才额外把该头文件作为主文件解析一次以确定目标；之后仍逐个解析项目 TU。项目查找覆盖当前各 TU 的 include 闭包，不搜索未被任何 TU 包含的其他头文件，也不把注释或字符串中的同名文本当作语义引用。同一头文件经多个 TU 命中相同位置时，结果按文件及 0 起始 line/column 去重。
 
 跨 TU 或重解析后 Statement 对象可能重建，`PStatement` 指针只在同一冻结快照内有效。每个 TU 中都必须重新识别目标，并按 kind、完整 scope/name、链接方式、函数签名、模板信息及关联符号关系判断语义等价。外部链接符号可跨 TU 匹配；全局 static 和匿名 namespace 符号增加 TU 边界；普通局部符号不跨 TU；局部 extern 声明使用外部声明上下文并与外部 statement 合并。匿名类型使用定义 occurrence，不使用自动生成的名称作为跨解析身份。
 
@@ -306,7 +306,7 @@ self-time 由显式 scope 栈计算：每层只累计直接子 scope 的耗时�
 
 普通补全不展示 OverloadedOperator 或 LiteralOperator，也不展示 command 为空的匿名 namespace 等无效候选项。现有 LiteralOperators 专用补全在字符串、字符和数字后缀输入语境中单独提供候选，不经普通补全的过滤器，不能因专用能力而让重载运算符泄漏到普通列表。变量及图标类别按 StatementScope 的 global/local/class-local 判定，不能用是否存在 parentScope 区分全局变量与类成员，否则 namespace 变量会被误标为 private。
 
-`gotoDeclaration`/`gotoDefinition` 只要求鼠标位于标识符上时正确跳转，目标位置使用 occurrence 的 `range.start.line` 和 `range.start.ch`，不能只跳到行首。函数提示分两条路径：输入调用参数时，光标位于 `()` 内展示被调用函数的声明；`getParserHint` 用于鼠标悬停在函数标识符上时显示声明。类名与构造函数同名时，类声明位置必须选择 Class，构造函数调用位置仍按实际语义选择 Constructor 或 Class。
+`gotoDeclaration`/`gotoDefinition` 只要求鼠标位于标识符上时正确跳转，目标位置使用 occurrence 的 `range.start.line` 和 `range.start.column`，不能只跳到行首。函数提示分两条路径：输入调用参数时，光标位于 `()` 内展示被调用函数的声明；`getParserHint` 用于鼠标悬停在函数标识符上时显示声明。类名与构造函数同名时，类声明位置必须选择 Class，构造函数调用位置仍按实际语义选择 Constructor 或 Class。
 
 重命名按 syntax token 和语义 Statement 身份工作，只处理标识符，不按文本相同替换。非项目文件的 Rename 仍限当前文件；项目中的 Rename 可以跨文件，但相关目标的声明、定义和引用不得超出项目允许边界。项目查找由 CppRefactor 逐 TU 重新识别目标并累积结果，open Editor 的内容和 Undo/Redo 按当前 Editor 接口处理。`getWordForCompletionSearch` 只面向补全光标前文本，不能作为通用标识符提取 API。
 

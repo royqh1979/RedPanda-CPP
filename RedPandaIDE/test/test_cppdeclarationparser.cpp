@@ -116,7 +116,7 @@ public:
             if (uncertain) {
                 qWarning().noquote() << QString(
                         "Cannot normalize template parameter '%1' at %2:%3 in '%4' (previous token '%5')")
-                        .arg(token.text).arg(token.position.line).arg(token.position.ch)
+                        .arg(token.text).arg(token.position.line).arg(token.position.column)
                         .arg(text, previous);
                 result.append(token.text);
             } else {

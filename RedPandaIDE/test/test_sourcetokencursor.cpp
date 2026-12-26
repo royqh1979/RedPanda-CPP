@@ -50,7 +50,7 @@ void expectTokens(const QStringList &lines, SourcePosition start,
         QCOMPARE(t.kind, e.kind);
         QCOMPARE(t.text.toString(), e.text);
         QCOMPARE(t.position.line, e.line);
-        QCOMPARE(t.position.ch, e.ch);
+        QCOMPARE(t.position.column, e.ch);
         QCOMPARE(logicalLines.at(i), e.logLine);
         QCOMPARE(t.leadingSpace.toString(), e.ws);
         QCOMPARE(t.atBol, e.bol);
@@ -417,7 +417,7 @@ void TestSourceTokenCursor::test_sharp_tokens()
     const PreprocessedToken *first = cursor.nextToken();
     QVERIFY(first != nullptr);
     QCOMPARE(first->text.toString(), peekText);
-    QCOMPARE(first->position.ch, 2);
+    QCOMPARE(first->position.column, 2);
     const PreprocessedToken *secondPeek = cursor.peekToken();
     QVERIFY(secondPeek != nullptr);
     QCOMPARE(secondPeek->text, QStringLiteral("##"));

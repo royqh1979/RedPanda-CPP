@@ -68,7 +68,7 @@ void TestCppParser::test_include_visibility()
     QCOMPARE(statement->fullName, "Bar");
     QCOMPARE(statementDefinitionForNavigation(statement).fileName, header);
     QCOMPARE(statementDefinitionForNavigation(statement).range.start.line, 0);
-    QCOMPARE(statementDefinitionForNavigation(statement).range.start.ch, 0);
+    QCOMPARE(statementDefinitionForNavigation(statement).range.start.column, 0);
 }
 
 void TestCppParser::test_class_forward_declaration_merges_with_definition()
@@ -717,17 +717,17 @@ void TestCppParser::test_find_statement_of_overload_resolution()
                 "text.cpp", {"f", "(", "1", ")"}, 4);
     QVERIFY(integer);
     QCOMPARE(statementDefinitionForNavigation(integer).range.start.line, 2);
-    QCOMPARE(statementDefinitionForNavigation(integer).range.start.ch, 0);
+    QCOMPARE(statementDefinitionForNavigation(integer).range.start.column, 0);
     QCOMPARE(statementDeclarationForNavigation(integer, "text.cpp").range.start.line, 0);
-    QCOMPARE(statementDeclarationForNavigation(integer, "text.cpp").range.start.ch, 0);
+    QCOMPARE(statementDeclarationForNavigation(integer, "text.cpp").range.start.column, 0);
 
     PStatement real = mParser->findStatementOf(
                 "text.cpp", {"f", "(", "1.0", ")"}, 4);
     QVERIFY(real);
     QCOMPARE(statementDefinitionForNavigation(real).range.start.line, 3);
-    QCOMPARE(statementDefinitionForNavigation(real).range.start.ch, 0);
+    QCOMPARE(statementDefinitionForNavigation(real).range.start.column, 0);
     QCOMPARE(statementDeclarationForNavigation(real, "text.cpp").range.start.line, 1);
-    QCOMPARE(statementDeclarationForNavigation(real, "text.cpp").range.start.ch, 0);
+    QCOMPARE(statementDeclarationForNavigation(real, "text.cpp").range.start.column, 0);
 }
 
 void TestCppParser::test_find_statement_of_template_specialization()
@@ -756,11 +756,11 @@ void TestCppParser::test_find_statement_of_template_specialization()
         QVERIFY2(statement, qPrintable(QString("template case %1").arg(i)));
         StatementOccurrence definition = statementDefinitionForNavigation(statement);
         QCOMPARE(definition.range.start.line, cases.at(i).second);
-        QCOMPARE(definition.range.start.ch, 0);
+        QCOMPARE(definition.range.start.column, 0);
         StatementOccurrence declaration = statementDeclarationForNavigation(
                     statement, "text.cpp");
         QCOMPARE(declaration.range.start.line, cases.at(i).second);
-        QCOMPARE(declaration.range.start.ch, 0);
+        QCOMPARE(declaration.range.start.column, 0);
     }
 }
 
@@ -1351,7 +1351,7 @@ void TestCppParser::test_macro_generated_declaration_location()
     QVERIFY(macroItem);
     QCOMPARE(macroItem->definition.fileName, mainFile);
     QCOMPARE(macroItem->definition.range.start.line, 2);
-    QCOMPARE(macroItem->definition.range.start.ch, 0);
+    QCOMPARE(macroItem->definition.range.start.column, 0);
     QCOMPARE(macroItem->definition.range.end, (SourcePosition{2, 18}));
     QVERIFY(macroItem->definition.boundaryAncestor.isEmpty());
 
@@ -1369,7 +1369,7 @@ void TestCppParser::test_macro_generated_declaration_location()
     QCOMPARE(defineStatement->definition.fileName, header);
     QCOMPARE(defineStatement->definition.range.start.line, 1);
     QCOMPARE(defineStatement->definition.range.end.line, 1);
-    QCOMPARE(defineStatement->definition.range.end.ch, 38);
+    QCOMPARE(defineStatement->definition.range.end.column, 38);
 }
 
 void TestCppParser::test_macro_location_in_system_header_ancestor()
@@ -1406,7 +1406,7 @@ void TestCppParser::test_macro_location_in_system_header_ancestor()
     QCOMPARE(sysDefine->definition.fileName, sysHeader);
     QCOMPARE(sysDefine->definition.range.start, (SourcePosition{1, 0}));
     QCOMPARE(sysDefine->definition.range.end.line, 1);
-    QCOMPARE(sysDefine->definition.range.end.ch, 41);
+    QCOMPARE(sysDefine->definition.range.end.column, 41);
     QCOMPARE(sysDefine->definition.boundaryAncestor, sysHeader);
 
     PStatement mainRoot = mParser->findStatement("main_root");
@@ -2755,8 +2755,8 @@ void TestCppParser::test_parallel_lambda_arguments()
     QVERIFY(lambdas.first()->command != lambdas.last()->command);
     QCOMPARE(lambdas.first()->definition.range.start.line, 4);
     QCOMPARE(lambdas.last()->definition.range.start.line, 4);
-    QVERIFY(lambdas.first()->definition.range.start.ch
-            != lambdas.last()->definition.range.start.ch);
+    QVERIFY(lambdas.first()->definition.range.start.column
+            != lambdas.last()->definition.range.start.column);
     PStatement result = mParser->findStatementOf("main.cpp", "result", 4);
     QVERIFY(result);
     QCOMPARE(std::dynamic_pointer_cast<Statement>(result)->typeInfo.qualifiedName, "int");

@@ -1633,7 +1633,7 @@ void TestCppParserStandardLibrary::test_standard_library_algorithm_eval_profile(
             PStatement statement = weak.lock();
             if (statement && statement->kind == StatementKind::Lambda
                     && statement->definition.range.start.line == line) {
-                expressionStart = statement->definition.range.start.ch - expressionText.indexOf('[');
+                expressionStart = statement->definition.range.start.column - expressionText.indexOf('[');
                 break;
             }
         }

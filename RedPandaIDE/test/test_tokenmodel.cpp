@@ -93,7 +93,7 @@ void TestTokenModel::test_source_text_ownership()
     const QVector<int> valueIdx = indicesOfText(session.tokens, QLatin1String("value"));
     QCOMPARE(valueIdx.size(), 1);
     QCOMPARE(session.tokens.at(valueIdx.at(0)).position.line, 0);
-    QCOMPARE(session.tokens.at(valueIdx.at(0)).position.ch, 4);
+    QCOMPARE(session.tokens.at(valueIdx.at(0)).position.column, 4);
     QCOMPARE(session.tokens.at(valueIdx.at(0)).leadingSpace, QStringLiteral(" "));
 }
 
