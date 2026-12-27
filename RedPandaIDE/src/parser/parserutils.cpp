@@ -439,9 +439,9 @@ QStringList splitQualifiedName(const QString &name)
         return isCppIdPartChar(ch);
     };
     auto finishPart = [&](int end) {
-        QString part = name.mid(partStart, end - partStart).trimmed();
+        const QStringView part = QStringView(name).mid(partStart, end - partStart).trimmed();
         if (!part.isEmpty())
-            result.append(part);
+            result.append(part.toString());
     };
 
     for (int i = 0; i < name.length(); ++i) {

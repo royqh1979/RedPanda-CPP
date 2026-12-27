@@ -1619,9 +1619,10 @@ void CppTypeResolver::appendFunctionCandidates(
         const PStatement &scope, const QString &name,
         QSet<const AbstractStatement *> &seen, QList<PStatement> &result) const
 {
-    const auto candidates = mModel.childrenStatements(scope).values(name);
-    for (const PStatement &candidate : candidates) {
-        PStatement target = candidate;
+    const StatementMap &children = mModel.childrenStatements(scope);
+    const auto range = children.equal_range(name);
+    for (auto it = range.first; it != range.second; ++it) {
+        PStatement target = it.value();
         if (target && target->kind == StatementKind::InlineAlias) {
             auto alias = std::dynamic_pointer_cast<InlineAliasStatement>(target);
             target = alias->target.lock();
@@ -1917,9 +1918,11 @@ CppTypeResolver::ArgumentConversion CppTypeResolver::classifyArgumentConversion(
 
     if (!formalPointer && formalInstance.declaration
             && formalInstance.declaration->kind == StatementKind::Class) {
-        for (const PStatement &constructor
-             : std::dynamic_pointer_cast<Statement>(formalInstance.declaration)->children.values(
-                 formalInstance.declaration->command)) {
+        const StatementMap &children =
+                std::dynamic_pointer_cast<Statement>(formalInstance.declaration)->children;
+        const auto range = children.equal_range(formalInstance.declaration->command);
+        for (auto it = range.first; it != range.second; ++it) {
+            const PStatement &constructor = it.value();
             if (!constructor || constructor->kind != StatementKind::Constructor
                     || std::dynamic_pointer_cast<Statement>(constructor)->declSpecifierProperties.testFlag(
                         DeclSpecifierProperty::Explicit)) {
@@ -3730,7 +3733,8 @@ QList<CppTypeResolver::MemberResolution> CppTypeResolver::memberCandidates(
     if (visited.contains(instanceKey))
         return result;
     visited.insert(instanceKey);
-    const auto candidates = std::dynamic_pointer_cast<Statement>(instance.declaration)->children.values(name);
+    const StatementMap &children = std::dynamic_pointer_cast<Statement>(instance.declaration)->children;
+    const auto candidatesRange = children.equal_range(name);
     auto isNonConstMember = [](const PStatement &statement) {
         if ((statement->kind != StatementKind::Function
              && statement->kind != StatementKind::OverloadedOperator)
@@ -3743,7 +3747,8 @@ QList<CppTypeResolver::MemberResolution> CppTypeResolver::memberCandidates(
     };
     QList<MemberResolution> constFallback;
     bool hasNonConstMember = false;
-    for (const PStatement &candidate : candidates) {
+    for (auto it = candidatesRange.first; it != candidatesRange.second; ++it) {
+        const PStatement &candidate = it.value();
         if (!candidate)
             continue;
         if (forInvocation && candidate->kind == StatementKind::Alias) {

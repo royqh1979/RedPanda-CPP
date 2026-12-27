@@ -107,16 +107,25 @@ bool isDeductionGuide(const DeclarationInfo &declaration, const DeclaratorInfo &
 
 QString renderParameterList(const TypeDerivation &function, bool includeNames)
 {
-    QStringList parameters;
+    QString result = QLatin1String("(");
+    bool first = true;
     for (const ParameterInfo &parameter : function.parameters) {
-        QString text = parameter.toString(includeNames);
-        if (includeNames && !parameter.defaultArgumentText.isEmpty())
-            text += " = " + parameter.defaultArgumentText;
-        parameters.append(text);
+        if (!first)
+            result += QLatin1Char(',');
+        first = false;
+        result += parameter.toString(includeNames);
+        if (includeNames && !parameter.defaultArgumentText.isEmpty()) {
+            result += QLatin1String(" = ");
+            result += parameter.defaultArgumentText;
+        }
     }
-    if (function.functionProperties.testFlag(FunctionProperty::Variadic))
-        parameters.append("...");
-    return "(" + parameters.join(",") + ")";
+    if (function.functionProperties.testFlag(FunctionProperty::Variadic)) {
+        if (!first)
+            result += QLatin1Char(',');
+        result += QLatin1String("...");
+    }
+    result += QLatin1Char(')');
+    return result;
 }
 
 QString renderParameters(const TypeDerivation &function, bool includeNames)
@@ -1212,8 +1221,7 @@ void CppStatementBuilder::createInlineAliasesForChildren(
 {
     StatementBuildContext childContext = context;
     childContext.parentScope = nameSpace;
-    const auto children = mModel.childrenStatements(nameSpace).values();
-    for (const PStatement &child : children) {
+    for (const PStatement &child : mModel.childrenStatements(nameSpace)) {
         if (child)
             createInlineAliases(child, childContext);
     }
@@ -1265,8 +1273,10 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::buildNamespace(
         declarator.globallyQualified = false;
         PStatement statement;
         if (!part.isEmpty()) {
-            const auto candidates = mModel.childrenStatements(current.parentScope).values(part);
-            for (const PStatement &candidate : candidates) {
+            const StatementMap &children = mModel.childrenStatements(current.parentScope);
+            const auto range = children.equal_range(part);
+            for (auto it = range.first; it != range.second; ++it) {
+                const PStatement &candidate = it.value();
                 if (candidate && candidate->kind == StatementKind::Namespace) {
                     statement = candidate;
                     break;
