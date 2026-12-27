@@ -73,14 +73,6 @@ bool ConditionEvaluator::atEnd() const
     return mInput->atEnd();
 }
 
-bool ConditionEvaluator::peekToken()
-{
-    if (mPeekedToken != nullptr)
-        return true;
-    mPeekedToken = mInput->next();
-    return mPeekedToken != nullptr;
-}
-
 bool ConditionEvaluator::parseIntegerValue(QStringView text, qlonglong &result)
 {
     qsizetype end = text.size();

@@ -5,6 +5,7 @@ Red Panda C++ Version 4.0
   - enhancement: Avoid redundant candidate list copies, parameter normalization scans and string allocations in declaration lookup and merge.
   - enhancement: Skip unused bracket-span string building during type-name and template argument probing.
   - enhancement: Avoid intermediate QList copies and per-segment duplicate allocations in qualified name splitting and statement map lookups.
+  - enhancement: Scan whitespace, identifier and directive-name spans in bulk and inline condition peekToken.
   - enhancement: Classify keywords into a compact token field and dispatch declaration keywords by integer enum.
   - enhancement: Bound control-header recovery skips to file and scope delimiters without building discarded strings.
   - enhancement: Reuse session file line caches and load file lines without per-line character copies.

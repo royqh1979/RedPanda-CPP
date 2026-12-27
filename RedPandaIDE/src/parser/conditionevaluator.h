@@ -53,7 +53,13 @@ private:
     bool parseLogicOr(qlonglong &result, bool evaluate);
     bool parseExpression(qlonglong &result, bool evaluate);
 
-    bool peekToken();
+    bool peekToken()
+    {
+        if (mPeekedToken != nullptr)
+            return true;
+        mPeekedToken = mInput->next();
+        return mPeekedToken != nullptr;
+    }
     template <int N>
     bool consumeSpelling(const char (&text)[N])
     {
