@@ -444,7 +444,7 @@ void TestCppExpressionExtractor::test_completion_trailing_member_operator()
         mEditor->document()->setText(test.source);
         QString memberOperator;
         QStringList memberExpression;
-        QSynedit::CharPos pos{test.source.length() - 1, 0};
+        QSynedit::CharPos pos{(int)test.source.length() - 1, 0};
         QStringList expression = CppExpressionExtractor::extract(
                     mEditor.get(), mEditor->syntaxer(), pos);
         QStringList expectedExpression = test.ownerExpression;

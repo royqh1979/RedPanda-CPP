@@ -566,7 +566,7 @@ void TestQSyneditDisplay::test_comment_fold_navigation()
     mEdit->loadContent({"/* comment", " * text", " */", "int value;"});
     QVERIFY(mEdit->collapse(0, 2));
     int lineLength = mEdit->lineText(0).length();
-    CharPos virtualEnd{lineLength + QString("...*/").length(), 0};
+    CharPos virtualEnd{lineLength + (int)QString("...*/").length(), 0};
     mEdit->setCaretPos(CharPos{lineLength, 0});
     QTest::keyClick(mEdit.get(), Qt::Key_Right);
     QCOMPARE(mEdit->caretPos(), virtualEnd);
@@ -609,7 +609,7 @@ void TestQSyneditDisplay::test_comment_fold_edit_rules()
     QTest::keyClick(mEdit.get(), Qt::Key_Backspace);
     QVERIFY(mEdit->isCollapsed(0, 2));
 
-    mEdit->setCaretPos(CharPos{mEdit->lineText(2).length(), 2});
+    mEdit->setCaretPos(CharPos{(int)mEdit->lineText(2).length(), 2});
     QTest::keyClick(mEdit.get(), Qt::Key_X);
     QCOMPARE(mEdit->lineText(2), QString(" */ tailx"));
     QVERIFY(mEdit->isCollapsed(0, 2));
@@ -617,7 +617,7 @@ void TestQSyneditDisplay::test_comment_fold_edit_rules()
     QVERIFY(mEdit->isCollapsed(0, 2));
 
     mEdit->setCaretAndSelection(CharPos{3, 2}, CharPos{3, 2},
-                                CharPos{mEdit->lineText(2).length(), 2});
+                                CharPos{(int)mEdit->lineText(2).length(), 2});
     QTest::keyClick(mEdit.get(), Qt::Key_Backspace);
     QCOMPARE(mEdit->lineText(2), QString(" */"));
     QVERIFY(!mEdit->isCollapsed(0, 2));
@@ -630,7 +630,7 @@ void TestQSyneditDisplay::test_comment_fold_edit_rules()
 
     mEdit->loadContent({"/* comment", " * text", " */", "int after;"});
     QVERIFY(mEdit->collapse(0, 2));
-    mEdit->setCaretPos(CharPos{mEdit->lineText(1).length(), 1});
+    mEdit->setCaretPos(CharPos{(int)mEdit->lineText(1).length(), 1});
     QTest::keyClick(mEdit.get(), Qt::Key_X);
     QCOMPARE(mEdit->lineText(1), QString(" * textx"));
     QVERIFY(!mEdit->isCollapsed(0, 2));
@@ -643,7 +643,7 @@ void TestQSyneditDisplay::test_comment_fold_edit_rules()
 
     mEdit->loadContent({"/* comment", " * text", " */", "int after;"});
     QVERIFY(mEdit->collapse(0, 2));
-    mEdit->setCaretPos(CharPos{mEdit->lineText(0).length(), 0});
+    mEdit->setCaretPos(CharPos{(int)mEdit->lineText(0).length(), 0});
     QTest::keyClick(mEdit.get(), Qt::Key_Right);
     QTest::keyClick(mEdit.get(), Qt::Key_X);
     QCOMPARE(mEdit->lineText(2), QString(" */x"));
@@ -882,7 +882,7 @@ void TestQSyneditDisplay::test_fold_virtual_close_backspace()
 {
     mEdit->loadContent(makeFoldableLines());
     QVERIFY(mEdit->collapse(0, 6));
-    mEdit->setCaretPos(CharPos{mEdit->lineText(0).length(), 0});
+    mEdit->setCaretPos(CharPos{(int)mEdit->lineText(0).length(), 0});
     QTest::keyClick(mEdit.get(), Qt::Key_Right);
     QTest::keyClick(mEdit.get(), Qt::Key_Backspace);
     QCOMPARE(mEdit->lineText(6), QString());
@@ -910,7 +910,7 @@ void TestQSyneditDisplay::test_fold_edit_outside_and_suffix_transitions()
         "void f() {", "    work();", "} trailing;", "void g() {}"
     });
     QVERIFY(mEdit->collapse(0, 2));
-    mEdit->setCaretPos(CharPos{mEdit->lineText(2).length(), 2});
+    mEdit->setCaretPos(CharPos{(int)mEdit->lineText(2).length(), 2});
     QTest::keyClick(mEdit.get(), Qt::Key_X);
     QCOMPARE(mEdit->lineText(2), QString("} trailing;x"));
     QVERIFY(mEdit->isCollapsed(0, 2));
@@ -923,14 +923,14 @@ void TestQSyneditDisplay::test_fold_edit_outside_and_suffix_transitions()
     QVERIFY(mEdit->isCollapsed(0, 2));
 
     mEdit->setCaretAndSelection(CharPos{1, 2}, CharPos{1, 2},
-                                CharPos{mEdit->lineText(2).length(), 2});
+                                CharPos{(int)mEdit->lineText(2).length(), 2});
     QTest::keyClick(mEdit.get(), Qt::Key_Backspace);
     QCOMPARE(mEdit->lineText(2), QString("}"));
     QVERIFY(!mEdit->isCollapsed(0, 2));
 
     mEdit->loadContent(makeFoldableLines());
     QVERIFY(mEdit->collapse(0, 6));
-    mEdit->setCaretPos(CharPos{mEdit->lineText(0).length(), 0});
+    mEdit->setCaretPos(CharPos{(int)mEdit->lineText(0).length(), 0});
     QTest::keyClick(mEdit.get(), Qt::Key_Right);
     QTest::keyClick(mEdit.get(), Qt::Key_X);
     QCOMPARE(mEdit->lineText(6), QString("}x"));
@@ -938,7 +938,7 @@ void TestQSyneditDisplay::test_fold_edit_outside_and_suffix_transitions()
 
     mEdit->loadContent(makeFoldableLines());
     QVERIFY(mEdit->collapse(0, 6));
-    mEdit->setCaretPos(CharPos{mEdit->lineText(0).length(), 0});
+    mEdit->setCaretPos(CharPos{(int)mEdit->lineText(0).length(), 0});
     QTest::keyClick(mEdit.get(), Qt::Key_Right);
     QTest::keyClick(mEdit.get(), Qt::Key_Return);
     QCOMPARE(mEdit->caretPos(), CharPos(0, 7));
@@ -956,7 +956,7 @@ void TestQSyneditDisplay::test_fold_edit_shared_document_views()
     other.setDocument(mEdit->document());
     QVERIFY(mEdit->collapse(0, 2));
     QVERIFY(other.collapse(3, 5));
-    mEdit->setCaretPos(CharPos{mEdit->lineText(0).length(), 0});
+    mEdit->setCaretPos(CharPos{(int)mEdit->lineText(0).length(), 0});
     QTest::keyClick(mEdit.get(), Qt::Key_X);
     QVERIFY(!mEdit->isCollapsed(0, 2));
     QVERIFY(other.isCollapsed(3, 5));
@@ -969,7 +969,7 @@ void TestQSyneditDisplay::test_fold_merge_before_open_does_not_expand()
         "int before = 0;", "void f() {", "    work();", "}"
     });
     QVERIFY(mEdit->collapse(1, 3));
-    mEdit->setCaretPos(CharPos{mEdit->lineText(0).length(), 0});
+    mEdit->setCaretPos(CharPos{(int)mEdit->lineText(0).length(), 0});
     QTest::keyClick(mEdit.get(), Qt::Key_Delete);
     QCOMPARE(mEdit->lineText(0), QString("int before = 0;void f() {"));
     QVERIFY(mEdit->isCollapsed(0, 2));
@@ -1216,9 +1216,9 @@ void TestQSyneditDisplay::test_dnd_undo_restores_content_and_folds()
     QStringList originalTree = foldTree(mEdit.get());
     auto selectTail = [&] {
         int endLine = lines.count() - 1;
-        mEdit->setCaretAndSelection(CharPos{mEdit->lineText(endLine).length(), endLine},
+        mEdit->setCaretAndSelection(CharPos{(int)mEdit->lineText(endLine).length(), endLine},
                                     CharPos{4, endLine - 2},
-                                    CharPos{mEdit->lineText(endLine).length(), endLine});
+                                    CharPos{(int)mEdit->lineText(endLine).length(), endLine});
     };
     selectTail();
     QString selected = mEdit->selText();
@@ -2571,7 +2571,7 @@ void TestQSyneditDisplay::test_public_edit_fold_rescan()
     };
 
     run("input", [&] {
-        mEdit->setCaretPos(CharPos{mEdit->lineText(2).length() - 1, 2});
+        mEdit->setCaretPos(CharPos{(int)mEdit->lineText(2).length() - 1, 2});
         mEdit->processCommand(EditCommand::Input, "{");
     });
     run("IME input", [&] {
@@ -2582,11 +2582,11 @@ void TestQSyneditDisplay::test_public_edit_fold_rescan()
         mEdit->processCommand(EditCommand::Input, "{");
     });
     run("delete previous char", [&] {
-        mEdit->setCaretPos(CharPos{mEdit->lineText(2).length(), 2});
+        mEdit->setCaretPos(CharPos{(int)mEdit->lineText(2).length(), 2});
         mEdit->processCommand(EditCommand::DeleteLastChar);
     });
     run("delete char", [&] {
-        mEdit->setCaretPos(CharPos{mEdit->lineText(2).length() - 1, 2});
+        mEdit->setCaretPos(CharPos{(int)mEdit->lineText(2).length() - 1, 2});
         mEdit->processCommand(EditCommand::DeleteChar);
     });
     run("delete word", [&] {
@@ -2620,7 +2620,7 @@ void TestQSyneditDisplay::test_public_edit_fold_rescan()
         mEdit->processCommand(EditCommand::ClearAll);
     });
     run("line break", [&] {
-        mEdit->setCaretPos(CharPos{mEdit->lineText(2).length() - 1, 2});
+        mEdit->setCaretPos(CharPos{(int)mEdit->lineText(2).length() - 1, 2});
         mEdit->processCommand(EditCommand::LineBreak);
     });
     run("line break at end", [&] {

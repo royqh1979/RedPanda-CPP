@@ -1,5 +1,6 @@
 target("lua")
     set_kind("static")
+    set_basename("redpanda_lua")
 
     if is_os("macosx") then
         add_defines("LUA_USE_MACOSX")

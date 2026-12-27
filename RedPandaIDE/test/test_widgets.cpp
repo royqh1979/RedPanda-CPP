@@ -675,7 +675,7 @@ void TestWidgets::test_goto_standard_library_conditional_alias()
         target = caretPos;
     });
 
-    const QSynedit::CharPos usePos{content[useLine].indexOf("_If_sv") + 2, useLine};
+    const QSynedit::CharPos usePos{(int)content[useLine].indexOf("_If_sv") + 2, useLine};
     const QStringList expression = CppExpressionExtractor::extract(
                 &editor, editor.syntaxer(), usePos);
     const QString hint = editor.getParserHint(expression, usePos);
@@ -854,7 +854,7 @@ void TestWidgets::test_standard_library_template_consumers()
         target = caretPos;
     });
 
-    QSynedit::CharPos sizePos{content[6].indexOf("size"), 6};
+    QSynedit::CharPos sizePos{(int)content[6].indexOf("size"), 6};
     QCOMPARE(CppExpressionExtractor::extract(&editor, editor.syntaxer(), sizePos), QStringList({"it", "->", "size"}));
     PStatement size = mParser->findStatement("std::basic_string::size");
     QVERIFY(size);
@@ -872,14 +872,14 @@ void TestWidgets::test_standard_library_template_consumers()
 
     FunctionTooltipWidget tooltip;
     editor.setFunctionTooltip(&tooltip);
-    editor.setCaretPos({content[7].indexOf("lst.begin"), 7});
+    editor.setCaretPos({(int)content[7].indexOf("lst.begin"), 7});
     QVERIFY(QMetaObject::invokeMethod(&editor, "onFunctionTipsTimer", Qt::DirectConnection));
     QVERIFY(tooltip.tipCount() > 0);
     QLabel *label = tooltip.findChild<QLabel *>();
     QVERIFY(label);
     QVERIFY(label->text().contains("find_if"));
 
-    editor.setCaretPos({content[6].indexOf(")"), 6});
+    editor.setCaretPos({(int)content[6].indexOf(")"), 6});
     QVERIFY(QMetaObject::invokeMethod(&editor, "onFunctionTipsTimer", Qt::DirectConnection));
     QVERIFY(tooltip.tipCount() > 0);
     QVERIFY(label->text().contains("size"));
@@ -1610,7 +1610,7 @@ void TestWidgets::test_goto_definition_prefers_current_file()
             targetFile = fileName;
             target = caretPos;
         });
-        editor.gotoDefinition({mMainContent[2].lastIndexOf("value"), 2});
+        editor.gotoDefinition({(int)mMainContent[2].lastIndexOf("value"), 2});
         QCOMPARE(targetFile, expectedFile);
         QCOMPARE(target.line, expectedLine);
     }
@@ -1719,25 +1719,25 @@ void TestWidgets::test_function_tip_filters_and_ranks_overloads()
 
     int line = content.indexOf("    select(text, 0);");
     QVERIFY(line >= 0);
-    editor.setCaretPos({content[line].indexOf('(') + 1, line});
+    editor.setCaretPos({(int)content[line].indexOf('(') + 1, line});
     QVERIFY(QMetaObject::invokeMethod(&editor, "onFunctionTipsTimer", Qt::DirectConnection));
     QCOMPARE(tooltip.tipCount(), 6);
 
     tooltip.show();
-    editor.setCaretPos({content[line].indexOf(','), line});
+    editor.setCaretPos({(int)content[line].indexOf(','), line});
     QVERIFY(QMetaObject::invokeMethod(&editor, "onFunctionTipsTimer", Qt::DirectConnection));
     QCOMPARE(tooltip.tipCount(), 1);
     QVERIFY(label->text().contains("const char"));
     QCOMPARE(tooltip.paramIndex(), 0);
 
-    editor.setCaretPos({content[line].indexOf(',') + 1, line});
+    editor.setCaretPos({(int)content[line].indexOf(',') + 1, line});
     QVERIFY(QMetaObject::invokeMethod(&editor, "onFunctionTipsTimer", Qt::DirectConnection));
     QCOMPARE(tooltip.tipCount(), 1);
     QVERIFY(label->text().contains("const char"));
 
     line = content.indexOf("    select(number, 0);");
     QVERIFY(line >= 0);
-    editor.setCaretPos({content[line].indexOf(',') + 1, line});
+    editor.setCaretPos({(int)content[line].indexOf(',') + 1, line});
     QVERIFY(QMetaObject::invokeMethod(&editor, "onFunctionTipsTimer", Qt::DirectConnection));
     QCOMPARE(tooltip.tipCount(), 2);
     QVERIFY(label->text().contains("int"));
@@ -1748,7 +1748,7 @@ void TestWidgets::test_function_tip_filters_and_ranks_overloads()
 
     line = content.indexOf("    select(make<Pair<int, int>>(), 0);");
     QVERIFY(line >= 0);
-    editor.setCaretPos({content[line].lastIndexOf(',') + 1, line});
+    editor.setCaretPos({(int)content[line].lastIndexOf(',') + 1, line});
     QVERIFY(QMetaObject::invokeMethod(&editor, "onFunctionTipsTimer", Qt::DirectConnection));
     QCOMPARE(tooltip.tipCount(), 1);
     QVERIFY(label->text().contains("Pair"));
@@ -1756,7 +1756,7 @@ void TestWidgets::test_function_tip_filters_and_ranks_overloads()
 
     line = content.indexOf("    select(unknown, 0);");
     QVERIFY(line >= 0);
-    editor.setCaretPos({content[line].indexOf(',') + 1, line});
+    editor.setCaretPos({(int)content[line].indexOf(',') + 1, line});
     QVERIFY(QMetaObject::invokeMethod(&editor, "onFunctionTipsTimer", Qt::DirectConnection));
     QCOMPARE(tooltip.tipCount(), 6);
 }

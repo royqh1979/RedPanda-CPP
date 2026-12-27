@@ -109,7 +109,7 @@ QVector<CompletionToken> completionTokens(const QSynedit::QSynEdit *editor,
                     || cppSyntaxer->isRawStringNoEscape(state);
             characterRegion = cppSyntaxer->isCharNotFinished(state);
         }
-        result.append({text, syntaxer->getTokenType(), start, start + text.size(),
+        result.append({text, syntaxer->getTokenType(), start, start + (int)text.size(),
                        syntaxer->isCommentNotFinished(state), stringRegion, characterRegion});
         syntaxer->next();
     }

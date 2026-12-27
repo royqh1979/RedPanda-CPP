@@ -1061,7 +1061,7 @@ PStatement CppStatementBuilder::createStatement(const DeclarationInfo &declarati
                             ? (u.matchingBracketIndex - sliceStart) : -1;
                     slice.append(std::move(t));
                 }
-                evaluated = mExpressionEvaluator.evaluate(slice, {0, slice.size()},
+                evaluated = mExpressionEvaluator.evaluate(slice, {0, (int)slice.size()},
                                                           evaluationContext, &evaluation);
             } else {
                 evaluated = mExpressionEvaluator.evaluate(*mTokenizer, expressionTokens,

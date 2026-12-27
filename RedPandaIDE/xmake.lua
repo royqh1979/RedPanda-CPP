@@ -113,8 +113,6 @@ target("RedPandaIDE")
         -- search
         "src/search/filesearchengine.cpp",
         "src/search/searchresultreplacer.cpp",
-        -- refactor
-        "src/refactor/cpprefactor.cpp",
         -- problems
         "src/problems/freeprojectsetformat.cpp",
         "src/problems/problemcasevalidator.cpp",
@@ -122,7 +120,6 @@ target("RedPandaIDE")
         "src/settings/basesettings.cpp",
         "src/settings/codecompletionsettings.cpp",
         "src/settings/codeformattersettings.cpp",
-        "src/settings/compilersetsettings.cpp",
         "src/settings/compilesettings.cpp",
         "src/settings/debuggersettings.cpp",
         "src/settings/dirsettings.cpp",
@@ -181,6 +178,10 @@ target("RedPandaIDE")
         -- reformatter
         "src/reformatter/astyleformatter",
         "src/reformatter/basereformatter",
+        -- refactor
+        "src/refactor/cpprefactor",
+        -- settings
+        "src/settings/compilersetsettings",
         -- settings dialog
         "src/settingsdialog/settingswidget",
         -- widgets
@@ -293,7 +294,6 @@ target("RedPandaIDE")
             "src/addon/luaapi.cpp",
             "src/addon/luaexecutor.cpp",
             "src/addon/luaruntime.cpp")
-        add_links("lua")
     end
 
     if has_config("sdcc") then
