@@ -1882,6 +1882,105 @@ void TestQSyneditDisplay::test_advance_retreat_with_fold()
     mEdit->setOptions(opts);
 }
 
+void TestQSyneditDisplay::test_fold_query_binary_lookup_matches_linear()
+{
+    auto makeBlock = [](int from, int to, bool collapsed) {
+        PCodeBlock block = std::make_shared<CodeBlock>(PCodeBlock(), from, to, CodeBlockKind::Code);
+        block->collapsed = collapsed;
+        return block;
+    };
+    auto refCheck = [](const QVector<PCodeBlock> &blocks, int line, bool wantCollapsed,
+                      bool acceptFromLine, bool acceptToLine) -> PCodeBlock {
+        foreach (const PCodeBlock &block, blocks) {
+            if (((block->fromLine < line) || ((block->fromLine <= line) && acceptFromLine)) &&
+              ((block->toLine > line) || ((block->toLine >= line) && acceptToLine))) {
+                if (block->collapsed == wantCollapsed)
+                    return block;
+            }
+        }
+        return PCodeBlock();
+    };
+
+    QVector<QVector<PCodeBlock>> syntheticLists;
+    syntheticLists.append(QVector<PCodeBlock>());
+    syntheticLists.append(QVector<PCodeBlock>{
+        makeBlock(0, 5, false), makeBlock(2, 3, true), makeBlock(2, 8, false),
+        makeBlock(5, 5, true), makeBlock(6, 20, false), makeBlock(6, 7, true)
+    });
+    unsigned seed = 12345u;
+    auto nextRand = [&]() {
+        seed = seed * 1664525u + 1013904223u;
+        return seed >> 16;
+    };
+    for (int trial = 0; trial < 20; ++trial) {
+        QVector<PCodeBlock> list;
+        for (int i = 0; i < 30; ++i) {
+            int from = static_cast<int>(nextRand() % 25);
+            int to = from + static_cast<int>(nextRand() % 12);
+            list.append(makeBlock(from, to, (nextRand() & 1u) != 0));
+        }
+        std::stable_sort(list.begin(), list.end(),
+                         [](const PCodeBlock &a, const PCodeBlock &b) { return a->fromLine < b->fromLine; });
+        syntheticLists.append(list);
+    }
+
+    for (const QVector<PCodeBlock> &list : syntheticLists) {
+        for (int line = -2; line <= 40; ++line) {
+            for (bool wc : {false, true}) {
+                for (bool af : {false, true}) {
+                    for (bool at : {false, true}) {
+                        QCOMPARE(mEdit->checkFoldRange(list, line, wc, af, at).get(),
+                                 refCheck(list, line, wc, af, at).get());
+                    }
+                }
+            }
+        }
+    }
+
+    mEdit->loadContent(QStringList{
+        "#if FOO",
+        "void outer() {",
+        "    /* multi",
+        "       line",
+        "       comment */",
+        "    if (a) { int x = 0; }",
+        "}",
+        "#endif",
+        "void sameLineA() {} void sameLineB() {}",
+        "int tail = 0;"
+    });
+    QVector<PCodeBlock> blocks = mEdit->mCodeBlocks;
+    QVERIFY(!blocks.isEmpty());
+    auto refStart = [&blocks](int line) -> PCodeBlock {
+        foreach (const PCodeBlock &block, blocks) {
+            if (block->fromLine == line)
+                return block;
+            if (block->fromLine > line)
+                break;
+        }
+        return PCodeBlock();
+    };
+    for (int line = -2; line <= mEdit->lineCount() + 2; ++line) {
+        QCOMPARE(mEdit->foldStartAtLine(line).get(), refStart(line).get());
+        for (bool wc : {false, true}) {
+            for (bool af : {false, true}) {
+                for (bool at : {false, true}) {
+                    PCodeBlock expected = refCheck(blocks, line, wc, af, at);
+                    while (expected) {
+                        PCodeBlock child = refCheck(expected->subBlocks, line, wc, af, at);
+                        if (!child)
+                            break;
+                        expected = child;
+                    }
+                    QCOMPARE(mEdit->foldAroundLineEx(line, wc, af, at).get(), expected.get());
+                }
+            }
+        }
+        QCOMPARE(mEdit->foldAroundLine(line).get(), mEdit->foldAroundLineEx(line, false, false, false).get());
+        QCOMPARE(mEdit->foldHidesLine(line).get(), mEdit->foldAroundLineEx(line, true, false, true).get());
+    }
+}
+
 void TestQSyneditDisplay::test_toppos_anchor_sync()
 {
     mEdit->loadContent(QStringList{

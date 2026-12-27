@@ -217,6 +217,7 @@ void QSynEditPainter::paintGutter(const QRect& clip)
             textColor = mEdit->mForegroundColor;
         }
         // draw each line if it is not hidden by a fold
+        const QFontMetrics lineNumberMetrics = mPainter->fontMetrics();
         CharPos selectionStart = mEdit->selBegin();
         CharPos selectionEnd = mEdit->selEnd();
         // walk from the anchor: no row-index queries in the paint loop
@@ -251,7 +252,7 @@ void QSynEditPainter::paintGutter(const QRect& clip)
             textRect = mPainter->boundingRect(textRect, Qt::AlignLeft,s);
             mPainter->drawText(
                         (mEdit->mGutterWidth - mEdit->mGutter.rightOffset() - 2) - textRect.width(),
-                        rcLine.bottom() - (mEdit->mTextHeight - int(textRect.height())) / 2 - mPainter->fontMetrics().descent(),
+                        rcLine.bottom() - (mEdit->mTextHeight - int(textRect.height())) / 2 - lineNumberMetrics.descent(),
                         s
                         );
             }
@@ -263,6 +264,7 @@ void QSynEditPainter::paintGutter(const QRect& clip)
     // Draw the folding lines and squares
     if (mEdit->useCodeFolding()) {
       int lineWidth = std::max(0.0,std::ceil(mEdit->font().pixelSize() / 15));
+      mPainter->setPen(QPen(mEdit->mCodeFolding.folderBarLinesColor,lineWidth));
       // walk from the anchor: no row-index queries in the paint loop
       int line, segment;
       seekFromAnchor(mLastRow, line, segment);
@@ -276,8 +278,6 @@ void QSynEditPainter::paintGutter(const QRect& clip)
           rcFold.setTop(row * mEdit->mTextHeight - mEdit->mTopPos);
           rcFold.setRight(rcFold.left() + mEdit->mGutter.rightOffset() - 4);
           rcFold.setBottom(rcFold.top() + mEdit->mTextHeight);
-
-          mPainter->setPen(QPen(mEdit->mCodeFolding.folderBarLinesColor,lineWidth));
 
         // Need to paint a line?
           if (mEdit->foldAroundLine(line)) {
@@ -496,17 +496,21 @@ void QSynEditPainter::flushRowTokens(RowPaintContext &ctx)
     QFont font;
     QFontMetrics fm{font};
     int lineHeight = ctx.rcRow.height();
+    int fontHeight = fm.descent() + fm.ascent();
+    int linePadding = (lineHeight - fontHeight) / 2;
+    int y = ctx.rcRow.bottom() - linePadding - fm.descent();
+    QPen pen;
     for (int i=0;i<ctx.tokens.length();i++) {
         if (font!=ctx.tokens[i].font) {
             font = ctx.tokens[i].font;
             fm = QFontMetrics{font};
+            fontHeight = fm.descent() + fm.ascent();
+            linePadding = (lineHeight - fontHeight) / 2;
+            y = ctx.rcRow.bottom() - linePadding - fm.descent();
         }
-        int fontHeight = fm.descent() + fm.ascent();
-        int linePadding = (lineHeight - fontHeight) / 2;
-        int y = ctx.rcRow.bottom() - linePadding - fm.descent();
         if (font!=mPainter->font())
             mPainter->setFont(font);
-        QPen pen(ctx.tokens[i].foreground);
+        pen.setColor(ctx.tokens[i].foreground);
         if (pen!=mPainter->pen())
             mPainter->setPen(pen);
         PaintProfileScope drawScope("drawText");
@@ -549,9 +553,6 @@ void QSynEditPainter::paintToken(
             int accWidth=0;
             startPaint = false;
             for (int i=startGlyph; i<endGlyph;i++) {
-                int glyphStart = glyphStartCharList[i];
-                int glyphLen = calcSegmentInterval(glyphStartCharList,lineText.length(),i);
-                QString glyph = lineText.mid(glyphStart,glyphLen);
                 int glyphWidth = calcSegmentInterval(glyphStartXList, tokenRight, i);
                 if (accWidth+glyphWidth>first) {
                     if (!startPaint ) {
@@ -560,6 +561,9 @@ void QSynEditPainter::paintToken(
                     }
                 }
                 if (startPaint) {
+                    int glyphStart = glyphStartCharList[i];
+                    int glyphLen = calcSegmentInterval(glyphStartCharList,lineText.length(),i);
+                    QString glyph = lineText.mid(glyphStart,glyphLen);
                     bool drawed = false;
                     bool ligaturesEnabled = mEdit->mOptions.testFlag(EditorOption::LigatureSupport);
                     if (ligaturesEnabled || isAsciiGlyph(glyph))  {
@@ -888,7 +892,9 @@ PaintHighlightTokenList QSynEditPainter::prepareHighlightTokens(
 {
     PaintProfileScope profileScope("prepareTokens");
     PaintHighlightTokenList result;
-    PSyntaxer syntaxer = mEdit->mSyntaxer->createInstance();
+    if (!mTokenScanSyntaxer)
+        mTokenScanSyntaxer = mEdit->mSyntaxer->createInstance();
+    PSyntaxer syntaxer = mTokenScanSyntaxer;
     mEdit->startParseLine(syntaxer.get(), line, lineText);
     while (!syntaxer->eol()) {
         QString token = syntaxer->getToken();
@@ -1205,6 +1211,7 @@ void QSynEditPainter::paintLines()
     CharPos selectionBegin = mEdit->selBegin();
     CharPos selectionEnd= mEdit->selEnd();
     // walk from the anchor: no row-index queries in the paint loop
+    const bool usePrepared = mEdit->mPaintHighlightTokensPreparer != nullptr;
     int line, segment;
     seekFromAnchor(mFirstRow, line, segment);
     for (int row = mFirstRow; row<=mLastRow; row++) {
@@ -1359,10 +1366,11 @@ void QSynEditPainter::paintLines()
             } else {
                 glyphStartPositionsList = wrap.glyphStartXList;
             }
-            // Initialize highlighter with line text and range info. It is
-            // necessary because we probably did not scan to the end of the
-            // last line - the internal highlighter range might be wrong.
-            mEdit->startParseLine(mEdit->mSyntaxer.get(), line, lineTextWithPreedit);
+            if (!usePrepared) {
+                // Non-prepared scanning may have stopped before the previous
+                // line's end, so restart the shared syntaxer on this line.
+                mEdit->startParseLine(mEdit->mSyntaxer.get(), line, lineTextWithPreedit);
+            }
             scanHighlights.clear();
             if (mEdit->mPaintHighlightTokensPreparer)
                 scanHighlights = prepareHighlightTokens(ctx, line, lineTextWithPreedit);
@@ -1379,7 +1387,6 @@ void QSynEditPainter::paintLines()
         // of ExtTextOut calls necessary. This depends on the selection state
         // or the line having special colors. For spaces the foreground color
         // is ignored as well.
-        bool usePrepared = mEdit->mPaintHighlightTokensPreparer != nullptr;
         int highlightIndex = scanHighlightIndex;
         while (usePrepared ? highlightIndex < scanHighlights.size()
                            : !mEdit->mSyntaxer->eol()) {
@@ -1455,10 +1462,6 @@ void QSynEditPainter::paintLines()
 
             // Paint folding
             foldRange = mEdit->foldStartAtLine(line);
-            if (usePrepared && ((foldRange && foldRange->collapsed)
-                                || mEdit->mOptions.testFlag(EditorOption::ShowLineBreaks))) {
-                mEdit->mSyntaxer->nextToEol();
-            }
             if ((foldRange) && foldRange->collapsed) {
                 addOnStr = mEdit->foldDisplayText(foldRange, lineTextWithPreedit);
                 attr = foldRange->kind == CodeBlockKind::Comment
