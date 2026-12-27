@@ -1,3 +1,4 @@
+#include <optional>
 /*
  * Copyright (C) 2026 Roy Qu (royqh1979@gmail.com)
  *
@@ -167,9 +168,11 @@ EvalResult CppExpressionEvaluator::evaluate(
 {
     if (!range.isValid() || range.end > tokens.count())
         return {};
-    CppTypeResolver::EvaluationContext localEvaluation;
-    if (!evaluation)
-        evaluation = &localEvaluation;
+    std::optional<CppTypeResolver::EvaluationContext> localEvaluation;
+    if (!evaluation) {
+        localEvaluation.emplace();
+        evaluation = &*localEvaluation;
+    }
     evaluation->identifierTrace = trace;
     int index = range.start;
     int end = range.end;
@@ -917,9 +920,11 @@ bool CppExpressionEvaluator::evaluateArgumentList(
         const CppTokenizer &tokenizer, const PStatement &context, QVector<TypeInfo> &arguments,
         CppTypeResolver::EvaluationContext *evaluationContext) const
 {
-    CppTypeResolver::EvaluationContext localEvaluation;
+    std::optional<CppTypeResolver::EvaluationContext> localEvaluation;
+    if (!evaluationContext)
+        localEvaluation.emplace();
     CppTypeResolver::EvaluationContext &evaluation = evaluationContext
-            ? *evaluationContext : localEvaluation;
+            ? *evaluationContext : *localEvaluation;
     arguments.clear();
     int index = 0;
     const bool result = evaluateArguments(tokenizer.tokens(), index, tokenizer.tokenCount(),

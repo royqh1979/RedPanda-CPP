@@ -1,3 +1,4 @@
+#include <optional>
 /*
  * Copyright (C) 2026 Roy Qu (royqh1979@gmail.com)
  *
@@ -725,7 +726,10 @@ private:
 
 CppTypeResolver::EvaluationContext::EvaluationContext()
 {
-    const QByteArrayList disabled = qgetenv("REDPANDA_PARSER_DISABLE_CACHES").split(',');
+    const QByteArray disabledEnv = qgetenv("REDPANDA_PARSER_DISABLE_CACHES");
+    if (disabledEnv.isEmpty())
+        return;
+    const QByteArrayList disabled = disabledEnv.split(',');
     for (QByteArray name : disabled) {
         name = name.trimmed();
         if (name == "all")
@@ -785,8 +789,10 @@ TypeInfo CppTypeResolver::resolve(const TypeInfo &type, const TemplateBindings &
         frame = std::make_shared<TemplateBindingFrame>();
         frame->values = bindings;
     }
-    EvaluationContext localEvaluation;
-    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : localEvaluation;
+    std::optional<EvaluationContext> localEvaluation;
+    if (!evaluationContext)
+        localEvaluation.emplace();
+    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : *localEvaluation;
     TypeInfo result = resolveType(type, frame, context, evaluation);
     return evaluation.resolutionFailed ? TypeInfo() : result;
 }
@@ -800,8 +806,10 @@ ClassInstance CppTypeResolver::resolveInstance(
         frame = std::make_shared<TemplateBindingFrame>();
         frame->values = bindings;
     }
-    EvaluationContext localEvaluation;
-    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : localEvaluation;
+    std::optional<EvaluationContext> localEvaluation;
+    if (!evaluationContext)
+        localEvaluation.emplace();
+    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : *localEvaluation;
     ClassInstance result = resolveTypeInstance(type, frame, context, evaluation);
     return evaluation.resolutionFailed ? ClassInstance() : result;
 }
@@ -810,8 +818,10 @@ ClassInstance CppTypeResolver::resolveInContext(
         const TypeInfo &type, const PTemplateBindingFrame &bindings, const PStatement &context,
         EvaluationContext *evaluationContext) const
 {
-    EvaluationContext localEvaluation;
-    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : localEvaluation;
+    std::optional<EvaluationContext> localEvaluation;
+    if (!evaluationContext)
+        localEvaluation.emplace();
+    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : *localEvaluation;
     ClassInstance result = resolveTypeInstance(type, bindings, context, evaluation);
     return evaluation.resolutionFailed ? ClassInstance() : result;
 }
@@ -869,8 +879,10 @@ PStatement CppTypeResolver::memberStatement(const TypeInfo &receiver,
                                             const QString &memberName,
                                             EvaluationContext *evaluationContext) const
 {
-    EvaluationContext localEvaluation;
-    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : localEvaluation;
+    std::optional<EvaluationContext> localEvaluation;
+    if (!evaluationContext)
+        localEvaluation.emplace();
+    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : *localEvaluation;
     ClassInstance instance = resolveTypeInstance(receiver, {}, {}, evaluation);
     return findMember(instance, memberName, evaluation).statement;
 }
@@ -879,16 +891,20 @@ PStatement CppTypeResolver::memberStatement(const ClassInstance &receiver,
                                             const QString &memberName,
                                             EvaluationContext *evaluationContext) const
 {
-    EvaluationContext localEvaluation;
-    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : localEvaluation;
+    std::optional<EvaluationContext> localEvaluation;
+    if (!evaluationContext)
+        localEvaluation.emplace();
+    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : *localEvaluation;
     return findMember(receiver, memberName, evaluation).statement;
 }
 
 TypeInfo CppTypeResolver::memberType(const TypeInfo &receiver, const QString &memberName,
                                      EvaluationContext *evaluationContext) const
 {
-    EvaluationContext localEvaluation;
-    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : localEvaluation;
+    std::optional<EvaluationContext> localEvaluation;
+    if (!evaluationContext)
+        localEvaluation.emplace();
+    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : *localEvaluation;
     ClassInstance instance = resolveTypeInstance(receiver, {}, {}, evaluation);
     TypeInfo trait = traitMemberType(instance, memberName, evaluation);
     if (!trait.qualifiedName.isEmpty())
@@ -903,8 +919,10 @@ TypeInfo CppTypeResolver::memberType(const TypeInfo &receiver, const QString &me
 TypeInfo CppTypeResolver::invokeResult(const TypeInfo &receiver, const QString &memberName,
                                        EvaluationContext *evaluationContext) const
 {
-    EvaluationContext localEvaluation;
-    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : localEvaluation;
+    std::optional<EvaluationContext> localEvaluation;
+    if (!evaluationContext)
+        localEvaluation.emplace();
+    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : *localEvaluation;
     return invokeResult(resolveTypeInstance(receiver, {}, {}, evaluation), memberName,
                         evaluationContext).type;
 }
@@ -913,8 +931,10 @@ MemberEvalResult CppTypeResolver::invokeResult(const ClassInstance &receiver,
                                                const QString &memberName,
                                                EvaluationContext *evaluationContext) const
 {
-    EvaluationContext localEvaluation;
-    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : localEvaluation;
+    std::optional<EvaluationContext> localEvaluation;
+    if (!evaluationContext)
+        localEvaluation.emplace();
+    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : *localEvaluation;
     ResolveOriginScope originScope("invokeResult");
     MemberResolution member = findMemberForInvocation(receiver, memberName, evaluation);
     if (!isInvocable(member.statement))
@@ -928,8 +948,10 @@ MemberEvalResult CppTypeResolver::memberAccess(
         const TypeInfo &receiver, const QString &memberName,
         EvaluationContext *evaluationContext) const
 {
-    EvaluationContext localEvaluation;
-    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : localEvaluation;
+    std::optional<EvaluationContext> localEvaluation;
+    if (!evaluationContext)
+        localEvaluation.emplace();
+    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : *localEvaluation;
     return memberAccess(resolveInstance(receiver, {}, {}, &evaluation), memberName, &evaluation);
 }
 
@@ -937,8 +959,10 @@ MemberEvalResult CppTypeResolver::memberAccess(
         const ClassInstance &receiver, const QString &memberName,
         EvaluationContext *evaluationContext) const
 {
-    EvaluationContext localEvaluation;
-    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : localEvaluation;
+    std::optional<EvaluationContext> localEvaluation;
+    if (!evaluationContext)
+        localEvaluation.emplace();
+    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : *localEvaluation;
     return resolveMember(receiver, memberName, false, {}, {}, evaluation);
 }
 
@@ -946,8 +970,10 @@ MemberEvalResult CppTypeResolver::invokeMember(
         const TypeInfo &receiver, const QString &memberName, const QVector<TypeInfo> &arguments,
         EvaluationContext *evaluationContext) const
 {
-    EvaluationContext localEvaluation;
-    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : localEvaluation;
+    std::optional<EvaluationContext> localEvaluation;
+    if (!evaluationContext)
+        localEvaluation.emplace();
+    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : *localEvaluation;
     return invokeMember(resolveInstance(receiver, {}, {}, &evaluation), memberName,
                         arguments, &evaluation);
 }
@@ -956,8 +982,10 @@ MemberEvalResult CppTypeResolver::invokeMember(
         const ClassInstance &receiver, const QString &memberName, const QVector<TypeInfo> &arguments,
         EvaluationContext *evaluationContext) const
 {
-    EvaluationContext localEvaluation;
-    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : localEvaluation;
+    std::optional<EvaluationContext> localEvaluation;
+    if (!evaluationContext)
+        localEvaluation.emplace();
+    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : *localEvaluation;
     return resolveMember(receiver, memberName, true, arguments, {}, evaluation);
 }
 
@@ -966,8 +994,10 @@ MemberEvalResult CppTypeResolver::invokeMember(
         const QVector<TemplateArgument> &explicitArguments,
         EvaluationContext *evaluationContext) const
 {
-    EvaluationContext localEvaluation;
-    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : localEvaluation;
+    std::optional<EvaluationContext> localEvaluation;
+    if (!evaluationContext)
+        localEvaluation.emplace();
+    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : *localEvaluation;
     return resolveMember(receiver, memberName, true, arguments, explicitArguments, evaluation);
 }
 
@@ -1358,8 +1388,10 @@ ConstraintSatisfaction CppTypeResolver::evaluateNoexceptExpression(
     QString text = expression.trimmed();
     if (!text.startsWith("noexcept(") || !text.endsWith(')'))
         return ConstraintSatisfaction::Unknown;
-    EvaluationContext localEvaluation;
-    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : localEvaluation;
+    std::optional<EvaluationContext> localEvaluation;
+    if (!evaluationContext)
+        localEvaluation.emplace();
+    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : *localEvaluation;
     CppTokenizer tokenizer;
     tokenizer.tokenize({text.mid(9, text.size() - 10)});
     TypeOperationRegistry operations(*this);
@@ -1412,8 +1444,10 @@ TypeInfo CppTypeResolver::invokeFunctionCandidates(
         EvaluationContext *evaluationContext, ClassInstance *resultInstance,
         const PTemplateBindingFrame &outerBindings, CallResolution *invocation) const
 {
-    EvaluationContext localEvaluation;
-    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : localEvaluation;
+    std::optional<EvaluationContext> localEvaluation;
+    if (!evaluationContext)
+        localEvaluation.emplace();
+    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : *localEvaluation;
     if (invocation)
         *invocation = {};
     struct MatchedCandidate {
@@ -1492,8 +1526,10 @@ MemberEvalResult CppTypeResolver::invokeNonMember(
         const QVector<TypeInfo> &arguments, EvaluationContext *evaluationContext,
         const PTemplateBindingFrame &outerBindings) const
 {
-    EvaluationContext localEvaluation;
-    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : localEvaluation;
+    std::optional<EvaluationContext> localEvaluation;
+    if (!evaluationContext)
+        localEvaluation.emplace();
+    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : *localEvaluation;
     QList<PStatement> candidates;
     QSet<const AbstractStatement *> seen;
     for (const PStatement &candidate : functionCandidates(findDeclaration(functionName, context))) {
@@ -1564,8 +1600,10 @@ QList<RankedFunctionCandidate> CppTypeResolver::rankFunctionCandidates(
         int minimumArgumentCount, EvaluationContext *evaluationContext,
         const PTemplateBindingFrame &outerBindings) const
 {
-    EvaluationContext localEvaluation;
-    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : localEvaluation;
+    std::optional<EvaluationContext> localEvaluation;
+    if (!evaluationContext)
+        localEvaluation.emplace();
+    EvaluationContext &evaluation = evaluationContext ? *evaluationContext : *localEvaluation;
     struct MatchedCandidate {
         RankedFunctionCandidate candidate;
         int score;

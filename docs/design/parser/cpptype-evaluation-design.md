@@ -354,7 +354,7 @@ expression eval 按需把完整原文 tokenize 为临时 `TypeNameSegment` 列�
 若结构化 `TypeInfo` 已带有实参，也必须同步标记为显式实参，不能仅因名称原文省略了 `<...>` 就按无实参处理。
 
 `parsedTypeTexts` 保存成功的纯声明文本解析，`parsedTypeNames` 保存已实体化实参的分段结果，
-`parsedTypePatterns` 保存实参仍为原文的惰性分段结果。它们在派生求值上下文间共享，但失败结果不缓存。`bindingFrames` 的键为结构体 `{declaration, lexicalParent, instanceText}`（指针字段加类型文本），`resolvingTypes` 递归保护集合的键为 `{typeString, context, owner}`，均直接哈希结构体成员，不拼接含十六进制地址或分隔符的长 `QString` 键。
+`parsedTypePatterns` 保存实参仍为原文的惰性分段结果。它们在派生求值上下文间共享，但失败结果不缓存。`bindingFrames` 的键为结构体 `{declaration, lexicalParent, instanceText}`（指针字段加类型文本），`resolvingTypes` 递归保护集合的键为 `{typeString, context, owner}`，均直接哈希结构体成员，不拼接含十六进制地址或分隔符的长 `QString` 键。接收外部 `EvaluationContext` 指针的包装函数仅在外部传入空指针时才用 `std::optional` 惰性构造本地回退上下文，不在每次包装调用时无条件构造整套缓存表和环境变量列表；`EvaluationContext` 默认构造在 `REDPANDA_PARSER_DISABLE_CACHES` 为空时直接跳过 `split`。
 `materializeTemplateArguments()` 直接消费分段实参，不再启动第二套 tokenizer/parser。纯限定名、多单词
 内置类型和前导 cv 的 `parseTypeText()` 也复用同一分段结果；普通解析使用 eager 分段，特化子实参匹配
 使用 lazy 分段，普通实参与惰性模式使用不同表，不能混用。不含 `<` 且各段均为普通 ASCII 标识符、不含
