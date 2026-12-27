@@ -1643,18 +1643,17 @@ PTemplateBindingFrame CppTypeResolver::matchFunctionCandidate(
 {
     if (!function)
         return {};
-    if (std::dynamic_pointer_cast<Statement>(function)->definitionKind
-            == DeclaratorDefinitionKind::Deleted) {
+    const auto normal = std::dynamic_pointer_cast<Statement>(function);
+    if (!normal || normal->definitionKind == DeclaratorDefinitionKind::Deleted) {
         return {};
     }
-    traceEvent(resolverProfile.functionTrace, function->fullName + std::dynamic_pointer_cast<Statement>(function)->normalizedArgs);
+    traceEvent(resolverProfile.functionTrace, function->fullName + normal->normalizedArgs);
     ResolveOriginScope originScope("matchFunctionCandidate");
     if (!functionAcceptsArgumentCount(function, arguments.count(), allowPartialArguments))
         return {};
     auto frame = std::make_shared<TemplateBindingFrame>();
     frame->owner = function.get();
     frame->parent = outerBindings;
-    auto normal = std::dynamic_pointer_cast<Statement>(function);
     QSet<QString> templateParameters;
     for (const TemplateParameterInfo &parameter : normal->templateParameters)
         templateParameters.insert(parameter.name);
@@ -1691,11 +1690,11 @@ PTemplateBindingFrame CppTypeResolver::matchFunctionCandidate(
         }
     }
 
-    int count = qMin(std::dynamic_pointer_cast<Statement>(function)->parameters.count(), arguments.count());
+    int count = qMin(normal->parameters.count(), arguments.count());
     for (int i = count - 1; i >= 0; --i) {
-        if (std::dynamic_pointer_cast<Statement>(function)->parameters[i].type) {
+        if (normal->parameters[i].type) {
             if (!bindParameterType(
-                        *std::dynamic_pointer_cast<Statement>(function)->parameters[i].type,
+                        *normal->parameters[i].type,
                         arguments[i], templateParameters, frame->values, evaluation)) {
                 return {};
             }
@@ -1707,7 +1706,7 @@ PTemplateBindingFrame CppTypeResolver::matchFunctionCandidate(
         if (frame->values.contains(parameter.name))
             continue;
         QString defaultText = parameter.defaultArgumentText;
-        if (defaultText.isEmpty() && i < std::dynamic_pointer_cast<Statement>(function)->inheritedDefaultArgumentTexts.count())
+        if (defaultText.isEmpty() && i < normal->inheritedDefaultArgumentTexts.count())
             defaultText = std::dynamic_pointer_cast<Statement>(function)->inheritedDefaultArgumentTexts[i];
         if (defaultText.isEmpty())
             continue;
@@ -1720,9 +1719,9 @@ PTemplateBindingFrame CppTypeResolver::matchFunctionCandidate(
     for (int i = count - 1; i >= 0; --i) {
         TypeInfo resolvedParameter;
         ArgumentConversion conversion = ArgumentConversion::Exact;
-        if (std::dynamic_pointer_cast<Statement>(function)->parameters[i].type) {
+        if (normal->parameters[i].type) {
             conversion = classifyArgumentConversion(
-                    *std::dynamic_pointer_cast<Statement>(function)->parameters[i].type,
+                    *normal->parameters[i].type,
                     arguments[i], frame, function->parentScope.lock(), evaluation, resolvedParameter);
             if (conversion == ArgumentConversion::NoMatch)
                 return {};
@@ -1736,7 +1735,7 @@ PTemplateBindingFrame CppTypeResolver::matchFunctionCandidate(
     if (matchScore) {
         int score = 0;
         for (int i = 0; i < count; ++i) {
-            const TypeInfo &formal = *std::dynamic_pointer_cast<Statement>(function)->parameters[i].type;
+            const TypeInfo &formal = *normal->parameters[i].type;
             const TypeInfo &actual = arguments[i];
             if (!templateParameters.contains(formal.qualifiedName))
                 ++score;

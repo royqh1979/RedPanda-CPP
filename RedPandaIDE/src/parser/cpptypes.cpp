@@ -56,39 +56,45 @@ QString renderDeclarator(const QString &name, const QVector<TypeDerivation> &der
         case TypeDerivationKind::MemberPointer: {
             QString prefix;
             if (derivation.kind == TypeDerivationKind::Pointer)
-                prefix = "*";
+                prefix = QLatin1Char('*');
             else if (derivation.kind == TypeDerivationKind::LvalueReference)
-                prefix = "&";
+                prefix = QLatin1Char('&');
             else if (derivation.kind == TypeDerivationKind::RvalueReference)
-                prefix = "&&";
+                prefix = QLatin1String("&&");
             else
-                prefix = derivation.memberClass + "::*";
+                prefix = derivation.memberClass + QLatin1String("::*");
             if (derivation.qualifiers.testFlag(TypeQualifier::Const))
-                prefix += "const";
+                prefix += QLatin1String("const");
             if (derivation.qualifiers.testFlag(TypeQualifier::Volatile))
-                prefix += "volatile";
+                prefix += QLatin1String("volatile");
             if (!result.isEmpty() && prefix.back() != '*' && prefix.back() != '&')
-                prefix += ' ';
-            result = prefix + result;
-            if (i + 1 < derivations.count() && isSuffix(derivations[i + 1].kind))
-                result = "(" + result + ")";
+                prefix += QLatin1Char(' ');
+            result.prepend(prefix);
+            if (i + 1 < derivations.count() && isSuffix(derivations[i + 1].kind)) {
+                result.prepend(QLatin1Char('('));
+                result.append(QLatin1Char(')'));
+            }
             break;
         }
         case TypeDerivationKind::Array:
             result += derivation.text;
             break;
         case TypeDerivationKind::Function:
-            result += "(" + renderParameters(derivation) + ")";
+            result += QLatin1Char('(');
+            result += renderParameters(derivation);
+            result += QLatin1Char(')');
             if (derivation.qualifiers.testFlag(TypeQualifier::Const))
-                result += " const";
+                result += QLatin1String(" const");
             if (derivation.qualifiers.testFlag(TypeQualifier::Volatile))
-                result += " volatile";
+                result += QLatin1String(" volatile");
             if (derivation.refQualifier == ReferenceQualifier::Lvalue)
-                result += " &";
+                result += QLatin1String(" &");
             else if (derivation.refQualifier == ReferenceQualifier::Rvalue)
-                result += " &&";
-            if (includeTrailingReturn && !derivation.trailingReturnType.isEmpty())
-                result += " -> " + derivation.trailingReturnType;
+                result += QLatin1String(" &&");
+            if (includeTrailingReturn && !derivation.trailingReturnType.isEmpty()) {
+                result += QLatin1String(" -> ");
+                result += derivation.trailingReturnType;
+            }
             break;
         }
     }
