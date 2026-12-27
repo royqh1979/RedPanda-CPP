@@ -211,7 +211,12 @@ void TestCppPreprocessor::test_replace_macros_in_constant_expression_1()
              "__remove_pointer", "__remove_all_extents"}) {
         QVERIFY(evalCondition(preprocessor, QString("__has_builtin(%1)").arg(typeBuiltin)));
     }
-    QVERIFY(!evalCondition(preprocessor, "__has_builtin(__is_pointer)"));
+    for (const char *valueBuiltin : {
+             "__is_pointer", "__is_reference", "__is_const", "__is_volatile",
+             "__is_function", "__is_object", "__is_convertible"}) {
+        QVERIFY(evalCondition(preprocessor, QString("__has_builtin(%1)").arg(valueBuiltin)));
+    }
+    QVERIFY(!evalCondition(preprocessor, "__has_builtin(__is_member_pointer)"));
     CppPreprocessor wrapped;
     wrapped.addHardDefineByLine("#define __GNUC__ 15");
     wrapped.addHardDefineByLine("#define _GLIBCXX_HAS_BUILTIN(B) __has_builtin(B)");

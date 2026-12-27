@@ -1766,6 +1766,55 @@ void TestCppTypeResolver::test_type_resolver_gcc_type_builtins()
              qPrintable(aliasResolver.resolve(noPtrAlias.specifiers.type).toString()));
 }
 
+void TestCppTypeResolver::test_type_resolver_gcc_value_builtins()
+{
+    StatementModel model;
+    CppTypeResolver gccResolver(model, nullptr, {CppCompilerType::GCC, CppVersion::Cpp17});
+
+    struct Case {
+        const char *expression;
+        const char *expected;
+    };
+    const Case cases[] = {
+        {"__is_pointer(int*)", "true"},
+        {"__is_pointer(int* const)", "true"},
+        {"__is_pointer(int)", "false"},
+        {"__is_pointer(int&)", "false"},
+        {"__is_reference(int&)", "true"},
+        {"__is_reference(int&&)", "true"},
+        {"__is_reference(int*)", "false"},
+        {"__is_const(const int)", "true"},
+        {"__is_const(int)", "false"},
+        {"__is_const(const int*)", "false"},
+        {"__is_const(int* const)", "true"},
+        {"__is_const(const int&)", "false"},
+        {"__is_const(const int[3])", "true"},
+        {"__is_volatile(volatile int)", "true"},
+        {"__is_volatile(int)", "false"},
+        {"__is_function(void(int))", "true"},
+        {"__is_function(int(*)(int))", "false"},
+        {"__is_function(int)", "false"},
+        {"__is_object(int)", "true"},
+        {"__is_object(int*)", "true"},
+        {"__is_object(int[3])", "true"},
+        {"__is_object(int&)", "false"},
+        {"__is_object(void(int))", "false"},
+        {"__is_object(void)", "false"},
+        {"__is_object(const void)", "false"},
+        {"__is_convertible(int, int)", "true"},
+        {"__is_convertible(int, void*)", "false"},
+        {"__is_convertible(int*, const void*)", "true"},
+        {"__is_convertible(const void*, int*)", "false"}
+    };
+    for (const Case &test : cases) {
+        CppTypeResolver::EvaluationContext evaluation;
+        const QString actual = gccResolver.evaluateConstantValue(
+                QString::fromUtf8(test.expression), {}, {}, evaluation);
+        QVERIFY2(actual == test.expected,
+                 qPrintable(QString(test.expression) + " -> " + actual));
+    }
+}
+
 void TestCppTypeResolver::test_type_resolver_expands_base_aliases_and_specializations()
 {
     QVector<DeclarationInfo> declarations;

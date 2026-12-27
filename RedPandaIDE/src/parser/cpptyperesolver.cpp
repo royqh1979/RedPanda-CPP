@@ -407,7 +407,10 @@ const QStringList &typeBuiltinsForCompiler(CppCompilerType compilerType)
 
 const QStringList &constantBuiltinsForCompiler(CppCompilerType compilerType)
 {
-    static const QStringList gcc{"__is_array(", "__is_constructible("};
+    static const QStringList gcc{
+        "__is_array(", "__is_constructible(", "__is_pointer(", "__is_reference(",
+        "__is_const(", "__is_volatile(", "__is_function(", "__is_object(", "__is_convertible("
+    };
     static const QStringList clang{
         "__is_array(", "__is_constructible(", "__is_trivially_destructible(",
         "__is_trivially_constructible(", "__is_trivially_assignable(", "__is_trivially_copyable("
@@ -4460,11 +4463,7 @@ QString CppTypeResolver::evaluateConstantValue(
         return "false";
     }
 
-    for (const QString &builtin : constantBuiltins) {
-        if (!expression.startsWith(builtin) || !expression.endsWith(")"))
-            continue;
-        QString argumentsText = expression.mid(builtin.size(),
-                                               expression.size() - builtin.size() - 1);
+    auto splitBuiltinArguments = [](const QString &argumentsText) -> QStringList {
         CppTokenizer argumentsTokenizer;
         argumentsTokenizer.tokenize({argumentsText});
         QStringList argumentParts;
@@ -4490,6 +4489,97 @@ QString CppTypeResolver::evaluateConstantValue(
             partStart = tokens[i].position.column + 1;
         }
         argumentParts.append(argumentsText.mid(partStart));
+        return argumentParts;
+    };
+
+    if (mOptions.compilerType != CppCompilerType::Clang) {
+        static constexpr char convertiblePrefix[] = "__is_convertible(";
+        constexpr int convertibleLen = int(sizeof(convertiblePrefix)) - 1;
+        if (expression.startsWith(QLatin1String(convertiblePrefix)) && expression.endsWith(')')) {
+            const QStringList parts = splitBuiltinArguments(
+                        expression.mid(convertibleLen, expression.size() - convertibleLen - 1));
+            if (parts.count() != 2)
+                return {};
+            TypeInfo source = parseTypeText(parts[0].trimmed(), evaluation);
+            TypeInfo target = parseTypeText(parts[1].trimmed(), evaluation);
+            source = resolveType(source, bindings, context, evaluation);
+            target = resolveType(target, bindings, context, evaluation);
+            if (source.qualifiedName.isEmpty() || target.qualifiedName.isEmpty())
+                return {};
+            TypeInfo resolvedTarget;
+            EvaluationContext convertibleEvaluation = evaluation;
+            convertibleEvaluation.strictPointerConversions = true;
+            const bool ok = compatibleArgument(target, source, {}, context,
+                                               convertibleEvaluation, resolvedTarget);
+            return ok ? "true" : "false";
+        }
+
+        static const struct {
+            const char *prefix;
+            int kind;
+        } predicateKinds[] = {
+            {"__is_pointer(", 0}, {"__is_reference(", 1}, {"__is_const(", 2},
+            {"__is_volatile(", 3}, {"__is_function(", 4}, {"__is_object(", 5}
+        };
+        for (const auto &predicate : predicateKinds) {
+            const QLatin1String prefix(predicate.prefix);
+            if (!expression.startsWith(prefix) || !expression.endsWith(')'))
+                continue;
+            TypeInfo argument = parseTypeText(
+                        expression.mid(prefix.size(), expression.size() - prefix.size() - 1),
+                        evaluation);
+            argument = resolveType(argument, bindings, context, evaluation);
+            if (argument.qualifiedName.isEmpty())
+                return {};
+            const bool hasOuter = !argument.derivations.isEmpty();
+            const TypeDerivationKind outerKind = hasOuter ? argument.derivations.first().kind
+                                                         : TypeDerivationKind::Pointer;
+            auto isRefKind = [](TypeDerivationKind k) {
+                return k == TypeDerivationKind::LvalueReference
+                        || k == TypeDerivationKind::RvalueReference;
+            };
+            auto topLevelQualifier = [&](TypeQualifier flag) {
+                if (!hasOuter)
+                    return argument.qualifiers.testFlag(flag);
+                if (isRefKind(outerKind))
+                    return false;
+                if (outerKind == TypeDerivationKind::Pointer
+                        || outerKind == TypeDerivationKind::MemberPointer)
+                    return argument.derivations.first().qualifiers.testFlag(flag);
+                return argument.qualifiers.testFlag(flag);
+            };
+            bool value = false;
+            switch (predicate.kind) {
+            case 0:
+                value = hasOuter && outerKind == TypeDerivationKind::Pointer;
+                break;
+            case 1:
+                value = hasOuter && isRefKind(outerKind);
+                break;
+            case 2:
+                value = topLevelQualifier(TypeQualifier::Const);
+                break;
+            case 3:
+                value = topLevelQualifier(TypeQualifier::Volatile);
+                break;
+            case 4:
+                value = hasOuter && outerKind == TypeDerivationKind::Function;
+                break;
+            case 5:
+                value = !(hasOuter && (outerKind == TypeDerivationKind::Function || isRefKind(outerKind)))
+                        && !(argument.derivations.isEmpty() && argument.qualifiedName == "void");
+                break;
+            }
+            return value ? QStringLiteral("true") : QStringLiteral("false");
+        }
+    }
+
+    for (const QString &builtin : constantBuiltins) {
+        if (!expression.startsWith(builtin) || !expression.endsWith(")"))
+            continue;
+        QString argumentsText = expression.mid(builtin.size(),
+                                               expression.size() - builtin.size() - 1);
+        const QStringList argumentParts = splitBuiltinArguments(argumentsText);
         TypeInfo firstArgument;
         QString firstValue;
         for (const QString &part : argumentParts) {
