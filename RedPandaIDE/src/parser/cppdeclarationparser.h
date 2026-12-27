@@ -59,7 +59,7 @@ public:
                               const TokenCursor::Checkpoint &nameEnd);
     QString parseQualifiedNameText();
     void setCurrentClassName(const QString &className);
-    QString currentClassName() const { return mClassName; }
+    const QString &currentClassName() const { return mClassName; }
     int templateParameterCheckpoint() const { return mTemplateParameters.count(); }
     void appendTemplateParameters(const QVector<TemplateParameterInfo> &parameters);
     void restoreTemplateParameters(int checkpoint);
@@ -70,8 +70,7 @@ private:
     bool isConstructorDeclaration();
     bool parseStructuredBinding(DeclarationInfo &result);
     QString parseOperatorName();
-    QString readBalancedToken(const char *opening, const char *closing,
-                              bool useSourceText = false, bool requireNormalized = false);
+    QString readBalancedToken(const char *opening, const char *closing, bool buildText = true);
     QString readConsumedText(const TokenCursor::Checkpoint &start);
     QString normalizeParameterText(const TokenCursor::Checkpoint &start,
                                    const TokenCursor::Checkpoint &end,
