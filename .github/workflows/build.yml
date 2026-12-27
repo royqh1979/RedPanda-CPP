@@ -102,13 +102,13 @@ jobs:
         include:
           - { os: Linux, arch: x86_64, runner: ubuntu-24.04 }
           - { os: Linux, arch: arm64, runner: ubuntu-24.04-arm }
-          - { os: "macOS 26", arch: x86_64, runner: macos-26-intel }
           - { os: "macOS 26", arch: arm64, runner: macos-26 }
-          - { os: "macOS 15", arch: x86_64, runner: macos-15-intel }
           - { os: "macOS 15", arch: arm64, runner: macos-15 }
           - { os: "macOS 14", arch: arm64, runner: macos-14 }
         exclude:
           - { os: "macOS 14", arch: x86_64 }  # no standard runner
+          - { os: "macOS 26", arch: x86_64 }  # upstream no Intel macOS bottles
+          - { os: "macOS 15", arch: x86_64 }  # upstream no Intel macOS bottles
     runs-on: ${{ matrix.runner }}
 
     steps:
