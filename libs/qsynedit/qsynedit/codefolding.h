@@ -30,6 +30,7 @@ struct CodeFoldingOptions {
       bool rainbowIndents;
       QColor folderBarLinesColor;
       QColor indentGuidesColor;
+      BlankLineIndentGuideMode blankLineIndentGuideMode;
       //CodeFoldingDefines foldRegions;
       CodeFoldingOptions();
 };

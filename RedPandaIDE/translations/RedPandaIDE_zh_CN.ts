@@ -2687,6 +2687,26 @@ p, li { white-space: pre-wrap; }
         <source>Block</source>
         <translation>方块</translation>
     </message>
+    <message>
+        <location filename="../src/settingsdialog/editorgeneralwidget.cpp"/>
+        <source>Follow Previous Non-blank Line</source>
+        <translation>沿用上一个非空行</translation>
+    </message>
+    <message>
+        <location filename="../src/settingsdialog/editorgeneralwidget.cpp"/>
+        <source>Line Start Only</source>
+        <translation>仅行首</translation>
+    </message>
+    <message>
+        <location filename="../src/settingsdialog/editorgeneralwidget.cpp"/>
+        <source>Own Indent</source>
+        <translation>自身</translation>
+    </message>
+    <message>
+        <location filename="../src/settingsdialog/editorgeneralwidget.cpp"/>
+        <source>Hide</source>
+        <translation>不显示</translation>
+    </message>
 </context>
 <context>
     <name>EditorManager</name>
@@ -12909,6 +12929,11 @@ p, li { white-space: pre-wrap; }
         <location line="+17"/>
         <source>Caret Color</source>
         <translation>光标颜色</translation>
+    </message>
+    <message>
+        <location filename="../src/settingsdialog/editorgeneralwidget.ui"/>
+        <source>Blank Line Indent Lines</source>
+        <translation>纯空行缩进线</translation>
     </message>
 </context>
 <context>

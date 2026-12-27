@@ -72,6 +72,13 @@ enum class CodeBlockKind {
     Comment
 };
 
+enum class BlankLineIndentGuideMode {
+    PreviousNonBlank = 0,
+    LineStart = 1,
+    OwnIndent = 2,
+    Hide = 3
+};
+
 enum class ProgrammingLanguage {
     DecideBySuffix,
     Composition,

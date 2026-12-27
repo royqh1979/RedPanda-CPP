@@ -597,6 +597,21 @@ insert-before"的早退（0 基迁移期的防御性绕过，80170a75），它�
   fold 结构上移到 Document（多视图共享结构、视图仅存 collapsed 集合）。
   性价比低，不主动做。
 
+### 5.5 纯空行缩进线（blankLineIndentGuideMode）
+
+`CodeFoldingOptions::blankLineIndentGuideMode`（`BlankLineIndentGuideMode`）控制纯空行（只含空格/Tab 的行，
+含完全空行 `""`）的缩进线绘制，默认 `LineStart`；非空行不受该选项影响：
+
+- `PreviousNonBlank`：纯空行沿用上方最近一个**可见且非空**行的缩进宽度（折叠隐藏行跳过，找不到则按 0 不画）。
+  `paintFoldAttributes` 在可见行循环前从起始文档行向上扫描一次求缓存初值，循环内遇到非空行更新缓存、
+  遇到纯空行直接使用缓存，不做逐空行回扫。
+- `LineStart`（默认）：纯空行只画第 0 列行首位置的一条缩进线（实现上将该行的有效缩进宽度设为 1，
+  使现有 `while (tabSteps < lineIndent)` 循环只执行 `tabSteps = 0` 一次）。
+- `OwnIndent`：按纯空行自身 `getLineIndent` 宽度画（`""` 宽度 0 不画）。
+- `Hide`：纯空行不画缩进线，也不做 `fillIndents` 填充。
+
+竖线与 `fillIndents` 仍由 `paintFoldAttributes` 中的同一个循环绘制，总开关仍是 `indentGuides`。
+
 ## 6. 信号机制
 
 ### 6.1 设计约定

@@ -33,6 +33,12 @@ EditorGeneralWidget::EditorGeneralWidget(const QString& name, const QString& gro
     caretTypes.append(tr("Block"));
     ui->cbCaretForInsert->addItems(caretTypes);
     ui->cbCaretForOverwrite->addItems(caretTypes);
+    QStringList blankLineIndentModes;
+    blankLineIndentModes.append(tr("Follow Previous Non-blank Line"));
+    blankLineIndentModes.append(tr("Line Start Only"));
+    blankLineIndentModes.append(tr("Own Indent"));
+    blankLineIndentModes.append(tr("Hide"));
+    ui->cbBlankLineIndentGuides->addItems(blankLineIndentModes);
 }
 
 EditorGeneralWidget::~EditorGeneralWidget()
@@ -60,6 +66,11 @@ void EditorGeneralWidget::doLoad()
     ui->spTabWidth->setValue(pSettings->editor().tabWidth());
     ui->chkShowIndentLines->setChecked(pSettings->editor().showIndentLines());
     ui->chkFillIndents->setChecked(pSettings->editor().fillIndents());
+    ui->cbBlankLineIndentGuides->setCurrentIndex(
+                static_cast<int>(pSettings->editor().blankLineIndentGuideMode()));
+    bool showIndentLines = pSettings->editor().showIndentLines();
+    ui->lbBlankLineIndentGuides->setEnabled(showIndentLines);
+    ui->cbBlankLineIndentGuides->setEnabled(showIndentLines);
     //carets
     ui->chkEnhanceHome->setChecked(pSettings->editor().enhanceHomeKey());
     ui->chkEnhanceEndKey->setChecked(pSettings->editor().enhanceEndKey());
@@ -94,6 +105,11 @@ void EditorGeneralWidget::doSave()
     pSettings->editor().setTabWidth(ui->spTabWidth->value());
     pSettings->editor().setShowIndentLines(ui->chkShowIndentLines->isChecked());
     pSettings->editor().setFillIndents(ui->chkFillIndents->isChecked());
+    int blankMode = ui->cbBlankLineIndentGuides->currentIndex();
+    if (blankMode < 0)
+        blankMode = static_cast<int>(QSynedit::BlankLineIndentGuideMode::LineStart);
+    pSettings->editor().setBlankLineIndentGuideMode(
+                static_cast<QSynedit::BlankLineIndentGuideMode>(blankMode));
 
     //carets
     pSettings->editor().setEnhanceHomeKey(ui->chkEnhanceHome->isChecked());
@@ -127,4 +143,10 @@ void EditorGeneralWidget::on_chkCaretUseTextColor_stateChanged(int )
 {
     ui->lbCaretColor->setVisible(!ui->chkCaretUseTextColor->isChecked());
     ui->colorCaret->setVisible(!ui->chkCaretUseTextColor->isChecked());
+}
+
+void EditorGeneralWidget::on_chkShowIndentLines_toggled(bool checked)
+{
+    ui->lbBlankLineIndentGuides->setEnabled(checked);
+    ui->cbBlankLineIndentGuides->setEnabled(checked);
 }

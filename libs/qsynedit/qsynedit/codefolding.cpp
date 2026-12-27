@@ -26,7 +26,8 @@ CodeFoldingOptions::CodeFoldingOptions():
     rainbowIndentGuides{true},
     rainbowIndents{true},
     folderBarLinesColor{"black"},
-    indentGuidesColor("gray")
+    indentGuidesColor("gray"),
+    blankLineIndentGuideMode{BlankLineIndentGuideMode::LineStart}
 {
 
 }

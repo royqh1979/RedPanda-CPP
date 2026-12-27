@@ -229,6 +229,8 @@ public:
 
     bool fillIndents() const;
     void setFillIndents(bool newFillIndents);
+    QSynedit::BlankLineIndentGuideMode blankLineIndentGuideMode() const;
+    void setBlankLineIndentGuideMode(QSynedit::BlankLineIndentGuideMode value);
 
     int mouseWheelScrollSpeed() const;
     void setMouseWheelScrollSpeed(int newMouseWheelScrollSpeed);
@@ -323,6 +325,7 @@ private:
     int mTabWidth;
     bool mShowIndentLines;
     bool mFillIndents;
+    QSynedit::BlankLineIndentGuideMode mBlankLineIndentGuideMode;
     bool mRainbowIndentGuides;
     bool mRainbowIndents;
     // caret

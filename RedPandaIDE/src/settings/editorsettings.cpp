@@ -253,6 +253,16 @@ void EditorSettings::setFillIndents(bool newFillIndents)
     mFillIndents = newFillIndents;
 }
 
+QSynedit::BlankLineIndentGuideMode EditorSettings::blankLineIndentGuideMode() const
+{
+    return mBlankLineIndentGuideMode;
+}
+
+void EditorSettings::setBlankLineIndentGuideMode(QSynedit::BlankLineIndentGuideMode value)
+{
+    mBlankLineIndentGuideMode = value;
+}
+
 int EditorSettings::mouseWheelScrollSpeed() const
 {
     return mMouseWheelScrollSpeed;
@@ -932,6 +942,7 @@ void EditorSettings::doSave()
     saveValue("tab_width", mTabWidth);
     saveValue("show_indent_lines", mShowIndentLines);
     saveValue("fill_indents",mFillIndents);
+    saveValue("blank_line_indent_guides", static_cast<int>(mBlankLineIndentGuideMode));
     saveValue("rainbow_indent_guides",mRainbowIndentGuides);
     saveValue("rainbow_indents",mRainbowIndents);
 
@@ -1067,6 +1078,9 @@ void EditorSettings::doLoad()
     mTabWidth = intValue("tab_width",4);
     mShowIndentLines = boolValue("show_indent_lines",true);
     mFillIndents = boolValue("fill_indents", false);
+    mBlankLineIndentGuideMode = static_cast<QSynedit::BlankLineIndentGuideMode>(
+                intValue("blank_line_indent_guides",
+                         static_cast<int>(QSynedit::BlankLineIndentGuideMode::LineStart)));
     mRainbowIndentGuides = boolValue("rainbow_indent_guides", true);
     mRainbowIndents = boolValue("rainbow_indents", true);
 

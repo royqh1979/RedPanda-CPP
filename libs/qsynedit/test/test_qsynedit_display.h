@@ -119,6 +119,7 @@ private slots:
     void test_wordwrap_boundary_token_painting();
     void test_rainbow_brace_colors();
     void test_rainbow_indent_guides();
+    void test_blank_line_indent_guide_modes();
     void test_batched_highlight_preparation();
 };
 
