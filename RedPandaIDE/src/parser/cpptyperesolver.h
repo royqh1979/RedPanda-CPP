@@ -484,6 +484,10 @@ private:
                                       const PStatement &context,
                                       const PTemplateBindingFrame &bindings,
                                       EvaluationContext &evaluation) const;
+    bool isAssignableType(const TypeInfo &to, const TypeInfo &from,
+                         const PStatement &context,
+                         const PTemplateBindingFrame &bindings,
+                         EvaluationContext &evaluation) const;
     bool isTriviallyAssignableType(const TypeInfo &to, const TypeInfo &from,
                                    const PStatement &context,
                                    const PTemplateBindingFrame &bindings,

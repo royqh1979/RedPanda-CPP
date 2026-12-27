@@ -895,6 +895,10 @@ bool CppExpressionEvaluator::readTemplateArguments(
             while (closingCount-- > 0) {
                 --level;
                 if (level == 0) {
+                    if (arguments.isEmpty() && expression.trimmed().isEmpty()) {
+                        index = currentIndex;
+                        return true;
+                    }
                     if (!finishArgument())
                         return false;
                     index = currentIndex;

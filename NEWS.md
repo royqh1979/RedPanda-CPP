@@ -19,6 +19,9 @@ Red Panda C++ Version 4.0
   - enhancement: Support GCC __is_member_pointer, __is_member_object_pointer and __is_member_function_pointer traits.
   - enhancement: Support GCC __type_pack_element angle-bracket type builtin and advertise it via __has_builtin.
   - enhancement: Evaluate triviality builtins and std::is_trivially_* traits with dedicated type rules aligned with GCC instead of the generic string-based loop.
+  - enhancement: Support explicit template argument packs, empty template argument lists, and complex type pack expansions in template and decltype arguments, and parameter pack variable templates and bool(expr) constants in constant expressions.
+  - enhancement: Support __is_assignable and std::is_assignable, std::is_copy_assignable, std::is_move_assignable traits for GCC.
+  - fix: Backfill unnamed merged template parameter names from sibling declarations so commented-out forward parameter names do not collide under an empty key.
   - fix: Record pure virtual specifiers and non-static member default initializers on Statements so abstract and default-constructor triviality checks are accurate.
   - fix: Strip top-level cv (not pointee cv) in __remove_cv/__remove_cvref and restore cursor when speculative function-suffix parse in parseTypeText does not consume to end.
   - enhancement: Classify keywords into a compact token field and dispatch declaration keywords by integer enum.

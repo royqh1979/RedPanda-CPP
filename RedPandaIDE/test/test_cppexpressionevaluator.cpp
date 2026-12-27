@@ -698,8 +698,16 @@ void TestCppExpressionEvaluator::test_evaluator_internal_token_parsing()
     emptyTemplate.tokenize({"<>"});
     index = 0;
     templateArguments.clear();
-    QVERIFY(!evaluator.readTemplateArguments(emptyTemplate.tokens(), index,
-                                             emptyTemplate.tokenCount(), templateArguments));
+    QVERIFY(evaluator.readTemplateArguments(emptyTemplate.tokens(), index,
+                                            emptyTemplate.tokenCount(), templateArguments));
+    QVERIFY(templateArguments.isEmpty());
+    QCOMPARE(index, emptyTemplate.tokenCount());
+    CppTokenizer malformedTemplate;
+    malformedTemplate.tokenize({"<,>"});
+    index = 0;
+    templateArguments.clear();
+    QVERIFY(!evaluator.readTemplateArguments(malformedTemplate.tokens(), index,
+                                             malformedTemplate.tokenCount(), templateArguments));
 
     CppTokenizer argumentTokens;
     argumentTokens.tokenize({"(1, 2.0, true)"});
