@@ -1,6 +1,7 @@
 #include <QTest>
 #include <qt_utils/utils.h>
 #include <qsynedit/cppidentifier.h>
+#include <qsynedit/syntaxer/glsl.h>
 #include "test_cppsyntaxer.h"
 #include "test_utils.h"
 
@@ -669,4 +670,50 @@ void TestCppSyntaxer::test_create_instance_copies_settings()
     QVERIFY(clone->keywordAttribute() != mSyntaxer.keywordAttribute());
     clone->keywordAttribute()->setForeground(QColor(7, 8, 9));
     QCOMPARE(mSyntaxer.keywordAttribute()->foreground(), QColor(1, 2, 3));
+}
+
+void TestCppSyntaxer::test_get_token_len_contract()
+{
+    QSynedit::CppSyntaxer cpp;
+    cpp.setHandleLastBackSlash(true);
+    verifyTokenLengthContract(cpp, {
+        QStringLiteral("int a = 1;"),
+        QString(),
+        QStringLiteral("   \t  "),
+        QStringLiteral("foo\\"),
+        QStringLiteral("   bar();"),
+        QStringLiteral("#define M(x) \\   "),
+        QStringLiteral("  ((x)+1)"),
+        QStringLiteral("/* multi"),
+        QStringLiteral(" * line \\ comment"),
+        QStringLiteral(" */ int after = 0;"),
+        QStringLiteral("std::vector<std::pair<int,int>> v;"),
+        QStringLiteral("int 变量 = 0;")
+    });
+    verifyTokenLengthContract(cpp, {
+        QStringLiteral("auto s = R\"(raw \\ content)\";"),
+        QStringLiteral("auto r = u8R\"tag(line1"),
+        QStringLiteral("line2 )tag\";"),
+        QStringLiteral("const char *u = \"unclosed"),
+        QStringLiteral("char c = '\\n';"),
+        QStringLiteral("int x = a < b && c >> d;"),
+        QStringLiteral("// single line comment"),
+        QStringLiteral("/* closed */ tail")
+    });
+    cpp.setHandleLastBackSlash(false);
+    verifyTokenLengthContract(cpp, {
+        QStringLiteral("cont\\"),
+        QStringLiteral("next"),
+        QStringLiteral("a = b;")
+    });
+
+    QSynedit::GLSLSyntaxer glsl;
+    verifyTokenLengthContract(glsl, {
+        QStringLiteral("#version 330 core"),
+        QStringLiteral("layout(location = 0) in vec3 pos; // comment"),
+        QStringLiteral("/* multi"),
+        QStringLiteral("   line */ vec4 c = vec4(1.0, 0.5, 0.25, 1.0);"),
+        QString(),
+        QStringLiteral("int 变量 = 3;")
+    });
 }

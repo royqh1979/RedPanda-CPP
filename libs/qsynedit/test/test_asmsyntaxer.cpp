@@ -18,6 +18,7 @@
 #include <QTest>
 #include "test_utils.h"
 #include "qsynedit/syntaxer/gas.h"
+#include "qsynedit/syntaxer/asm.h"
 #include "qsynedit/syntaxer/nasm.h"
 
 void TestASMSyntaxer::test_gas_identifiers_preserve_original_text()
@@ -160,3 +161,26 @@ void TestASMSyntaxer::test_profile_file()
     profileSyntaxerFile(&syntaxer, fileName, "gas");
 }
 #endif
+
+void TestASMSyntaxer::test_get_token_len_contract()
+{
+    QSynedit::ASMSyntaxer asmBase;
+    verifyTokenLengthContract(asmBase, {
+        QStringLiteral("label: mov eax, ebx"), QString(), QStringLiteral("; comment")
+    });
+    QSynedit::GASSyntaxer gas;
+    verifyTokenLengthContract(gas, {
+        QStringLiteral(".globl main # directive"),
+        QStringLiteral("main: movq %rax, %rbx"),
+        QStringLiteral("    addq $0x10, %rcx ; comment"),
+        QStringLiteral("/* multi"),
+        QStringLiteral("line */ ret"),
+        QString(), QStringLiteral(".asciz \"a; b\"")
+    });
+    QSynedit::NASMSyntaxer nasm;
+    verifyTokenLengthContract(nasm, {
+        QStringLiteral("section .text"),
+        QStringLiteral("start: mov eax, 10 ; note"),
+        QStringLiteral("    db 'x', 0"), QStringLiteral("; comment")
+    });
+}

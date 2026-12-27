@@ -18,6 +18,8 @@
 #include <QTest>
 #include "test_utils.h"
 #include "qsynedit/syntaxer/textfile.h"
+#include "qsynedit/syntaxer/lua.h"
+#include "qsynedit/syntaxer/makefile.h"
 
 void TestTextSyntaxer::test_tokens_text_positions_and_attributes()
 {
@@ -74,3 +76,32 @@ void TestTextSyntaxer::test_profile_file()
     profileSyntaxerFile(&syntaxer, fileName, "text");
 }
 #endif
+
+void TestTextSyntaxer::test_get_token_len_contract()
+{
+    QSynedit::TextSyntaxer text;
+    verifyTokenLengthContract(text, {
+        QString(), QStringLiteral("   "), QStringLiteral("\t\tfoo bar  "),
+        QStringLiteral("普通文本 with spaces and English words"), QStringLiteral("a\nb")
+    });
+
+    QSynedit::LuaSyntaxer lua;
+    verifyTokenLengthContract(lua, {
+        QStringLiteral("local x = 'hello' -- comment"),
+        QStringLiteral("--[[ multi"),
+        QStringLiteral("   line ]] return 42"),
+        QStringLiteral("local s = [[long"),
+        QStringLiteral("string]] .. 'tail'"),
+        QString(), QStringLiteral("  x = a and not b")
+    });
+
+    QSynedit::MakefileSyntaxer make;
+    verifyTokenLengthContract(make, {
+        QStringLiteral("CC = gcc"),
+        QStringLiteral("target: a.o b.o \\"),
+        QStringLiteral("    dep.o"),
+        QStringLiteral("\t$(CC) -o target a.o \\"),
+        QStringLiteral("    b.o # trailing"),
+        QString(), QStringLiteral("# comment line")
+    });
+}

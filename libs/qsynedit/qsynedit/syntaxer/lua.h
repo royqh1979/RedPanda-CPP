@@ -145,6 +145,7 @@ public:
     bool isStringNotFinished(const PSyntaxState &state) const override;
     bool eol() const override;
     QString getToken() const override;
+    int getTokenLen() const override { return mRun - mTokenPos; }
     const PTokenAttribute &getTokenAttribute() const override;
     TokenType getTokenType() const override;
     int getTokenPos() override;

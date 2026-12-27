@@ -1655,6 +1655,21 @@ QString CppSyntaxer::getToken() const
     return QString();
 }
 
+int CppSyntaxer::getTokenLen() const
+{
+    switch (mProcessStage) {
+    case ProcessStage::Normal: {
+        int start = mTokenPos > mPrevLineLastTokenSize ? mTokenPos : mPrevLineLastTokenSize;
+        return mRun > start ? mRun - start : 0;
+    }
+    case ProcessStage::LastBackSlash:
+        return 1;
+    case ProcessStage::SpacesAfterLastSlash:
+        return mSpacesAfterLastBackSlash.length();
+    }
+    return 0;
+}
+
 const PTokenAttribute &CppSyntaxer::getTokenAttribute() const
 {
     switch (mTokenId) {

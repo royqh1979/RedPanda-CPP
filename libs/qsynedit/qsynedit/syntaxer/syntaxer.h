@@ -162,6 +162,7 @@ public:
     virtual bool eol() const = 0;
     virtual PSyntaxState getState() const = 0;
     virtual QString getToken() const=0;
+    virtual int getTokenLen() const { return getToken().length(); }
     virtual const PTokenAttribute &getTokenAttribute() const=0;
     virtual TokenType getTokenType() const { return TokenType::Default; }
     virtual int getTokenPos() = 0;

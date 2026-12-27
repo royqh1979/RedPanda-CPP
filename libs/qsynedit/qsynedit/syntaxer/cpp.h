@@ -245,6 +245,7 @@ public:
     bool isDocstringNotFinished(const PSyntaxState &state) const override;
     bool eol() const override;
     QString getToken() const override;
+    int getTokenLen() const override;
     const PTokenAttribute &getTokenAttribute() const override;
     TokenType getTokenType() const override;
     int getTokenPos() override;

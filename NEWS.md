@@ -1,5 +1,7 @@
 Red Panda C++ Version 4.0
 
+  - enhancement: Add Syntaxer::getTokenLen() and use it for callers that only need token length.
+
   - enhancement: Reduce QSynEdit paint and folding lookup overhead with binary search in foldStartAtLine and fold candidate range boundaries in checkFoldRange, skipping layout hash lookups in non-wrapped line stepping, reusing one line-scan syntaxer per paint pass, and trimming redundant syntaxer state and glyph string work.
   - enhancement: Speed up semantic highlight expression extraction by sharing one back-scan syntaxer and removing per-identifier token vector copies and redundant cache key formatting.
   - enhancement: Add blank line indent guide option (follow previous non-blank line, line start only, own indent, or hide; defaults to line start only) in Editor General settings.

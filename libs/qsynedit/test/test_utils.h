@@ -36,6 +36,8 @@ QStringList filterTokens(const QList<TokenInfoList> &infoList,
 QStringList filterTokens(const QList<TokenInfoList> &infoList,
                             const QSynedit::PTokenAttribute &targetAttribute);
 
+void verifyTokenLengthContract(QSynedit::Syntaxer &syntaxer, const QStringList &lines);
+
 QString defaultMonoFont();
 QString testProportionalFont();
 

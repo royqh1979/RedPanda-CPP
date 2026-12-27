@@ -42,6 +42,7 @@ private slots:
     void test_profile_file();
 #endif
     void test_create_instance_copies_settings();
+    void test_get_token_len_contract();
 private:
     QSynedit::CppSyntaxer mSyntaxer;
 

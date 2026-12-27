@@ -5281,11 +5281,11 @@ QString Editor::getPreviousWordAtPositionForSuggestion(const CharPos &p, QSynedi
         QSynedit::PTokenAttribute attr = pSyntaxer->getTokenAttribute();
         QSynedit::TokenType tokenType = pSyntaxer->getTokenType();
         int start = pSyntaxer->getTokenPos();
-        int end = start + pSyntaxer->getToken().length();
-        QString token = pSyntaxer->getToken();
+        int end = start + pSyntaxer->getTokenLen();
         if (start>=ch ) {
             break;
         }
+        QString token = pSyntaxer->getToken();
         if (tokenType != QSynedit::TokenType::Comment
                 && tokenType != QSynedit::TokenType::Space) {
             tokenList.append(token);
