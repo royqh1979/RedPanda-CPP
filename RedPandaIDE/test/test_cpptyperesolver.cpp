@@ -347,7 +347,7 @@ void TestCppTypeResolver::test_type_resolver_reference_collapsing_and_cycles()
     QVERIFY(parseDeclarationText("__add_lvalue_reference(std::string) value;", builtinReference));
     QCOMPARE(builtinReference.specifiers.type.qualifiedName,
              QString("__add_lvalue_reference(std::string)"));
-    QVERIFY(resolver.resolve(builtinReference.specifiers.type).qualifiedName.isEmpty());
+    QCOMPARE(resolver.resolve(builtinReference.specifiers.type).toString(), "std::string &");
     CppTypeResolver clangResolver(
                 model, nullptr, {CppCompilerType::Clang, CppVersion::Cpp17});
     QCOMPARE(clangResolver.resolve(builtinReference.specifiers.type).toString(), "std::string &");
@@ -1691,6 +1691,79 @@ void TestCppTypeResolver::test_type_resolver_resolves_alias_to_clang_type_builti
         QCOMPARE(result.toString(), typeText.contains("volatile")
                  ? "const volatile std::string &" : "const std::string &");
     }
+}
+
+void TestCppTypeResolver::test_type_resolver_gcc_type_builtins()
+{
+    StatementModel model;
+    CppTypeResolver gccResolver(model, nullptr, {CppCompilerType::GCC, CppVersion::Cpp17});
+    CppTypeResolver clangResolver(model, nullptr, {CppCompilerType::Clang, CppVersion::Cpp17});
+
+    struct Case {
+        const char *builtinType;
+        const char *expected;
+    };
+    const Case cases[] = {
+        {"__add_lvalue_reference(int)", "int &"},
+        {"__add_lvalue_reference(int&)", "int &"},
+        {"__add_lvalue_reference(int&&)", "int &"},
+        {"__add_lvalue_reference(void)", "void"},
+        {"__add_rvalue_reference(int)", "int &&"},
+        {"__add_rvalue_reference(int&)", "int &"},
+        {"__add_rvalue_reference(void)", "void"},
+        {"__add_pointer(int)", "int *"},
+        {"__add_pointer(int&)", "int *"},
+        {"__add_pointer(void)", "void *"},
+        {"__remove_cv(const int)", "int"},
+        {"__remove_cv(volatile int)", "int"},
+        {"__remove_extent(int[2])", "int"},
+        {"__remove_all_extents(int[2][3])", "int"},
+        {"__remove_reference(int&)", "int"},
+        {"__remove_reference(int&&)", "int"},
+        {"__remove_cvref(const int&)", "int"},
+        {"__remove_cvref(volatile int&&)", "int"},
+        {"__remove_pointer(int*)", "int"},
+        {"__remove_pointer(int)", "int"}
+    };
+    for (const Case &test : cases) {
+        DeclarationInfo declaration;
+        QVERIFY2(parseDeclarationText(QString(test.builtinType) + " value;", declaration),
+                 test.builtinType);
+        const QString actual = gccResolver.resolve(declaration.specifiers.type).toString();
+        QVERIFY2(actual == test.expected,
+                 qPrintable(QString(test.builtinType) + " -> " + actual));
+    }
+
+    DeclarationInfo clangOnly;
+    QVERIFY(parseDeclarationText("__remove_reference_t(int&) value;", clangOnly));
+    QVERIFY(gccResolver.resolve(clangOnly.specifiers.type).qualifiedName.isEmpty());
+    QVERIFY(!clangResolver.resolve(clangOnly.specifiers.type).qualifiedName.isEmpty());
+
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "template<typename T> using GccPtr = __add_pointer(T);\n"
+                "template<typename T> using GccNoRefCv = __remove_cvref(T);\n"
+                "template<typename T> using GccNoPointer = __remove_pointer(T);\n", declarations));
+    StatementModel aliasModel;
+    CppStatementBuilder builder(aliasModel, mTokenizer);
+    StatementBuildContext context;
+    context.fileName = "/tmp/gcc_type_builtin_alias.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+    CppTypeResolver aliasResolver(aliasModel, nullptr, {CppCompilerType::GCC, CppVersion::Cpp17});
+
+    DeclarationInfo ptrAlias;
+    QVERIFY(parseDeclarationText("GccPtr<int> value;", ptrAlias));
+    QVERIFY2(aliasResolver.resolve(ptrAlias.specifiers.type).toString() == "int *",
+             qPrintable(aliasResolver.resolve(ptrAlias.specifiers.type).toString()));
+    DeclarationInfo refCvAlias;
+    QVERIFY(parseDeclarationText("GccNoRefCv<const int&> value;", refCvAlias));
+    QVERIFY2(aliasResolver.resolve(refCvAlias.specifiers.type).toString() == "int",
+             qPrintable(aliasResolver.resolve(refCvAlias.specifiers.type).toString()));
+    DeclarationInfo noPtrAlias;
+    QVERIFY(parseDeclarationText("GccNoPointer<int*> value;", noPtrAlias));
+    QVERIFY2(aliasResolver.resolve(noPtrAlias.specifiers.type).toString() == "int",
+             qPrintable(aliasResolver.resolve(noPtrAlias.specifiers.type).toString()));
 }
 
 void TestCppTypeResolver::test_type_resolver_expands_base_aliases_and_specializations()

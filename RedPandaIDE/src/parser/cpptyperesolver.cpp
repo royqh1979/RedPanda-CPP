@@ -325,41 +325,66 @@ bool isBuiltinType(const TypeInfo &type)
 
 TypeInfo applyTypeBuiltin(const QString &name, TypeInfo result)
 {
-    if (name == "add_lvalue_reference" || name == "__add_lvalue_reference") {
-        if (!result.derivations.isEmpty()
-                && (result.derivations.first().kind == TypeDerivationKind::LvalueReference
-                    || result.derivations.first().kind == TypeDerivationKind::RvalueReference)) {
-            result.derivations.removeFirst();
+    auto removeTopReference = [](TypeInfo &type) {
+        if (!type.derivations.isEmpty()
+                && (type.derivations.first().kind == TypeDerivationKind::LvalueReference
+                    || type.derivations.first().kind == TypeDerivationKind::RvalueReference)) {
+            type.derivations.removeFirst();
         }
-        result.derivations.prepend(TypeDerivation::lvalueReference());
-    } else if (name == "add_rvalue_reference" || name == "__add_rvalue_reference") {
-        if (!result.derivations.isEmpty()
-                && (result.derivations.first().kind == TypeDerivationKind::LvalueReference
-                    || result.derivations.first().kind == TypeDerivationKind::RvalueReference)) {
-            result.derivations.removeFirst();
+    };
+    auto clearCv = [](TypeInfo &type) {
+        type.qualifiers = TypeQualifier::None;
+        while (type.qualifiedName.startsWith("const ")
+               || type.qualifiedName.startsWith("volatile ")) {
+            type.qualifiedName.remove(0, type.qualifiedName.startsWith("const ") ? 6 : 9);
         }
-        result.derivations.prepend(TypeDerivation::rvalueReference());
+        while (type.qualifiedName.endsWith(" const")
+               || type.qualifiedName.endsWith(" volatile")) {
+            type.qualifiedName.chop(type.qualifiedName.endsWith(" const") ? 6 : 9);
+        }
+    };
+    if (name == "add_lvalue_reference" || name == "__add_lvalue_reference"
+            || name == "add_rvalue_reference" || name == "__add_rvalue_reference") {
+        if (result.derivations.isEmpty()
+                && (result.qualifiedName == "void" || result.qualifiedName == "const void"
+                    || result.qualifiedName == "volatile void"
+                    || result.qualifiedName == "const volatile void")) {
+            result.qualifiedNameText = result.qualifiedName;
+            return result;
+        }
+        const bool addingLvalue = name == "add_lvalue_reference" || name == "__add_lvalue_reference";
+        bool hasRef = !result.derivations.isEmpty()
+                && (result.derivations.first().kind == TypeDerivationKind::LvalueReference
+                    || result.derivations.first().kind == TypeDerivationKind::RvalueReference);
+        bool existingLvalue = hasRef
+                && result.derivations.first().kind == TypeDerivationKind::LvalueReference;
+        removeTopReference(result);
+        result.derivations.prepend(existingLvalue || addingLvalue
+                                   ? TypeDerivation::lvalueReference()
+                                   : TypeDerivation::rvalueReference());
     } else if (name == "add_pointer" || name == "__add_pointer") {
+        removeTopReference(result);
         result.derivations.prepend(TypeDerivation::pointer());
-    } else if (name == "remove_reference" || name == "__remove_reference_t") {
-        if (!result.derivations.isEmpty()
-                && (result.derivations.first().kind == TypeDerivationKind::LvalueReference
-                    || result.derivations.first().kind == TypeDerivationKind::RvalueReference)) {
-            result.derivations.removeFirst();
-        }
+    } else if (name == "remove_reference" || name == "__remove_reference_t"
+               || name == "__remove_reference") {
+        removeTopReference(result);
     } else if (name == "remove_cv" || name == "__remove_cv" || name == "__remove_cv_t") {
-        result.qualifiers = TypeQualifier::None;
-        while (result.qualifiedName.startsWith("const ")
-               || result.qualifiedName.startsWith("volatile ")) {
-            result.qualifiedName.remove(0, result.qualifiedName.startsWith("const ") ? 6 : 9);
-        }
-        while (result.qualifiedName.endsWith(" const")
-               || result.qualifiedName.endsWith(" volatile")) {
-            result.qualifiedName.chop(result.qualifiedName.endsWith(" const") ? 6 : 9);
-        }
+        clearCv(result);
+    } else if (name == "__remove_cvref") {
+        removeTopReference(result);
+        clearCv(result);
     } else if ((name == "remove_extent" || name == "__remove_extent")
                && !result.derivations.isEmpty()
                && result.derivations.first().kind == TypeDerivationKind::Array) {
+        result.derivations.removeFirst();
+    } else if (name == "__remove_all_extents") {
+        while (!result.derivations.isEmpty()
+               && result.derivations.first().kind == TypeDerivationKind::Array) {
+            result.derivations.removeFirst();
+        }
+    } else if (name == "__remove_pointer"
+               && !result.derivations.isEmpty()
+               && result.derivations.first().kind == TypeDerivationKind::Pointer) {
         result.derivations.removeFirst();
     }
     result.qualifiedNameText = result.qualifiedName;
@@ -368,7 +393,11 @@ TypeInfo applyTypeBuiltin(const QString &name, TypeInfo result)
 
 const QStringList &typeBuiltinsForCompiler(CppCompilerType compilerType)
 {
-    static const QStringList gcc;
+    static const QStringList gcc{
+        "__add_lvalue_reference", "__add_rvalue_reference", "__add_pointer",
+        "__remove_extent", "__remove_reference", "__remove_cv", "__remove_cvref",
+        "__remove_pointer", "__remove_all_extents"
+    };
     static const QStringList clang{
         "__add_lvalue_reference", "__add_rvalue_reference", "__add_pointer",
         "__remove_extent", "__remove_reference_t", "__remove_cv", "__remove_cv_t"
@@ -2404,10 +2433,11 @@ CppTypeResolver::ClassInstance CppTypeResolver::resolveTypeInstance(
     }
 
     for (const QString &name : typeBuiltinsForCompiler(mOptions.compilerType)) {
-        QString prefix = name + "(";
-        if (!text.startsWith(prefix) || !text.endsWith(")"))
+        if (text.size() <= name.size() || text.at(name.size()) != QLatin1Char('(')
+                || !text.endsWith(')')
+                || !tokenTextEquals(QStringView(text).left(name.size()), QStringView(name)))
             continue;
-        QString argumentText = text.mid(prefix.size(), text.size() - prefix.size() - 1);
+        QString argumentText = text.mid(name.size() + 1, text.size() - name.size() - 2);
         TypeInfo argument = parseTypeText(argumentText, evaluation);
         if (argument.qualifiedName.isEmpty())
             return {};

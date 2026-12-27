@@ -50,6 +50,7 @@ private slots:
     void test_standard_library_windows_invalidation_rebuild();
     void test_standard_library_public_api_complete();
     void test_aino_replay_and_lambda_navigation();
+    void test_standard_library_gcc_type_builtin_traits();
     void test_standard_library_extension_token_audit();
 };
 #endif

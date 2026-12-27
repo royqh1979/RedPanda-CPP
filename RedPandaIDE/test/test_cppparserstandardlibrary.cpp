@@ -2216,6 +2216,45 @@ void TestCppParserStandardLibrary::test_aino_replay_and_lambda_navigation()
     QVERIFY(mParser->preprocessorEventCountsForTest(windowsHeader).replay > 0);
 }
 
+void TestCppParserStandardLibrary::test_standard_library_gcc_type_builtin_traits()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QString main = tmp.filePath("main.cpp");
+    QVERIFY(writeLines(main, {
+        "#include <bits/stdc++.h>",
+        "int main() {",
+        "    std::remove_cv_t<const int> vRemoveCv;",
+        "    std::remove_reference_t<int&> vRemoveRef;",
+        "    std::add_pointer_t<int> vAddPtr;",
+        "    std::add_pointer_t<int&> vAddPtrFromRef;",
+        "    std::remove_pointer_t<int*> vRemovePtr;",
+        "    std::remove_extent_t<int[3]> vRemoveExtent;",
+        "    std::remove_all_extents_t<int[2][3]> vRemoveAllExt;",
+        "    __remove_cv(const int) vDirectRemoveCv;",
+        "    __add_pointer(int) vDirectAddPointer;",
+        "}"
+    }));
+    QString bitsStdcpp;
+    QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
+    CppParser::parseFileBlocking(mParser, main, "");
+    PStatement scope = mParser->findScopeStatement(main, 1);
+    QVERIFY(scope);
+
+    const QHash<QString, QString> expected{
+        {"vRemoveCv", "int"}, {"vRemoveRef", "int"}, {"vAddPtr", "int *"},
+        {"vAddPtrFromRef", "int *"}, {"vRemovePtr", "int"}, {"vRemoveExtent", "int"},
+        {"vRemoveAllExt", "int"}, {"vDirectRemoveCv", "int"}, {"vDirectAddPointer", "int *"}
+    };
+    for (auto it = expected.constBegin(); it != expected.constEnd(); ++it) {
+        QStringList expression{it.key()};
+        EvalResult result = mParser->evalExpression(main, expression, scope);
+        QVERIFY2(result.isValid(), qPrintable(it.key()));
+        QVERIFY2(result.type.toString() == it.value(),
+                 qPrintable(it.key() + " -> " + result.type.toString() + " expected " + it.value()));
+    }
+}
+
 void TestCppParserStandardLibrary::test_standard_library_extension_token_audit()
 {
     QString outputPath = qEnvironmentVariable("REDPANDA_PARSER_EXTENSION_AUDIT");
