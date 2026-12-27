@@ -242,7 +242,7 @@ Resolver 接口按“返回什么、执行什么动作”区分：
 - `memberStatement()` 只查找成员声明；`memberType()` 进一步求成员类型；`memberAccess()` 返回完整成员访问结果，但不进行调用重载决议。
 - `invokeMember()` 处理带实参的成员调用并执行候选匹配；`invokeFunction()` 处理普通函数及显式模板实参。`invokeResult()` 用于不需要候选匹配的已知成员运算符等路径，只求直接找到的可调用成员的返回类型；需要参数匹配的调用不得用它替代 `invokeMember()`。
 - `findMemberDeclaration()` 对未绑定 Statement 做成员声明及基类查找；面向 ClassInstance 的 `findMember()` 则在已绑定类环境中查找成员并保留其 owner。二者不得仅因最终都返回成员而混用。
-- `classInstanceFromResolvedType()` 接收已解析类型，只负责建立类绑定并选择偏特化；`selectSpecialization()` 只负责候选匹配。`resolveSegments()` 按限定名的有序分段推进声明、别名和类实例，不再存在一个仅转发它的 `classInstance()` 接口。
+- `classInstanceFromResolvedType()` 接收已解析类型，只负责建立类绑定并选择偏特化；`selectSpecialization()` 只负责候选匹配（支持尾部参数包模式匹配与无名模板参数按位置回取实参）。`resolveSegments()` 按限定名的有序分段推进声明、别名和类实例，不再存在一个仅转发它的 `classInstance()` 接口。
 - TemplateBindingFrame 表示一层词法模板绑定环境，而非调用栈帧。`parent` 连接外层模板环境；namespace 中的声明不得捕获调用方绑定。`declarationBindings()` 建立这一环境，默认实参求值属于绑定过程，不属于名称查找。
 
 配套设计点：

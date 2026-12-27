@@ -1895,6 +1895,8 @@ void TestCppTypeResolver::test_type_resolver_assignable_and_unnamed_templates()
     QVERIFY(parseDeclarationText("UnnamedParams<int, true, false> u;", unnamedDecl));
     TypeInfo unnamedResolved = gccResolver.resolve(unnamedDecl.specifiers.type);
     QCOMPARE(unnamedResolved.templateArguments.size(), 3);
+    QCOMPARE(unnamedResolved.templateArguments.at(1).toString(), QString("true"));
+    QCOMPARE(unnamedResolved.templateArguments.at(2).toString(), QString("false"));
 
     // Forward declaration with commented-out names merged with named definition gets backfilled names
     PStatement mergedDecl = gccResolver.findStatement("MergedParams");
@@ -1986,6 +1988,45 @@ void TestCppTypeResolver::test_type_resolver_template_pack_pattern_expansion()
     for (const auto &arg : wrapSub.templateArguments) {
         QVERIFY(arg.type && !arg.constantExpression.contains("_Tp"));
     }
+
+    QVector<DeclarationInfo> partDecls;
+    QVERIFY(parseSyntaxText(
+                "template<typename T, typename... Ts> struct Layer { static constexpr int kind = 0; };\n"
+                "template<typename... Ts> struct Layer<int, Ts...> { static constexpr int kind = 1; };\n",
+                partDecls));
+    for (const DeclarationInfo &d : partDecls)
+        builder.build(d, context);
+
+    CppTypeResolver::EvaluationContext psEv;
+    TypeInfo partMatch = resolver.resolveType(
+                resolver.parseTypeText("Layer<int, double, char>", psEv), {}, {}, psEv);
+    QVERIFY(partMatch.declaration.lock());
+    QCOMPARE(std::dynamic_pointer_cast<Statement>(partMatch.declaration.lock())->templateKind,
+             TemplateDeclarationKind::PartialSpecialization);
+    TypeInfo partEmptyPack = resolver.resolveType(
+                resolver.parseTypeText("Layer<int>", psEv), {}, {}, psEv);
+    QVERIFY(partEmptyPack.declaration.lock());
+    QCOMPARE(std::dynamic_pointer_cast<Statement>(partEmptyPack.declaration.lock())->templateKind,
+             TemplateDeclarationKind::PartialSpecialization);
+    TypeInfo primMatch = resolver.resolveType(
+                resolver.parseTypeText("Layer<double, int>", psEv), {}, {}, psEv);
+    QVERIFY(primMatch.declaration.lock());
+    QCOMPARE(std::dynamic_pointer_cast<Statement>(primMatch.declaration.lock())->templateKind,
+             TemplateDeclarationKind::Primary);
+
+    QVector<DeclarationInfo> outerDecls;
+    QVERIFY(parseSyntaxText(
+                "template<typename... Ts> struct Outer { struct member { }; };\n", outerDecls));
+    for (const DeclarationInfo &d : outerDecls)
+        builder.build(d, context);
+    CppTypeResolver::EvaluationContext msEv;
+    TypeInfo msPat = resolver.parseTypeText("Outer<_Ts...>::member", msEv);
+    TypeInfo el1 = resolver.parseTypeText("Foo", msEv);
+    TypeInfo el2 = resolver.parseTypeText("Bar", msEv);
+    QHash<QString, QVector<TemplateArgument>> msPacks;
+    msPacks.insert("_Ts", {TemplateArgument::fromType(el1), TemplateArgument::fromType(el2)});
+    TypeInfo msSub = resolver.substituteTypePattern(msPat, {}, msPacks, msEv);
+    QCOMPARE(msSub.toString(), QString("Outer<Foo,Bar>::member"));
 }
 
 void TestCppTypeResolver::test_type_resolver_triviality_builtins()
@@ -2021,6 +2062,7 @@ void TestCppTypeResolver::test_type_resolver_triviality_builtins()
                 "struct Agg { int a[3]; };\n"
                 "struct DelMove { DelMove(DelMove&&) = delete; DelMove() = default; };\n"
                 "struct DelMoveA { DelMoveA& operator=(DelMoveA&&) = delete; DelMoveA() = default; };\n"
+                "struct UserAssign { UserAssign& operator=(const UserAssign&) { return *this; } UserAssign() = default; };\n"
                 "struct DefaultedMove { DefaultedMove() = default; DefaultedMove(DefaultedMove&&) = default; };\n",
                 declarations));
     StatementModel model;
@@ -2147,7 +2189,11 @@ void TestCppTypeResolver::test_type_resolver_triviality_builtins()
         {"__is_trivially_assignable(Triv, HasStr)", false},
         {"__is_trivially_assignable(Agg, int)", false},
         {"__is_trivially_assignable(DelMove, DelMove)", false},
-        {"__is_trivially_assignable(UserAssign&, const UserAssign&)", false}
+        {"__is_trivially_assignable(UserAssign&, const UserAssign&)", false},
+        {"__has_trivial_destructor(DeletedDtor)", true},
+        {"__has_trivial_destructor(NonTrivDtor)", false},
+        {"__has_trivial_destructor(int)", true},
+        {"__has_trivial_destructor(void)", false}
     };
     QStringList failures;
     for (const auto &test : cases) {

@@ -21,6 +21,10 @@ Red Panda C++ Version 4.0
   - enhancement: Evaluate triviality builtins and std::is_trivially_* traits with dedicated type rules aligned with GCC instead of the generic string-based loop.
   - enhancement: Support explicit template argument packs, empty template argument lists, and complex type pack expansions in template and decltype arguments, and parameter pack variable templates and bool(expr) constants in constant expressions.
   - enhancement: Support __is_assignable and std::is_assignable, std::is_copy_assignable, std::is_move_assignable traits for GCC.
+  - enhancement: Evaluate GCC __has_trivial_destructor builtin in constant expressions.
+  - fix: Match trailing parameter pack patterns and unnamed template parameter positions in partial specializations, and substitute multi-segment type patterns per segment.
+  - fix: Evaluate implicit copy constructors in is_constructible when only other constructors are user-declared.
+  - fix: Align triviality results for std::optional and complex bases with GCC and return Unknown instead of unverified values when triviality evaluation is incomplete.
   - fix: Backfill unnamed merged template parameter names from sibling declarations so commented-out forward parameter names do not collide under an empty key.
   - fix: Record pure virtual specifiers and non-static member default initializers on Statements so abstract and default-constructor triviality checks are accurate.
   - fix: Strip top-level cv (not pointee cv) in __remove_cv/__remove_cvref and restore cursor when speculative function-suffix parse in parseTypeText does not consume to end.
