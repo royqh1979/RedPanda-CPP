@@ -205,6 +205,19 @@ void TestCppPreprocessor::test_replace_macros_in_constant_expression_1()
     QVERIFY(evalCondition(preprocessor, "__has_builtin(__is_aggregate)"));
     QVERIFY(evalCondition(preprocessor, "__has_builtin(__has_unique_object_representations)"));
     QVERIFY(evalCondition(preprocessor, "__has_builtin(__builtin_launder)"));
+    for (const char *typeBuiltin : {
+             "__add_lvalue_reference", "__add_rvalue_reference", "__add_pointer",
+             "__remove_extent", "__remove_reference", "__remove_cv", "__remove_cvref",
+             "__remove_pointer", "__remove_all_extents"}) {
+        QVERIFY(evalCondition(preprocessor, QString("__has_builtin(%1)").arg(typeBuiltin)));
+    }
+    for (const char *valueBuiltin : {
+             "__is_pointer", "__is_reference", "__is_const", "__is_volatile",
+             "__is_function", "__is_object", "__is_convertible", "__decay", "__array_rank",
+             "__is_member_pointer", "__is_member_object_pointer", "__is_member_function_pointer",
+             "__type_pack_element"}) {
+        QVERIFY(evalCondition(preprocessor, QString("__has_builtin(%1)").arg(valueBuiltin)));
+    }
     CppPreprocessor wrapped;
     wrapped.addHardDefineByLine("#define __GNUC__ 15");
     wrapped.addHardDefineByLine("#define _GLIBCXX_HAS_BUILTIN(B) __has_builtin(B)");

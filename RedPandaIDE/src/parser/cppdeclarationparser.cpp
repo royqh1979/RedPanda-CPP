@@ -210,6 +210,18 @@ bool isClangTypeBuiltin(QStringView text)
     return names.contains(text);
 }
 
+bool isTypeBuiltin(QStringView text, CppCompilerType compilerType)
+{
+    static const Latin1Keywords gccNames = makeKeywords({
+        "__add_lvalue_reference", "__add_rvalue_reference", "__add_pointer",
+        "__decay", "__remove_all_extents", "__remove_cv", "__remove_cvref", "__remove_extent",
+        "__remove_pointer", "__remove_reference"
+    });
+    if (isClangTypeBuiltin(text))
+        return true;
+    return compilerType == CppCompilerType::GCC && gccNames.contains(text);
+}
+
 bool supportsDeclarationName(CppCompilerType compilerType, QStringView text,
                              const Latin1Keywords &standard, const Latin1Keywords &gcc,
                              const Latin1Keywords &clang)
@@ -392,7 +404,7 @@ bool CppDeclarationParser::parseSimpleDeclaration(DeclarationInfo &result)
                 && !tokenTextEquals(mCursor.currentText(), QLatin1String("explicit"))
                 && !tokenTextEquals(mCursor.currentText(), QLatin1String("decltype"))
                 && !isBuiltinType(mCursor.currentText())
-                && !isClangTypeBuiltin(mCursor.currentText())
+                && !isTypeBuiltin(mCursor.currentText(), mOptions.compilerType)
                 && mCursor.peek().text == QLatin1String("(")
                 && (deductionGuide || (!mClassName.isEmpty()
                      && mCursor.currentText() == mClassName)
@@ -450,6 +462,16 @@ bool CppDeclarationParser::parseInitDeclaratorList(DeclarationInfo &result)
             } else if (function && mCursor.consume("delete")) {
                 result.declarators.last().definitionKind = DeclaratorDefinitionKind::Deleted;
                 explicitDefinition = true;
+            } else if (function && mCursor.currentText() == QLatin1String("0")) {
+                TokenCursor::Checkpoint next = mCursor.checkpoint();
+                mCursor.advance();
+                if (tokenTextEquals(mCursor.currentText(), QLatin1String(";"))
+                        || tokenTextEquals(mCursor.currentText(), QLatin1String(","))) {
+                    result.declarators.last().pureVirtual = true;
+                    explicitDefinition = true;
+                } else {
+                    mCursor.restore(next);
+                }
             }
             if (!explicitDefinition) {
                 result.declarators.last().initializerPosition = mCursor.current().position;
@@ -1125,7 +1147,7 @@ bool CppDeclarationParser::parseTypeName(TypeInfo &result)
             break;
         name += text;
         mCursor.advance();
-        if (tokenTextEquals(mCursor.currentText(), QLatin1String("(")) && isClangTypeBuiltin(name))
+        if (tokenTextEquals(mCursor.currentText(), QLatin1String("(")) && isTypeBuiltin(name, mOptions.compilerType))
             name += readBalancedToken("(", ")");
         if (tokenTextEquals(mCursor.currentText(), QLatin1String("<"))) {
             if (readBalancedToken("<", ">", false).isEmpty()) {

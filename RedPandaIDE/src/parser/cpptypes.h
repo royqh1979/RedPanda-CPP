@@ -255,6 +255,7 @@ struct DeclaratorInfo {
     SourcePosition position;
     SourcePosition namePosition;
     QVector<TypeDerivation> derivations;
+    bool pureVirtual = false;
     QString initializerText;
     TokenRange initializerTokens;
     SourcePosition initializerPosition;

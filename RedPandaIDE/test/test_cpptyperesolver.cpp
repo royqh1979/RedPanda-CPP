@@ -347,7 +347,7 @@ void TestCppTypeResolver::test_type_resolver_reference_collapsing_and_cycles()
     QVERIFY(parseDeclarationText("__add_lvalue_reference(std::string) value;", builtinReference));
     QCOMPARE(builtinReference.specifiers.type.qualifiedName,
              QString("__add_lvalue_reference(std::string)"));
-    QVERIFY(resolver.resolve(builtinReference.specifiers.type).qualifiedName.isEmpty());
+    QCOMPARE(resolver.resolve(builtinReference.specifiers.type).toString(), "std::string &");
     CppTypeResolver clangResolver(
                 model, nullptr, {CppCompilerType::Clang, CppVersion::Cpp17});
     QCOMPARE(clangResolver.resolve(builtinReference.specifiers.type).toString(), "std::string &");
@@ -1693,6 +1693,456 @@ void TestCppTypeResolver::test_type_resolver_resolves_alias_to_clang_type_builti
     }
 }
 
+void TestCppTypeResolver::test_type_resolver_gcc_type_builtins()
+{
+    StatementModel model;
+    CppTypeResolver gccResolver(model, nullptr, {CppCompilerType::GCC, CppVersion::Cpp17});
+    CppTypeResolver clangResolver(model, nullptr, {CppCompilerType::Clang, CppVersion::Cpp17});
+
+    struct Case {
+        const char *builtinType;
+        const char *expected;
+    };
+    const Case cases[] = {
+        {"__add_lvalue_reference(int)", "int &"},
+        {"__add_lvalue_reference(int&)", "int &"},
+        {"__add_lvalue_reference(int&&)", "int &"},
+        {"__add_lvalue_reference(void)", "void"},
+        {"__add_rvalue_reference(int)", "int &&"},
+        {"__add_rvalue_reference(int&)", "int &"},
+        {"__add_rvalue_reference(void)", "void"},
+        {"__add_pointer(int)", "int *"},
+        {"__add_pointer(int&)", "int *"},
+        {"__add_pointer(void)", "void *"},
+        {"__remove_cv(const int)", "int"},
+        {"__remove_cv(volatile int)", "int"},
+        {"__remove_cv(const int*)", "const int *"},
+        {"__remove_cv(int* const)", "int *"},
+        {"__remove_cv(const int[3])", "int [3]"},
+        {"__remove_cvref(int* const)", "int *"},
+        {"__decay(int)", "int"},
+        {"__decay(const int&)", "int"},
+        {"__decay(const int*)", "const int *"},
+        {"__decay(int* const)", "int *"},
+        {"__decay(int[3])", "int *"},
+        {"__decay(const int[3])", "const int *"},
+        {"__decay(int[2][3])", "int (*)[3]"},
+        {"__remove_extent(int[2])", "int"},
+        {"__remove_all_extents(int[2][3])", "int"},
+        {"__remove_reference(int&)", "int"},
+        {"__remove_reference(int&&)", "int"},
+        {"__remove_cvref(const int&)", "int"},
+        {"__remove_cvref(volatile int&&)", "int"},
+        {"__remove_pointer(int*)", "int"},
+        {"__remove_pointer(int)", "int"}
+    };
+    for (const Case &test : cases) {
+        DeclarationInfo declaration;
+        QVERIFY2(parseDeclarationText(QString(test.builtinType) + " value;", declaration),
+                 test.builtinType);
+        const QString actual = gccResolver.resolve(declaration.specifiers.type).toString();
+        QVERIFY2(actual == test.expected,
+                 qPrintable(QString(test.builtinType) + " -> " + actual));
+    }
+
+    DeclarationInfo clangOnly;
+    QVERIFY(parseDeclarationText("__remove_reference_t(int&) value;", clangOnly));
+    QVERIFY(gccResolver.resolve(clangOnly.specifiers.type).qualifiedName.isEmpty());
+    QVERIFY(!clangResolver.resolve(clangOnly.specifiers.type).qualifiedName.isEmpty());
+
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "template<typename T> using GccPtr = __add_pointer(T);\n"
+                "template<typename T> using GccNoRefCv = __remove_cvref(T);\n"
+                "template<typename T> using GccNoPointer = __remove_pointer(T);\n", declarations));
+    StatementModel aliasModel;
+    CppStatementBuilder builder(aliasModel, mTokenizer);
+    StatementBuildContext context;
+    context.fileName = "/tmp/gcc_type_builtin_alias.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+    CppTypeResolver aliasResolver(aliasModel, nullptr, {CppCompilerType::GCC, CppVersion::Cpp17});
+
+    DeclarationInfo ptrAlias;
+    QVERIFY(parseDeclarationText("GccPtr<int> value;", ptrAlias));
+    QVERIFY2(aliasResolver.resolve(ptrAlias.specifiers.type).toString() == "int *",
+             qPrintable(aliasResolver.resolve(ptrAlias.specifiers.type).toString()));
+    DeclarationInfo refCvAlias;
+    QVERIFY(parseDeclarationText("GccNoRefCv<const int&> value;", refCvAlias));
+    QVERIFY2(aliasResolver.resolve(refCvAlias.specifiers.type).toString() == "int",
+             qPrintable(aliasResolver.resolve(refCvAlias.specifiers.type).toString()));
+    DeclarationInfo noPtrAlias;
+    QVERIFY(parseDeclarationText("GccNoPointer<int*> value;", noPtrAlias));
+    QVERIFY2(aliasResolver.resolve(noPtrAlias.specifiers.type).toString() == "int",
+             qPrintable(aliasResolver.resolve(noPtrAlias.specifiers.type).toString()));
+}
+
+void TestCppTypeResolver::test_type_resolver_gcc_value_builtins()
+{
+    StatementModel model;
+    CppTypeResolver gccResolver(model, nullptr, {CppCompilerType::GCC, CppVersion::Cpp17});
+
+    struct Case {
+        const char *expression;
+        const char *expected;
+    };
+    const Case cases[] = {
+        {"__is_pointer(int*)", "true"},
+        {"__is_pointer(int* const)", "true"},
+        {"__is_pointer(int)", "false"},
+        {"__is_pointer(int&)", "false"},
+        {"__is_reference(int&)", "true"},
+        {"__is_reference(int&&)", "true"},
+        {"__is_reference(int*)", "false"},
+        {"__is_const(const int)", "true"},
+        {"__is_const(int)", "false"},
+        {"__is_const(const int*)", "false"},
+        {"__is_const(int* const)", "true"},
+        {"__is_const(const int&)", "false"},
+        {"__is_const(const int[3])", "true"},
+        {"__is_volatile(volatile int)", "true"},
+        {"__is_volatile(int)", "false"},
+        {"__is_function(void(int))", "true"},
+        {"__is_function(int(*)(int))", "false"},
+        {"__is_function(int)", "false"},
+        {"__is_object(int)", "true"},
+        {"__is_object(int*)", "true"},
+        {"__is_object(int[3])", "true"},
+        {"__is_object(int&)", "false"},
+        {"__is_object(void(int))", "false"},
+        {"__is_object(void)", "false"},
+        {"__is_object(const void)", "false"},
+        {"__is_convertible(int, int)", "true"},
+        {"__is_member_pointer(int C::*)", "true"},
+        {"__is_member_pointer(int (C::*)())", "true"},
+        {"__is_member_pointer(int* const)", "false"},
+        {"__is_member_pointer(int)", "false"},
+        {"__is_member_object_pointer(int C::*)", "true"},
+        {"__is_member_object_pointer(int (C::*)())", "false"},
+        {"__is_member_object_pointer(int*)", "false"},
+        {"__is_member_function_pointer(int (C::*)())", "true"},
+        {"__is_member_function_pointer(int (C::*)() const)", "true"},
+        {"__is_member_function_pointer(int C::*)", "false"},
+        {"__is_member_function_pointer(int(*)(int))", "false"},
+        {"__is_convertible(int, void*)", "false"},
+        {"__is_convertible(int*, const void*)", "true"},
+        {"__is_convertible(const void*, int*)", "false"}
+    };
+    for (const Case &test : cases) {
+        CppTypeResolver::EvaluationContext evaluation;
+        const QString actual = gccResolver.evaluateConstantValue(
+                QString::fromUtf8(test.expression), {}, {}, evaluation);
+        QVERIFY2(actual == test.expected,
+                 qPrintable(QString(test.expression) + " -> " + actual));
+    }
+}
+
+void TestCppTypeResolver::test_type_resolver_triviality_builtins()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "struct Empty {};\n"
+                "struct Triv { int x; };\n"
+                "struct NonTrivDtor { ~NonTrivDtor() {} int x; };\n"
+                "struct NonTrivCtor { NonTrivCtor() {} int x; };\n"
+                "struct DefCtorInt { DefCtorInt() = default; int x; };\n"
+                "struct Str { Str(){} Str(const Str&){} Str& operator=(const Str&){return *this;} ~Str(){} };\n"
+                "struct HasStr { Str s; };\n"
+                "struct BaseTriv : Triv {};\n"
+                "struct BaseNonTrivDtor : NonTrivDtor {};\n"
+                "struct Poly { virtual void f(); };\n"
+                "struct PolyDtor { virtual ~PolyDtor() {} };\n"
+                "struct PureVirtual { virtual void f() = 0; };\n"
+                "struct PureV { virtual void f() = 0; };\n"
+                "struct DeletedCopy { DeletedCopy(const DeletedCopy&) = delete; DeletedCopy() = default; };\n"
+                "struct DeletedDtor { ~DeletedDtor() = delete; };\n"
+                "struct ConvOnly { ConvOnly(int) {} };\n"
+                "struct Conv { operator int() const; };\n"
+                "struct AggInit { int x = 5; };\n"
+                "struct VirtBase : virtual Triv {};\n"
+                "struct RefM { int &r; };\n"
+                "struct ConstM { const int x; };\n"
+                "struct ConstRef { const int &r; };\n"
+                "struct DelCopyA { DelCopyA& operator=(const DelCopyA&) = delete; };\n"
+                "struct PtrM { int* p; };\n"
+                "struct ConstArr { const int a[2]; };\n"
+                "struct VPoly { virtual void f(); };\n"
+                "struct Agg { int a[3]; };\n"
+                "struct DelMove { DelMove(DelMove&&) = delete; DelMove() = default; };\n"
+                "struct DelMoveA { DelMoveA& operator=(DelMoveA&&) = delete; DelMoveA() = default; };\n"
+                "struct DefaultedMove { DefaultedMove() = default; DefaultedMove(DefaultedMove&&) = default; };\n",
+                declarations));
+    StatementModel model;
+    CppStatementBuilder builder(model, mTokenizer);
+    StatementBuildContext context;
+    context.fileName = "/tmp/gcc_triviality_builtins.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+    CppTypeResolver gccResolver(model, nullptr, {CppCompilerType::GCC, CppVersion::Cpp17});
+
+    const struct {
+        const char *expression;
+        bool expected;
+    } cases[] = {
+        {"__is_trivially_copyable(int)", true},
+        {"__is_trivially_copyable(const int)", true},
+        {"__is_trivially_copyable(int&)", false},
+        {"__is_trivially_copyable(int*)", true},
+        {"__is_trivially_copyable(void)", false},
+        {"__is_trivially_copyable(int[3])", true},
+        {"__is_trivially_copyable(NonTrivDtor[2])", false},
+        {"__is_trivially_copyable(void())", false},
+        {"__is_trivially_copyable(Empty)", true},
+        {"__is_trivially_copyable(Triv)", true},
+        {"__is_trivially_copyable(NonTrivDtor)", false},
+        {"__is_trivially_copyable(DefCtorInt)", true},
+        {"__is_trivially_copyable(HasStr)", false},
+        {"__is_trivially_copyable(BaseTriv)", true},
+        {"__is_trivially_copyable(BaseNonTrivDtor)", false},
+        {"__is_trivially_copyable(Poly)", false},
+        {"__is_trivially_copyable(PolyDtor)", false},
+        {"__is_trivially_copyable(DeletedCopy)", true},
+        {"__is_trivially_copyable(DeletedDtor)", true},
+        {"__is_trivially_copyable(VirtBase)", false},
+        {"__is_trivially_copyable(ConstM)", true},
+        {"__is_trivially_copyable(ConstArr)", true},
+        {"__is_trivially_copyable(RefM)", true},
+        {"__is_trivially_copyable(DelCopyA)", true},
+        {"__is_trivially_copyable(ConstRef)", true},
+        {"__is_trivially_copyable(decltype(nullptr))", true},
+
+        {"__is_trivially_constructible(int)", true},
+        {"__is_trivially_constructible(const int)", true},
+        {"__is_trivially_constructible(int, double)", true},
+        {"__is_trivially_constructible(int, int, int)", false},
+        {"__is_trivially_constructible(int&)", false},
+        {"__is_trivially_constructible(int&, int&)", true},
+        {"__is_trivially_constructible(const int&, int)", true},
+        {"__is_trivially_constructible(int&&, int)", true},
+        {"__is_trivially_constructible(const int&, double)", true},
+        {"__is_trivially_constructible(void)", false},
+        {"__is_trivially_constructible(void())", false},
+        {"__is_trivially_constructible(volatile int)", true},
+        {"__is_trivially_constructible(Empty)", true},
+        {"__is_trivially_constructible(Triv)", true},
+        {"__is_trivially_constructible(Triv, int)", false},
+        {"__is_trivially_constructible(NonTrivCtor)", false},
+        {"__is_trivially_constructible(DefCtorInt)", true},
+        {"__is_trivially_constructible(NonTrivDtor)", false},
+        {"__is_trivially_constructible(HasStr)", false},
+        {"__is_trivially_constructible(PureVirtual)", false},
+        {"__is_trivially_constructible(PureV&, PureV&)", true},
+        {"__is_trivially_constructible(DeletedDtor)", false},
+        {"__is_trivially_constructible(ConvOnly, int)", false},
+        {"__is_trivially_constructible(int, Conv)", false},
+        {"__is_trivially_constructible(AggInit)", false},
+        {"__is_trivially_constructible(VirtBase)", false},
+        {"__is_trivially_constructible(int[2][3])", true},
+        {"__is_trivially_constructible(int[], int)", false},
+        {"__is_trivially_constructible(int[2], int)", false},
+        {"__is_trivially_constructible(const int[2])", true},
+        {"__is_trivially_constructible(Agg, Agg)", true},
+        {"__is_trivially_constructible(Agg, const Agg&)", true},
+        {"__is_trivially_constructible(Agg, Agg&&)", true},
+        {"__is_trivially_constructible(RefM)", false},
+        {"__is_trivially_constructible(ConstM)", false},
+        {"__is_trivially_constructible(VPoly)", false},
+        {"__is_trivially_constructible(PtrM)", true},
+        {"__is_trivially_constructible(int)", true},
+        {"__is_trivially_constructible(int[])", false},
+        {"__is_trivially_constructible(int[2])", true},
+        {"__is_trivially_constructible(Agg, int)", false},
+
+        {"__is_trivially_assignable(int, int)", false},
+        {"__is_trivially_assignable(int, double)", false},
+        {"__is_trivially_assignable(const int, int)", false},
+        {"__is_trivially_assignable(int&, int)", true},
+        {"__is_trivially_assignable(int&, const int)", true},
+        {"__is_trivially_assignable(int*, int*)", false},
+        {"__is_trivially_assignable(void, int)", false},
+        {"__is_trivially_assignable(Empty, const Empty&)", true},
+        {"__is_trivially_assignable(Triv, const Triv&)", true},
+        {"__is_trivially_assignable(Triv&, const Triv&)", true},
+        {"__is_trivially_assignable(Triv, HasStr)", false},
+        {"__is_trivially_assignable(NonTrivDtor, const NonTrivDtor&)", true},
+        {"__is_trivially_assignable(HasStr, int)", false},
+        {"__is_trivially_assignable(PureVirtual&, const PureVirtual&)", false},
+        {"__is_trivially_assignable(int&, double)", true},
+        {"__is_trivially_assignable(const int&, int)", false},
+        {"__is_trivially_assignable(int&&, int)", false},
+        {"__is_trivially_assignable(int, int&)", false},
+        {"__is_trivially_assignable(const Empty&, Empty)", false},
+        {"__is_trivially_assignable(Empty&, Empty)", true},
+        {"__is_trivially_assignable(Empty, Empty)", true},
+        {"__is_trivially_assignable(volatile int&, int)", true},
+        {"__is_trivially_assignable(ConstArr&, const ConstArr&)", false},
+        {"__is_trivially_assignable(Agg, int)", false},
+        {"__is_trivially_assignable(DelCopyA&, const DelCopyA&)", false},
+        {"__is_trivially_assignable(DelCopyA&, DelCopyA)", false},
+        {"__is_trivially_assignable(int&, Conv)", false},
+        {"__is_trivially_constructible(int*, const int*&)", false},
+        {"__is_trivially_constructible(int* const, const int* const&)", false},
+        {"__is_trivially_constructible(int**, const int**&)", false},
+        {"__is_trivially_constructible(void*, const void*&)", false},
+        {"__is_trivially_constructible(NonTrivDtor[2])", true},
+        {"__is_trivially_constructible(DeletedDtor[3])", true},
+        {"__is_trivially_constructible(DelMove, const DelMove&)", false},
+        {"__is_trivially_constructible(DelMoveA, const DelMoveA&)", false},
+        {"__is_trivially_constructible(DelMoveA, DelMoveA)", false},
+        {"__is_trivially_constructible(DefaultedMove, const DefaultedMove&)", false},
+        {"__is_trivially_constructible(Triv&, Triv)", false},
+        {"__is_trivially_constructible(Triv&, const Triv&)", false},
+        {"__is_trivially_constructible(NonTrivDtor&, NonTrivDtor)", false},
+        {"__is_trivially_assignable(Triv, HasStr)", false},
+        {"__is_trivially_assignable(Agg, int)", false},
+        {"__is_trivially_assignable(DelMove, DelMove)", false},
+        {"__is_trivially_assignable(UserAssign&, const UserAssign&)", false}
+    };
+    QStringList failures;
+    for (const auto &test : cases) {
+        CppTypeResolver::EvaluationContext evaluation;
+        const QString actual = gccResolver.evaluateConstantValue(
+                QString::fromUtf8(test.expression), {}, {}, evaluation);
+        const QString expected = test.expected ? QStringLiteral("true") : QStringLiteral("false");
+        if (actual != expected)
+            failures.append(QString(test.expression) + " -> " + actual
+                            + " expected " + expected);
+    }
+    QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QChar(10))));
+}
+
+void TestCppTypeResolver::test_type_resolver_triviality_standard_traits()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "struct Triv { int x; };\n"
+                "struct NonTrivDtor { ~NonTrivDtor() {} };\n"
+                "struct DeletedDtor { ~DeletedDtor() = delete; };\n"
+                "struct AggInit { int x = 5; };\n"
+                "template<typename T> struct is_trivially_copyable {};\n"
+                "template<typename T> struct is_trivially_destructible {};\n"
+                "template<typename T, typename... Args> struct is_trivially_constructible {};\n"
+                "template<typename T> struct is_trivially_default_constructible {};\n"
+                "template<typename T> struct is_trivially_copy_constructible {};\n"
+                "template<typename T> struct is_trivially_move_constructible {};\n"
+                "template<typename T, typename U> struct is_trivially_assignable {};\n"
+                "template<typename T> struct is_trivially_copy_assignable {};\n"
+                "template<typename T> struct is_trivially_move_assignable {};\n",
+                declarations));
+    StatementModel model;
+    CppStatementBuilder builder(model, mTokenizer);
+    StatementBuildContext context;
+    context.fileName = "/tmp/gcc_triviality_std_traits.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+    CppTypeResolver gccResolver(model, nullptr, {CppCompilerType::GCC, CppVersion::Cpp17});
+
+    const struct {
+        const char *expression;
+        bool expected;
+    } cases[] = {
+        {"is_trivially_copyable<Triv>::value", true},
+        {"is_trivially_copyable<NonTrivDtor>::value", false},
+        {"is_trivially_copyable<int&>::value", false},
+        {"is_trivially_destructible<DeletedDtor>::value", false},
+        {"is_trivially_destructible<int&>::value", true},
+        {"is_trivially_constructible<int, double>::value", true},
+        {"is_trivially_constructible<int&>::value", false},
+        {"is_trivially_default_constructible<int>::value", true},
+        {"is_trivially_default_constructible<AggInit>::value", false},
+        {"is_trivially_copy_constructible<Triv>::value", true},
+        {"is_trivially_move_constructible<Triv>::value", true},
+        {"is_trivially_assignable<int, int>::value", false},
+        {"is_trivially_assignable<int&, int>::value", true},
+        {"is_trivially_assignable<int&, double>::value", true},
+        {"is_trivially_copy_assignable<int>::value", true},
+        {"is_trivially_move_assignable<int>::value", true}
+    };
+    QStringList failures;
+    for (const auto &test : cases) {
+        CppTypeResolver::EvaluationContext evaluation;
+        const QString actual = gccResolver.evaluateConstantValue(
+                QString::fromUtf8(test.expression), {}, {}, evaluation);
+        const QString expected = test.expected ? QStringLiteral("true") : QStringLiteral("false");
+        if (actual != expected)
+            failures.append(QString(test.expression) + " -> " + actual
+                            + " expected " + expected);
+    }
+    QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QChar(10))));
+}
+
+void TestCppTypeResolver::test_type_resolver_type_pack_element()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "template<typename... Ts> using PackElem = __type_pack_element<1, Ts...>;\n"
+                "template<typename... Ts> struct PackBox { using type = __type_pack_element<2, Ts...>; };\n",
+                declarations));
+    StatementModel model;
+    CppStatementBuilder builder(model, mTokenizer);
+    StatementBuildContext context;
+    context.fileName = "/tmp/gcc_type_pack_element.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+    CppTypeResolver gccResolver(model, nullptr, {CppCompilerType::GCC, CppVersion::Cpp17});
+
+    const struct {
+        const char *declText;
+        const char *expected;
+    } cases[] = {
+        {"__type_pack_element<0, int, double> a;", "int"},
+        {"__type_pack_element<1, int, double, char> b;", "double"},
+        {"__type_pack_element<2, int, short, const long> c;", "const long"},
+        {"__type_pack_element<1, int*, double*> d;", "double *"},
+        {"PackElem<int, short, double> e;", "short"}
+    };
+    for (const auto &test : cases) {
+        DeclarationInfo declaration;
+        QVERIFY2(parseDeclarationText(QString::fromUtf8(test.declText), declaration), test.declText);
+        const QString actual = gccResolver.resolve(declaration.specifiers.type).toString();
+        QVERIFY2(actual == test.expected,
+                 qPrintable(QString(test.declText) + " -> " + actual + " expected " + test.expected));
+    }
+}
+
+void TestCppTypeResolver::test_type_resolver_array_rank_and_member_fn_ptr()
+{
+    StatementModel model;
+    CppTypeResolver gccResolver(model, nullptr, {CppCompilerType::GCC, CppVersion::Cpp17});
+    const struct {
+        const char *expression;
+        const char *expected;
+    } cases[] = {
+        {"__array_rank(int)", "0"},
+        {"__array_rank(int*)", "0"},
+        {"__array_rank(int[3])", "1"},
+        {"__array_rank(const int[3])", "1"},
+        {"__array_rank(int[2][3])", "2"},
+        {"__array_rank(int[][3])", "2"}
+    };
+    for (const auto &test : cases) {
+        CppTypeResolver::EvaluationContext evaluation;
+        const QString actual = gccResolver.evaluateConstantValue(
+                QString::fromUtf8(test.expression), {}, {}, evaluation);
+        QVERIFY2(actual == test.expected,
+                 qPrintable(QString(test.expression) + " -> " + actual));
+    }
+
+    CppTypeResolver::EvaluationContext evaluation;
+    TypeInfo memberFnPtr = gccResolver.parseTypeText("int (C::*)()", evaluation);
+    QCOMPARE(memberFnPtr.qualifiedName, QString("int"));
+    QCOMPARE(memberFnPtr.derivations.size(), 2);
+    QCOMPARE(memberFnPtr.derivations[0].kind, TypeDerivationKind::MemberPointer);
+    QCOMPARE(memberFnPtr.derivations[0].memberClass, QString("C"));
+    QCOMPARE(memberFnPtr.derivations[1].kind, TypeDerivationKind::Function);
+
+    TypeInfo constMemberFnPtr = gccResolver.parseTypeText("int (C::* const)(double)", evaluation);
+    QCOMPARE(constMemberFnPtr.derivations.size(), 2);
+    QCOMPARE(constMemberFnPtr.derivations[0].kind, TypeDerivationKind::MemberPointer);
+    QVERIFY(constMemberFnPtr.derivations[0].qualifiers.testFlag(TypeQualifier::Const));
+    QCOMPARE(constMemberFnPtr.derivations[1].kind, TypeDerivationKind::Function);
+}
+
 void TestCppTypeResolver::test_type_resolver_expands_base_aliases_and_specializations()
 {
     QVector<DeclarationInfo> declarations;
@@ -2439,3 +2889,4 @@ void TestCppTypeResolver::test_type_resolver_matches_alias_patterns_structurally
                                 integer, {}, bindings, packs, stdScope, evaluation),
              CppTypeResolver::SpecializationMatch::Unknown);
 }
+

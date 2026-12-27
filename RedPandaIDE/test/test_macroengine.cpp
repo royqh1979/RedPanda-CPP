@@ -767,13 +767,21 @@ void TestMacroEngine::test_condition_builtins()
         QStringLiteral("__is_aggregate"), QStringLiteral("__has_unique_object_representations"),
         QStringLiteral("__builtin_launder")
     };
+    const QStringList gccTypeBuiltins{
+        QStringLiteral("__add_lvalue_reference"), QStringLiteral("__add_rvalue_reference"),
+        QStringLiteral("__add_pointer"), QStringLiteral("__remove_extent"),
+        QStringLiteral("__remove_reference"), QStringLiteral("__remove_cv"),
+        QStringLiteral("__remove_cvref"), QStringLiteral("__remove_pointer"),
+        QStringLiteral("__remove_all_extents")
+    };
+    for (const QString &name : gccTypeBuiltins) {
+        QVERIFY(ConditionEvaluator::isBuiltinSupportedInHasBuiltin(gcc, name));
+    }
     const QStringList clangExtra{
         QStringLiteral("__is_array"), QStringLiteral("__is_trivially_destructible"),
         QStringLiteral("__is_trivially_constructible"), QStringLiteral("__is_trivially_assignable"),
-        QStringLiteral("__is_trivially_copyable"), QStringLiteral("__add_lvalue_reference"),
-        QStringLiteral("__add_rvalue_reference"), QStringLiteral("__add_pointer"),
-        QStringLiteral("__remove_extent"), QStringLiteral("__remove_reference_t"),
-        QStringLiteral("__remove_cv"), QStringLiteral("__remove_cv_t")
+        QStringLiteral("__is_trivially_copyable"),
+        QStringLiteral("__remove_reference_t"), QStringLiteral("__remove_cv_t")
     };
     for (const QString &name : gccBuiltins) {
         QVERIFY(ConditionEvaluator::isBuiltinSupportedInHasBuiltin(gcc, name));
@@ -782,6 +790,17 @@ void TestMacroEngine::test_condition_builtins()
     for (const QString &name : clangExtra) {
         QVERIFY(!ConditionEvaluator::isBuiltinSupportedInHasBuiltin(gcc, name));
         QVERIFY(ConditionEvaluator::isBuiltinSupportedInHasBuiltin(clang, name));
+    }
+    for (const QString &name : {QStringLiteral("__is_pointer"), QStringLiteral("__is_reference"),
+                                QStringLiteral("__is_const"), QStringLiteral("__is_volatile"),
+                                QStringLiteral("__is_function"), QStringLiteral("__is_object"),
+                                QStringLiteral("__is_convertible"), QStringLiteral("__decay"),
+                                QStringLiteral("__array_rank"),
+                                QStringLiteral("__is_member_pointer"),
+                                QStringLiteral("__is_member_object_pointer"),
+                                QStringLiteral("__is_member_function_pointer"),
+                                QStringLiteral("__type_pack_element")}) {
+        QVERIFY(ConditionEvaluator::isBuiltinSupportedInHasBuiltin(gcc, name));
     }
     QVERIFY(!ConditionEvaluator::isBuiltinSupportedInHasBuiltin(clang, QStringLiteral("__has_cpp_attribute")));
     MacroEngine engine = makeEngine({});

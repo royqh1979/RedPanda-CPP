@@ -2216,6 +2216,90 @@ void TestCppParserStandardLibrary::test_aino_replay_and_lambda_navigation()
     QVERIFY(mParser->preprocessorEventCountsForTest(windowsHeader).replay > 0);
 }
 
+void TestCppParserStandardLibrary::test_standard_library_gcc_type_builtin_traits()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QString main = tmp.filePath("main.cpp");
+    QVERIFY(writeLines(main, {
+        "#include <bits/stdc++.h>",
+        "int main() {",
+        "    std::remove_cv_t<const int> vRemoveCv;",
+        "    std::remove_reference_t<int&> vRemoveRef;",
+        "    std::add_pointer_t<int> vAddPtr;",
+        "    std::add_pointer_t<int&> vAddPtrFromRef;",
+        "    std::remove_pointer_t<int*> vRemovePtr;",
+        "    std::remove_extent_t<int[3]> vRemoveExtent;",
+        "    std::remove_all_extents_t<int[2][3]> vRemoveAllExt;",
+        "    __remove_cv(const int) vDirectRemoveCv;",
+        "    __add_pointer(int) vDirectAddPointer;",
+        "}"
+    }));
+    QString bitsStdcpp;
+    QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
+    CppParser::parseFileBlocking(mParser, main, "");
+    PStatement scope = mParser->findScopeStatement(main, 1);
+    QVERIFY(scope);
+
+    const QHash<QString, QString> expected{
+        {"vRemoveCv", "int"}, {"vRemoveRef", "int"}, {"vAddPtr", "int *"},
+        {"vAddPtrFromRef", "int *"}, {"vRemovePtr", "int"}, {"vRemoveExtent", "int"},
+        {"vRemoveAllExt", "int"}, {"vDirectRemoveCv", "int"}, {"vDirectAddPointer", "int *"}
+    };
+    for (auto it = expected.constBegin(); it != expected.constEnd(); ++it) {
+        QStringList expression{it.key()};
+        EvalResult result = mParser->evalExpression(main, expression, scope);
+        QVERIFY2(result.isValid(), qPrintable(it.key()));
+        QVERIFY2(result.type.toString() == it.value(),
+                 qPrintable(it.key() + " -> " + result.type.toString() + " expected " + it.value()));
+    }
+}
+
+void TestCppParserStandardLibrary::test_standard_library_triviality_traits()
+{
+    QString bitsStdcpp;
+    QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString headerOnly = tmp.filePath(QStringLiteral("main.cpp"));
+    QVERIFY(writeLines(headerOnly, {"#include <bits/stdc++.h>"}));
+    CppParser::parseFileBlocking(mParser, headerOnly, "");
+    PStatement scope = mParser->findScopeStatement(headerOnly, 1);
+    CppTypeResolver resolver(mParser->statementList(), nullptr,
+                             {CppCompilerType::GCC, CppVersion::Cpp17});
+
+    const struct {
+        const char *expression;
+        const char *expected;
+    } cases[] = {
+        {"__is_trivially_copyable(int)", "true"},
+        {"__is_trivially_copyable(int&)", "false"},
+        {"__is_trivially_copyable(std::string)", "false"},
+        {"__is_trivially_copyable(std::string_view)", "true"},
+        {"__is_trivially_copyable(std::pair<int,int>)", "false"},
+        {"__is_trivially_constructible(int, double)", "true"},
+        {"__is_trivially_constructible(int&, int)", "false"},
+        {"__is_trivially_constructible(std::string_view, std::string_view)", "true"},
+        {"__is_trivially_constructible(std::pair<int,int>, const std::pair<int,int>&)", "true"},
+        {"__is_trivially_assignable(int, int)", "false"},
+        {"__is_trivially_assignable(int&, int)", "true"},
+        {"__is_trivially_assignable(std::string_view, std::string_view)", "true"},
+        {"std::is_trivially_copyable<std::string_view>::value", "true"},
+        {"std::is_trivially_copyable<std::pair<int,int>>::value", "false"},
+        {"std::is_trivially_constructible<std::pair<int,int>, std::pair<int,int>>::value", "true"},
+        {"std::is_trivially_assignable<std::string_view, std::string_view>::value", "true"}
+    };
+    QStringList failures;
+    for (const auto &test : cases) {
+        CppTypeResolver::EvaluationContext evaluation;
+        const QString actual = resolver.evaluateConstantValue(
+                    QString::fromUtf8(test.expression), {}, scope, evaluation);
+        if (actual != test.expected)
+            failures.append(QString(test.expression) + " -> " + actual);
+    }
+    QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QChar(10))));
+}
+
 void TestCppParserStandardLibrary::test_standard_library_extension_token_audit()
 {
     QString outputPath = qEnvironmentVariable("REDPANDA_PARSER_EXTENSION_AUDIT");
