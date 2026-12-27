@@ -186,6 +186,7 @@ private:
     // paintEvent from the clip rect and mLeftPos; the horizontal scroll
     // offset lives here). Never overwritten per row.
     int mFirstRow, mLastRow, mLeft, mRight;
+    PSyntaxer mTokenScanSyntaxer;
 };
 }
 

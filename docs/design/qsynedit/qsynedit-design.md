@@ -556,6 +556,12 @@ insert-before"的早退（0 基迁移期的防御性绕过，80170a75），它�
 `shiftAnchorByChange` 误判为"锚点上方插入"而下推视口（ScrollPastEof 下可见症状：
 窗口首行后移一行）。已删除该早退，语法检查在全行范围生效。
 
+折叠查询顺序约定：`mCodeBlocks` 与各 `subBlocks` 均按 `fromLine` 非降序排列，但 `toLine`
+不保证单调。`foldStartAtLine` 按 `fromLine` 二分精确匹配；`checkFoldRange` 先用二分（按
+`acceptFromLine` 选 `upper_bound`/`lower_bound`）确定 `fromLine` 候选前缀终点，再按原条件
+在前缀内找首个匹配（`foldAroundLine`/`foldAroundLineEx`/`foldHidesLine` 均走此路径）；`foldEndAtLine`
+匹配 `toLine`，保留原有 `fromLine > line` 提前 break 的线性扫描。
+
 ### 5.3 foldStateDirty 与 reparseToLine：何时扫、扫到哪
 
 `contentChanged` 携带两个批次级元数据（随通知投递，非带外状态）：
