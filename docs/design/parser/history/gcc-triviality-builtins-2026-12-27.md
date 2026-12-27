@@ -142,3 +142,13 @@
 - 每个小步按仓库提交门禁执行：Release 与 Debug 分别构建 `all-test-targets` 与 `RedPandaIDE`，并各跑 `ctest --output-on-failure` 全过（7/7）。
 - 记录 `<bits/stdc++.h>` Parse 基线（Statement 数与 completeParse 中位数）；若小步 B 放行 `__has_builtin`，观察 libstdc++ triviality fallback 模板 Statement 数减少情况，并做 16 对背靠背 A/B 确认性能无回退。
 - 所有调试/对拍用临时文件放 `R:/Temp/agent-work/`，完成后清理；有效边界场景固化为正式 Qt Test 断言。
+
+## 7. 后续对 `_Enable_copy_move` 求值链的深入摸底（2026-12-27，未改生产代码）
+
+为评估是否补齐 `_Enable_copy_move` 基类常量实参求值而做了逐层探针（探针后已全部回退并复测 `test-cppparser` 全量通过），实测确认：
+
+- `is_copy_constructible_v<int>`、`is_move_constructible_v<int>` 这类非 pack 变量模板求值本身已可用（返回 `'true'`）。
+- 变量模板包展开卡在 `evaluateConstantValue` 变量求值段（约 6096 行）的预解析循环：对每个 `Type` 实参直接 `resolveType` 并在 `qualifiedName` 为空时提前 `return QString()`，导致初值 `__and_<_Bn...>::value` 中的 `_Bn` pack 还没进入 `resolveSegments` 的 pack 展开就中止；且参数包展开在 `TemplateArgument` 中只体现为 `qualifiedName == "_Bn"`（`...` 只存在 `DeclaratorInfo::parameterPack`，`fromType` 未保留），需与 `resolveSegments` 一致按 `findParameterPack` 判断；改 `templateArguments` 后还必须同步 `qualifiedNameText`（`resolveTypeInstance` 优先按 `qualifiedNameText` 重建模板段）。
+- `__and_` 的 `value` 成员（继承自 `integral_constant`/`__bool_constant`）是 `static constexpr`，其 `Const` 在 `declSpecifierProperties.Constexpr` 而 `typeInfo.qualifiers` 不含 `Const`，`staticConstMember` 只查 `typeInfo.qualifiers` 会漏判。
+- **决定性断点（为什么没提交上述局部修补）**：补上 pack 预展开与 `Constexpr` 判断后，`__and_<_Bn...>` 会走到基类 `decltype(__detail::__and_fn<_Bn...>(0))`（libstdc++ `type_traits` 中 `struct __and_ : decltype(__detail::__and_fn<_Bn...>(0))`）。实测 `substituteTypePattern` 对该 `decltype(...)` 基类字符串原样保留 `_Bn...`（不替换 `decltype` 表达式内部的参数包），随后 `resolveType` 在未归约实参下匹配 `__and_fn` 重载选到了 `integral_constant<bool,true>`，导致 `__and_v<std::true_type, std::false_type>` 从原先安全的空值（Unknown）变成**错误返回 `'true'`**。因此没有把只修一半的改动提交。
+- 结论：要让 GCC `__has_builtin` 放行这 3 个 triviality 内建，前置依赖是通用 **`decltype` 表达式内的参数包展开与重载求值**（`substituteTypePattern`/`decltype` 基类代入 `_Bn...` → 具体实参列表 + `__and_fn` 重载正确选择），属于更大的通用模板元编程求值能力扩展。在此完成前维持 `__has_builtin` 为 0、`trivialityIncomplete` 不完整回退的保守策略。
