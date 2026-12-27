@@ -12,6 +12,7 @@ Red Panda C++ Version 4.0
   - enhancement: Render type and parameter text without intermediate QStringList and redundant trimmed copies.
   - enhancement: Reuse declaration cast and avoid declarator prefix string temporaries in expression type rendering.
   - enhancement: Construct fallback evaluation contexts lazily instead of building unused cache hash maps and env lists on every wrapper call.
+  - enhancement: Share base-class access modifier stripping without per-base temporary modifier strings.
   - enhancement: Classify keywords into a compact token field and dispatch declaration keywords by integer enum.
   - enhancement: Bound control-header recovery skips to file and scope delimiters without building discarded strings.
   - enhancement: Reuse session file line caches and load file lines without per-line character copies.

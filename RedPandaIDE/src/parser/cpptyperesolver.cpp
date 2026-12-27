@@ -2070,24 +2070,40 @@ QList<PStatement> CppTypeResolver::resolveMembersOfClass(
     return result;
 }
 
+namespace {
+
+QString stripBaseAccessModifiers(QString baseName, StatementAccessibility *inheritance)
+{
+    static const QLatin1String prefixes[] = {
+        QLatin1String("public "), QLatin1String("protected "),
+        QLatin1String("private "), QLatin1String("virtual ")
+    };
+    if (!baseName.isEmpty() && (baseName.front().isSpace() || baseName.back().isSpace()))
+        baseName = baseName.trimmed();
+    for (QLatin1String prefix : prefixes) {
+        if (!baseName.startsWith(prefix))
+            continue;
+        if (inheritance) {
+            if (prefix == QLatin1String("public "))
+                *inheritance = StatementAccessibility::Public;
+            else if (prefix == QLatin1String("protected "))
+                *inheritance = StatementAccessibility::Protected;
+            else if (prefix == QLatin1String("private "))
+                *inheritance = StatementAccessibility::Private;
+        }
+        baseName = baseName.mid(prefix.size()).trimmed();
+    }
+    return baseName;
+}
+
+} // namespace
+
 PStatement CppTypeResolver::baseClass(const PStatement &scope, const QString &baseSpecifier,
                                       StatementAccessibility &inheritance) const
 {
-    QString baseName = baseSpecifier.trimmed();
     inheritance = std::dynamic_pointer_cast<Statement>(scope)->classKey == ClassKey::Struct
             ? StatementAccessibility::Public : StatementAccessibility::Private;
-    for (const QString &modifier : {QString("public"), QString("protected"),
-                                   QString("private"), QString("virtual")}) {
-        if (!baseName.startsWith(modifier + ' '))
-            continue;
-        if (modifier == "public")
-            inheritance = StatementAccessibility::Public;
-        else if (modifier == "protected")
-            inheritance = StatementAccessibility::Protected;
-        else if (modifier == "private")
-            inheritance = StatementAccessibility::Private;
-        baseName = baseName.mid(modifier.length()).trimmed();
-    }
+    QString baseName = stripBaseAccessModifiers(baseSpecifier, &inheritance);
     int templateStart = baseName.indexOf('<');
     if (templateStart >= 0)
         baseName.truncate(templateStart);
@@ -2164,18 +2180,14 @@ void CppTypeResolver::appendMembers(const PStatement &scope, bool inherited,
         QList<PStatement> bases;
         if (PStatement base = baseClass(scope, baseSpecifier, inheritance))
             bases.append(base);
-        QString baseName = baseSpecifier.trimmed();
-        for (const QString &modifier : {QString("public"), QString("protected"),
-                                       QString("private"), QString("virtual")}) {
-            if (baseName.startsWith(modifier + ' '))
-                baseName = baseName.mid(modifier.length()).trimmed();
-        }
+        QString baseName = stripBaseAccessModifiers(baseSpecifier, nullptr);
         int templateStart = baseName.indexOf('<');
         if (templateStart >= 0)
             baseName.truncate(templateStart);
         const StatementMap &siblings = mModel.childrenStatements(scope->parentScope.lock());
-        for (auto it = siblings.lowerBound(baseName + "<");
-             it != siblings.end() && it.key().startsWith(baseName + "<"); ++it) {
+        const QString templatePrefix = baseName + QLatin1Char('<');
+        for (auto it = siblings.lowerBound(templatePrefix);
+             it != siblings.end() && it.key().startsWith(templatePrefix); ++it) {
             PStatement candidate = it.value();
             if (candidate && candidate->kind == StatementKind::InlineAlias)
                 candidate = std::dynamic_pointer_cast<InlineAliasStatement>(candidate)->target.lock();
@@ -3887,21 +3899,9 @@ QList<CppTypeResolver::MemberResolution> CppTypeResolver::memberCandidates(
     for (const MemberResolution &member : result)
         signatures.insert(member.statement->command + std::dynamic_pointer_cast<Statement>(member.statement)->normalizedArgs);
     for (QString baseText : std::dynamic_pointer_cast<Statement>(instance.declaration)->baseClasses) {
-        baseText = baseText.trimmed();
         StatementAccessibility inheritance = std::dynamic_pointer_cast<Statement>(instance.declaration)->classKey == ClassKey::Struct
                 ? StatementAccessibility::Public : StatementAccessibility::Private;
-        for (const QString &modifier : {QString("public"), QString("protected"),
-                                       QString("private"), QString("virtual")}) {
-            if (!baseText.startsWith(modifier + ' '))
-                continue;
-            if (modifier == "public")
-                inheritance = StatementAccessibility::Public;
-            else if (modifier == "protected")
-                inheritance = StatementAccessibility::Protected;
-            else if (modifier == "private")
-                inheritance = StatementAccessibility::Private;
-            baseText = baseText.mid(modifier.length()).trimmed();
-        }
+        baseText = stripBaseAccessModifiers(baseText, &inheritance);
         TypeInfo baseType = parseTypeText(baseText, evaluation);
         if (baseType.qualifiedName.isEmpty())
             continue;
@@ -4203,12 +4203,7 @@ PStatement CppTypeResolver::findMemberDeclaration(const PStatement &scope, const
         QList<PStatement> bases;
         if (current->kind != StatementKind::Namespace) {
             for (QString baseName : std::dynamic_pointer_cast<Statement>(current)->baseClasses) {
-                baseName = baseName.trimmed();
-                for (const QString &modifier : {QString("public"), QString("protected"),
-                                               QString("private"), QString("virtual")}) {
-                    if (baseName.startsWith(modifier + ' '))
-                        baseName = baseName.mid(modifier.length()).trimmed();
-                }
+                baseName = stripBaseAccessModifiers(baseName, nullptr);
                 int templateStart = baseName.indexOf('<');
                 if (templateStart >= 0)
                     baseName.truncate(templateStart);
