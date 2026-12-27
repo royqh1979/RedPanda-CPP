@@ -10,6 +10,8 @@
 #include "preprocessor_snapshot.h"
 #include "src/parser/cpppreprocessor.h"
 #include "src/parser/preprocessedtoken.h"
+#include "src/parser/sourcetokencursor.h"
+#include "src/parser/tokentextarena.h"
 
 namespace {
 
@@ -502,4 +504,64 @@ void TestTokenModel::test_string_view_hash_map()
     int afterReinsertCount = 0;
     map.forEach([&afterReinsertCount](const QString &, int) { ++afterReinsertCount; });
     QCOMPARE(afterReinsertCount, 1);
+}
+
+void TestTokenModel::test_cpp_keyword_table_and_token_field()
+{
+#if QT_POINTER_SIZE == 8 && QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+    QCOMPARE(sizeof(PreprocessedToken), static_cast<size_t>(72));
+#endif
+    const char *standardKeywords[] = {"alignas", "alignof", "and", "and_eq", "asm", "atomic_cancel", "atomic_commit", "atomic_noexcept", "bitand", "bitor", "bool", "break", "case", "catch", "char", "char8_t", "char16_t", "char32_t", "class", "compl", "concept", "const", "const_cast", "consteval", "constexpr", "constinit", "continue", "co_await", "co_return", "co_yield", "decltype", "default", "delete", "do", "double", "dynamic_cast", "else", "enum", "explicit", "export", "extern", "false", "float", "for", "friend", "goto", "if", "inline", "int", "long", "mutable", "namespace", "new", "noexcept", "not", "not_eq", "nullptr", "operator", "or", "or_eq", "private", "protected", "public", "reflexpr", "register", "reinterpret_cast", "requires", "return", "short", "signed", "sizeof", "static", "static_assert", "static_cast", "struct", "switch", "template", "this", "thread_local", "throw", "true", "try", "typedef", "typeid", "typename", "union", "unsigned", "using", "virtual", "void", "volatile", "wchar_t", "while", "xor", "xor_eq", "_Pragma"};
+    for (const char *kw : standardKeywords) {
+        const QString s = QString::fromLatin1(kw);
+        QVERIFY2(lookupCppKeyword(hashIdentifierText(QStringView(s)), s) != CppKeyword::None, kw);
+    }
+
+    struct NamedCase { const char *text; CppKeyword keyword; };
+    const NamedCase named[] = {
+        {"int", CppKeyword::Int}, {"static", CppKeyword::Static},
+        {"const", CppKeyword::Const}, {"alignas", CppKeyword::Alignas},
+        {"and", CppKeyword::And}, {"constexpr", CppKeyword::Constexpr},
+        {"__inline__", CppKeyword::GnuInlineAlt}, {"__int128", CppKeyword::GnuInt128},
+        {"__forceinline", CppKeyword::ForceInlineMs}
+    };
+    for (const auto &nc : named) {
+        const QString s = QString::fromLatin1(nc.text);
+        QCOMPARE(lookupCppKeyword(hashIdentifierText(QStringView(s)), s), nc.keyword);
+    }
+
+    const QString nonKeywords[] = {
+        QString(), QStringLiteral("foo"), QStringLiteral("Class"), QStringLiteral("Int"),
+        QStringLiteral("staticx"), QStringLiteral("final"), QStringLiteral("override"),
+        QStringLiteral("operatorx"), QStringLiteral("andx"), QStringLiteral("__int128x")
+    };
+    for (const QString &s : nonKeywords)
+        QCOMPARE(lookupCppKeyword(hashIdentifierText(QStringView(s)), s), CppKeyword::None);
+
+    TokenTextArena arena;
+    const QStringList lines{QStringLiteral("int x; static const char c; foo;")};
+    SourceTokenCursor cursor(arena, lines, QStringLiteral("kw.cpp"));
+    bool sawIntKeyword = false;
+    while (const PreprocessedToken *t = cursor.nextToken()) {
+        if (t->kind == Kind::Identifier) {
+            QCOMPARE(t->keyword, lookupCppKeyword(t->identifierHash, t->text));
+            if (t->text == QLatin1String("int")) {
+                QCOMPARE(t->keyword, CppKeyword::Int);
+                sawIntKeyword = true;
+            }
+        } else {
+            QCOMPARE(t->keyword, CppKeyword::None);
+        }
+    }
+    QVERIFY(sawIntKeyword);
+
+    CppTokenizer tokenizer;
+    tokenizer.tokenize({QStringLiteral("static int value;")});
+    const QVector<PreprocessedToken> converted = toTokenList(tokenizer.tokens());
+    for (const PreprocessedToken &t : converted) {
+        if (t.kind == Kind::Identifier)
+            QCOMPARE(t.keyword, lookupCppKeyword(hashIdentifierText(t.text), t.text));
+        else
+            QCOMPARE(t.keyword, CppKeyword::None);
+    }
 }

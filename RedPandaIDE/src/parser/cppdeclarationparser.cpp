@@ -222,22 +222,72 @@ bool supportsDeclarationName(CppCompilerType compilerType, QStringView text,
     return compilerType == CppCompilerType::GCC ? gcc.contains(text) : clang.contains(text);
 }
 
-bool isNonDeclarationStartKeyword(QStringView text)
+bool isNonDeclarationStartCppKeyword(CppKeyword kw)
 {
-    static const Latin1Keywords keywords = makeKeywords({
-        "_Pragma", "__attribute", "__attribute__", "__asm",
-        "alignas", "alignof", "and", "and_eq", "asm", "atomic_cancel",
-        "atomic_commit", "atomic_noexcept", "bitand", "bitor", "break",
-        "case", "catch", "compl", "concept", "const_cast", "continue",
-        "co_await", "co_return", "co_yield", "default", "delete", "do",
-        "dynamic_cast", "else", "false", "for", "goto", "if",
-        "new", "noexcept", "not", "not_eq", "nullptr", "or", "or_eq",
-        "private", "protected", "public", "reflexpr", "reinterpret_cast",
-        "requires", "return", "sizeof", "static_assert", "static_cast",
-        "switch", "this", "throw", "true", "try", "typeid", "while",
-        "xor", "xor_eq"
-    });
-    return keywords.contains(text);
+    switch (kw) {
+    case CppKeyword::PragmaKeyword:
+    case CppKeyword::GnuAttribute:
+    case CppKeyword::GnuAttributeAlt:
+    case CppKeyword::GnuAsm:
+    case CppKeyword::Alignas:
+    case CppKeyword::Alignof:
+    case CppKeyword::And:
+    case CppKeyword::AndEq:
+    case CppKeyword::Asm:
+    case CppKeyword::AtomicCancel:
+    case CppKeyword::AtomicCommit:
+    case CppKeyword::AtomicNoexcept:
+    case CppKeyword::Bitand:
+    case CppKeyword::Bitor:
+    case CppKeyword::Break:
+    case CppKeyword::Case:
+    case CppKeyword::Catch:
+    case CppKeyword::Compl:
+    case CppKeyword::Concept:
+    case CppKeyword::ConstCast:
+    case CppKeyword::Continue:
+    case CppKeyword::CoAwait:
+    case CppKeyword::CoReturn:
+    case CppKeyword::CoYield:
+    case CppKeyword::Default:
+    case CppKeyword::Delete:
+    case CppKeyword::Do:
+    case CppKeyword::DynamicCast:
+    case CppKeyword::Else:
+    case CppKeyword::False:
+    case CppKeyword::For:
+    case CppKeyword::Goto:
+    case CppKeyword::If:
+    case CppKeyword::New:
+    case CppKeyword::Noexcept:
+    case CppKeyword::Not:
+    case CppKeyword::NotEq:
+    case CppKeyword::Nullptr:
+    case CppKeyword::Or:
+    case CppKeyword::OrEq:
+    case CppKeyword::Private:
+    case CppKeyword::Protected:
+    case CppKeyword::Public:
+    case CppKeyword::Reflexpr:
+    case CppKeyword::ReinterpretCast:
+    case CppKeyword::Requires:
+    case CppKeyword::Return:
+    case CppKeyword::Sizeof:
+    case CppKeyword::StaticAssert:
+    case CppKeyword::StaticCast:
+    case CppKeyword::Switch:
+    case CppKeyword::This:
+    case CppKeyword::Throw:
+    case CppKeyword::True:
+    case CppKeyword::Try:
+    case CppKeyword::Typeid:
+    case CppKeyword::While:
+    case CppKeyword::Xor:
+    case CppKeyword::XorEq:
+        return true;
+    default:
+        return false;
+    }
 }
 
 }
@@ -314,7 +364,7 @@ bool CppDeclarationParser::parseSimpleDeclaration(DeclarationInfo &result)
         ~TemplateParameterScope() { parser->restoreTemplateParameters(checkpoint); }
     } templateParameterScope{this, checkpoint};
     TokenCursor::Checkpoint start = mCursor.checkpoint();
-    if (isNonDeclarationStartKeyword(mCursor.currentText())) {
+    if (isNonDeclarationStartCppKeyword(mCursor.current().keyword)) {
 #ifdef REDPANDA_PARSER_DECLARATION_PROFILE
         ++declarationProfile.simpleFailures;
 #endif
@@ -652,6 +702,38 @@ bool CppDeclarationParser::isConstructorDeclaration()
     return partCount >= 2 && lastPart == previousPart;
 }
 
+namespace {
+
+bool isBuiltinCppKeyword(CppKeyword kw)
+{
+    switch (kw) {
+    case CppKeyword::Auto: case CppKeyword::Void: case CppKeyword::Bool:
+    case CppKeyword::Char: case CppKeyword::WcharT: case CppKeyword::Char8T:
+    case CppKeyword::Char16T: case CppKeyword::Char32T: case CppKeyword::Short:
+    case CppKeyword::Int: case CppKeyword::Long: case CppKeyword::Signed:
+    case CppKeyword::Unsigned: case CppKeyword::Float: case CppKeyword::Double:
+    case CppKeyword::ComplexExt: case CppKeyword::GnuComplexAlt:
+    case CppKeyword::GnuInt128: case CppKeyword::GnuFloat128:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool isTypeSpecifierCppKeyword(CppKeyword kw)
+{
+    switch (kw) {
+    case CppKeyword::Struct: case CppKeyword::Class: case CppKeyword::Union:
+    case CppKeyword::Enum: case CppKeyword::Decltype: case CppKeyword::Typename:
+    case CppKeyword::GnuTypeof: case CppKeyword::GnuTypeofAlt:
+        return true;
+    default:
+        return false;
+    }
+}
+
+} // namespace
+
 bool CppDeclarationParser::parseDeclSpecifierSeq(DeclSpecifierInfo &result, bool allowConstructor)
 {
     DeclarationProfileScope profileScope(declarationProfile.specifiersMs,
@@ -660,24 +742,6 @@ bool CppDeclarationParser::parseDeclSpecifierSeq(DeclSpecifierInfo &result, bool
     result = DeclSpecifierInfo();
     bool hasType = false;
     bool constructor = false;
-    static const Latin1Keywords standardInlineSpecifiers = makeKeywords({"inline"});
-    static const Latin1Keywords gccInlineSpecifiers = makeKeywords({"__inline", "__inline__"});
-    static const Latin1Keywords clangInlineSpecifiers = makeKeywords({"__inline", "__inline__", "__forceinline"});
-    static const Latin1Keywords standardCvQualifiers = makeKeywords({"const", "volatile"});
-    static const Latin1Keywords gccCvQualifiers = makeKeywords({"__volatile__"});
-    static const Latin1Keywords clangCvQualifiers = makeKeywords({"__volatile__"});
-    static const Latin1Keywords standardIgnoredSpecifiers;
-    static const Latin1Keywords gccIgnoredSpecifiers = makeKeywords({
-        "__cdecl", "__stdcall", "__thiscall", "__fastcall"
-    });
-    static const Latin1Keywords clangIgnoredSpecifiers = makeKeywords({
-        "__cdecl", "__stdcall", "__thiscall", "__fastcall", "__vectorcall", "__unaligned"
-    });
-    static const Latin1Keywords standardTypeSpecifiers = makeKeywords({
-        "struct", "class", "union", "enum", "decltype", "typename"
-    });
-    static const Latin1Keywords gccTypeSpecifiers = makeKeywords({"__typeof", "__typeof__"});
-    static const Latin1Keywords clangTypeSpecifiers = makeKeywords({"__typeof", "__typeof__"});
     while (!mCursor.atEnd()) {
         constructor = allowConstructor && !hasType
                 && !result.properties.testFlag(DeclSpecifierProperty::Typedef)
@@ -686,21 +750,29 @@ bool CppDeclarationParser::parseDeclSpecifierSeq(DeclSpecifierInfo &result, bool
             break;
         const QStringView text = mCursor.currentText();
         DeclSpecifierProperty property = DeclSpecifierProperty::None;
-        if (text == QLatin1String("static")) property = DeclSpecifierProperty::Static;
-        else if (text == QLatin1String("extern")) property = DeclSpecifierProperty::Extern;
-        else if (text == QLatin1String("register")) property = DeclSpecifierProperty::Register;
-        else if (text == QLatin1String("thread_local")) property = DeclSpecifierProperty::ThreadLocal;
-        else if (text == QLatin1String("mutable")) property = DeclSpecifierProperty::Mutable;
-        else if (supportsDeclarationName(mOptions.compilerType, text, standardInlineSpecifiers,
-                                         gccInlineSpecifiers, clangInlineSpecifiers))
-            property = DeclSpecifierProperty::Inline;
-        else if (text == QLatin1String("virtual")) property = DeclSpecifierProperty::Virtual;
-        else if (text == QLatin1String("friend")) property = DeclSpecifierProperty::Friend;
-        else if (text == QLatin1String("constexpr")) property = DeclSpecifierProperty::Constexpr;
-        else if (text == QLatin1String("consteval")) property = DeclSpecifierProperty::Consteval;
-        else if (text == QLatin1String("constinit")) property = DeclSpecifierProperty::Constinit;
-        else if (text == QLatin1String("explicit")) property = DeclSpecifierProperty::Explicit;
-        else if (text == QLatin1String("typedef")) property = DeclSpecifierProperty::Typedef;
+        switch (mCursor.current().keyword) {
+        case CppKeyword::Static: property = DeclSpecifierProperty::Static; break;
+        case CppKeyword::Extern: property = DeclSpecifierProperty::Extern; break;
+        case CppKeyword::Register: property = DeclSpecifierProperty::Register; break;
+        case CppKeyword::ThreadLocal: property = DeclSpecifierProperty::ThreadLocal; break;
+        case CppKeyword::Mutable: property = DeclSpecifierProperty::Mutable; break;
+        case CppKeyword::Inline:
+        case CppKeyword::GnuInline:
+        case CppKeyword::GnuInlineAlt:
+            property = DeclSpecifierProperty::Inline; break;
+        case CppKeyword::ForceInlineMs:
+            if (mOptions.compilerType == CppCompilerType::Clang)
+                property = DeclSpecifierProperty::Inline;
+            break;
+        case CppKeyword::Virtual: property = DeclSpecifierProperty::Virtual; break;
+        case CppKeyword::Friend: property = DeclSpecifierProperty::Friend; break;
+        case CppKeyword::Constexpr: property = DeclSpecifierProperty::Constexpr; break;
+        case CppKeyword::Consteval: property = DeclSpecifierProperty::Consteval; break;
+        case CppKeyword::Constinit: property = DeclSpecifierProperty::Constinit; break;
+        case CppKeyword::Explicit: property = DeclSpecifierProperty::Explicit; break;
+        case CppKeyword::Typedef: property = DeclSpecifierProperty::Typedef; break;
+        default: break;
+        }
         if (property != DeclSpecifierProperty::None) {
             result.properties.setFlag(property);
             mCursor.advance();
@@ -708,25 +780,38 @@ bool CppDeclarationParser::parseDeclSpecifierSeq(DeclSpecifierInfo &result, bool
                 skipBalancedToken();
             continue;
         }
-        if (supportsDeclarationName(mOptions.compilerType, text, standardCvQualifiers,
-                                    gccCvQualifiers, clangCvQualifiers)) {
-            result.type.qualifiers.setFlag(text == QLatin1String("const")
-                    ? TypeQualifier::Const : TypeQualifier::Volatile);
+        switch (mCursor.current().keyword) {
+        case CppKeyword::Const:
+            result.type.qualifiers.setFlag(TypeQualifier::Const);
             mCursor.advance();
             continue;
-        }
-        if (supportsDeclarationName(mOptions.compilerType, text, standardIgnoredSpecifiers,
-                                    gccIgnoredSpecifiers, clangIgnoredSpecifiers)) {
+        case CppKeyword::Volatile:
+        case CppKeyword::GnuVolatile:
+            result.type.qualifiers.setFlag(TypeQualifier::Volatile);
             mCursor.advance();
             continue;
+        case CppKeyword::MsCdecl:
+        case CppKeyword::MsStdcall:
+        case CppKeyword::MsThiscall:
+        case CppKeyword::MsFastcall:
+            mCursor.advance();
+            continue;
+        case CppKeyword::MsVectorcall:
+        case CppKeyword::MsUnaligned:
+            if (mOptions.compilerType == CppCompilerType::Clang) {
+                mCursor.advance();
+                continue;
+            }
+            break;
+        default: break;
         }
 
-        bool typeWord = isBuiltinType(text)
-                || supportsDeclarationName(mOptions.compilerType, text, standardTypeSpecifiers,
-                                           gccTypeSpecifiers, clangTypeSpecifiers)
+        const CppKeyword kw = mCursor.current().keyword;
+        const bool builtinKw = isBuiltinCppKeyword(kw);
+        const bool typeWord = builtinKw || isTypeSpecifierCppKeyword(kw)
                 || (mCursor.current().kind == CppTokenizer::TokenKind::Identifier
-                    && !isNonDeclarationStartKeyword(text));
-        if (!typeWord || (hasType && !isBuiltinType(text)))
+                    && !isNonDeclarationStartCppKeyword(kw));
+        if (!typeWord || (hasType && !builtinKw))
             break;
 
         TypeInfo part;
@@ -917,17 +1002,21 @@ bool CppDeclarationParser::parseFunctionSuffix(TypeDerivation &function)
     }
 
     while (!mCursor.atEnd()) {
-        if (mCursor.consume("const"))
+        const CppKeyword kw = mCursor.current().keyword;
+        if (kw == CppKeyword::Const) {
             function.qualifiers.setFlag(TypeQualifier::Const);
-        else if (mCursor.consume("volatile"))
+            mCursor.advance();
+        } else if (kw == CppKeyword::Volatile) {
             function.qualifiers.setFlag(TypeQualifier::Volatile);
-        else if (mCursor.consume("&&"))
+            mCursor.advance();
+        } else if (kw == CppKeyword::Noexcept) {
+            mCursor.advance();
+            readNoexcept(function.noexceptKind, function.noexceptExpression);
+        } else if (mCursor.consume("&&"))
             function.refQualifier = ReferenceQualifier::Rvalue;
         else if (mCursor.consume("&"))
             function.refQualifier = ReferenceQualifier::Lvalue;
-        else if (mCursor.consume("noexcept")) {
-            readNoexcept(function.noexceptKind, function.noexceptExpression);
-        } else if (mCursor.consume("override")) {
+        else if (mCursor.consume("override")) {
             function.functionProperties.setFlag(FunctionProperty::Override);
         } else if (mCursor.consume("final")) {
         } else {
@@ -992,26 +1081,28 @@ bool CppDeclarationParser::parseTypeName(TypeInfo &result)
     TokenCursor::Checkpoint start = mCursor.checkpoint();
     result = TypeInfo();
     QString prefix;
-    if (mCursor.currentText() == QLatin1String("struct") || mCursor.currentText() == QLatin1String("class")
-            || mCursor.currentText() == QLatin1String("union")) {
-        prefix = mCursor.currentText().toString();
+    switch (mCursor.current().keyword) {
+    case CppKeyword::Struct: prefix = QLatin1String("struct"); mCursor.advance(); break;
+    case CppKeyword::Class: prefix = QLatin1String("class"); mCursor.advance(); break;
+    case CppKeyword::Union: prefix = QLatin1String("union"); mCursor.advance(); break;
+    case CppKeyword::Enum:
+        prefix = QLatin1String("enum");
         mCursor.advance();
-    } else if (mCursor.consume("enum")) {
-        prefix = "enum";
-        if (mCursor.currentText() == QLatin1String("class") || mCursor.currentText() == QLatin1String("struct")) {
-            prefix.append(QLatin1Char(' ')); prefix.append(mCursor.currentText());
+        if (mCursor.current().keyword == CppKeyword::Class) {
+            prefix.append(QLatin1String(" class"));
+            mCursor.advance();
+        } else if (mCursor.current().keyword == CppKeyword::Struct) {
+            prefix.append(QLatin1String(" struct"));
             mCursor.advance();
         }
-    } else if (mCursor.consume("typename")) {
-        prefix = "typename";
+        break;
+    case CppKeyword::Typename: prefix = QLatin1String("typename"); mCursor.advance(); break;
+    default: break;
     }
 
-    static const Latin1Keywords standardDecltypeSpecifiers = makeKeywords({"decltype"});
-    static const Latin1Keywords gccDecltypeSpecifiers = makeKeywords({"__typeof", "__typeof__"});
-    static const Latin1Keywords clangDecltypeSpecifiers = makeKeywords({"__typeof", "__typeof__"});
-    if (supportsDeclarationName(mOptions.compilerType, mCursor.currentText(),
-                                standardDecltypeSpecifiers, gccDecltypeSpecifiers,
-                                clangDecltypeSpecifiers)) {
+    const CppKeyword decltypeKw = mCursor.current().keyword;
+    if (decltypeKw == CppKeyword::Decltype || decltypeKw == CppKeyword::GnuTypeof
+            || decltypeKw == CppKeyword::GnuTypeofAlt) {
         mCursor.advance();
         result.qualifiedName = "decltype";
         if (mCursor.currentText() == QLatin1String("("))

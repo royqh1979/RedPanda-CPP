@@ -23,6 +23,7 @@ class TestMacroEngine : public QObject
 {
     Q_OBJECT
 private slots:
+    void test_macro_expansion_keyword_field_invariant();
     void test_define_parameter_cells();
     void test_compile_replacement_entries();
     void test_object_function_empty_and_word_boundaries();

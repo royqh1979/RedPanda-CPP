@@ -691,6 +691,7 @@ void MacroEngine::expandOrEmitToken(const PreprocessedToken &token,
             if (token.text == QLatin1String(alt.from)) {
                 PreprocessedToken altToken = token;
                 altToken.kind = CppTokenizer::TokenKind::Operator;
+                altToken.keyword = CppKeyword::None;
                 altToken.text = QStringView(*alt.to);
                 appendWithPendingLeadingSpace(out, altToken, pendingLeadingSpace, chShift);
                 return;
@@ -769,6 +770,7 @@ void MacroEngine::expandOrEmitToken(const PreprocessedToken &token,
         // self-painted, or carrying noExpand) evaluates as 0 in a condition.
         PreprocessedToken dst = token;
         dst.kind = CppTokenizer::TokenKind::IntegerLiteral;
+        dst.keyword = CppKeyword::None;
         dst.text = token.text == QLatin1String("true")
                 ? QStringView(oneText()) : QStringView(zeroText());
         dst.noExpand = false;
@@ -1089,8 +1091,10 @@ PreprocessedToken MacroEngine::mergeTokens(const PreprocessedToken &first,
         token.kind = CppTokenizer::TokenKind::Operator;
         token.text = mPool->copyText(merged);
     }
-    if (token.kind == CppTokenizer::TokenKind::Identifier)
+    if (token.kind == CppTokenizer::TokenKind::Identifier) {
         token.identifierHash = hashIdentifierText(token.text);
+        token.keyword = lookupCppKeyword(token.identifierHash, token.text);
+    }
     return token;
 }
 
