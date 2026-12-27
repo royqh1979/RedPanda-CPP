@@ -3643,7 +3643,7 @@ CppTypeResolver::SpecializationMatch CppTypeResolver::matchSpecialization(
     QVector<TemplateArgument> patArgs = pattern.templateArguments;
     QVector<TypeNameSegment> patSegments;
     bool patGlobal = false;
-    if (pattern.qualifiedNameText.contains(QLatin1Char('<'))
+    if (pattern.qualifiedNameText.contains(QLatin1String("..."))
             && parseTypeNameSegments(pattern.qualifiedNameText, patSegments, patGlobal, evaluation)
             && !patSegments.isEmpty()
             && patSegments.last().arguments.count() == patArgs.count()) {
