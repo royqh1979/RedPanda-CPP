@@ -527,21 +527,18 @@ PStatement CppStatementBuilder::mergeDeclaration(const PStatement &candidate,
     QVector<QString> inherited(merged.count());
     int count = qMin(qMin(existingStatement->templateParameters.count(),
                           candidateStatement->templateParameters.count()), merged.count());
+    QHash<QString, QString> previousNames;
+    QHash<QString, QString> candidateNames;
+    for (int j = 0; j < count; ++j) {
+        const QString &newName = merged[j].name;
+        const QString &oldPrevName = existingStatement->templateParameters[j].name;
+        if (!oldPrevName.isEmpty() && !newName.isEmpty() && oldPrevName != newName)
+            previousNames.insert(oldPrevName, newName);
+        const QString &oldCandName = candidateStatement->templateParameters[j].name;
+        if (!oldCandName.isEmpty() && !newName.isEmpty() && oldCandName != newName)
+            candidateNames.insert(oldCandName, newName);
+    }
     for (int i = 0; i < count; ++i) {
-        QHash<QString, QString> previousNames;
-        for (int j = 0; j < count; ++j) {
-            const QString &oldName = existingStatement->templateParameters[j].name;
-            const QString &newName = merged[j].name;
-            if (!oldName.isEmpty() && !newName.isEmpty() && oldName != newName)
-                previousNames.insert(oldName, newName);
-        }
-        QHash<QString, QString> candidateNames;
-        for (int j = 0; j < count; ++j) {
-            const QString &oldName = candidateStatement->templateParameters[j].name;
-            const QString &newName = merged[j].name;
-            if (!oldName.isEmpty() && !newName.isEmpty() && oldName != newName)
-                candidateNames.insert(oldName, newName);
-        }
 
         QString previousDefault;
         if (i < existingStatement->inheritedDefaultArgumentTexts.count()
@@ -945,17 +942,17 @@ PStatement CppStatementBuilder::createStatement(const DeclarationInfo &declarati
     normalStatement->definitionKind = declarator.definitionKind;
     normalStatement->baseClasses = declaration.baseClasses;
     normalStatement->typeInfo = declaration.specifiers.type;
-    std::dynamic_pointer_cast<Statement>(statement)->typeInfo.derivations += declarator.derivations;
+    normalStatement->typeInfo.derivations += declarator.derivations;
     if (isFunction(declarator)) {
         const TypeDerivation function = declarator.derivations.first();
         normalStatement->requiresClause = function.requiresClause;
         normalStatement->noexceptKind = function.noexceptKind;
         normalStatement->noexceptExpression = function.noexceptExpression;
         normalStatement->trailingReturnType = function.trailingReturnType;
-        std::dynamic_pointer_cast<Statement>(statement)->typeInfo.derivations.removeFirst();
-        std::dynamic_pointer_cast<Statement>(statement)->parameters = function.parameters;
-        std::dynamic_pointer_cast<Statement>(statement)->args = renderParameterList(function, true);
-        std::dynamic_pointer_cast<Statement>(statement)->normalizedArgs = function.normalizedArgs.isEmpty()
+        normalStatement->typeInfo.derivations.removeFirst();
+        normalStatement->parameters = function.parameters;
+        normalStatement->args = renderParameterList(function, true);
+        normalStatement->normalizedArgs = function.normalizedArgs.isEmpty()
                 ? renderNormalizedParameters(function, declaration.templateParameters)
                 : function.normalizedArgs;
         statement->properties.setFlag(StatementProperty::Override,
@@ -971,18 +968,18 @@ PStatement CppStatementBuilder::createStatement(const DeclarationInfo &declarati
         statement->properties.setFlag(StatementProperty::RvalueReference,
                                       function.refQualifier == ReferenceQualifier::Rvalue);
         if (!function.trailingReturnType.isEmpty()
-                && std::dynamic_pointer_cast<Statement>(statement)->typeInfo.qualifiedName == "auto") {
-            std::dynamic_pointer_cast<Statement>(statement)->typeInfo.qualifiedName = function.trailingReturnType;
-            std::dynamic_pointer_cast<Statement>(statement)->typeInfo.qualifiedNameText = function.trailingReturnType;
+                && normalStatement->typeInfo.qualifiedName == "auto") {
+            normalStatement->typeInfo.qualifiedName = function.trailingReturnType;
+            normalStatement->typeInfo.qualifiedNameText = function.trailingReturnType;
         }
     } else {
         for (const TypeDerivation &derivation : declarator.derivations) {
             if (derivation.kind == TypeDerivationKind::Function) {
                 bool empty = derivation.parameters.isEmpty()
                         && !derivation.functionProperties.testFlag(FunctionProperty::Variadic);
-                std::dynamic_pointer_cast<Statement>(statement)->parameters = derivation.parameters;
-                std::dynamic_pointer_cast<Statement>(statement)->args += empty ? "( )" : renderParameterList(derivation, true);
-                std::dynamic_pointer_cast<Statement>(statement)->normalizedArgs += empty
+                normalStatement->parameters = derivation.parameters;
+                normalStatement->args += empty ? "( )" : renderParameterList(derivation, true);
+                normalStatement->normalizedArgs += empty
                         ? "( )" : derivation.normalizedArgs.isEmpty()
                           ? renderNormalizedParameters(derivation, declaration.templateParameters)
                           : derivation.normalizedArgs;
@@ -990,7 +987,7 @@ PStatement CppStatementBuilder::createStatement(const DeclarationInfo &declarati
                 statement->properties.setFlag(StatementProperty::Variadic,
                                               derivation.functionProperties.testFlag(FunctionProperty::Variadic));
             } else if (derivation.kind == TypeDerivationKind::Array) {
-                std::dynamic_pointer_cast<Statement>(statement)->args += derivation.text;
+                normalStatement->args += derivation.text;
             }
         }
     }
@@ -1044,7 +1041,7 @@ PStatement CppStatementBuilder::createStatement(const DeclarationInfo &declarati
                                                 : mTypeOperations.rangeValue(initializerType,
                                                                              &evaluation);
                 }
-                std::dynamic_pointer_cast<Statement>(statement)->typeInfo = deduceAutoType(initializerType, declarator,
+                normalStatement->typeInfo = deduceAutoType(initializerType, declarator,
                                                      declaration.specifiers);
             }
         }
@@ -1085,7 +1082,7 @@ PStatement CppStatementBuilder::createStatement(const DeclarationInfo &declarati
         normalStatement->value = declarator.initializerText;
     }
     if (kind == StatementKind::Alias || kind == StatementKind::NamespaceAlias)
-        std::dynamic_pointer_cast<Statement>(statement)->value = declaration.specifiers.type.toString();
+        normalStatement->value = declaration.specifiers.type.toString();
     if (kind == StatementKind::OverloadedOperator || kind == StatementKind::LiteralOperator)
         statement->properties.setFlag(StatementProperty::OperatorOverloading);
     return statement;
