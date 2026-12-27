@@ -41,6 +41,7 @@ protected:
     void doSave() override;
 private slots:
     void on_chkCaretUseTextColor_stateChanged(int arg1);
+    void on_chkShowIndentLines_toggled(bool checked);
 };
 
 #endif // EDITORGENERALWIDGET_H

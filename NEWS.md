@@ -1,5 +1,6 @@
 Red Panda C++ Version 4.0
 
+  - enhancement: Add blank line indent guide option (follow previous non-blank line, line start only, own indent, or hide; defaults to line start only) in Editor General settings.
   - fix: Run parseFileBlocking synchronously on the parser with priority over queued nonblocking requests.
   - enhancement: Skip expression delimiters with stack-resident delimiter lists instead of per-token QSet and QString allocations.
   - enhancement: Avoid redundant candidate list copies, parameter normalization scans and string allocations in declaration lookup and merge.

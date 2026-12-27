@@ -114,6 +114,50 @@
         </property>
        </widget>
       </item>
+      <item>
+       <widget class="QWidget" name="widgetBlankLineIndentGuides" native="true">
+        <layout class="QHBoxLayout" name="horizontalLayoutBlankLine">
+         <property name="spacing">
+          <number>7</number>
+         </property>
+         <property name="leftMargin">
+          <number>0</number>
+         </property>
+         <property name="topMargin">
+          <number>0</number>
+         </property>
+         <property name="rightMargin">
+          <number>0</number>
+         </property>
+         <property name="bottomMargin">
+          <number>0</number>
+         </property>
+         <item>
+          <widget class="QLabel" name="lbBlankLineIndentGuides">
+           <property name="text">
+            <string>Blank Line Indent Lines</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QComboBox" name="cbBlankLineIndentGuides"/>
+         </item>
+         <item>
+          <spacer name="horizontalSpacerBlankLine">
+           <property name="orientation">
+            <enum>Qt::Horizontal</enum>
+           </property>
+           <property name="sizeHint" stdset="0">
+            <size>
+             <width>40</width>
+             <height>20</height>
+            </size>
+           </property>
+          </spacer>
+         </item>
+        </layout>
+       </widget>
+      </item>
      </layout>
     </widget>
    </item>
@@ -573,6 +617,7 @@
   <tabstop>spTabWidth</tabstop>
   <tabstop>chkShowIndentLines</tabstop>
   <tabstop>chkFillIndents</tabstop>
+  <tabstop>cbBlankLineIndentGuides</tabstop>
   <tabstop>chkEnhanceHome</tabstop>
   <tabstop>chkEnhanceEndKey</tabstop>
   <tabstop>chkKeepCaretX</tabstop>

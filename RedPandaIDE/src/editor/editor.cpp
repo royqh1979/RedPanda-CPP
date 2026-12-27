@@ -5530,6 +5530,7 @@ void Editor::applySettings()
 
     codeFolding().indentGuides = mEditorSettings->showIndentLines();
     codeFolding().fillIndents = mEditorSettings->fillIndents();
+    codeFolding().blankLineIndentGuideMode = mEditorSettings->blankLineIndentGuideMode();
     codeFolding().rainbowIndentGuides = mEditorSettings->rainbowIndentGuides();
     codeFolding().rainbowIndents = mEditorSettings->rainbowIndents();
 

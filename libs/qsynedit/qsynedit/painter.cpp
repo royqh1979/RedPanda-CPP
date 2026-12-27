@@ -81,6 +81,15 @@ bool isAsciiGlyph(const QString &glyph)
     return ch >= 33 && ch <= 126;
 }
 
+static bool isBlankLineText(const QString &text)
+{
+    for (QChar ch : text) {
+        if (!ch.isSpace())
+            return false;
+    }
+    return true;
+}
+
 QSynEditPainter::QSynEditPainter(QSynEdit *edit, QPainter *painter, int firstRow, int lastRow, int left, int right):
     mEdit{edit},
     mPainter{painter},
@@ -1044,6 +1053,19 @@ void QSynEditPainter::paintFoldAttributes()
         // Now loop through all the lines. The indices are valid for Lines.
         int line, segment;
         seekFromAnchor(mFirstRow, line, segment);
+        const BlankLineIndentGuideMode blankGuideMode = mEdit->mCodeFolding.blankLineIndentGuideMode;
+        int prevNonBlankIndent = 0;
+        if (blankGuideMode == BlankLineIndentGuideMode::PreviousNonBlank) {
+            for (int i = line - 1; i >= 0; --i) {
+                if (!mEdit->lineVisibleForWrap(i))
+                    continue;
+                const QString prevText = mDocument->getLine(i);
+                if (!isBlankLineText(prevText)) {
+                    prevNonBlankIndent = mEdit->getLineIndent(prevText);
+                    break;
+                }
+            }
+        }
         for (int row = mFirstRow; row<=mLastRow;row++) {
             if (line >= mDocument->count())
                 break;
@@ -1056,7 +1078,25 @@ void QSynEditPainter::paintFoldAttributes()
             if (mEdit->mTextHeight % 2 == 1 && line % 2 == 0) {
                 y++;
             }
-            int lineIndent = mEdit->getLineIndent(mDocument->getLine(line));
+            const QString lineText = mDocument->getLine(line);
+            int lineIndent = mEdit->getLineIndent(lineText);
+            if (blankGuideMode != BlankLineIndentGuideMode::OwnIndent && isBlankLineText(lineText)) {
+                switch (blankGuideMode) {
+                case BlankLineIndentGuideMode::LineStart:
+                    lineIndent = 1;
+                    break;
+                case BlankLineIndentGuideMode::Hide:
+                    lineIndent = 0;
+                    break;
+                case BlankLineIndentGuideMode::PreviousNonBlank:
+                    lineIndent = prevNonBlankIndent;
+                    break;
+                case BlankLineIndentGuideMode::OwnIndent:
+                    break;
+                }
+            } else if (blankGuideMode == BlankLineIndentGuideMode::PreviousNonBlank) {
+                prevNonBlankIndent = lineIndent;
+            }
             int indentLevel = 0 ;
             int tabSteps = 0;
             while (tabSteps < lineIndent) {

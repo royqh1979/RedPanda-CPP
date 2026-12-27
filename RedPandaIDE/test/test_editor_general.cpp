@@ -1320,3 +1320,45 @@ void TestEditorGeneral::test_load_file_skips_duplicate_reparse()
     QTRY_VERIFY(!parser->parsing());
     QVERIFY(parser->findStatement("value"));
 }
+
+void TestEditorGeneral::test_blank_line_indent_guide_settings()
+{
+    using QSynedit::BlankLineIndentGuideMode;
+    QTemporaryDir temporaryDir;
+    QVERIFY(temporaryDir.isValid());
+    const QString iniPath = temporaryDir.filePath("editor.ini");
+
+    {
+        SettingsPersistor persistor(iniPath);
+        EditorSettings settings(&persistor);
+        settings.load();
+        QCOMPARE(settings.blankLineIndentGuideMode(), BlankLineIndentGuideMode::LineStart);
+    }
+
+    const QList<BlankLineIndentGuideMode> modes{
+        BlankLineIndentGuideMode::PreviousNonBlank,
+        BlankLineIndentGuideMode::LineStart,
+        BlankLineIndentGuideMode::OwnIndent,
+        BlankLineIndentGuideMode::Hide
+    };
+    for (BlankLineIndentGuideMode mode : modes) {
+        {
+            SettingsPersistor persistor(iniPath);
+            EditorSettings settings(&persistor);
+            settings.setBlankLineIndentGuideMode(mode);
+            settings.save();
+        }
+        {
+            SettingsPersistor persistor(iniPath);
+            EditorSettings settings(&persistor);
+            settings.load();
+            QCOMPARE(settings.blankLineIndentGuideMode(), mode);
+
+            mEditorSettings->setBlankLineIndentGuideMode(mode);
+            mEditor->applySettings();
+            QCOMPARE(mEditor->codeFolding().blankLineIndentGuideMode, mode);
+        }
+    }
+    mEditorSettings->setBlankLineIndentGuideMode(BlankLineIndentGuideMode::LineStart);
+    mEditor->applySettings();
+}

@@ -3664,6 +3664,179 @@ void TestQSyneditDisplay::test_rainbow_indent_guides()
     QVERIFY(imageHasColor(image, editor.rainbowAttr1()->foreground()));
 }
 
+void TestQSyneditDisplay::test_blank_line_indent_guide_modes()
+{
+    using QSynedit::BlankLineIndentGuideMode;
+    const QColor guideColor(255, 0, 128);
+    QSynEdit editor;
+    QFont font;
+    font.setFamily(defaultMonoFont());
+    font.setStyleStrategy(QFont::NoAntialias);
+    editor.setFont(font);
+    editor.setTabSize(4);
+    EditorOptions options = editor.getOptions();
+    options.setFlag(EditorOption::WordWrap, false);
+    editor.setOptions(options);
+    editor.setSyntaxer(std::make_shared<CppSyntaxer>());
+    auto &cf = editor.codeFolding();
+    cf.indentGuides = true;
+    cf.rainbowIndentGuides = false;
+    cf.rainbowIndents = false;
+    cf.fillIndents = false;
+    cf.indentGuidesColor = guideColor;
+    cf.blankLineIndentGuideMode = BlankLineIndentGuideMode::LineStart;
+
+    const QStringList lines{
+        QString(),                   // 0: top blank line
+        QStringLiteral("        a"), // 1: non-blank indent 8
+        QString(),                   // 2: empty after indent 8
+        QStringLiteral("    "),      // 3: 4 spaces after indent 8
+        QStringLiteral("        "),  // 4: 8 spaces after indent 8
+        QStringLiteral("    b"),     // 5: non-blank indent 4
+        QString(),                   // 6: empty after indent 4
+        QString(),                   // 7: consecutive empty after indent 4
+        QStringLiteral("c"),         // 8: non-blank indent 0
+        QString(),                   // 9: empty after indent 0
+        QStringLiteral("    ")       // 10: 4 spaces after indent 0
+    };
+    editor.loadContent(lines);
+    const int rowHeight = editor.textHeight();
+    editor.resize(420, rowHeight * 13);
+    for (int r = 0; r < lines.size(); ++r)
+        QCOMPARE(editor.lineToRow(r), r);
+
+    auto render = [&]() {
+        QImage image(editor.viewport()->size(), QImage::Format_ARGB32);
+        editor.viewport()->render(&image);
+        return image;
+    };
+    auto guideXsAtRow = [&](const QImage &image, int lineIndex) {
+        QList<int> xs;
+        const int row = editor.lineToRow(lineIndex);
+        const int yTop = row * rowHeight + 2;
+        const int yBottom = qMin((row + 1) * rowHeight - 1, image.height());
+        for (int x = 0; x < image.width(); ++x) {
+            for (int y = yTop; y < yBottom; ++y) {
+                if (image.pixelColor(x, y) == guideColor) {
+                    xs.append(x);
+                    break;
+                }
+            }
+        }
+        return xs;
+    };
+
+    const QImage initialImage = render();
+    const QList<int> refXs = guideXsAtRow(initialImage, 1);
+    QCOMPARE(refXs.size(), 2);
+    const QList<int> none;
+    const QList<int> firstOnly{refXs[0]};
+    const QList<int> firstTwo{refXs[0], refXs[1]};
+
+    // Default is LineStart
+    QCOMPARE(cf.blankLineIndentGuideMode, BlankLineIndentGuideMode::LineStart);
+    QCOMPARE(guideXsAtRow(initialImage, 0), firstOnly);
+    QCOMPARE(guideXsAtRow(initialImage, 1), firstTwo);
+    QCOMPARE(guideXsAtRow(initialImage, 2), firstOnly);
+    QCOMPARE(guideXsAtRow(initialImage, 3), firstOnly);
+    QCOMPARE(guideXsAtRow(initialImage, 4), firstOnly);
+    QCOMPARE(guideXsAtRow(initialImage, 5), firstOnly);
+    QCOMPARE(guideXsAtRow(initialImage, 8), none);
+    QCOMPARE(guideXsAtRow(initialImage, 9), firstOnly);
+    QCOMPARE(guideXsAtRow(initialImage, 10), firstOnly);
+
+    cf.blankLineIndentGuideMode = BlankLineIndentGuideMode::OwnIndent;
+    QImage img = render();
+    QCOMPARE(guideXsAtRow(img, 0), none);
+    QCOMPARE(guideXsAtRow(img, 2), none);
+    QCOMPARE(guideXsAtRow(img, 3), firstOnly);
+    QCOMPARE(guideXsAtRow(img, 4), firstTwo);
+    QCOMPARE(guideXsAtRow(img, 9), none);
+    QCOMPARE(guideXsAtRow(img, 10), firstOnly);
+    QCOMPARE(guideXsAtRow(img, 1), firstTwo);
+
+    cf.blankLineIndentGuideMode = BlankLineIndentGuideMode::PreviousNonBlank;
+    img = render();
+    QCOMPARE(guideXsAtRow(img, 0), none);      // no previous non-blank line
+    QCOMPARE(guideXsAtRow(img, 1), firstTwo);
+    QCOMPARE(guideXsAtRow(img, 2), firstTwo);  // follows line 1 (indent 8)
+    QCOMPARE(guideXsAtRow(img, 3), firstTwo);  // ignores own 4 spaces, follows line 1
+    QCOMPARE(guideXsAtRow(img, 4), firstTwo);  // lines 2,3 still blank, still line 1
+    QCOMPARE(guideXsAtRow(img, 6), firstOnly); // follows line 5 (indent 4)
+    QCOMPARE(guideXsAtRow(img, 7), firstOnly); // consecutive blank
+    QCOMPARE(guideXsAtRow(img, 9), none);      // follows line 8 (indent 0)
+    QCOMPARE(guideXsAtRow(img, 10), none);     // follows line 8 despite own 4 spaces
+
+    cf.blankLineIndentGuideMode = BlankLineIndentGuideMode::Hide;
+    img = render();
+    for (int r : {0, 2, 3, 4, 6, 7, 9, 10})
+        QCOMPARE(guideXsAtRow(img, r), none);
+    QCOMPARE(guideXsAtRow(img, 1), firstTwo);
+    QCOMPARE(guideXsAtRow(img, 5), firstOnly);
+    QCOMPARE(guideXsAtRow(img, 8), none);
+
+    // Global indentGuides switch still gates vertical guides in every mode
+    cf.indentGuides = false;
+    for (BlankLineIndentGuideMode mode : {BlankLineIndentGuideMode::PreviousNonBlank,
+                                         BlankLineIndentGuideMode::LineStart,
+                                         BlankLineIndentGuideMode::OwnIndent}) {
+        cf.blankLineIndentGuideMode = mode;
+        img = render();
+        QCOMPARE(guideXsAtRow(img, 1), none);
+        QCOMPARE(guideXsAtRow(img, 2), none);
+    }
+
+    // Seed cache above first visible row skips folded-hidden non-blank lines
+    QSynEdit foldEditor;
+    foldEditor.setFont(font);
+    foldEditor.setTabSize(4);
+    options = foldEditor.getOptions();
+    options.setFlag(EditorOption::WordWrap, false);
+    foldEditor.setOptions(options);
+    foldEditor.setSyntaxer(std::make_shared<CppSyntaxer>());
+    auto &fcf = foldEditor.codeFolding();
+    fcf.indentGuides = true;
+    fcf.rainbowIndentGuides = false;
+    fcf.rainbowIndents = false;
+    fcf.fillIndents = false;
+    fcf.indentGuidesColor = guideColor;
+    fcf.blankLineIndentGuideMode = BlankLineIndentGuideMode::PreviousNonBlank;
+    foldEditor.loadContent(QStringList{
+        QStringLiteral("    void f() {"),        // 0: visible fold header, indent 4
+        QStringLiteral("            hidden();"), // 1: hidden indent 12
+        QStringLiteral("}"),                    // 2: fold end line
+        QString()                               // 3: visible blank line after fold
+    });
+    const int foldRowHeight = foldEditor.textHeight();
+    foldEditor.resize(420, foldRowHeight * 4);
+    QVERIFY(foldEditor.collapse(0, 2));
+    QCOMPARE(foldEditor.lineToRow(3), foldEditor.lineToRow(0) + 1);
+
+    // Reference x of line 0's only guide while line 0 is on screen (top row = 0)
+    QImage foldImage(foldEditor.viewport()->size(), QImage::Format_ARGB32);
+    foldEditor.viewport()->render(&foldImage);
+    auto guideXsAtY = [&](const QImage &image, int yTop, int yBottom) {
+        QList<int> xs;
+        for (int x = 0; x < image.width(); ++x) {
+            for (int y = qMax(0, yTop); y < qMin(yBottom, image.height()); ++y) {
+                if (image.pixelColor(x, y) == guideColor) {
+                    xs.append(x);
+                    break;
+                }
+            }
+        }
+        return xs;
+    };
+    const QList<int> headerXs = guideXsAtY(foldImage, 2, foldRowHeight - 1);
+    QCOMPARE(headerXs.size(), 1);
+
+    // Make line 3 the very first painted row: initial seed must skip hidden lines 1 and 2
+    foldEditor.setTopLineSegment(3, 0);
+    foldEditor.viewport()->render(&foldImage);
+    const QList<int> blankAfterFoldXs = guideXsAtY(foldImage, 2, foldRowHeight - 1);
+    QCOMPARE(blankAfterFoldXs, headerXs);
+}
+
 void TestQSyneditDisplay::test_batched_highlight_preparation()
 {
     PaintPreparationEdit editor;
