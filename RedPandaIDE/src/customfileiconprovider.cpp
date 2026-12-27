@@ -17,6 +17,7 @@
 #include "customfileiconprovider.h"
 #include "iconsmanager.h"
 #include "parser/parserutils.h"
+#include <QFileInfo>
 #ifdef ENABLE_VCS
 #include "vcs/gitrepository.h"
 #endif

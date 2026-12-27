@@ -2707,7 +2707,7 @@ void QSynEdit::expandCollapsedFoldsForChange(const DocumentChange &change)
         if (!block->collapsed || block->unfinished)
             continue;
         CharPos blockBegin{0, block->fromLine};
-        CharPos blockEnd{mDocument->getLine(block->toLine).length(), block->toLine};
+        CharPos blockEnd{(int)mDocument->getLine(block->toLine).length(), block->toLine};
         if (changeEnd < blockBegin || changeBegin > blockEnd)
             continue;
         if (change.wholeLine && change.line <= block->fromLine
@@ -6719,9 +6719,9 @@ static CharPos positionAfterReplacement(
     int addedLines = replacementLines.size() - 1;
     if (pos.line == match.start.line && pos.ch <= matchEnd.ch) {
         if (replacementLines.size() == 1)
-            return CharPos{match.start.ch + replacementLines.constFirst().size(),
+            return CharPos{match.start.ch + (int)replacementLines.constFirst().size(),
                            match.start.line};
-        return CharPos{replacementLines.constLast().size(),
+        return CharPos{(int)replacementLines.constLast().size(),
                        match.start.line + addedLines};
     }
     if (pos.line == matchEnd.line) {

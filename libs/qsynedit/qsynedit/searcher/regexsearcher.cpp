@@ -31,7 +31,7 @@ QVector<TextMatch> RegexSearcher::findAll(const QString &text)
     QRegularExpressionMatchIterator it = mRegex.globalMatch(text);
     while (it.hasNext()) {
         QRegularExpressionMatch match = it.next();
-        results.append({match.capturedStart(), match.capturedLength()});
+        results.append({(int)match.capturedStart(), (int)match.capturedLength()});
     }
     return results;
 }

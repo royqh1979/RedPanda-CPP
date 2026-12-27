@@ -202,9 +202,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        msystem: [MINGW64, UCRT64, CLANG64, CLANGARM64]
+        msystem: [UCRT64, CLANG64, CLANGARM64]
         include:
-          - { msystem: MINGW64, runner: windows-2022 }
           - { msystem: UCRT64, runner: windows-2022 }
           - { msystem: CLANG64, runner: windows-2022 }
           - { msystem: CLANGARM64, runner: windows-11-arm }
