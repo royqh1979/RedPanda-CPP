@@ -1632,7 +1632,7 @@ void TestWidgets::test_ctrl_hover_uses_pointing_hand_cursor()
     QVERIFY(classStatement);
     QSynedit::CharPos classPos{6, statementDeclarationForNavigation(classStatement, mMainFile).range.start.line};
     QPoint point = editor.displayCoordToPixels(editor.bufferToDisplayPos(classPos))
-            + QPoint(0, 2);
+            + QPoint(editor.spaceWidth() / 2, 2);
     QMouseEvent event(QEvent::MouseMove, point, Qt::NoButton, Qt::NoButton,
                       Qt::ControlModifier);
     QApplication::sendEvent(editor.viewport(), &event);
