@@ -17,6 +17,7 @@ Red Panda C++ Version 4.0
   - enhancement: Support GCC value type traits (__is_pointer, __is_reference, __is_const, __is_volatile, __is_function, __is_object, __is_convertible) and advertise them via __has_builtin.
   - enhancement: Support GCC __decay and __array_rank builtins and advertise them via __has_builtin.
   - enhancement: Support GCC __is_member_pointer, __is_member_object_pointer and __is_member_function_pointer traits.
+  - enhancement: Support GCC __type_pack_element angle-bracket type builtin and advertise it via __has_builtin.
   - fix: Strip top-level cv (not pointee cv) in __remove_cv/__remove_cvref and restore cursor when speculative function-suffix parse in parseTypeText does not consume to end.
   - enhancement: Classify keywords into a compact token field and dispatch declaration keywords by integer enum.
   - enhancement: Bound control-header recovery skips to file and scope delimiters without building discarded strings.

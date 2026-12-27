@@ -2558,6 +2558,42 @@ CppTypeResolver::ClassInstance CppTypeResolver::resolveSegments(
     ResolverProfileScope profileScope(resolverProfile.segmentsNs, resolverProfile.segmentsCalls,
                                       "resolveSegments");
     ResolveOriginScope originScope("resolveSegments");
+    if (mOptions.compilerType != CppCompilerType::Clang && segments.count() == 1
+            && segments.first().name == QLatin1String("__type_pack_element")) {
+        QVector<TemplateArgument> expandedArguments;
+        for (const TemplateArgument &argument : segments.first().arguments) {
+            const QVector<TemplateArgument> *pack = nullptr;
+            if (argument.kind == TemplateArgumentKind::Type && argument.type)
+                pack = findParameterPack(bindings, argument.type->qualifiedName);
+            if (pack)
+                expandedArguments += *pack;
+            else
+                expandedArguments.append(argument);
+        }
+        if (expandedArguments.count() < 2)
+            return {};
+        const TemplateArgument &first = expandedArguments.first();
+        QString indexExpression = first.kind == TemplateArgumentKind::NonType
+                ? first.constantExpression
+                : (first.type ? first.type->qualifiedNameText : QString());
+        bool ok = false;
+        const qlonglong indexValue = evaluateConstantValue(
+                    indexExpression, bindings, context, evaluation).toLongLong(&ok, 0);
+        if (!ok || indexValue < 0 || indexValue >= expandedArguments.count() - 1)
+            return {};
+        const TemplateArgument &selected = expandedArguments.at(int(indexValue) + 1);
+        if (selected.kind != TemplateArgumentKind::Type || !selected.type)
+            return {};
+        TypeInfo result = resolveType(*selected.type, bindings, context, evaluation);
+        if (result.qualifiedName.isEmpty())
+            return {};
+        ClassInstance instance = classInstanceFromResolvedType(result, bindings, context, evaluation);
+        if (instance.type.qualifiedName.isEmpty()) {
+            instance.type = result;
+            instance.declaration = result.declaration.lock();
+        }
+        return instance;
+    }
     int index = 0;
     PStatement declaration;
     PTemplateBindingFrame environment = bindings;

@@ -1837,6 +1837,40 @@ void TestCppTypeResolver::test_type_resolver_gcc_value_builtins()
     }
 }
 
+void TestCppTypeResolver::test_type_resolver_type_pack_element()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "template<typename... Ts> using PackElem = __type_pack_element<1, Ts...>;\n"
+                "template<typename... Ts> struct PackBox { using type = __type_pack_element<2, Ts...>; };\n",
+                declarations));
+    StatementModel model;
+    CppStatementBuilder builder(model, mTokenizer);
+    StatementBuildContext context;
+    context.fileName = "/tmp/gcc_type_pack_element.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+    CppTypeResolver gccResolver(model, nullptr, {CppCompilerType::GCC, CppVersion::Cpp17});
+
+    const struct {
+        const char *declText;
+        const char *expected;
+    } cases[] = {
+        {"__type_pack_element<0, int, double> a;", "int"},
+        {"__type_pack_element<1, int, double, char> b;", "double"},
+        {"__type_pack_element<2, int, short, const long> c;", "const long"},
+        {"__type_pack_element<1, int*, double*> d;", "double *"},
+        {"PackElem<int, short, double> e;", "short"}
+    };
+    for (const auto &test : cases) {
+        DeclarationInfo declaration;
+        QVERIFY2(parseDeclarationText(QString::fromUtf8(test.declText), declaration), test.declText);
+        const QString actual = gccResolver.resolve(declaration.specifiers.type).toString();
+        QVERIFY2(actual == test.expected,
+                 qPrintable(QString(test.declText) + " -> " + actual + " expected " + test.expected));
+    }
+}
+
 void TestCppTypeResolver::test_type_resolver_array_rank_and_member_fn_ptr()
 {
     StatementModel model;

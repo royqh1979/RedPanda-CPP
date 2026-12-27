@@ -798,11 +798,9 @@ void TestMacroEngine::test_condition_builtins()
                                 QStringLiteral("__array_rank"),
                                 QStringLiteral("__is_member_pointer"),
                                 QStringLiteral("__is_member_object_pointer"),
-                                QStringLiteral("__is_member_function_pointer")}) {
+                                QStringLiteral("__is_member_function_pointer"),
+                                QStringLiteral("__type_pack_element")}) {
         QVERIFY(ConditionEvaluator::isBuiltinSupportedInHasBuiltin(gcc, name));
-    }
-    for (const QString &name : {QStringLiteral("__type_pack_element")}) {
-        QVERIFY(!ConditionEvaluator::isBuiltinSupportedInHasBuiltin(gcc, name));
     }
     QVERIFY(!ConditionEvaluator::isBuiltinSupportedInHasBuiltin(clang, QStringLiteral("__has_cpp_attribute")));
     MacroEngine engine = makeEngine({});
