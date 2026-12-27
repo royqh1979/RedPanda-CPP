@@ -357,7 +357,9 @@ expression eval 按需把完整原文 tokenize 为临时 `TypeNameSegment` 列�
 `parsedTypePatterns` 保存实参仍为原文的惰性分段结果。它们在派生求值上下文间共享，但失败结果不缓存。
 `materializeTemplateArguments()` 直接消费分段实参，不再启动第二套 tokenizer/parser。纯限定名、多单词
 内置类型和前导 cv 的 `parseTypeText()` 也复用同一分段结果；普通解析使用 eager 分段，特化子实参匹配
-使用 lazy 分段，普通实参与惰性模式使用不同表，不能混用。
+使用 lazy 分段，普通实参与惰性模式使用不同表，不能混用。不含 `<` 且各段均为普通 ASCII 标识符、不含
+`const`/`volatile`/`typename`/`class`/`struct`/`union`/`enum`/`template` 的纯限定名（含可选前导 `::`）
+在分段缓存未命中时直接按 `::` 切片生成单段/多段 `TypeNameSegment` 并写缓存，不启动 `CppTokenizer`。
 
 类作用域内的 injected-class-name（例如 `vector<T>` 定义内单独写 `vector`）表示当前实例化，复用当前类
 绑定帧中的实参；只有未显式写出实参列表时才适用。普通类名查找不要求实例化：Class/Enum 的表达式结果

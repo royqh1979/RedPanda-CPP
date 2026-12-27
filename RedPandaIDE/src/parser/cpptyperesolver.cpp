@@ -2539,11 +2539,12 @@ CppTypeResolver::ClassInstance CppTypeResolver::resolveSegments(
             expandedArguments.append(argument);
         }
         instance.templateArguments = expandedArguments;
+        const auto normalDeclaration = std::dynamic_pointer_cast<Statement>(declaration);
         for (int argumentIndex = 0; argumentIndex < instance.templateArguments.count();
              ++argumentIndex) {
             TemplateArgument &argument = instance.templateArguments[argumentIndex];
-            if (argumentIndex < std::dynamic_pointer_cast<Statement>(declaration)->templateParameters.count()
-                    && std::dynamic_pointer_cast<Statement>(declaration)->templateParameters[argumentIndex].kind
+            if (argumentIndex < normalDeclaration->templateParameters.count()
+                    && normalDeclaration->templateParameters[argumentIndex].kind
                     == TemplateParameterKind::NonType) {
                 if (argument.constantExpression.isEmpty() && argument.type) {
                     argument.constantExpression = argument.type->qualifiedNameText.isEmpty()
@@ -2559,8 +2560,8 @@ CppTypeResolver::ClassInstance CppTypeResolver::resolveSegments(
                     argument.constantExpression = value;
                 continue;
             }
-            if (argumentIndex < std::dynamic_pointer_cast<Statement>(declaration)->templateParameters.count()
-                    && std::dynamic_pointer_cast<Statement>(declaration)->templateParameters[argumentIndex].kind
+            if (argumentIndex < normalDeclaration->templateParameters.count()
+                    && normalDeclaration->templateParameters[argumentIndex].kind
                     == TemplateParameterKind::TemplateTemplate) {
                 continue;
             }
@@ -2800,6 +2801,55 @@ bool CppTypeResolver::parseTypeNameSegments(const QString &text,
         segments = cached->segments;
         globallyQualified = cached->globallyQualified;
         return !segments.isEmpty();
+    }
+    if (!text.isEmpty() && !text.contains(QLatin1Char('<'))) {
+        auto isAsciiIdStart = [](QChar c) {
+            return (c >= QLatin1Char('a') && c <= QLatin1Char('z'))
+                    || (c >= QLatin1Char('A') && c <= QLatin1Char('Z')) || c == QLatin1Char('_');
+        };
+        auto isAsciiIdPart = [&](QChar c) {
+            return isAsciiIdStart(c) || (c >= QLatin1Char('0') && c <= QLatin1Char('9'));
+        };
+        const bool isGlobal = text.startsWith(QLatin1String("::"));
+        int pos = isGlobal ? 2 : 0;
+        QVector<TypeNameSegment> plainSegments;
+        bool validPlain = pos < text.size() && isAsciiIdStart(text.at(pos));
+        while (validPlain && pos < text.size()) {
+            const int partStart = pos;
+            ++pos;
+            while (pos < text.size() && isAsciiIdPart(text.at(pos)))
+                ++pos;
+            const QStringView partView(text.constData() + partStart, pos - partStart);
+            if (partView == QLatin1String("const") || partView == QLatin1String("volatile")
+                    || partView == QLatin1String("typename") || partView == QLatin1String("class")
+                    || partView == QLatin1String("struct") || partView == QLatin1String("union")
+                    || partView == QLatin1String("enum") || partView == QLatin1String("template")) {
+                validPlain = false;
+                break;
+            }
+            TypeNameSegment segment;
+            segment.name = partView.toString();
+            plainSegments.append(segment);
+            if (pos == text.size())
+                break;
+            if (text.at(pos) != QLatin1Char(':') || pos + 1 >= text.size()
+                    || text.at(pos + 1) != QLatin1Char(':')) {
+                validPlain = false;
+                break;
+            }
+            pos += 2;
+            if (pos >= text.size() || !isAsciiIdStart(text.at(pos))) {
+                validPlain = false;
+                break;
+            }
+        }
+        if (validPlain) {
+            globallyQualified = isGlobal;
+            segments = std::move(plainSegments);
+            if (cacheEnabled)
+                cache->insert(text, {segments, globallyQualified});
+            return true;
+        }
     }
     ResolverProfileScope profileScope(resolverProfile.parseSegmentsNs,
                                       resolverProfile.parseSegmentsCalls, "parseTypeNameSegments");
