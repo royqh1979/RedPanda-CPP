@@ -73,6 +73,13 @@ void EditorMiscWidget::doLoad()
         ui->rbNone->setChecked(true);
 
     ui->chkParseTodos->setChecked(pSettings->editor().parseTodos());
+    const QString defaultNewline = pSettings->editor().defaultNewlineType();
+    if (defaultNewline == QLatin1String("CR"))
+        ui->rbNewlineMac->setChecked(true);
+    else if (defaultNewline == QLatin1String("CRLF"))
+        ui->rbNewlineWindows->setChecked(true);
+    else
+        ui->rbNewlineUnix->setChecked(true);
 }
 
 void EditorMiscWidget::doSave()
@@ -90,6 +97,12 @@ void EditorMiscWidget::doSave()
     pSettings->editor().setAutoFormatWhenSaved(ui->rbAutoReformat->isChecked());
     pSettings->editor().setRemoveTrailingSpacesWhenSaved(ui->rbRemoveTrailingSpaces->isChecked());
     pSettings->editor().setParseTodos(ui->chkParseTodos->isChecked());
+    if (ui->rbNewlineWindows->isChecked())
+        pSettings->editor().setDefaultNewlineType(QStringLiteral("CRLF"));
+    else if (ui->rbNewlineMac->isChecked())
+        pSettings->editor().setDefaultNewlineType(QStringLiteral("CR"));
+    else
+        pSettings->editor().setDefaultNewlineType(QStringLiteral("LF"));
 
 
     pSettings->editor().save();

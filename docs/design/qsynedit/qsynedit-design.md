@@ -150,6 +150,7 @@ item 在两栈间原样往返（不经字段拷贝），`perLineLeftChars` 因�
    Move 的 seq 随行走、缓存自然有效。**Document 不再持有字体/字号/tabSize
    等任何度量状态**（构造函数不再接收 `QFont`），也不再提供像素 API。
 4. **文件 I/O 与编码**：`loadFromFile`/`saveToFile`、UTF-16/32 BOM 处理（`loadUTF16BOMFile` 等，`document.cpp`）、编码探测（`tryLoadFileByEncoding`）、换行风格（`NewlineType`/`lineBreak`）、`appendNewLineAtEOF`。
+   - **换行风格现状**：`mNewlineType` 构造默认 `Windows`（CRLF），`Document::setNewlineType`/`getNewlineType` 与视图侧 `QSynEdit::getNewlineType`/`setNewlineType` 只改该保存行尾类型（类型变化时 `QSynEdit` 发 `newlineTypeChanged` 信号，`Editor` 直接继承这两个接口），不改行内文本；`saveToFile` 每行统一拼 `lineBreak()` 写出。行尾格式为 `\r\n` / `\n` / `\r`（`Unix` / `Windows` / `MacOld`），检测规则取**首个换行序列**，文件中无换行符时保持原值不变。加载各路径覆盖：`ENCODING_AUTO_DETECT` 的 UTF-8/ASCII 分支直接检查首行原始字节；UTF-16/32 BOM（`loadUTF16BOMFile`/`loadUTF32BOMFile`）与非自动编码分支（解码后的完整 `QString`）经 `updateNewlineTypeFromText`（持 `mMutex` 锁内调用）在解码后统一检测；`tryLoadFileByEncoding` 回退路径首行剥行尾前按原始字节行尾判定。
 5. **线程同步**：`QRecursiveMutex mMutex` 横切保护上述全部职责。线程访问约定（多视图共享后同样成立）：
    - **文本内容/语法状态**：后台线程会读文档，现有两条路径：(a) CppParser 解析线程经 `EditorManager::getContentFromOpenedEditor`（`editormanager.cpp`，由 `CppFileParserThread` 触发）读全文；(b) 编译器线程构建命令行时取 `WORDXY` 宏（`compiler.cpp` → `macroVariables` → `wordAtCursor` → `tokenAt` → `getTokenAttr`，`qsynedit.cpp`），后者**克隆局部 syntaxer 扫描**、只经锁读 Document。因此文档读写都必须过 `mMutex`，且 syntaxer 指针本身的读取也要加锁（`setSyntaxer` 在 GUI 线程写）；
    - **UndoList/RedoList 自身无锁**：约定只在 GUI 线程访问（编辑、undo/redo 均由用户操作/快捷键触发，事件循环天然串行化）。多视图共享不产生竞争——两个视图不可能"同时"编辑，所有操作在 GUI 线程排队执行；后台线程不得触碰 undo/redo 栈；

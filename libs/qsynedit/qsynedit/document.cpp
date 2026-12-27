@@ -815,6 +815,15 @@ bool Document::tryLoadFileByEncoding(QByteArray encodingName, QFile& file) {
             break;
         }
         QByteArray line = file.readLine();
+        if (mLines.isEmpty()) {
+            if (line.endsWith("\r\n")) {
+                mNewlineType = NewlineType::Windows;
+            } else if (line.endsWith("\r")) {
+                mNewlineType = NewlineType::MacOld;
+            } else if (line.endsWith("\n")) {
+                mNewlineType = NewlineType::Unix;
+            }
+        }
         if (line.endsWith("\r\n")) {
             line.remove(line.length()-2,2);
         } else if (line.endsWith("\r")) {
@@ -831,6 +840,22 @@ bool Document::tryLoadFileByEncoding(QByteArray encodingName, QFile& file) {
     return true;
 }
 
+void Document::updateNewlineTypeFromText(const QString &text)
+{
+    // Caller holds mMutex.
+    for (int i = 0; i < text.size(); ++i) {
+        if (text.at(i) == QLatin1Char('\r')) {
+            mNewlineType = (i + 1 < text.size() && text.at(i + 1) == QLatin1Char('\n'))
+                    ? NewlineType::Windows : NewlineType::MacOld;
+            return;
+        }
+        if (text.at(i) == QLatin1Char('\n')) {
+            mNewlineType = NewlineType::Unix;
+            return;
+        }
+    }
+}
+
 void Document::loadUTF16BOMFile(QFile &file)
 {
     TextDecoder decoder = TextDecoder::decoderForUtf16();
@@ -842,6 +867,7 @@ void Document::loadUTF16BOMFile(QFile &file)
     if (buf.length()<2)
         return;
     QString text = decoder.decodeUnchecked(buf.mid(2));
+    updateNewlineTypeFromText(text);
     this->setText(text);
 }
 
@@ -856,6 +882,7 @@ void Document::loadUTF32BOMFile(QFile &file)
     if (buf.length()<4)
         return;
     QString text = decoder.decodeUnchecked(buf.mid(4));
+    updateNewlineTypeFromText(text);
     this->setText(text);
 }
 
@@ -1001,6 +1028,7 @@ void Document::loadFromFile(const QString& filename, const QByteArray& encoding,
         TextDecoder decoder(realEncoding);
         text = decoder.decodeUnchecked(data);
     }
+    updateNewlineTypeFromText(text);
     QString lineText;
     internalClear();
     while (textStream.readLineInto(&lineText)) {

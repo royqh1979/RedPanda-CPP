@@ -27,6 +27,8 @@ public:
     explicit EditorSettings(SettingsPersistor * persistor);
     QByteArray defaultEncoding() const;
     void setDefaultEncoding(const QByteArray& value);
+    QString defaultNewlineType() const;
+    void setDefaultNewlineType(const QString &value);
     bool autoIndent() const;
     void setAutoIndent(bool value);
     bool addIndent() const;
@@ -423,6 +425,7 @@ private:
 
     //Misc
     QByteArray mDefaultEncoding;
+    QString mDefaultNewlineType;
     bool mAutoDetectFileEncoding;
     bool mReadOnlySytemHeader;
     bool mAutoLoadLastFiles;

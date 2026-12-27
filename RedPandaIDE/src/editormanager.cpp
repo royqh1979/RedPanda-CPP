@@ -17,6 +17,7 @@
 #include "editormanager.h"
 #include "editor/editor.h"
 #include <QMessageBox>
+#include <QPointer>
 #include <QVariant>
 #include "mainwindow.h"
 #include <QFileInfo>
@@ -114,6 +115,14 @@ Editor* EditorManager::newEditor(const QString& filename, const QByteArray& enco
     }
     e->setStatementColors(pMainWindow->statementColors());
     if (newFile) {
+        const QString defaultNewline = pSettings->editor().defaultNewlineType();
+        NewlineType newlineType = NewlineType::Unix;
+        if (defaultNewline == QLatin1String("CRLF"))
+            newlineType = NewlineType::Windows;
+        else if (defaultNewline == QLatin1String("CR"))
+            newlineType = NewlineType::MacOld;
+        e->setNewlineType(newlineType);
+
         QString fileTemplate;
         switch (e->fileType()) {
         case FileType::CSource:
@@ -161,6 +170,10 @@ Editor* EditorManager::newEditor(const QString& filename, const QByteArray& enco
     connect(e, &Editor::parseTodoRequested, pMainWindow->todoParser().get(), &TodoParser::parseFile);
     connect(e, &Editor::fileEncodingChanged, pMainWindow, &MainWindow::updateForEncodingInfo);
     connect(e, &Editor::editorEncodingChanged, pMainWindow, &MainWindow::updateForEncodingInfo);
+    connect(e, &Editor::newlineTypeChanged, pMainWindow, [guard = QPointer<Editor>(e)]() {
+        if (guard)
+            pMainWindow->updateForLineEndingInfo(guard);
+    });
     connect(e, &Editor::focusInOccured, pMainWindow, &MainWindow::refreshInfosForEditor);
     connect(e, &Editor::closeOccured, pMainWindow, &MainWindow::removeInfosForEditor);
     connect(e, &Editor::hideOccured, pMainWindow, &MainWindow::removeInfosForEditor);

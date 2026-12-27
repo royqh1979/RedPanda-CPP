@@ -117,6 +117,7 @@ void MainWindow::onEditorContextMenu(const QPoint &) {}
 void MainWindow::removeInfosForEditor() {}
 void MainWindow::refreshInfosForEditor(Editor *) {}
 void MainWindow::updateForEncodingInfo(const Editor *) {}
+void MainWindow::updateForLineEndingInfo(const Editor *) {}
 void MainWindow::checkSyntaxInBack(Editor *) {}
 void MainWindow::logToolsOutput(const QString &) {}
 

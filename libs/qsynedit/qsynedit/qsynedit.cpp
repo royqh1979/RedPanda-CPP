@@ -6162,6 +6162,19 @@ QString QSynEdit::lineBreak() const
     return mDocument->lineBreak();
 }
 
+NewlineType QSynEdit::getNewlineType() const
+{
+    return mDocument->getNewlineType();
+}
+
+void QSynEdit::setNewlineType(NewlineType type)
+{
+    if (mDocument->getNewlineType() == type)
+        return;
+    mDocument->setNewlineType(type);
+    emit newlineTypeChanged();
+}
+
 bool QSynEdit::useCodeFolding() const
 {
     return mUseCodeFolding && mSyntaxer->supportFolding();

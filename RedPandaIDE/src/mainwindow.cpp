@@ -209,14 +209,17 @@ MainWindow::MainWindow(QWidget *parent)
     //statusBar takes the owner ships
     mFileInfoStatus=new QLabel(this);
     mFileEncodingStatus = new LabelWithMenu(this);
+    mLineEndingStatus = new LabelWithMenu(this);
     mFileModeStatus = new QLabel(this);
 
     mFileInfoStatus->setStyleSheet("margin-left:5px; margin-right:5px");
     mFileEncodingStatus->setStyleSheet("margin-left:5px; margin-right:5px");
+    mLineEndingStatus->setStyleSheet("margin-left:5px; margin-right:5px");
     mFileModeStatus->setStyleSheet("margin-left:5px; margin-right:5px");
     prepareTabInfosData();
     prepareTabMessagesData();
     ui->statusbar->insertPermanentWidget(0,mFileModeStatus);
+    ui->statusbar->insertPermanentWidget(0,mLineEndingStatus);
     ui->statusbar->insertPermanentWidget(0,mFileEncodingStatus);
     ui->statusbar->insertPermanentWidget(0,mFileInfoStatus);
     mEditorManager = new EditorManager(ui->EditorTabsLeft,
@@ -330,6 +333,7 @@ MainWindow::MainWindow(QWidget *parent)
     ui->menuFile->insertMenu(ui->actionPrint,mMenuExport);
 
     buildEncodingMenu();
+    buildNewlineMenu();
 
     mMenuRecentProjects = new QMenu();
     mMenuRecentProjects->setTitle(tr("Recent Projects"));
@@ -626,6 +630,40 @@ void MainWindow::updateForEncodingInfo(const Editor* editor) {
         ui->actionEncode_in_UTF_8->setChecked(false);
         ui->actionEncode_in_UTF_8_BOM->setChecked(false);
     }
+}
+
+void MainWindow::updateForLineEndingInfo(const Editor *editor)
+{
+    if (mQuitting || mMenuNewline == nullptr || mLineEndingStatus == nullptr)
+        return;
+    const QList<QAction*> actions = mMenuNewline->actions();
+    if (editor != nullptr && editor->isVisible()) {
+        const NewlineType type = editor->getNewlineType();
+        QString text = QStringLiteral(" CRLF ");
+        if (type == NewlineType::Unix) {
+            text = QStringLiteral(" LF ");
+        } else if (type == NewlineType::MacOld) {
+            text = QStringLiteral(" CR ");
+        }
+        mLineEndingStatus->setText(text);
+        for (QAction *action : actions)
+            action->setChecked(action->data().toInt() == int(type));
+        mMenuNewline->setEnabled(true);
+    } else {
+        mLineEndingStatus->setText("");
+        for (QAction *action : actions)
+            action->setChecked(false);
+        mMenuNewline->setEnabled(false);
+    }
+}
+
+void MainWindow::applyNewlineTypeToCurrentEditor(NewlineType type)
+{
+    Editor *editor = mEditorManager->getEditor();
+    if (editor == nullptr || editor->getNewlineType() == type)
+        return;
+    editor->setNewlineType(type);
+    editor->setModified(true);
 }
 
 void MainWindow::updateEditorSettings()
@@ -1205,6 +1243,7 @@ void MainWindow::applySettings()
     qApp->setPalette(appTheme->palette());
     //fix for qstatusbar bug
     mFileEncodingStatus->setPalette(appTheme->palette());
+    mLineEndingStatus->setPalette(appTheme->palette());
     mFileModeStatus->setPalette(appTheme->palette());
     mFileInfoStatus->setPalette(appTheme->palette());
     ui->EditorTabsLeft->tabBar()->setPalette(appTheme->palette());
@@ -1433,6 +1472,7 @@ void MainWindow::refreshInfosForEditor(Editor *e)
     updateAppTitle(e);
     updateEditorActions(e);
     updateForEncodingInfo(e);
+    updateForLineEndingInfo(e);
     updateStatusbarForLineCol(e);
     updateForStatusbarModeInfo(e);
 }
@@ -1440,6 +1480,7 @@ void MainWindow::refreshInfosForEditor(Editor *e)
 void MainWindow::removeInfosForEditor()
 {
     updateForEncodingInfo(nullptr);
+    updateForLineEndingInfo(nullptr);
     updateStatusbarForLineCol(nullptr);
     updateForStatusbarModeInfo(nullptr);
 }
@@ -3811,6 +3852,7 @@ void MainWindow::loadLastOpens()
     if (focusedEditor) {
         updateEditorActions(focusedEditor);
         updateForEncodingInfo(focusedEditor);
+        updateForLineEndingInfo(focusedEditor);
         focusedEditor->checkSyntaxInBack();
         focusedEditor->reparseTodo();
     }
@@ -3952,6 +3994,9 @@ void MainWindow::buildContextMenus()
     mFileEncodingStatus->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(mFileEncodingStatus,&QWidget::customContextMenuRequested,
              this, &MainWindow::onFileEncodingContextMenu);
+    mLineEndingStatus->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(mLineEndingStatus,&QWidget::customContextMenuRequested,
+             this, &MainWindow::onLineEndingContextMenu);
 
     //menu for files view
     ui->treeFiles->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -4045,6 +4090,24 @@ void MainWindow::buildNewlineMenu()
 {
     mMenuNewline = new QMenu(this);
     mMenuNewline->setTitle(tr("Newline"));
+
+    QActionGroup *group = new QActionGroup(mMenuNewline);
+    group->setExclusive(true);
+    auto addItem = [this, group](const QString &text, NewlineType type) {
+        QAction *action = new QAction(text, mMenuNewline);
+        action->setCheckable(true);
+        action->setData(int(type));
+        group->addAction(action);
+        mMenuNewline->addAction(action);
+        connect(action, &QAction::triggered, this, [this, type]() {
+            applyNewlineTypeToCurrentEditor(type);
+        });
+    };
+    addItem(tr("Unix (LF)"), NewlineType::Unix);
+    addItem(tr("Old Mac (CR)"), NewlineType::MacOld);
+    addItem(tr("Windows (CR/LF)"), NewlineType::Windows);
+
+    ui->menuEdit->insertMenu(ui->actionFoldAll, mMenuNewline);
 }
 
 void MainWindow::maximizeEditor()
@@ -4342,6 +4405,12 @@ void MainWindow::onFileEncodingContextMenu(const QPoint &pos)
 {
     if (mMenuEncoding->isEnabled())
         mMenuEncoding->exec(mFileEncodingStatus->mapToGlobal(pos));
+}
+
+void MainWindow::onLineEndingContextMenu(const QPoint &pos)
+{
+    if (mMenuNewline->isEnabled())
+        mMenuNewline->exec(mLineEndingStatus->mapToGlobal(pos));
 }
 
 void MainWindow::onFilesViewContextMenu(const QPoint &pos)

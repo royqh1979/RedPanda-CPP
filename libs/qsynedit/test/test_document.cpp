@@ -223,6 +223,69 @@ void TestDocument::test_load_mixed_newlines()
     QCOMPARE(mDoc->content(), QStringList({"a","b","c"}));
 }
 
+void TestDocument::test_load_newline_explicit_encoding()
+{
+    const QString lfPath = writeFixture("explicit_lf.txt",
+                                       QString("abc\ndef\n").toUtf8());
+    QByteArray encoding;
+    mDoc->loadFromFile(lfPath, ENCODING_UTF8, encoding);
+    QCOMPARE(mDoc->getNewlineType(), NewlineType::Unix);
+    QCOMPARE(mDoc->lineBreak(), QString("\n"));
+
+    const QString savedLf = fixturePath("explicit_lf_saved.txt");
+    {
+        QFile out(savedLf);
+        mDoc->saveToFile(out, ENCODING_UTF8, encoding);
+    }
+    {
+        QFile in(savedLf);
+        QVERIFY(in.open(QFile::ReadOnly));
+        QCOMPARE(in.readAll(), QByteArray("abc\ndef\n"));
+    }
+
+    const QString crlfPath = writeFixture("explicit_crlf.txt",
+                                          QByteArray("abc\r\ndef\r\n"));
+    mDoc->loadFromFile(crlfPath, ENCODING_UTF8, encoding);
+    QCOMPARE(mDoc->getNewlineType(), NewlineType::Windows);
+    QCOMPARE(mDoc->lineBreak(), QString("\r\n"));
+
+    const QString noEolPath = writeFixture("explicit_no_eol.txt", QByteArray("abc"));
+    mDoc->loadFromFile(noEolPath, ENCODING_UTF8, encoding);
+    QCOMPARE(mDoc->getNewlineType(), NewlineType::Windows);
+}
+
+void TestDocument::test_load_newline_utf16_utf32_bom()
+{
+    const QString utf16Lf = writeFixture("utf16_lf.txt",
+                                         QByteArray("\xFF\xFE", 2) + utf16LeBytes("abc\ndef\n"));
+    QByteArray encoding;
+    mDoc->loadFromFile(utf16Lf, ENCODING_AUTO_DETECT, encoding);
+    QCOMPARE(encoding, ENCODING_UTF16_BOM);
+    QCOMPARE(mDoc->getNewlineType(), NewlineType::Unix);
+
+    const QString utf16Saved = fixturePath("utf16_lf_saved.txt");
+    {
+        QFile out(utf16Saved);
+        mDoc->saveToFile(out, ENCODING_UTF16_BOM, encoding);
+    }
+    {
+        QFile in(utf16Saved);
+        QVERIFY(in.open(QFile::ReadOnly));
+        const QByteArray saved = in.readAll();
+        QVERIFY(saved.contains(QByteArray::fromHex("0a00")));
+        QVERIFY(!saved.contains(QByteArray::fromHex("0d000a00")));
+    }
+
+    const QString utf32Lf = writeFixture("utf32_lf.txt",
+                                         QByteArray("\xFF\xFE\x00\x00", 4) + utf32LeBytes("abc\ndef\n"));
+    mDoc->loadFromFile(utf32Lf, ENCODING_AUTO_DETECT, encoding);
+    QCOMPARE(encoding, ENCODING_UTF32_BOM);
+    QCOMPARE(mDoc->getNewlineType(), NewlineType::Unix);
+
+    mDoc->setNewlineType(NewlineType::MacOld);
+    QCOMPARE(mDoc->getNewlineType(), NewlineType::MacOld);
+}
+
 void TestDocument::test_load_nonexistent_file()
 {
     QByteArray encoding;
