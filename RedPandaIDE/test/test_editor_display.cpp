@@ -682,7 +682,6 @@ void TestEditorDisplay::test_stl_paint_profile()
         qint64 unitCount = 0;
         auto measureLineExtraction = [&]() {
             unitCount = 0;
-            CppExpressionExtractor extractor(mEditor.get(), mEditor->syntaxer());
             QSynedit::PSyntaxer syntaxer = mEditor->syntaxer()->createInstance();
             QElapsedTimer timer;
             timer.start();
@@ -693,7 +692,8 @@ void TestEditorDisplay::test_stl_paint_profile()
                     input.append({syntaxer->getToken(), syntaxer->getTokenType()});
                     syntaxer->next();
                 }
-                QVector<CppExpressionUnit> units = extractor.extractLine(line, input);
+                QVector<CppExpressionUnit> units = CppExpressionExtractor::extractLine(
+                            mEditor.get(), mEditor->syntaxer(), line, input);
                 unitCount += units.size();
             }
             return timer.nsecsElapsed();

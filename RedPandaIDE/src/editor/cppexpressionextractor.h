@@ -41,19 +41,14 @@ struct CppExpressionUnit {
 class CppExpressionExtractor
 {
 public:
-    CppExpressionExtractor(const QSynedit::QSynEdit *editor,
-                           const QSynedit::PConstSyntaxer &syntaxer);
-    QStringList extract(const QSynedit::CharPos &pos);
-    QVector<CppExpressionUnit> extractLine(int line,
-            const QVector<CppExpressionInputToken> &tokens);
+    CppExpressionExtractor() = delete;
+
     static QStringList extract(const QSynedit::QSynEdit *editor,
                                const QSynedit::PConstSyntaxer &syntaxer,
                                const QSynedit::CharPos &pos);
-
-private:
-    const QSynedit::QSynEdit *mEditor;
-    QSynedit::PSyntaxer mSyntaxer;
-    bool mValid;
+    static QVector<CppExpressionUnit> extractLine(const QSynedit::QSynEdit *editor,
+            const QSynedit::PConstSyntaxer &syntaxer, int line,
+            const QVector<CppExpressionInputToken> &tokens);
 };
 
 #endif // CPPEXPRESSIONEXTRACTOR_H

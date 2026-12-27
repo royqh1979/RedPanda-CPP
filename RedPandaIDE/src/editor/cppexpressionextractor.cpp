@@ -36,12 +36,16 @@ bool isAtom(const Token &token)
             || token.type == QSynedit::TokenType::Character) {
         return true;
     }
-    static const QSet<QString> primaryKeywords{
-        "this", "true", "false", "nullptr",
-        "const_cast", "dynamic_cast", "reinterpret_cast", "static_cast",
-        "decltype", "typeid"
-    };
-    return primaryKeywords.contains(token.text);
+    return token.text == QLatin1String("this")
+            || token.text == QLatin1String("true")
+            || token.text == QLatin1String("false")
+            || token.text == QLatin1String("nullptr")
+            || token.text == QLatin1String("const_cast")
+            || token.text == QLatin1String("dynamic_cast")
+            || token.text == QLatin1String("reinterpret_cast")
+            || token.text == QLatin1String("static_cast")
+            || token.text == QLatin1String("decltype")
+            || token.text == QLatin1String("typeid");
 }
 
 bool isElaboratedKeyword(const QString &text)
@@ -93,13 +97,30 @@ int updateGroupDepth(const QString &text, int &round, int &square, int &curly)
     return round + square + curly;
 }
 
+QSynedit::Syntaxer *scanSyntaxerFor(const QSynedit::PConstSyntaxer &syntaxer)
+{
+    if (!std::dynamic_pointer_cast<const QSynedit::CppSyntaxer>(syntaxer))
+        return nullptr;
+    static thread_local QSynedit::PSyntaxer scanner;
+    static thread_local QSynedit::PConstSyntaxer source;
+    if (source != syntaxer) {
+        scanner.reset();
+        source.reset();
+    }
+    if (!scanner) {
+        scanner = syntaxer->createInstance();
+        source = syntaxer;
+    }
+    return scanner.get();
+}
+
 QVector<Token> readLine(const QSynedit::QSynEdit *editor,
-                        const QSynedit::PSyntaxer &syntaxer, int line,
+                        QSynedit::Syntaxer *syntaxer, int line,
                         const QSynedit::CharPos &target, bool &targetRejected,
                         int &targetIndex)
 {
     QVector<Token> result;
-    editor->startParseLine(syntaxer.get(), line);
+    editor->startParseLine(syntaxer, line);
     while (!syntaxer->eol()) {
         Token token{
             syntaxer->getToken(),
@@ -129,10 +150,10 @@ class BackwardTokenStream
 {
 public:
     BackwardTokenStream(const QSynedit::QSynEdit *editor,
-                        const QSynedit::PSyntaxer &syntaxer,
-                        QVector<Token> tokens, int index, int previousLine)
-        : mEditor(editor), mSyntaxer(syntaxer), mTokens(std::move(tokens)),
-          mIndex(index), mPreviousLine(previousLine)
+                        QSynedit::Syntaxer *syntaxer,
+                        const QVector<Token> &tokens, int index, int previousLine)
+        : mEditor(editor), mSyntaxer(syntaxer), mBaseTokens(&tokens),
+          mBaseCount(tokens.size()), mIndex(index), mPreviousLine(previousLine)
     {
     }
 
@@ -140,7 +161,7 @@ public:
     {
         if (!ensureAvailable())
             return false;
-        token = mTokens[mIndex++];
+        token = tokenAt(mIndex++);
         return true;
     }
 
@@ -148,7 +169,7 @@ public:
     {
         if (!ensureAvailable())
             return false;
-        token = mTokens[mIndex];
+        token = tokenAt(mIndex);
         return true;
     }
 
@@ -158,9 +179,14 @@ public:
     }
 
 private:
+    const Token &tokenAt(int i) const
+    {
+        return i < mBaseCount ? (*mBaseTokens)[i] : mExtraTokens[i - mBaseCount];
+    }
+
     bool ensureAvailable()
     {
-        while (mIndex >= mTokens.size() && mPreviousLine >= 0) {
+        while (mIndex >= mBaseCount + mExtraTokens.size() && mPreviousLine >= 0) {
             QSynedit::CharPos noTarget{-1, -1};
             bool rejected = false;
             int targetIndex = -1;
@@ -168,14 +194,16 @@ private:
                                            rejected, targetIndex);
             --mPreviousLine;
             std::reverse(line.begin(), line.end());
-            mTokens += line;
+            mExtraTokens.append(line);
         }
-        return mIndex < mTokens.size();
+        return mIndex < mBaseCount + mExtraTokens.size();
     }
 
     const QSynedit::QSynEdit *mEditor;
-    QSynedit::PSyntaxer mSyntaxer;
-    QVector<Token> mTokens;
+    QSynedit::Syntaxer *mSyntaxer;
+    const QVector<Token> *mBaseTokens;
+    int mBaseCount;
+    QVector<Token> mExtraTokens;
     int mIndex;
     int mPreviousLine;
 };
@@ -234,8 +262,8 @@ struct ExtractionResult {
 };
 
 ExtractionResult extractTokens(const QSynedit::QSynEdit *editor,
-                               const QSynedit::PSyntaxer &syntaxer,
-                               QVector<Token> tokens, int targetIndex, int previousLine)
+                               QSynedit::Syntaxer *scanSyntaxer,
+                               const QVector<Token> &tokens, int targetIndex, int previousLine)
 {
     QVector<Token> expression;
     TemplateSuffix suffix;
@@ -249,7 +277,7 @@ ExtractionResult extractTokens(const QSynedit::QSynEdit *editor,
     bool targetIsMemberOperator = isMemberOperator(tokens[targetIndex].text);
     bool targetIsGlobalScope = targetIsMemberOperator && tokens[targetIndex].text == "::";
 
-    BackwardTokenStream stream(editor, syntaxer, std::move(tokens), targetIndex + 1, previousLine);
+    BackwardTokenStream stream(editor, scanSyntaxer, tokens, targetIndex + 1, previousLine);
     int round = 0;
     int square = 0;
     int curly = 0;
@@ -374,26 +402,17 @@ ExtractionResult extractTokens(const QSynedit::QSynEdit *editor,
 }
 }
 
-CppExpressionExtractor::CppExpressionExtractor(
-        const QSynedit::QSynEdit *editor, const QSynedit::PConstSyntaxer &syntaxer)
-    : mEditor(editor), mValid(false)
+QStringList CppExpressionExtractor::extract(
+        const QSynedit::QSynEdit *editor, const QSynedit::PConstSyntaxer &syntaxer,
+        const QSynedit::CharPos &pos)
 {
-    auto cppSyntaxer = std::dynamic_pointer_cast<const QSynedit::CppSyntaxer>(syntaxer);
-    Q_ASSERT(cppSyntaxer);
-    if (!mEditor || !cppSyntaxer)
-        return;
-    mSyntaxer = syntaxer->createInstance();
-    mValid = mSyntaxer != nullptr;
-}
-
-QStringList CppExpressionExtractor::extract(const QSynedit::CharPos &pos)
-{
-    if (!mValid || pos.ch < 0 || pos.line < 0 || pos.line >= mEditor->lineCount())
+    QSynedit::Syntaxer *scanSyntaxer = scanSyntaxerFor(syntaxer);
+    if (!editor || !scanSyntaxer || pos.ch < 0 || pos.line < 0 || pos.line >= editor->lineCount())
         return {};
     bool targetRejected = false;
     int targetIndex = -1;
-    QVector<Token> line = readLine(mEditor, mSyntaxer, pos.line, pos,
-                                   targetRejected, targetIndex);
+    QVector<Token> line = readLine(editor, scanSyntaxer, pos.line, pos,
+                                  targetRejected, targetIndex);
     if (targetRejected || targetIndex < 0)
         return {};
     if (line[targetIndex].type != QSynedit::TokenType::Identifier
@@ -402,21 +421,25 @@ QStringList CppExpressionExtractor::extract(const QSynedit::CharPos &pos)
     targetIndex = line.size() - 1 - targetIndex;
     std::reverse(line.begin(), line.end());
     ExtractionResult extracted = extractTokens(
-                mEditor, mSyntaxer, line, targetIndex, pos.line - 1);
+                editor, scanSyntaxer, line, targetIndex, pos.line - 1);
     QStringList result;
+    result.reserve(extracted.expression.size());
     for (const Token &token : extracted.expression)
         result.append(token.text);
     return result;
 }
 
 QVector<CppExpressionUnit> CppExpressionExtractor::extractLine(
+        const QSynedit::QSynEdit *editor, const QSynedit::PConstSyntaxer &syntaxer,
         int line, const QVector<CppExpressionInputToken> &input)
 {
     QVector<CppExpressionUnit> result;
-    if (!mValid || line < 0 || line >= mEditor->lineCount())
+    QSynedit::Syntaxer *scanSyntaxer = scanSyntaxerFor(syntaxer);
+    if (!editor || !scanSyntaxer || line < 0 || line >= editor->lineCount())
         return result;
 
     QVector<Token> tokens;
+    tokens.reserve(input.size());
     for (int i = 0; i < input.size(); ++i) {
         if (input[i].type != QSynedit::TokenType::Comment
                 && input[i].type != QSynedit::TokenType::Space) {
@@ -430,29 +453,25 @@ QVector<CppExpressionUnit> CppExpressionExtractor::extractLine(
             ++i;
             continue;
         }
+        const int targetInputIndex = target.inputIndex;
         ExtractionResult extracted = extractTokens(
-                    mEditor, mSyntaxer, tokens, i, line - 1);
+                    editor, scanSyntaxer, tokens, i, line - 1);
         if (extracted.expression.isEmpty()) {
             ++i;
             continue;
         }
         CppExpressionUnit unit;
-        unit.targetTokenIndex = target.inputIndex;
+        unit.targetTokenIndex = targetInputIndex;
+        unit.expression.reserve(extracted.expression.size());
+        unit.tokenTypes.reserve(extracted.expression.size());
+        unit.inputTokenIndexes.reserve(extracted.expression.size());
         for (const Token &token : extracted.expression) {
             unit.expression.append(token.text);
             unit.tokenTypes.append(token.type);
             unit.inputTokenIndexes.append(token.inputIndex);
         }
-        result.append(unit);
+        result.append(std::move(unit));
         i = qMax(i + 1, extracted.nextIndex);
     }
     return result;
-}
-
-QStringList CppExpressionExtractor::extract(
-        const QSynedit::QSynEdit *editor, const QSynedit::PConstSyntaxer &syntaxer,
-        const QSynedit::CharPos &pos)
-{
-    CppExpressionExtractor extractor(editor, syntaxer);
-    return extractor.extract(pos);
 }
