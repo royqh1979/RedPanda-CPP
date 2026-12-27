@@ -1,3 +1,4 @@
+#include <QDebug>
 #include <QElapsedTimer>
 #include <QTest>
 #include <QTemporaryDir>
@@ -107,18 +108,22 @@ void TestFileSearchEngine::test_search_file_encoding_and_errors()
     QCOMPARE(matches.at(0).lineText, QString::fromUtf8("变量"));
     QCOMPARE(engine.searchFile(directory.filePath("missing.txt"), {"x", false, true, false}, callbacks), 0);
 
-    QString gbkPath = directory.filePath("gbk.txt");
-    file.setFileName(gbkPath);
-    QVERIFY(file.open(QIODevice::WriteOnly));
     TextEncoder encoder("GBK");
-    auto gbk = encoder.encode(QString::fromUtf8("变量\n"));
-    QVERIFY(gbk.first);
-    QVERIFY(file.write(gbk.second) == gbk.second.size());
-    file.close();
-    matches.clear();
-    QCOMPARE(engine.searchFile(gbkPath, {QString::fromUtf8("变量"), false, true, false},
-                               callbacks, "GBK"), 1);
-    QCOMPARE(matches.at(0).lineText, QString::fromUtf8("变量"));
+    if (encoder.isValid()) {
+        QString gbkPath = directory.filePath("gbk.txt");
+        file.setFileName(gbkPath);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        auto gbk = encoder.encode(QString::fromUtf8("变量\n"));
+        QVERIFY(gbk.first);
+        QVERIFY(file.write(gbk.second) == gbk.second.size());
+        file.close();
+        matches.clear();
+        QCOMPARE(engine.searchFile(gbkPath, {QString::fromUtf8("变量"), false, true, false},
+                                   callbacks, "GBK"), 1);
+        QCOMPARE(matches.at(0).lineText, QString::fromUtf8("变量"));
+    } else {
+        qWarning() << "skip GBK file search check: GBK text converter is unavailable";
+    }
 
     QString binaryPath = directory.filePath("binary.txt");
     file.setFileName(binaryPath);
