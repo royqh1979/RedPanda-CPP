@@ -81,38 +81,6 @@ jobs:
           name: macOS
           path: dist/*.tar.xz
 
-  windows_legacy:
-    name: Windows NT 5.x
-    strategy:
-      fail-fast: false
-      matrix:
-        profile: [64-ucrt, 32-ucrt]
-    runs-on: windows-2022
-    defaults:
-      run:
-        shell: msys2 {0}
-
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Setup MSYS2
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: MSYS
-          update: true
-
-      - name: Build
-        run: |
-          ./packages/mingw/build-xp.sh -p ${{ matrix.profile }} --ucrt
-
-      - name: Upload
-        uses: actions/upload-artifact@v4
-        with:
-          name: Windows NT 5.x - profile=${{ matrix.profile }}
-          path: dist/*
-
   windows_msvc:
     name: Windows MSVC
     strategy:
@@ -156,7 +124,7 @@ jobs:
 
       - name: Build
         run: |
-          $VsInstallPath = "C:/Program Files/Microsoft Visual Studio/2022/Enterprise"
+          $VsInstallPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
           Import-Module "$VsInstallPath/Common7/Tools/Microsoft.VisualStudio.DevShell.dll"
           Enter-VsDevShell -Arch ${{ matrix.vs_arch }} -VsInstallPath $VsInstallPath -SkipAutomaticLocation
 
