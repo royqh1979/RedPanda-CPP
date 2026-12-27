@@ -2300,6 +2300,139 @@ void TestCppParserStandardLibrary::test_standard_library_triviality_traits()
     QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QChar(10))));
 }
 
+void TestCppParserStandardLibrary::test_standard_library_decltype_pack_and_conjunction()
+{
+    QString bitsStdcpp;
+    QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString main = tmp.filePath(QStringLiteral("main.cpp"));
+    QVERIFY(writeLines(main, {"#include <bits/stdc++.h>"}));
+    CppParser::parseFileBlocking(mParser, main, "");
+    PStatement scope = mParser->findScopeStatement(main, 1);
+    CppTypeResolver resolver(mParser->statementList(), nullptr,
+                             {CppCompilerType::GCC, CppVersion::Cpp17});
+    PStatement stdScope = resolver.findDeclaration("std", {}, false);
+    QVERIFY(stdScope);
+
+    const struct {
+        const char *typeText;
+        const char *expectedText;
+    } typeCases[] = {
+        {"decltype(__detail::__and_fn<std::true_type, std::true_type>(0))", "std::integral_constant<bool,true>"},
+        {"decltype(__detail::__and_fn<std::true_type, std::false_type>(0))", "std::integral_constant<bool,false>"},
+        {"decltype(__detail::__and_fn<std::false_type, std::true_type>(0))", "std::integral_constant<bool,false>"},
+        {"decltype(__detail::__and_fn<>(0))", "std::integral_constant<bool,true>"}
+    };
+    for (const auto &tc : typeCases) {
+        CppTypeResolver::EvaluationContext ev;
+        TypeInfo t = resolver.resolveType(resolver.parseTypeText(QString::fromUtf8(tc.typeText), ev),
+                                          {}, stdScope, ev);
+        QVERIFY2(t.toString() == tc.expectedText,
+                 qPrintable(QString(tc.typeText) + " -> " + t.toString()));
+    }
+
+    const struct {
+        const char *expression;
+        const char *expected;
+    } valueCases[] = {
+        {"std::__and_v<std::true_type, std::true_type>", "true"},
+        {"std::__and_v<std::true_type, std::false_type>", "false"},
+        {"std::__and_v<std::false_type, std::true_type>", "false"},
+        {"std::is_copy_assignable_v<int>", "true"},
+        {"std::is_copy_assignable<int>::value", "true"},
+        {"__is_assignable(int&, int)", "true"},
+        {"__is_assignable(int, int)", "false"},
+        {"__is_assignable(int&, double)", "true"},
+        {"__is_assignable(const int&, int)", "false"},
+        {"__is_trivially_copyable(std::optional<int>)", "true"},
+        {"__is_trivially_constructible(std::optional<int>, std::optional<int>)", "true"},
+        {"__is_trivially_assignable(std::optional<int>, std::optional<int>)", "true"},
+        {"std::is_trivially_copyable<std::optional<int>>::value", "true"},
+        {"std::is_trivially_copyable<std::pair<int,int>>::value", "false"}
+    };
+    for (const auto &vc : valueCases) {
+        CppTypeResolver::EvaluationContext ev;
+        const QString actual = resolver.evaluateConstantValue(QString::fromUtf8(vc.expression),
+                                                              {}, scope, ev);
+        QVERIFY2(actual == vc.expected,
+                 qPrintable(QString(vc.expression) + " -> " + actual + " expected " + vc.expected));
+    }
+}
+
+void TestCppParserStandardLibrary::test_standard_library_triviality_specializations()
+{
+    QString bitsStdcpp;
+    QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString main = tmp.filePath(QStringLiteral("main.cpp"));
+    QVERIFY(writeLines(main, {
+        "#include <bits/stdc++.h>",
+        "using namespace std;",
+        "struct NonTrivDtor { ~NonTrivDtor() {} int x; };",
+        "struct DelCopyA { DelCopyA& operator=(const DelCopyA&) = delete; DelCopyA() = default; };",
+        "struct UserAssign { UserAssign& operator=(const UserAssign&) { return *this; } UserAssign() = default; };"
+    }));
+    CppParser::parseFileBlocking(mParser, main, "");
+    PStatement scope = mParser->findScopeStatement(main, 1);
+    CppTypeResolver resolver(mParser->statementList(), nullptr,
+                             {CppCompilerType::GCC, CppVersion::Cpp17});
+    PStatement stdScope = resolver.findDeclaration("std", {}, false);
+    QVERIFY(stdScope);
+
+    const struct {
+        const char *expression;
+        const char *expected;
+    } cases[] = {
+        {"__is_trivially_copyable(std::optional<int>)", "true"},
+        {"__is_trivially_copyable(std::optional<DelCopyA>)", "false"},
+        {"__is_trivially_copyable(std::optional<UserAssign>)", "false"},
+        {"__is_trivially_constructible(std::optional<DelCopyA>, const std::optional<DelCopyA>&)", "true"},
+        {"__is_trivially_constructible(std::optional<DelCopyA>, std::optional<DelCopyA>)", "true"},
+        {"__is_trivially_constructible(std::optional<UserAssign>, std::optional<UserAssign>)", "true"},
+        {"__is_trivially_assignable(std::optional<NonTrivDtor>&, std::optional<NonTrivDtor>)", "false"},
+        {"__is_trivially_assignable(std::optional<UserAssign>&, const std::optional<UserAssign>&)", "false"},
+        {"std::is_trivially_destructible<std::optional<int>>::value", "true"},
+        {"std::is_trivially_destructible<std::optional<DelCopyA>>::value", "true"},
+        {"std::is_trivially_destructible<std::pair<int,int>>::value", "true"},
+        {"std::is_trivially_copyable<std::pair<int,int>>::value", "false"},
+        {"std::is_trivially_copy_constructible<std::optional<DelCopyA>>::value", "true"},
+        {"std::is_trivially_copy_assignable<std::optional<UserAssign>>::value", "false"},
+        {"std::is_trivially_copy_assignable<std::optional<DelCopyA>>::value", "false"},
+        // Complex std::variant meta-programming is currently incomplete; return Unknown
+        // rather than falling back to an unverified AST member value.
+        {"__is_trivially_copyable(std::variant<int,double>)", ""},
+        {"std::is_trivially_copyable<std::variant<int,double>>::value", ""}
+    };
+    QStringList failures;
+    for (const auto &c : cases) {
+        CppTypeResolver::EvaluationContext ev;
+        const QString actual = resolver.evaluateConstantValue(QString::fromUtf8(c.expression),
+                                                              {}, scope, ev);
+        if (actual != c.expected)
+            failures.append(QString(c.expression) + " -> '" + actual
+                            + "' expected '" + c.expected + "'");
+    }
+    for (const char *memberExpr : {
+             "__detail::__variant::_Traits<int,double>::_S_copy_ctor",
+             "__detail::__variant::_Traits<int,double>::_S_copy_assign"
+         }) {
+        CppTypeResolver::EvaluationContext ev;
+        if (resolver.evaluateConstantValue(QString::fromUtf8(memberExpr), {}, stdScope, ev) != "true")
+            failures.append(QString::fromUtf8(memberExpr));
+    }
+    for (const char *boolExpr : {
+         "is_copy_constructible_v<UserAssign>",
+         "__and_v<is_copy_constructible<UserAssign>, is_copy_assignable<UserAssign>>"
+         }) {
+        CppTypeResolver::EvaluationContext ev;
+        if (resolver.evaluateConstantValue(QString::fromUtf8(boolExpr), {}, stdScope, ev) != "true")
+            failures.append(QString::fromUtf8(boolExpr));
+    }
+    QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QChar('\n'))));
+}
+
 void TestCppParserStandardLibrary::test_standard_library_extension_token_audit()
 {
     QString outputPath = qEnvironmentVariable("REDPANDA_PARSER_EXTENSION_AUDIT");

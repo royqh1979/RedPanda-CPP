@@ -67,7 +67,7 @@ internalParse 在声明分析前统一收集预处理输出中的 `#define`，�
 
 声明说明符由独立的 DeclSpecifierInfo 记录。`static`、`extern`、`register`、`thread_local`、`mutable` 等存储类别使用 bit flags。Statement 持久保留必要的声明 flags，`type()` 在生成兼容文本时将其与 TypeInfo 组合；static 继续映射 StatementProperty::Static，extern 继续影响声明/定义判定，register 等即使不参与补全语义也不能在兼容输出中丢失。
 
-特殊成员与抽象/默认构造相关元数据：特殊函数是否 `= default`/`= delete`/普通声明或定义由 `Statement::definitionKind`（`Defaulted`/`Deleted`/`None`）记录；虚函数/覆写分别看 `StatementProperty::Virtual`/`Override`；纯虚 `= 0` 由 `parseInitDeclaratorList` 在 `DeclaratorInfo::pureVirtual` 记录并映射为 `StatementProperty::PureVirtual`（不再与 `0` 初始化混同）；类内非静态数据成员的默认成员初始化（`= ...` 或 `{...}`）映射为 `StatementProperty::HasDefaultInitializer`（不依赖只给 const/constexpr 变量写的 `Statement::value`）。隐式特殊成员不合成进 `Statement::children`，需要其存在性/平凡性的求值方须按 C++ 规则结合显式声明与成员/基类推导；构造函数模板通过 `Statement::templateParameters` 非空识别，不与非模板拷贝/移动构造混淆。
+特殊成员与抽象/默认构造相关元数据：特殊函数是否 `= default`/`= delete`/普通声明或定义由 `Statement::definitionKind`（`Defaulted`/`Deleted`/`None`）记录；虚函数/覆写分别看 `StatementProperty::Virtual`/`Override`；纯虚 `= 0` 由 `parseInitDeclaratorList` 在 `DeclaratorInfo::pureVirtual` 记录并映射为 `StatementProperty::PureVirtual`（不再与 `0` 初始化混同）；类内非静态数据成员的默认成员初始化（`= ...` 或 `{...}`）映射为 `StatementProperty::HasDefaultInitializer`（不依赖只给 const/constexpr 变量写的 `Statement::value`）。隐式特殊成员不合成进 `Statement::children`，需要其存在性/平凡性的求值方须按 C++ 规则结合显式声明与成员/基类推导；构造函数模板通过 `Statement::templateParameters` 非空识别，不与非模板拷贝/移动构造混淆。`mergeDeclaration` 合并前向声明与后续声明时，若某模板参数 `name` 为空（如源码注释掉参数名的写法）会用另一侧非空参数名回填，避免多个无名参数在 `QHash` 绑定中以空键互相覆盖；源码本身合法无名参数（无定义带名回填时）仍保留空名，由实例化位置实参顺序处理。
 
 初始化表达式、auto 类型推导、Statement 创建及声明/定义合并不属于 DeclaratorInfo 或 DeclSpecifierInfo，由 `parseDeclaration()` 在 declarator 完成后处理。auto 变量声明保存 initializerText 供常量值和展示，同时保存原 Token 流中的 end-exclusive `initializerTokens` 范围供 Builder 直接求值；range-for 同样保存 `rangeExpressionTokens`。默认参数保存 `defaultArgumentText` 供有限调用筛选。非 auto 初始化和被丢弃的括号表达式只跳过 token，不拼接临时文本。TokenCursor::currentText 返回只读引用，避免声明解析中大量无意义的 QString 引用计数操作。`for`/`if`/`catch` 等条件或初始化头中丢弃返回值的区间扫描统一走 `skipUntil`：遇 `FileBoundary` 或非分隔符 `}` 即停（参照 GCC 非嵌套 `}`/`EOF` 停止的错误恢复跳过），括号组用 `skipBalanced` 按 `matchingBracketIndex` 直接跳过，不逐 token 拼接字符串；range-for 范围表达式只记录 `rangeExpressionTokens` 区间并直接 `skipUntil`，不拼接下游不读取的字符串；仅枚举值原文使用的 `readUntil` 同样受 `FileBoundary` 和非分隔符 `}` 边界约束，防止残缺头找不到结束符时横扫整个 Session token 向量。
 
@@ -242,7 +242,7 @@ Resolver 接口按“返回什么、执行什么动作”区分：
 - `memberStatement()` 只查找成员声明；`memberType()` 进一步求成员类型；`memberAccess()` 返回完整成员访问结果，但不进行调用重载决议。
 - `invokeMember()` 处理带实参的成员调用并执行候选匹配；`invokeFunction()` 处理普通函数及显式模板实参。`invokeResult()` 用于不需要候选匹配的已知成员运算符等路径，只求直接找到的可调用成员的返回类型；需要参数匹配的调用不得用它替代 `invokeMember()`。
 - `findMemberDeclaration()` 对未绑定 Statement 做成员声明及基类查找；面向 ClassInstance 的 `findMember()` 则在已绑定类环境中查找成员并保留其 owner。二者不得仅因最终都返回成员而混用。
-- `classInstanceFromResolvedType()` 接收已解析类型，只负责建立类绑定并选择偏特化；`selectSpecialization()` 只负责候选匹配。`resolveSegments()` 按限定名的有序分段推进声明、别名和类实例，不再存在一个仅转发它的 `classInstance()` 接口。
+- `classInstanceFromResolvedType()` 接收已解析类型，只负责建立类绑定并选择偏特化；`selectSpecialization()` 只负责候选匹配（支持尾部参数包模式匹配与无名模板参数按位置回取实参）。`resolveSegments()` 按限定名的有序分段推进声明、别名和类实例，不再存在一个仅转发它的 `classInstance()` 接口。
 - TemplateBindingFrame 表示一层词法模板绑定环境，而非调用栈帧。`parent` 连接外层模板环境；namespace 中的声明不得捕获调用方绑定。`declarationBindings()` 建立这一环境，默认实参求值属于绑定过程，不属于名称查找。
 
 配套设计点：

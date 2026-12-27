@@ -52,6 +52,8 @@ private slots:
     void test_aino_replay_and_lambda_navigation();
     void test_standard_library_gcc_type_builtin_traits();
     void test_standard_library_triviality_traits();
+    void test_standard_library_decltype_pack_and_conjunction();
+    void test_standard_library_triviality_specializations();
     void test_standard_library_extension_token_audit();
 };
 #endif

@@ -1837,6 +1837,198 @@ void TestCppTypeResolver::test_type_resolver_gcc_value_builtins()
     }
 }
 
+void TestCppTypeResolver::test_type_resolver_assignable_and_unnamed_templates()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "struct UserAssign { UserAssign& operator=(const UserAssign&) { return *this; } UserAssign() = default; };\n"
+                "struct DelCopyA { DelCopyA& operator=(const DelCopyA&) = delete; DelCopyA() = default; };\n"
+                "template<typename T, typename U> struct is_assignable {};\n"
+                "template<typename T> struct is_copy_assignable {};\n"
+                "template<typename T, bool, bool> struct UnnamedParams {};\n"
+                "template<typename T, bool, bool> struct MergedParams;\n"
+                "template<typename T, bool A, bool B> struct MergedParams { using type = T; };\n",
+                declarations));
+    StatementModel model;
+    CppStatementBuilder builder(model, mTokenizer);
+    StatementBuildContext context;
+    context.fileName = "/tmp/assignable_and_unnamed.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+    CppTypeResolver gccResolver(model, nullptr, {CppCompilerType::GCC, CppVersion::Cpp17});
+
+    const struct {
+        const char *expression;
+        const char *expected;
+    } cases[] = {
+        {"__is_assignable(int&, int)", "true"},
+        {"__is_assignable(int, int)", "false"},
+        {"__is_assignable(int&, double)", "true"},
+        {"__is_assignable(const int&, int)", "false"},
+        {"__is_assignable(int*, const int*)", "false"},
+        {"__is_assignable(const int*&, int*)", "true"},
+        {"__is_assignable(UserAssign&, const UserAssign&)", "true"},
+        {"__is_assignable(DelCopyA&, const DelCopyA&)", "false"},
+        {"bool(1)", "true"},
+        {"bool(0)", "false"}
+    };
+    for (size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); ++i) {
+        CppTypeResolver::EvaluationContext evaluation;
+        const QString actual = gccResolver.evaluateConstantValue(
+                    QString::fromUtf8(cases[i].expression), {}, {}, evaluation);
+        QVERIFY2(actual == cases[i].expected,
+                 qPrintable(QString(cases[i].expression) + " -> " + actual));
+    }
+
+    // Standard traits is_assignable / is_copy_assignable
+    for (const auto &p : QList<QPair<QString, QString>>{
+             {"is_assignable<int&, double>::value", "true"},
+             {"is_assignable<int, int>::value", "false"},
+             {"is_copy_assignable<DelCopyA>::value", "false"},
+             {"is_copy_assignable<int>::value", "true"}}) {
+        CppTypeResolver::EvaluationContext evaluation;
+        QCOMPARE(gccResolver.evaluateConstantValue(p.first, {}, {}, evaluation), p.second);
+    }
+
+    // Unnamed template parameters instantiate without name collisions
+    DeclarationInfo unnamedDecl;
+    QVERIFY(parseDeclarationText("UnnamedParams<int, true, false> u;", unnamedDecl));
+    TypeInfo unnamedResolved = gccResolver.resolve(unnamedDecl.specifiers.type);
+    QCOMPARE(unnamedResolved.templateArguments.size(), 3);
+    QCOMPARE(unnamedResolved.templateArguments.at(1).toString(), QString("true"));
+    QCOMPARE(unnamedResolved.templateArguments.at(2).toString(), QString("false"));
+
+    // Forward declaration with commented-out names merged with named definition gets backfilled names
+    PStatement mergedDecl = gccResolver.findStatement("MergedParams");
+    QVERIFY(mergedDecl);
+    auto normal = std::dynamic_pointer_cast<Statement>(mergedDecl);
+    QVERIFY(normal && normal->templateParameters.size() == 3);
+    QCOMPARE(normal->templateParameters[1].name, QString("A"));
+    QCOMPARE(normal->templateParameters[2].name, QString("B"));
+
+    // Explicit function template pack arguments bind into parameterPacks
+    QVector<DeclarationInfo> fnDecls;
+    QVERIFY(parseSyntaxText("template<typename... Ts> int packFn(int x);\n", fnDecls));
+    for (const DeclarationInfo &d : fnDecls)
+        builder.build(d, context);
+    PStatement packFn = gccResolver.findStatement("packFn");
+    QVERIFY(packFn);
+    CppTypeResolver::EvaluationContext callEv;
+    TypeInfo argInt = gccResolver.parseTypeText("int", callEv);
+    QVector<TemplateArgument> expl{TemplateArgument::fromType(argInt), TemplateArgument::fromType(argInt)};
+    ClassInstance outInst;
+    CallResolution invoc;
+    TypeInfo fnRet = gccResolver.invokeFunction(packFn, {argInt}, expl, &callEv, &outInst, nullptr, &invoc);
+    QVERIFY2(!fnRet.qualifiedName.isEmpty(), qPrintable("packFn ret: " + fnRet.toString()));
+    QVERIFY(invoc.bindings);
+    auto packIt = invoc.bindings->parameterPacks.constFind("Ts");
+    QVERIFY(packIt != invoc.bindings->parameterPacks.constEnd());
+    QCOMPARE(packIt.value().size(), 2);
+}
+
+void TestCppTypeResolver::test_type_resolver_template_pack_pattern_expansion()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "template<bool V> struct BoolTag { static constexpr bool value = V; };\n"
+                "template<bool C, typename T = void> struct EnIf {};\n"
+                "template<typename T> struct EnIf<true, T> { using type = T; };\n"
+                "template<bool C, typename T = void> using EnIfT = typename EnIf<C, T>::type;\n"
+                "template<typename T, typename...> using FirstType = T;\n"
+                "template<typename... Bs> using PackFirst = FirstType<BoolTag<true>, EnIfT<Bs::value, void>...>;\n"
+                "template<typename... Bs> struct AndBase : FirstType<BoolTag<true>, EnIfT<Bs::value, void>...> {};\n",
+                declarations));
+    StatementModel model;
+    CppStatementBuilder builder(model, mTokenizer);
+    StatementBuildContext context;
+    context.fileName = "/tmp/pack_pattern.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+    CppTypeResolver resolver(model, nullptr, {CppCompilerType::GCC, CppVersion::Cpp17});
+
+    CppTypeResolver::EvaluationContext ev1;
+    TypeInfo okType = resolver.resolveType(
+                resolver.parseTypeText("PackFirst<BoolTag<true>, BoolTag<true>>", ev1), {}, {}, ev1);
+    QCOMPARE(okType.toString(), QString("BoolTag<true>"));
+
+    // Second pack element fails enable_if -> alias substitution must fail (empty result).
+    CppTypeResolver::EvaluationContext ev2;
+    TypeInfo failType = resolver.resolveType(
+                resolver.parseTypeText("PackFirst<BoolTag<true>, BoolTag<false>>", ev2), {}, {}, ev2);
+    QVERIFY2(failType.qualifiedName.isEmpty(), qPrintable(failType.toString()));
+
+    // Base-class pattern substitution with decltype expression is exercised in stdlib tests;
+    // Also check class template base with complex pack pattern directly:
+    CppTypeResolver::EvaluationContext ev3;
+    TypeInfo okBase = resolver.resolveType(
+                resolver.parseTypeText("AndBase<BoolTag<true>, BoolTag<true>>", ev3), {}, {}, ev3);
+    QCOMPARE(okBase.qualifiedName, QString("AndBase"));
+
+    CppTypeResolver::EvaluationContext evEmpty;
+    TypeInfo emptyPackType = resolver.resolveType(
+                resolver.parseTypeText("PackFirst<>", evEmpty), {}, {}, evEmpty);
+    QCOMPARE(emptyPackType.toString(), QString("BoolTag<true>"));
+
+    CppTypeResolver::EvaluationContext ev4;
+    TypeInfo dtPat = resolver.parseTypeText("decltype(f<_Bn...>(0))", ev4);
+    TemplateBindings dtBindings;
+    QHash<QString, QVector<TemplateArgument>> dtPacks;
+    TypeInfo t1 = resolver.parseTypeText("Foo", ev4);
+    TypeInfo t2 = resolver.parseTypeText("Bar", ev4);
+    dtPacks.insert("_Bn", {TemplateArgument::fromType(t1), TemplateArgument::fromType(t2)});
+    TypeInfo dtSub = resolver.substituteTypePattern(dtPat, dtBindings, dtPacks, ev4);
+    QVERIFY(!dtSub.qualifiedName.contains("_Bn"));
+    QVERIFY(dtSub.qualifiedName.contains("Foo") && dtSub.qualifiedName.contains("Bar"));
+
+    TemplateBindings wrapBindings;
+    wrapBindings.insert("_Tp", TemplateArgument::fromType(t1));
+    TypeInfo wrapPat = resolver.parseTypeText("PackPair<_Tp, _Tp>", ev4);
+    TypeInfo wrapSub = resolver.substituteTypePattern(wrapPat, wrapBindings, {}, ev4);
+    QVERIFY(!wrapSub.qualifiedNameText.contains("_Tp"));
+    for (const auto &arg : wrapSub.templateArguments) {
+        QVERIFY(arg.type && !arg.constantExpression.contains("_Tp"));
+    }
+
+    QVector<DeclarationInfo> partDecls;
+    QVERIFY(parseSyntaxText(
+                "template<typename T, typename... Ts> struct Layer { static constexpr int kind = 0; };\n"
+                "template<typename... Ts> struct Layer<int, Ts...> { static constexpr int kind = 1; };\n",
+                partDecls));
+    for (const DeclarationInfo &d : partDecls)
+        builder.build(d, context);
+
+    CppTypeResolver::EvaluationContext psEv;
+    TypeInfo partMatch = resolver.resolveType(
+                resolver.parseTypeText("Layer<int, double, char>", psEv), {}, {}, psEv);
+    QVERIFY(partMatch.declaration.lock());
+    QCOMPARE(std::dynamic_pointer_cast<Statement>(partMatch.declaration.lock())->templateKind,
+             TemplateDeclarationKind::PartialSpecialization);
+    TypeInfo partEmptyPack = resolver.resolveType(
+                resolver.parseTypeText("Layer<int>", psEv), {}, {}, psEv);
+    QVERIFY(partEmptyPack.declaration.lock());
+    QCOMPARE(std::dynamic_pointer_cast<Statement>(partEmptyPack.declaration.lock())->templateKind,
+             TemplateDeclarationKind::PartialSpecialization);
+    TypeInfo primMatch = resolver.resolveType(
+                resolver.parseTypeText("Layer<double, int>", psEv), {}, {}, psEv);
+    QVERIFY(primMatch.declaration.lock());
+    QCOMPARE(std::dynamic_pointer_cast<Statement>(primMatch.declaration.lock())->templateKind,
+             TemplateDeclarationKind::Primary);
+
+    QVector<DeclarationInfo> outerDecls;
+    QVERIFY(parseSyntaxText(
+                "template<typename... Ts> struct Outer { struct member { }; };\n", outerDecls));
+    for (const DeclarationInfo &d : outerDecls)
+        builder.build(d, context);
+    CppTypeResolver::EvaluationContext msEv;
+    TypeInfo msPat = resolver.parseTypeText("Outer<_Ts...>::member", msEv);
+    TypeInfo el1 = resolver.parseTypeText("Foo", msEv);
+    TypeInfo el2 = resolver.parseTypeText("Bar", msEv);
+    QHash<QString, QVector<TemplateArgument>> msPacks;
+    msPacks.insert("_Ts", {TemplateArgument::fromType(el1), TemplateArgument::fromType(el2)});
+    TypeInfo msSub = resolver.substituteTypePattern(msPat, {}, msPacks, msEv);
+    QCOMPARE(msSub.toString(), QString("Outer<Foo,Bar>::member"));
+}
+
 void TestCppTypeResolver::test_type_resolver_triviality_builtins()
 {
     QVector<DeclarationInfo> declarations;
@@ -1870,6 +2062,7 @@ void TestCppTypeResolver::test_type_resolver_triviality_builtins()
                 "struct Agg { int a[3]; };\n"
                 "struct DelMove { DelMove(DelMove&&) = delete; DelMove() = default; };\n"
                 "struct DelMoveA { DelMoveA& operator=(DelMoveA&&) = delete; DelMoveA() = default; };\n"
+                "struct UserAssign { UserAssign& operator=(const UserAssign&) { return *this; } UserAssign() = default; };\n"
                 "struct DefaultedMove { DefaultedMove() = default; DefaultedMove(DefaultedMove&&) = default; };\n",
                 declarations));
     StatementModel model;
@@ -1996,7 +2189,11 @@ void TestCppTypeResolver::test_type_resolver_triviality_builtins()
         {"__is_trivially_assignable(Triv, HasStr)", false},
         {"__is_trivially_assignable(Agg, int)", false},
         {"__is_trivially_assignable(DelMove, DelMove)", false},
-        {"__is_trivially_assignable(UserAssign&, const UserAssign&)", false}
+        {"__is_trivially_assignable(UserAssign&, const UserAssign&)", false},
+        {"__has_trivial_destructor(DeletedDtor)", true},
+        {"__has_trivial_destructor(NonTrivDtor)", false},
+        {"__has_trivial_destructor(int)", true},
+        {"__has_trivial_destructor(void)", false}
     };
     QStringList failures;
     for (const auto &test : cases) {

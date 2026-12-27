@@ -564,7 +564,12 @@ PStatement CppStatementBuilder::mergeDeclaration(const PStatement &candidate,
             candidateNames.insert(oldCandName, newName);
     }
     for (int i = 0; i < count; ++i) {
-
+        if (merged[i].name.isEmpty()) {
+            if (!existingStatement->templateParameters[i].name.isEmpty())
+                merged[i].name = existingStatement->templateParameters[i].name;
+            else
+                merged[i].name = candidateStatement->templateParameters[i].name;
+        }
         QString previousDefault;
         if (i < existingStatement->inheritedDefaultArgumentTexts.count()
                 && !existingStatement->inheritedDefaultArgumentTexts[i].isEmpty()) {

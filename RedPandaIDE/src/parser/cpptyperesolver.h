@@ -431,9 +431,15 @@ private:
         bool hasVirtualBase = false;
     };
     bool isTrivialityScalarType(const TypeInfo &type, const PStatement &context) const;
+    bool isTrivialitySelfType(const TypeInfo &paramType, const PStatement &clsDecl) const;
     PStatement trivialityClassDeclaration(const TypeInfo &type, const PStatement &context,
                                           const PTemplateBindingFrame &outerBindings,
                                           PTemplateBindingFrame &classBindings,
+                                          EvaluationContext &evaluation,
+                                          TypeInfo *resolvedType = nullptr) const;
+    TypeInfo resolveTrivialityMemberParam(const TypeInfo &rawParam, const TypeInfo &selfType,
+                                          const PStatement &clsDecl,
+                                          const PTemplateBindingFrame &classBindings,
                                           EvaluationContext &evaluation) const;
     bool fillTrivialityClassParts(const PStatement &clsDecl, const PTemplateBindingFrame &classBindings,
                                   const PStatement &context, EvaluationContext &evaluation,
@@ -484,6 +490,10 @@ private:
                                       const PStatement &context,
                                       const PTemplateBindingFrame &bindings,
                                       EvaluationContext &evaluation) const;
+    bool isAssignableType(const TypeInfo &to, const TypeInfo &from,
+                         const PStatement &context,
+                         const PTemplateBindingFrame &bindings,
+                         EvaluationContext &evaluation) const;
     bool isTriviallyAssignableType(const TypeInfo &to, const TypeInfo &from,
                                    const PStatement &context,
                                    const PTemplateBindingFrame &bindings,

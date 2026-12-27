@@ -454,6 +454,7 @@ const QSet<QString> &constantTraitsForCompiler(CppCompilerType compilerType)
         "is_trivially_default_constructible", "is_trivially_copy_constructible",
         "is_trivially_move_constructible", "is_trivially_assignable",
         "is_trivially_copy_assignable", "is_trivially_move_assignable", "is_trivially_copyable",
+        "is_assignable", "is_copy_assignable", "is_move_assignable",
         "__is_nothrow_invocable", "is_nothrow_invocable", "__and_", "__or_", "__not_",
         "__is_fast_hash", "__all"
     };
@@ -1419,17 +1420,6 @@ ConstraintSatisfaction CppTypeResolver::evaluateConstructible(
         if (candidate && candidate->kind == StatementKind::Constructor)
             constructors.append(candidate);
     }
-    if (constructors.isEmpty()) {
-        if (arguments.isEmpty())
-            return ConstraintSatisfaction::Satisfied;
-        if (arguments.count() == 1) {
-            TypeInfo resolvedTarget;
-            return compatibleArgument(target, arguments.first(), bindings, context, evaluation,
-                                      resolvedTarget)
-                    ? ConstraintSatisfaction::Satisfied : ConstraintSatisfaction::Unsatisfied;
-        }
-        return ConstraintSatisfaction::Unsatisfied;
-    }
     for (const PStatement &constructor : constructors) {
         EvaluationContext candidateEvaluation = evaluation;
         candidateEvaluation.operationCount = 0;
@@ -1439,6 +1429,33 @@ ConstraintSatisfaction CppTypeResolver::evaluateConstructible(
         candidateEvaluation.resolvingConstraints.clear();
         if (matchFunctionCandidate(constructor, arguments, {}, candidateEvaluation, {}, nullptr,
                                    false))
+            return ConstraintSatisfaction::Satisfied;
+    }
+    if (arguments.count() != 1)
+        return constructors.isEmpty() && arguments.isEmpty()
+                ? ConstraintSatisfaction::Satisfied : ConstraintSatisfaction::Unsatisfied;
+
+    bool hasUserCopyCtor = false;
+    bool hasUserMoveCtor = false;
+    for (const PStatement &c : std::dynamic_pointer_cast<Statement>(declaration)->children) {
+        auto cn = std::dynamic_pointer_cast<Statement>(c);
+        if (!cn || c->kind != StatementKind::Constructor || !cn->templateParameters.isEmpty()
+                || cn->parameters.isEmpty() || !cn->parameters.first().type)
+            continue;
+        TypeInfo pt = resolveType(*cn->parameters.first().type, bindings,
+                                  declaration->parentScope.lock(), evaluation);
+        if (!isTrivialitySelfType(pt, declaration) || pt.derivations.isEmpty())
+            continue;
+        const TypeDerivationKind refKind = pt.derivations.first().kind;
+        if (refKind == TypeDerivationKind::RvalueReference)
+            hasUserMoveCtor = true;
+        else if (refKind == TypeDerivationKind::LvalueReference)
+            hasUserCopyCtor = true;
+    }
+    if (!hasUserCopyCtor && !hasUserMoveCtor) {
+        TypeInfo resolvedTarget;
+        if (compatibleArgument(target, arguments.first(), bindings, context, evaluation,
+                               resolvedTarget))
             return ConstraintSatisfaction::Satisfied;
     }
     return ConstraintSatisfaction::Unsatisfied;
@@ -1764,12 +1781,38 @@ PTemplateBindingFrame CppTypeResolver::matchFunctionCandidate(
     if (functionParameterCount < 0 || functionParameterCount > totalParameterCount)
         functionParameterCount = totalParameterCount;
     int firstFunctionParameter = totalParameterCount - functionParameterCount;
-    if (explicitArguments.count() > functionParameterCount)
-        return {};
-    int explicitCount = explicitArguments.count();
-    for (int i = 0; i < explicitCount; ++i) {
-        const TemplateParameterInfo &parameter = normal->templateParameters[firstFunctionParameter + i];
-        const TemplateArgument &argument = explicitArguments[i];
+    int nextParameterIndex = firstFunctionParameter;
+    int explicitArgIndex = 0;
+    for (int i = firstFunctionParameter; i < totalParameterCount
+             && explicitArgIndex < explicitArguments.count(); ++i) {
+        const TemplateParameterInfo &parameter = normal->templateParameters[i];
+        if (parameter.parameterPack) {
+            QVector<TemplateArgument> pack;
+            while (explicitArgIndex < explicitArguments.count()) {
+                const TemplateArgument &argument = explicitArguments[explicitArgIndex++];
+                if (parameter.kind == TemplateParameterKind::Type) {
+                    if (argument.kind != TemplateArgumentKind::Type || !argument.type)
+                        return {};
+                    TypeInfo actual = resolveType(*argument.type, frame, function->parentScope.lock(),
+                                                  evaluation);
+                    if (actual.qualifiedName.isEmpty())
+                        return {};
+                    pack.append(TemplateArgument::fromType(actual));
+                } else {
+                    QString constant = argument.constantExpression;
+                    if (constant.isEmpty() && argument.type)
+                        constant = argument.type->qualifiedNameText;
+                    QString value = evaluateConstantValue(constant, frame, function->parentScope.lock(),
+                                                          evaluation);
+                    pack.append(TemplateArgument::fromConstant(value.isEmpty() ? constant : value));
+                }
+            }
+            ++frame->revision;
+            frame->parameterPacks.insert(parameter.name, pack);
+            nextParameterIndex = i + 1;
+            continue;
+        }
+        const TemplateArgument &argument = explicitArguments[explicitArgIndex++];
         if (parameter.kind == TemplateParameterKind::Type) {
             if (argument.kind != TemplateArgumentKind::Type || !argument.type)
                 return {};
@@ -1789,7 +1832,10 @@ PTemplateBindingFrame CppTypeResolver::matchFunctionCandidate(
             frame->values.insert(parameter.name, TemplateArgument::fromConstant(
                     value.isEmpty() ? constant : value));
         }
+        nextParameterIndex = i + 1;
     }
+    if (explicitArgIndex < explicitArguments.count())
+        return {};
 
     int count = qMin(normal->parameters.count(), arguments.count());
     for (int i = count - 1; i >= 0; --i) {
@@ -1802,7 +1848,7 @@ PTemplateBindingFrame CppTypeResolver::matchFunctionCandidate(
             ++frame->revision;
         }
     }
-    for (int i = firstFunctionParameter + explicitCount; i < totalParameterCount; ++i) {
+    for (int i = nextParameterIndex; i < totalParameterCount; ++i) {
         const TemplateParameterInfo &parameter = normal->templateParameters[i];
         if (frame->values.contains(parameter.name))
             continue;
@@ -1878,6 +1924,13 @@ PTemplateBindingFrame CppTypeResolver::matchFunctionCandidate(
             }
         }
         *matchScore = score;
+    }
+    for (int i = 0; i < normal->templateParameters.count(); ++i) {
+        const TemplateParameterInfo &parameter = normal->templateParameters[i];
+        if (parameter.parameterPack && !frame->parameterPacks.contains(parameter.name)) {
+            ++frame->revision;
+            frame->parameterPacks.insert(parameter.name, QVector<TemplateArgument>());
+        }
     }
     return frame;
 }
@@ -2355,6 +2408,76 @@ TypeInfo CppTypeResolver::resolveType(const TypeInfo &type,
     return resolveTypeInstance(type, bindings, context, evaluation).type;
 }
 
+namespace {
+
+QString joinExpressionTokens(const QStringList &parts)
+{
+    QString result;
+    for (const QString &part : parts) {
+        if (part.isEmpty())
+            continue;
+        if (!result.isEmpty()) {
+            const QChar last = result.back();
+            const QChar first = part.front();
+            const auto isIdChar = [](QChar c) {
+                return (c >= QLatin1Char('a') && c <= QLatin1Char('z'))
+                        || (c >= QLatin1Char('A') && c <= QLatin1Char('Z'))
+                        || (c >= QLatin1Char('0') && c <= QLatin1Char('9')) || c == QLatin1Char('_');
+            };
+            if ((isIdChar(last) && isIdChar(first))
+                    || ((last == QLatin1Char('<') || last == QLatin1Char('>')) && last == first))
+                result += QLatin1Char(' ');
+        }
+        result += part;
+    }
+    return result;
+}
+
+QString substituteDecltypeInner(const QString &inner, const TemplateBindings &bindings,
+                                const QHash<QString, QVector<TemplateArgument>> &packs)
+{
+    CppTokenizer tokenizer;
+    tokenizer.tokenize({inner});
+    QStringList outTokens;
+    for (int ti = 0; ti < tokenizer.tokenCount(); ++ti) {
+        const auto &tok = tokenizer.tokens().at(ti);
+        const bool plainIdent = tok.kind == CppTokenizer::TokenKind::Identifier
+                && (ti == 0 || (tokenizer.tokens().at(ti - 1).text != QLatin1String("::")
+                                && tokenizer.tokens().at(ti - 1).text != QLatin1String(".")
+                                && tokenizer.tokens().at(ti - 1).text != QLatin1String("->")));
+        if (plainIdent) {
+            const bool packDots = ti + 1 < tokenizer.tokenCount()
+                    && tokenizer.tokens().at(ti + 1).text == QLatin1String("...");
+            auto packIt = packs.constFind(tok.text);
+            if (packDots && packIt != packs.constEnd()) {
+                QStringList parts;
+                for (const TemplateArgument &elem : packIt.value())
+                    parts.append(elem.kind == TemplateArgumentKind::Type && elem.type
+                            ? elem.type->toString() : elem.constantExpression);
+                outTokens.append(parts.join(QStringLiteral(", ")));
+                ++ti;
+                continue;
+            }
+            auto bindIt = bindings.constFind(tok.text);
+            if (bindIt != bindings.constEnd()) {
+                if (bindIt.value().kind == TemplateArgumentKind::Type && bindIt.value().type) {
+                    outTokens.append(bindIt.value().type->toString());
+                    continue;
+                }
+                if (bindIt.value().kind == TemplateArgumentKind::NonType) {
+                    outTokens.append(bindIt.value().constantExpression);
+                    continue;
+                }
+            }
+        }
+        outTokens.append(tok.text);
+    }
+    return joinExpressionTokens(outTokens);
+}
+
+} // namespace
+
+
 CppTypeResolver::ClassInstance CppTypeResolver::resolveTypeInstance(
         const TypeInfo &type, const PTemplateBindingFrame &bindings,
         const PStatement &context, EvaluationContext &evaluation) const
@@ -2449,9 +2572,23 @@ CppTypeResolver::ClassInstance CppTypeResolver::resolveTypeInstance(
         }
     }
     if (!decltypePrefix.isNull()) {
+        TemplateBindings mergedBindings;
+        QHash<QString, QVector<TemplateArgument>> mergedPacks;
+        for (PTemplateBindingFrame frame = bindings; frame; frame = frame->parent) {
+            for (auto it = frame->values.constBegin(); it != frame->values.constEnd(); ++it) {
+                if (!mergedBindings.contains(it.key()))
+                    mergedBindings.insert(it.key(), it.value());
+            }
+            for (auto it = frame->parameterPacks.constBegin(); it != frame->parameterPacks.constEnd(); ++it) {
+                if (!mergedPacks.contains(it.key()))
+                    mergedPacks.insert(it.key(), it.value());
+            }
+        }
+        const QString innerExpr = substituteDecltypeInner(
+                    text.mid(decltypePrefix.size(), text.size() - decltypePrefix.size() - 1),
+                    mergedBindings, mergedPacks);
         CppTokenizer tokenizer;
-        tokenizer.tokenize({text.mid(decltypePrefix.size(),
-                                      text.size() - decltypePrefix.size() - 1)});
+        tokenizer.tokenize({innerExpr});
         TypeOperationRegistry operations(*this);
         CppExpressionEvaluator evaluator(const_cast<StatementModel &>(mModel), *this, operations,
                                          bindings);
@@ -2653,6 +2790,58 @@ CppTypeResolver::ClassInstance CppTypeResolver::resolveSegments(
             if (pack) {
                 expandedArguments += *pack;
                 continue;
+            }
+            if (argument.kind == TemplateArgumentKind::Type && argument.type
+                    && argument.constantExpression.trimmed().endsWith("...")) {
+                const QString patternText = argument.constantExpression.trimmed().left(
+                            argument.constantExpression.trimmed().size() - 3).trimmed();
+                CppTokenizer patternTokenizer;
+                patternTokenizer.tokenize({patternText});
+                QStringList foundPacks;
+                for (int ti = 0; ti < patternTokenizer.tokenCount(); ++ti) {
+                    const auto &tok = patternTokenizer.tokens().at(ti);
+                    if (tok.kind != CppTokenizer::TokenKind::Identifier)
+                        continue;
+                    if (ti > 0 && patternTokenizer.tokens().at(ti - 1).text == "::")
+                        continue;
+                    if (!foundPacks.contains(tok.text) && findParameterPack(bindings, tok.text))
+                        foundPacks.append(tok.text);
+                }
+                if (!foundPacks.isEmpty()) {
+                    const QVector<TemplateArgument> *firstPack = findParameterPack(
+                                bindings, foundPacks.first());
+                    const int packSize = firstPack ? firstPack->size() : 0;
+                    for (int elemIndex = 0; elemIndex < packSize; ++elemIndex) {
+                        QStringList rebuiltTokens;
+                        for (int ti = 0; ti < patternTokenizer.tokenCount(); ++ti) {
+                            const auto &tok = patternTokenizer.tokens().at(ti);
+                            bool replaced = false;
+                            if (tok.kind == CppTokenizer::TokenKind::Identifier
+                                    && (ti == 0 || patternTokenizer.tokens().at(ti - 1).text != "::")) {
+                                const QString elemPackName = tok.text;
+                                const QVector<TemplateArgument> *elemPack =
+                                        findParameterPack(bindings, elemPackName);
+                                if (foundPacks.contains(elemPackName) && elemPack
+                                        && elemIndex < elemPack->size()) {
+                                    const TemplateArgument &elem = elemPack->at(elemIndex);
+                                    rebuiltTokens.append(elem.kind == TemplateArgumentKind::Type && elem.type
+                                            ? elem.type->toString() : elem.constantExpression);
+                                    replaced = true;
+                                }
+                            }
+                            if (!replaced)
+                                rebuiltTokens.append(tok.text);
+                        }
+                        const QString expandedText = joinExpressionTokens(rebuiltTokens);
+                        TypeInfo expandedType = parseTypeText(expandedText, evaluation);
+                        if (expandedType.qualifiedName.isEmpty())
+                            return {};
+                        TemplateArgument expandedArg = TemplateArgument::fromType(expandedType);
+                        expandedArg.constantExpression = expandedText;
+                        expandedArguments.append(expandedArg);
+                    }
+                    continue;
+                }
             }
             if (argument.kind == TemplateArgumentKind::NonType) {
                 QString pattern = argument.constantExpression.trimmed();
@@ -3041,24 +3230,24 @@ bool CppTypeResolver::parseTypeNameSegments(const QString &text,
         target += part;
     };
     auto parseArgument = [&](const QString &argumentText) {
-        QString trimmed = argumentText.trimmed();
-        if (trimmed.endsWith("...")
-                && (trimmed.startsWith('(') || trimmed.contains("::value"))) {
+        const QString trimmed = argumentText.trimmed();
+        const bool packExpansion = trimmed.endsWith("...");
+        const QString typeText = packExpansion ? trimmed.left(trimmed.size() - 3).trimmed() : trimmed;
+        if (packExpansion && (typeText.startsWith('(') || typeText.endsWith("::value")))
             return TemplateArgument::fromConstant(trimmed);
-        }
         if (!materializeArguments) {
             TemplateArgument result;
             result.kind = TemplateArgumentKind::Type;
             result.constantExpression = trimmed;
             return result;
         }
-        TypeInfo argumentType = parseTypeText(argumentText, evaluation);
+        TypeInfo argumentType = parseTypeText(typeText, evaluation);
         if (!argumentType.qualifiedName.isEmpty()) {
             TemplateArgument result = TemplateArgument::fromType(argumentType);
-            result.constantExpression = argumentText.trimmed();
+            result.constantExpression = trimmed;
             return result;
         }
-        return TemplateArgument::fromConstant(argumentText.trimmed());
+        return TemplateArgument::fromConstant(trimmed);
     };
 
     while (index < tokens.count()) {
@@ -3168,12 +3357,8 @@ void CppTypeResolver::materializeTemplateArguments(TypeInfo &type,
     bool globallyQualified = false;
     if (!parseTypeNameSegments(type.qualifiedNameText, segments, globallyQualified, evaluation))
         return;
-    for (const TypeNameSegment &segment : segments) {
-        if (segment.hasTemplateArguments) {
-            type.templateArguments = segment.arguments;
-            return;
-        }
-    }
+    if (!segments.isEmpty() && segments.last().hasTemplateArguments)
+        type.templateArguments = segments.last().arguments;
 }
 
 void CppTypeResolver::materializeTemplateArgumentPatterns(
@@ -3187,12 +3372,8 @@ void CppTypeResolver::materializeTemplateArgumentPatterns(
                                false)) {
         return;
     }
-    for (const TypeNameSegment &segment : segments) {
-        if (segment.hasTemplateArguments) {
-            type.templateArguments = segment.arguments;
-            return;
-        }
-    }
+    if (!segments.isEmpty() && segments.last().hasTemplateArguments)
+        type.templateArguments = segments.last().arguments;
 }
 
 TypeInfo CppTypeResolver::parseTypeText(const QString &text, EvaluationContext &evaluation,
@@ -3334,20 +3515,52 @@ CppTypeResolver::ClassInstance CppTypeResolver::selectSpecialization(
                             + primary.type.toString());
     }
     ClassInstance result = primary;
+    const auto &primaryParameters =
+            std::dynamic_pointer_cast<Statement>(primary.declaration)->templateParameters;
     result.type.templateArguments.clear();
-    for (const TemplateParameterInfo &parameter : std::dynamic_pointer_cast<Statement>(primary.declaration)->templateParameters) {
+    int positionalIndex = 0;
+    for (const TemplateParameterInfo &parameter : primaryParameters) {
         if (parameter.parameterPack) {
+            if (parameter.name.isEmpty()) {
+                while (positionalIndex < primary.type.templateArguments.count())
+                    result.type.templateArguments.append(
+                                primary.type.templateArguments.at(positionalIndex++));
+                continue;
+            }
             auto pack = primary.bindings->parameterPacks.constFind(parameter.name);
             if (pack == primary.bindings->parameterPacks.constEnd())
                 return {};
             result.type.templateArguments += pack.value();
+            positionalIndex += pack.value().count();
+            continue;
+        }
+        if (parameter.name.isEmpty()) {
+            if (positionalIndex < primary.type.templateArguments.count()) {
+                result.type.templateArguments.append(
+                            primary.type.templateArguments.at(positionalIndex));
+            } else {
+                QString defaultText = parameter.defaultArgumentText;
+                if (defaultText.isEmpty()
+                        && positionalIndex < std::dynamic_pointer_cast<Statement>(primary.declaration)
+                                ->inheritedDefaultArgumentTexts.count())
+                    defaultText = std::dynamic_pointer_cast<Statement>(primary.declaration)
+                            ->inheritedDefaultArgumentTexts.at(positionalIndex);
+                if (defaultText.isEmpty())
+                    return {};
+                result.type.templateArguments.append(resolveArgument(
+                            defaultText, parameter.kind, primary.bindings,
+                            primary.declaration->parentScope.lock(), evaluation));
+            }
+            ++positionalIndex;
             continue;
         }
         auto argument = primary.bindings->values.constFind(parameter.name);
         if (argument == primary.bindings->values.constEnd())
             return {};
         result.type.templateArguments.append(argument.value());
+        ++positionalIndex;
     }
+
 
     PStatement parent = primary.declaration->parentScope.lock();
     QList<PStatement> scopes;
@@ -3422,23 +3635,88 @@ CppTypeResolver::SpecializationMatch CppTypeResolver::matchSpecialization(
         QHash<QString, QVector<TemplateArgument>> &packs, EvaluationContext &evaluation) const
 {
     traceEvent(resolverProfile.specializationAttemptTrace, specialization->command);
-    TypeInfo pattern = std::dynamic_pointer_cast<Statement>(specialization)->templatePattern;
+    auto normalSpec = std::dynamic_pointer_cast<Statement>(specialization);
+    TypeInfo pattern = normalSpec->templatePattern;
     Q_ASSERT(!pattern.qualifiedName.isEmpty());
     if (pattern.qualifiedName.isEmpty())
         return SpecializationMatch::Unknown;
-    if (pattern.templateArguments.count() != arguments.count())
+    QVector<TemplateArgument> patArgs = pattern.templateArguments;
+    QVector<TypeNameSegment> patSegments;
+    bool patGlobal = false;
+    if (pattern.qualifiedNameText.contains(QLatin1Char('<'))
+            && parseTypeNameSegments(pattern.qualifiedNameText, patSegments, patGlobal, evaluation)
+            && !patSegments.isEmpty()
+            && patSegments.last().arguments.count() == patArgs.count()) {
+        patArgs = patSegments.last().arguments;
+    }
+    int packIndex = -1;
+    QString packName;
+    TemplateParameterKind packKind = TemplateParameterKind::Type;
+    for (int i = 0; i < patArgs.count(); ++i) {
+        const TemplateArgument &pa = patArgs.at(i);
+        QString candidatePack;
+        if (pa.kind == TemplateArgumentKind::NonType) {
+            candidatePack = pa.constantExpression.trimmed();
+            if (!candidatePack.endsWith("..."))
+                continue;
+            candidatePack.chop(3);
+            candidatePack = candidatePack.trimmed();
+        } else if (pa.type && pa.constantExpression.trimmed().endsWith("...")) {
+            candidatePack = pa.type->qualifiedName;
+        } else {
+            continue;
+        }
+        for (const TemplateParameterInfo &tp : normalSpec->templateParameters) {
+            if (tp.parameterPack && tp.name == candidatePack) {
+                packIndex = i;
+                packName = candidatePack;
+                packKind = tp.kind;
+                break;
+            }
+        }
+        if (packIndex >= 0)
+            break;
+    }
+    if (packIndex >= 0 && packIndex != patArgs.count() - 1)
+        return SpecializationMatch::NoMatch;
+    if (packIndex < 0 && patArgs.count() != arguments.count())
+        return SpecializationMatch::NoMatch;
+    if (packIndex >= 0 && arguments.count() < packIndex)
         return SpecializationMatch::NoMatch;
     QSet<QString> parameters;
-    for (const TemplateParameterInfo &parameter : std::dynamic_pointer_cast<Statement>(specialization)->templateParameters)
+    for (const TemplateParameterInfo &parameter : normalSpec->templateParameters)
         parameters.insert(parameter.name);
     SpecializationMatch combined = SpecializationMatch::Match;
-    for (int i = 0; i < arguments.count(); ++i) {
-        SpecializationMatch match = matchArgument(pattern.templateArguments[i], arguments[i],
+    const int fixedCount = packIndex >= 0 ? packIndex : patArgs.count();
+    for (int i = 0; i < fixedCount; ++i) {
+        SpecializationMatch match = matchArgument(patArgs.at(i), arguments[i],
                                                   parameters, bindings, packs, context, evaluation);
         if (match == SpecializationMatch::NoMatch)
             return match;
         if (match == SpecializationMatch::Unknown)
             combined = match;
+    }
+    if (packIndex >= 0) {
+        QVector<TemplateArgument> captured;
+        for (int i = packIndex; i < arguments.count(); ++i) {
+            const TemplateArgument &arg = arguments.at(i);
+            if ((packKind == TemplateParameterKind::Type && arg.kind != TemplateArgumentKind::Type)
+                    || (packKind != TemplateParameterKind::Type
+                        && arg.kind != TemplateArgumentKind::NonType))
+                return SpecializationMatch::NoMatch;
+            captured.append(arg);
+        }
+        auto existing = packs.constFind(packName);
+        if (existing != packs.constEnd()) {
+            if (existing->size() != captured.size())
+                return SpecializationMatch::NoMatch;
+            for (int i = 0; i < captured.size(); ++i) {
+                if (existing->at(i).toString() != captured.at(i).toString())
+                    return SpecializationMatch::NoMatch;
+            }
+        } else {
+            packs.insert(packName, captured);
+        }
     }
     return combined;
 }
@@ -3507,6 +3785,14 @@ TypeInfo CppTypeResolver::substituteTypePattern(
 {
     TypeInfo result = pattern;
     materializeTemplateArgumentPatterns(result, evaluation);
+    const QString dtprefix = QStringLiteral("decltype(");
+    if (result.qualifiedNameText.startsWith(dtprefix) && result.qualifiedNameText.endsWith(')')) {
+        const QString inner = result.qualifiedNameText.mid(dtprefix.size(),
+                                                           result.qualifiedNameText.size() - dtprefix.size() - 1);
+        result.qualifiedName = dtprefix + substituteDecltypeInner(inner, bindings, packs) + ')';
+        result.qualifiedNameText = result.qualifiedName;
+        return result;
+    }
     auto bound = bindings.constFind(result.qualifiedName);
     if (bound != bindings.constEnd()) {
         if (bound->kind != TemplateArgumentKind::Type || !bound->type)
@@ -3515,8 +3801,8 @@ TypeInfo CppTypeResolver::substituteTypePattern(
         applyReference(replacement, result);
         return replacement;
     }
-    QVector<TemplateArgument> substituted;
-    for (TemplateArgument argument : result.templateArguments) {
+    auto substituteArgument = [&](TemplateArgument argument,
+                                  QVector<TemplateArgument> &out) -> bool {
         if (argument.kind == TemplateArgumentKind::Type && !argument.type
                 && !argument.constantExpression.trimmed().isEmpty()) {
             TypeInfo parsed = parseTypeText(argument.constantExpression, evaluation, false);
@@ -3538,9 +3824,9 @@ TypeInfo CppTypeResolver::substituteTypePattern(
         auto pack = packs.constFind(packName);
         if (pack != packs.constEnd()) {
             if (!packExpansion)
-                return {};
-            substituted += pack.value();
-            continue;
+                return false;
+            out += pack.value();
+            return true;
         }
         if (argument.kind == TemplateArgumentKind::Type && argument.type) {
             auto nonType = bindings.constFind(argument.type->qualifiedName);
@@ -3549,15 +3835,79 @@ TypeInfo CppTypeResolver::substituteTypePattern(
                 argument.kind = TemplateArgumentKind::NonType;
                 argument.constantExpression = nonType->constantExpression;
                 argument.type.reset();
-                substituted.append(argument);
-                continue;
+                out.append(argument);
+                return true;
             }
             TypeInfo nested = substituteTypePattern(*argument.type, bindings, packs, evaluation);
             if (nested.qualifiedName.isEmpty())
-                return {};
+                return false;
             argument.type = std::make_shared<TypeInfo>(nested);
+            if (!packExpansion)
+                argument.constantExpression = nested.toString();
         }
-        substituted.append(argument);
+        out.append(argument);
+        return true;
+    };
+
+    QVector<TypeNameSegment> patternSegments;
+    bool patternGlobal = false;
+    bool hasOuterSegmentArgs = false;
+    if (result.qualifiedNameText.contains(QLatin1Char('<'))
+            && parseTypeNameSegments(result.qualifiedNameText, patternSegments,
+                                     patternGlobal, evaluation)) {
+        for (int si = 0; si + 1 < patternSegments.size(); ++si)
+            hasOuterSegmentArgs |= patternSegments[si].hasTemplateArguments;
+    }
+    if (hasOuterSegmentArgs) {
+        QStringList rebuiltSegments;
+        for (const TypeNameSegment &seg : patternSegments) {
+            QString text = seg.name;
+            if (seg.hasTemplateArguments) {
+                QVector<TemplateArgument> segArgs;
+                for (const TemplateArgument &arg : seg.arguments) {
+                    if (!substituteArgument(arg, segArgs))
+                        return {};
+                }
+                QStringList argTexts;
+                for (const TemplateArgument &arg : segArgs)
+                    argTexts.append(arg.toString());
+                text += QLatin1Char('<') + argTexts.join(QLatin1Char(',')) + QLatin1Char('>');
+            }
+            rebuiltSegments.append(text);
+        }
+        const bool hasTypenamePrefix = result.qualifiedNameText.trimmed().startsWith(QStringLiteral("typename "))
+                || result.qualifiedName.startsWith(QStringLiteral("typename "));
+        const QString rebuiltText = (hasTypenamePrefix ? QStringLiteral("typename ") : QString())
+                + (patternGlobal ? QStringLiteral("::") : QString())
+                + rebuiltSegments.join(QStringLiteral("::"));
+        TypeInfo rebuilt = result;
+        rebuilt.qualifiedNameText = rebuiltText;
+        rebuilt.templateArguments.clear();
+        if (patternSegments.last().hasTemplateArguments) {
+            QVector<TemplateArgument> lastArgs;
+            for (const TemplateArgument &arg : patternSegments.last().arguments) {
+                if (!substituteArgument(arg, lastArgs))
+                    return {};
+            }
+            rebuilt.templateArguments = lastArgs;
+        }
+        for (TypeDerivation &derivation : rebuilt.derivations) {
+            for (ParameterInfo &parameter : derivation.parameters) {
+                if (!parameter.type)
+                    continue;
+                TypeInfo nested = substituteTypePattern(*parameter.type, bindings, packs, evaluation);
+                if (nested.qualifiedName.isEmpty())
+                    return {};
+                parameter.type = std::make_shared<TypeInfo>(nested);
+            }
+        }
+        return rebuilt;
+    }
+
+    QVector<TemplateArgument> substituted;
+    for (TemplateArgument argument : result.templateArguments) {
+        if (!substituteArgument(argument, substituted))
+            return {};
     }
     result.templateArguments = substituted;
     for (TypeDerivation &derivation : result.derivations) {
@@ -3575,6 +3925,8 @@ TypeInfo CppTypeResolver::substituteTypePattern(
             parameter.type = std::make_shared<TypeInfo>(nested);
         }
     }
+    if (!result.templateArguments.isEmpty())
+        result.qualifiedNameText = result.qualifiedName;
     return result;
 }
 
@@ -4497,14 +4849,13 @@ QString cleanBaseSpecifierText(const QString &text, bool &isVirtualBase)
     return result;
 }
 
-int classifySpecialCtor(const PStatement &ctor, const QString &classFullName,
-                        const TypeInfo &paramType)
+int classifySpecialCtor(const PStatement &ctor, const TypeInfo &paramType, bool isSelfClass)
 {
     if (!ctor || ctor->kind != StatementKind::Constructor
             || !std::dynamic_pointer_cast<Statement>(ctor)->templateParameters.isEmpty()
             || std::dynamic_pointer_cast<Statement>(ctor)->parameters.isEmpty())
         return 0;
-    if (classFullName.isEmpty() || paramType.qualifiedName != classFullName)
+    if (!isSelfClass)
         return 0;
     if (paramType.derivations.isEmpty())
         return 0;
@@ -4539,22 +4890,67 @@ bool CppTypeResolver::isTrivialityScalarType(const TypeInfo &type, const PStatem
                     || decl->kind == StatementKind::EnumClassType);
 }
 
+bool CppTypeResolver::isTrivialitySelfType(const TypeInfo &paramType,
+                                          const PStatement &clsDecl) const
+{
+    if (!clsDecl || paramType.qualifiedName.isEmpty())
+        return false;
+    auto primaryOf = [this](PStatement d) -> PStatement {
+        auto normal = std::dynamic_pointer_cast<Statement>(d);
+        if (normal && d->kind == StatementKind::Class
+                && normal->templateKind != TemplateDeclarationKind::Primary) {
+            PStatement primary = findDeclaration(d->command.section('<', 0, 0),
+                                                 d->parentScope.lock(), true);
+            if (primary)
+                return primary;
+        }
+        return d;
+    };
+    PStatement paramDecl = paramType.declaration.lock();
+    if (!paramDecl)
+        paramDecl = findDeclaration(paramType.qualifiedName, clsDecl->parentScope.lock(), true);
+    PStatement lhs = primaryOf(paramDecl);
+    PStatement rhs = primaryOf(clsDecl);
+    return lhs && rhs && (lhs == rhs || lhs->fullName == rhs->fullName);
+}
+
 PStatement CppTypeResolver::trivialityClassDeclaration(
         const TypeInfo &type, const PStatement &context,
         const PTemplateBindingFrame &outerBindings,
-        PTemplateBindingFrame &classBindings, EvaluationContext &evaluation) const
+        PTemplateBindingFrame &classBindings, EvaluationContext &evaluation,
+        TypeInfo *resolvedType) const
 {
-    TypeInfo resolved = resolveType(type, outerBindings, context, evaluation);
-    if (resolved.qualifiedName.isEmpty() || isTrivialityRefKind(resolved)
-            || isTrivialityArray(resolved) || isTrivialityFunction(resolved))
+    ClassInstance instance = resolveTypeInstance(type, outerBindings, context, evaluation);
+    if (instance.type.qualifiedName.isEmpty() || isTrivialityRefKind(instance.type)
+            || isTrivialityArray(instance.type) || isTrivialityFunction(instance.type)
+            || !instance.declaration || instance.declaration->kind != StatementKind::Class
+            || !instance.bindings)
         return {};
-    PStatement decl = resolved.declaration.lock();
-    if (!decl)
-        decl = findDeclaration(resolved.qualifiedName, context, true);
-    if (!decl || decl->kind != StatementKind::Class)
+    if (resolvedType)
+        *resolvedType = instance.type;
+    classBindings = instance.bindings;
+    return instance.declaration;
+}
+
+TypeInfo CppTypeResolver::resolveTrivialityMemberParam(
+        const TypeInfo &rawParam, const TypeInfo &selfType,
+        const PStatement &clsDecl, const PTemplateBindingFrame &classBindings,
+        EvaluationContext &evaluation) const
+{
+    TypeInfo resolved = resolveType(rawParam, classBindings, clsDecl, evaluation);
+    if (resolved.qualifiedName.isEmpty())
+        resolved = resolveType(rawParam, classBindings, clsDecl->parentScope.lock(), evaluation);
+    if (!resolved.qualifiedName.isEmpty())
+        return resolved;
+    if (!rawParam.templateArguments.isEmpty()
+            || rawParam.qualifiedName.contains(QLatin1String("::"))
+            || rawParam.qualifiedName != clsDecl->command.section('<', 0, 0))
         return {};
-    classBindings = declarationBindings(decl, resolved, outerBindings, evaluation);
-    return decl;
+    TypeInfo self = selfType;
+    self.derivations = rawParam.derivations;
+    self.qualifiers = rawParam.qualifiers;
+    self.qualifiedNameText.clear();
+    return self;
 }
 
 bool CppTypeResolver::fillTrivialityClassParts(
@@ -4585,7 +4981,10 @@ bool CppTypeResolver::fillTrivialityClassParts(
                     || !member->templateParameters.isEmpty() || child->command.isEmpty())
                 continue;
             TypeInfo memberType = substituteTypePattern(member->typeInfo, values, packs, evaluation);
-            memberType = resolveType(memberType, classBindings, scopeContext, evaluation);
+            TypeInfo resolvedMember = resolveType(memberType, classBindings, clsDecl, evaluation);
+            if (resolvedMember.qualifiedName.isEmpty())
+                resolvedMember = resolveType(memberType, classBindings, scopeContext, evaluation);
+            memberType = resolvedMember;
             if (memberType.qualifiedName.isEmpty())
                 return false;
             parts.members.append({memberType,
@@ -4605,7 +5004,10 @@ bool CppTypeResolver::fillTrivialityClassParts(
         const QString clean = cleanBaseSpecifierText(baseText, isVirtualBase);
         TypeInfo baseType = parseTypeText(clean, evaluation);
         baseType = substituteTypePattern(baseType, values, packs, evaluation);
-        baseType = resolveType(baseType, classBindings, scopeContext, evaluation);
+        TypeInfo substitutedBase = baseType;
+        baseType = resolveType(substitutedBase, classBindings, scopeContext, evaluation);
+        if (baseType.qualifiedName.isEmpty())
+            baseType = resolveType(substitutedBase, classBindings, clsDecl, evaluation);
         if (baseType.qualifiedName.isEmpty())
             return false;
         parts.bases.append({baseType, isVirtualBase});
@@ -4834,8 +5236,9 @@ bool CppTypeResolver::hasTrivialCopyMoveCtorProperty(
     if (isTrivialityVoid(type) || isTrivialityFunction(type))
         return false;
     PTemplateBindingFrame classBindings;
+    TypeInfo selfType;
     PStatement clsDecl = trivialityClassDeclaration(type, context, bindings, classBindings,
-                                                    evaluation);
+                                                    evaluation, &selfType);
     if (visited.contains(clsDecl.get()))
         return true;
     if (!clsDecl) {
@@ -4861,16 +5264,34 @@ bool CppTypeResolver::hasTrivialCopyMoveCtorProperty(
             continue;
         if (c->kind == StatementKind::Destructor)
             suppressImplicitMove = true;
-        if (c->kind == StatementKind::OverloadedOperator && c->command == QLatin1String("operator="))
-            suppressImplicitMove = true;
+        if (c->kind == StatementKind::OverloadedOperator && c->command == QLatin1String("operator=")
+                && !cn->parameters.isEmpty() && cn->parameters.first().type) {
+            TypeInfo rawP = substituteTypePattern(*cn->parameters.first().type,
+                                                  classBindings->values,
+                                                  classBindings->parameterPacks, evaluation);
+            TypeInfo ap = resolveTrivialityMemberParam(rawP, selfType, clsDecl,
+                                                       classBindings, evaluation);
+            if (ap.qualifiedName.isEmpty()) {
+                evaluation.trivialityIncomplete = true;
+                suppressImplicitMove = true;
+            } else if (isTrivialitySelfType(ap, clsDecl)) {
+                suppressImplicitMove = true;
+            }
+        }
         if (c->kind != StatementKind::Constructor || cn->parameters.isEmpty()
                 || !cn->parameters.first().type)
             continue;
-        TypeInfo paramType = substituteTypePattern(
+        TypeInfo rawParam = substituteTypePattern(
                     *cn->parameters.first().type, classBindings->values,
                     classBindings->parameterPacks, evaluation);
-        paramType = resolveType(paramType, classBindings, cls->parentScope.lock(), evaluation);
-        const int ctorKind = classifySpecialCtor(c, clsDecl->fullName, paramType);
+        TypeInfo paramType = resolveTrivialityMemberParam(rawParam, selfType, clsDecl,
+                                                         classBindings, evaluation);
+        if (paramType.qualifiedName.isEmpty()) {
+            evaluation.trivialityIncomplete = true;
+            continue;
+        }
+        const int ctorKind = classifySpecialCtor(c, paramType,
+                                                 isTrivialitySelfType(paramType, clsDecl));
         if (ctorKind == 1)
             suppressImplicitMove = true;
         if (ctorKind == 2)
@@ -4913,8 +5334,9 @@ bool CppTypeResolver::hasTrivialCopyMoveAssignProperty(
     if (isTrivialityVoid(type) || isTrivialityFunction(type))
         return false;
     PTemplateBindingFrame classBindings;
+    TypeInfo selfType;
     PStatement clsDecl = trivialityClassDeclaration(type, context, bindings, classBindings,
-                                                    evaluation);
+                                                    evaluation, &selfType);
     if (visited.contains(clsDecl.get()))
         return true;
     if (!clsDecl) {
@@ -4946,10 +5368,19 @@ bool CppTypeResolver::hasTrivialCopyMoveAssignProperty(
                 || c->command != QLatin1String("operator=")
                 || cn->parameters.isEmpty() || !cn->parameters.first().type)
             continue;
-        TypeInfo paramType = substituteTypePattern(
+        TypeInfo rawParam = substituteTypePattern(
                     *cn->parameters.first().type, classBindings->values,
                     classBindings->parameterPacks, evaluation);
-        paramType = resolveType(paramType, classBindings, cls->parentScope.lock(), evaluation);
+        TypeInfo paramType = resolveTrivialityMemberParam(rawParam, selfType, clsDecl,
+                                                         classBindings, evaluation);
+        if (paramType.qualifiedName.isEmpty()) {
+            if (cn->definitionKind != DeclaratorDefinitionKind::Defaulted)
+                return false;
+            evaluation.trivialityIncomplete = true;
+            continue;
+        }
+        if (!isTrivialitySelfType(paramType, clsDecl))
+            continue;
         const bool isMoveAssign = !paramType.derivations.isEmpty()
                 && paramType.derivations.first().kind == TypeDerivationKind::RvalueReference;
         suppressImplicitMoveAssign = true;
@@ -5072,8 +5503,9 @@ bool CppTypeResolver::implicitAssignmentDeleted(
     if (isTrivialityVoid(type) || isTrivialityFunction(type))
         return true;
     PTemplateBindingFrame classBindings;
+    TypeInfo selfType;
     PStatement clsDecl = trivialityClassDeclaration(type, context, bindings, classBindings,
-                                                    evaluation);
+                                                    evaluation, &selfType);
     if (!clsDecl) {
         evaluation.trivialityIncomplete = true;
         return true;
@@ -5091,8 +5523,17 @@ bool CppTypeResolver::implicitAssignmentDeleted(
                 || !cn->templateParameters.isEmpty() || cn->parameters.isEmpty()
                 || !cn->parameters.first().type)
             continue;
-        TypeInfo paramType = resolveType(*cn->parameters.first().type, classBindings,
-                                         cls->parentScope.lock(), evaluation);
+        TypeInfo rawParam = substituteTypePattern(*cn->parameters.first().type,
+                                                  classBindings->values,
+                                                  classBindings->parameterPacks, evaluation);
+        TypeInfo paramType = resolveTrivialityMemberParam(rawParam, selfType, clsDecl,
+                                                         classBindings, evaluation);
+        if (paramType.qualifiedName.isEmpty()) {
+            evaluation.trivialityIncomplete = true;
+            continue;
+        }
+        if (!isTrivialitySelfType(paramType, clsDecl))
+            continue;
         const bool isMoveAssign = !paramType.derivations.isEmpty()
                 && paramType.derivations.first().kind == TypeDerivationKind::RvalueReference;
         if (isMoveAssign == moveOperation) {
@@ -5103,6 +5544,35 @@ bool CppTypeResolver::implicitAssignmentDeleted(
     }
     if (hasExplicitCopyOrMove)
         return allMatchingDeleted;
+    if (moveOperation) {
+        bool implicitMoveDeclared = true;
+        for (const PStatement &c : cls->children) {
+            auto cn = std::dynamic_pointer_cast<Statement>(c);
+            if (!cn || !cn->templateParameters.isEmpty())
+                continue;
+            if (c->kind == StatementKind::Destructor) {
+                implicitMoveDeclared = false;
+                break;
+            }
+            if (c->kind == StatementKind::Constructor && !cn->parameters.isEmpty()
+                    && cn->parameters.first().type) {
+                TypeInfo cp = substituteTypePattern(*cn->parameters.first().type,
+                                                    classBindings->values,
+                                                    classBindings->parameterPacks, evaluation);
+                cp = resolveType(cp, classBindings, cls->parentScope.lock(), evaluation);
+                if (isTrivialitySelfType(cp, clsDecl) && !cp.derivations.isEmpty()
+                        && (cp.derivations.first().kind == TypeDerivationKind::LvalueReference
+                            || cp.derivations.first().kind == TypeDerivationKind::RvalueReference)) {
+                    implicitMoveDeclared = false;
+                    break;
+                }
+            }
+        }
+        if (!implicitMoveDeclared) {
+            QSet<const AbstractStatement *> copyVisited;
+            return implicitAssignmentDeleted(type, false, context, bindings, copyVisited, evaluation);
+        }
+    }
     if (!moveOperation) {
         for (const PStatement &c : cls->children) {
             auto cn = std::dynamic_pointer_cast<Statement>(c);
@@ -5110,11 +5580,13 @@ bool CppTypeResolver::implicitAssignmentDeleted(
                 continue;
             if (c->kind == StatementKind::Constructor && !cn->parameters.isEmpty()
                     && cn->parameters.first().type) {
-                TypeInfo p = resolveType(*cn->parameters.first().type, classBindings,
-                                         cls->parentScope.lock(), evaluation);
+                TypeInfo p = substituteTypePattern(*cn->parameters.first().type,
+                                                   classBindings->values,
+                                                   classBindings->parameterPacks, evaluation);
+                p = resolveType(p, classBindings, cls->parentScope.lock(), evaluation);
                 if (!p.derivations.isEmpty()
                         && p.derivations.first().kind == TypeDerivationKind::RvalueReference
-                        && p.qualifiedName == clsDecl->fullName)
+                        && isTrivialitySelfType(p, clsDecl))
                     return true;
             }
             if (c->kind == StatementKind::OverloadedOperator
@@ -5122,7 +5594,7 @@ bool CppTypeResolver::implicitAssignmentDeleted(
                 TypeInfo p = cn->parameters.isEmpty() || !cn->parameters.first().type
                         ? TypeInfo() : resolveType(*cn->parameters.first().type, classBindings,
                                                   cls->parentScope.lock(), evaluation);
-                if (!p.derivations.isEmpty()
+                if (isTrivialitySelfType(p, clsDecl) && !p.derivations.isEmpty()
                         && p.derivations.first().kind == TypeDerivationKind::RvalueReference)
                     return true;
             }
@@ -5314,8 +5786,9 @@ bool CppTypeResolver::isTriviallyConstructibleType(
     if (!hasNonDeletedTrivialDestructor(resolvedTarget, context, bindings, evaluation))
         return false;
     PTemplateBindingFrame classBindings;
+    TypeInfo selfType = resolvedTarget;
     PStatement clsDecl = trivialityClassDeclaration(resolvedTarget, context, bindings,
-                                                    classBindings, evaluation);
+                                                    classBindings, evaluation, &selfType);
     if (!clsDecl) {
         evaluation.trivialityIncomplete = true;
         return false;
@@ -5323,7 +5796,6 @@ bool CppTypeResolver::isTriviallyConstructibleType(
     if (isAbstractTrivialityClass(clsDecl, context, classBindings, evaluation))
         return false;
     auto cls = std::dynamic_pointer_cast<Statement>(clsDecl);
-    const QString clsFullName = clsDecl->fullName;
 
     if (arguments.isEmpty()) {
         QSet<const AbstractStatement *> visited;
@@ -5343,6 +5815,8 @@ bool CppTypeResolver::isTriviallyConstructibleType(
         int score = 0;
     };
     QVector<CtorCandidate> candidates;
+    const bool outerIncompleteBeforeCandidates = evaluation.trivialityIncomplete;
+    bool candidateListIncomplete = false;
     bool hasExplicitCopy = false;
     bool hasExplicitMove = false;
     bool userDeclaredCopyCtor = false;
@@ -5362,13 +5836,18 @@ bool CppTypeResolver::isTriviallyConstructibleType(
         if (c->kind == StatementKind::OverloadedOperator && c->command == QLatin1String("operator=")) {
             if (cn->templateParameters.isEmpty() && !cn->parameters.isEmpty()
                     && cn->parameters.first().type) {
-                TypeInfo opParam = resolveType(*cn->parameters.first().type, classBindings,
-                                               cls->parentScope.lock(), evaluation);
-                if (!opParam.derivations.isEmpty()
-                        && opParam.derivations.first().kind == TypeDerivationKind::RvalueReference)
-                    userDeclaredMoveAssign = true;
-                else
-                    userDeclaredCopyAssign = true;
+                TypeInfo rawOpParam = substituteTypePattern(*cn->parameters.first().type,
+                                                           classBindings->values,
+                                                           classBindings->parameterPacks, evaluation);
+                TypeInfo opParam = resolveTrivialityMemberParam(rawOpParam, selfType, clsDecl,
+                                                               classBindings, evaluation);
+                if (isTrivialitySelfType(opParam, clsDecl)) {
+                    if (!opParam.derivations.isEmpty()
+                            && opParam.derivations.first().kind == TypeDerivationKind::RvalueReference)
+                        userDeclaredMoveAssign = true;
+                    else
+                        userDeclaredCopyAssign = true;
+                }
             }
             continue;
         }
@@ -5378,18 +5857,13 @@ bool CppTypeResolver::isTriviallyConstructibleType(
         TypeInfo rawP = substituteTypePattern(*cn->parameters.first().type,
                                               classBindings->values,
                                               classBindings->parameterPacks, evaluation);
-        TypeInfo p = resolveType(rawP, classBindings, cls->parentScope.lock(), evaluation);
-        if (p.qualifiedName.isEmpty()) {
-            p = resolvedTarget;
-            p.derivations = rawP.derivations;
-            p.qualifiers = rawP.qualifiers;
-            p.qualifiedNameText.clear();
-        }
+        TypeInfo p = resolveTrivialityMemberParam(rawP, selfType, clsDecl, classBindings, evaluation);
         if (p.qualifiedName.isEmpty()) {
             evaluation.trivialityIncomplete = true;
+            candidateListIncomplete = true;
             continue;
         }
-        const int kind = classifySpecialCtor(c, clsFullName, p);
+        const int kind = classifySpecialCtor(c, p, isTrivialitySelfType(p, clsDecl));
         if (kind == 1) {
             hasExplicitCopy = true;
             userDeclaredCopyCtor = true;
@@ -5449,6 +5923,7 @@ bool CppTypeResolver::isTriviallyConstructibleType(
         }
     }
 
+    evaluation.trivialityIncomplete = outerIncompleteBeforeCandidates || candidateListIncomplete;
     int bestIndex = -1;
     int bestScore = 0x7fffffff;
     for (int i = 0; i < candidates.size(); ++i) {
@@ -5505,8 +5980,9 @@ bool CppTypeResolver::isTriviallyAssignableType(
     }
 
     PTemplateBindingFrame classBindings;
+    TypeInfo selfType = baseTo;
     PStatement clsDecl = trivialityClassDeclaration(baseTo, context, bindings, classBindings,
-                                                    evaluation);
+                                                    evaluation, &selfType);
     if (!clsDecl) {
         evaluation.trivialityIncomplete = true;
         return false;
@@ -5523,6 +5999,8 @@ bool CppTypeResolver::isTriviallyAssignableType(
         int score = 0;
     };
     QVector<AssignCandidate> candidates;
+    const bool outerIncompleteBeforeCandidates = evaluation.trivialityIncomplete;
+    bool candidateListIncomplete = false;
     bool hasExplicitCopy = false;
     bool hasExplicitMove = false;
     bool userDeclaredCopyCtor = false;
@@ -5539,9 +6017,12 @@ bool CppTypeResolver::isTriviallyAssignableType(
         }
         if (c->kind == StatementKind::Constructor && !cn->parameters.isEmpty()
                 && cn->parameters.first().type) {
-            TypeInfo cp = resolveType(*cn->parameters.first().type, classBindings,
-                                      cls->parentScope.lock(), evaluation);
-            if (cp.qualifiedName == clsDecl->fullName && !cp.derivations.isEmpty()) {
+            TypeInfo rawCp = substituteTypePattern(*cn->parameters.first().type,
+                                                   classBindings->values,
+                                                   classBindings->parameterPacks, evaluation);
+            TypeInfo cp = resolveTrivialityMemberParam(rawCp, selfType, clsDecl, classBindings,
+                                                      evaluation);
+            if (isTrivialitySelfType(cp, clsDecl) && !cp.derivations.isEmpty()) {
                 if (cp.derivations.first().kind == TypeDerivationKind::RvalueReference)
                     userDeclaredMoveCtor = true;
                 else if (cp.derivations.first().kind == TypeDerivationKind::LvalueReference)
@@ -5556,17 +6037,14 @@ bool CppTypeResolver::isTriviallyAssignableType(
         TypeInfo rawP = substituteTypePattern(*cn->parameters.first().type,
                                               classBindings->values,
                                               classBindings->parameterPacks, evaluation);
-        TypeInfo p = resolveType(rawP, classBindings, cls->parentScope.lock(), evaluation);
-        if (p.qualifiedName.isEmpty()) {
-            p = baseTo;
-            p.derivations = rawP.derivations;
-            p.qualifiers = rawP.qualifiers;
-            p.qualifiedNameText.clear();
-        }
+        TypeInfo p = resolveTrivialityMemberParam(rawP, selfType, clsDecl, classBindings, evaluation);
         if (p.qualifiedName.isEmpty()) {
             evaluation.trivialityIncomplete = true;
+            candidateListIncomplete = true;
             continue;
         }
+        if (!isTrivialitySelfType(p, clsDecl))
+            continue;
         const bool isMoveKind = !p.derivations.isEmpty()
                 && p.derivations.first().kind == TypeDerivationKind::RvalueReference;
         if (isMoveKind)
@@ -5602,9 +6080,11 @@ bool CppTypeResolver::isTriviallyAssignableType(
                     continue;
                 if (mc->kind != StatementKind::OverloadedOperator || mc->command != QLatin1String("operator="))
                     continue;
-                TypeInfo mp = resolveType(*mcn->parameters.first().type, classBindings,
-                                          cls->parentScope.lock(), evaluation);
-                if (!mp.derivations.isEmpty()
+                TypeInfo mp = substituteTypePattern(*mcn->parameters.first().type,
+                                                    classBindings->values,
+                                                    classBindings->parameterPacks, evaluation);
+                mp = resolveType(mp, classBindings, cls->parentScope.lock(), evaluation);
+                if (isTrivialitySelfType(mp, clsDecl) && !mp.derivations.isEmpty()
                         && mp.derivations.first().kind == TypeDerivationKind::RvalueReference)
                     deletedByMove = true;
             }
@@ -5645,6 +6125,7 @@ bool CppTypeResolver::isTriviallyAssignableType(
         }
     }
 
+    evaluation.trivialityIncomplete = outerIncompleteBeforeCandidates || candidateListIncomplete;
     int bestIndex = -1;
     int bestScore = 0x7fffffff;
     for (int i = 0; i < candidates.size(); ++i) {
@@ -5664,6 +6145,200 @@ bool CppTypeResolver::isTriviallyAssignableType(
     QSet<const AbstractStatement *> visited;
     return hasTrivialCopyMoveAssignProperty(baseTo, winner.isMoveKind, context, classBindings,
                                             visited, evaluation);
+}
+
+bool CppTypeResolver::isAssignableType(
+        const TypeInfo &to, const TypeInfo &from, const PStatement &context,
+        const PTemplateBindingFrame &bindings, EvaluationContext &evaluation) const
+{
+    evaluation.trivialityIncomplete = false;
+    if (isTrivialityVoid(to) || isTrivialityFunction(to) || isTrivialityArray(to))
+        return false;
+    TypeInfo resolvedTo = resolveType(to, bindings, context, evaluation);
+    TypeInfo resolvedFrom = resolveType(from, bindings, context, evaluation);
+    if (resolvedTo.qualifiedName.isEmpty() || resolvedFrom.qualifiedName.isEmpty())
+        return false;
+
+    const bool fromIsLvalue = isTrivialityLvalueRef(resolvedFrom);
+    TypeInfo baseTo = isTrivialityRefKind(resolvedTo) ? trivialityStripOuter(resolvedTo) : resolvedTo;
+    if (trivialityTopLevelCv(baseTo, TypeQualifier::Const))
+        return false;
+    baseTo.qualifiers &= ~(TypeQualifier::Const | TypeQualifier::Volatile);
+    if (isTrivialityArray(baseTo) || isTrivialityFunction(baseTo))
+        return false;
+
+    const bool lhsIsLvalue = isTrivialityLvalueRef(resolvedTo);
+    if (isTrivialityPointerLike(baseTo) || isTrivialityScalarType(baseTo, context)) {
+        if (!lhsIsLvalue)
+            return false;
+        TypeInfo targetParam = baseTo;
+        targetParam.derivations.prepend(TypeDerivation::lvalueReference());
+        TypeInfo resolvedParam;
+        EvaluationContext convEval = evaluation;
+        convEval.strictPointerConversions = true;
+        if (!compatibleArgument(targetParam, resolvedFrom, bindings, context, convEval, resolvedParam))
+            return false;
+        return true;
+    }
+
+    PTemplateBindingFrame classBindings;
+    TypeInfo selfType = baseTo;
+    PStatement clsDecl = trivialityClassDeclaration(baseTo, context, bindings, classBindings,
+                                                    evaluation, &selfType);
+    if (!clsDecl) {
+        evaluation.trivialityIncomplete = true;
+        return false;
+    }
+    if (isAbstractTrivialityClass(clsDecl, context, classBindings, evaluation))
+        return false;
+    auto cls = std::dynamic_pointer_cast<Statement>(clsDecl);
+
+    struct AssignCandidate {
+        TypeInfo param;
+        bool isMoveKind = false;
+        bool deleted = false;
+        int score = 0;
+    };
+    QVector<AssignCandidate> candidates;
+    const bool outerIncompleteBeforeCandidates = evaluation.trivialityIncomplete;
+    bool candidateListIncomplete = false;
+    bool hasExplicitCopy = false;
+    bool hasExplicitMove = false;
+    bool userDeclaredCopyCtor = false;
+    bool userDeclaredMoveCtor = false;
+    bool hasUserDtor = false;
+
+    for (const PStatement &c : cls->children) {
+        auto cn = std::dynamic_pointer_cast<Statement>(c);
+        if (!cn || !cn->templateParameters.isEmpty())
+            continue;
+        if (c->kind == StatementKind::Destructor) {
+            hasUserDtor = true;
+            continue;
+        }
+        if (c->kind == StatementKind::Constructor && !cn->parameters.isEmpty()
+                && cn->parameters.first().type) {
+            TypeInfo rawCp = substituteTypePattern(*cn->parameters.first().type,
+                                                   classBindings->values,
+                                                   classBindings->parameterPacks, evaluation);
+            TypeInfo cp = resolveTrivialityMemberParam(rawCp, selfType, clsDecl, classBindings,
+                                                      evaluation);
+            if (isTrivialitySelfType(cp, clsDecl) && !cp.derivations.isEmpty()) {
+                if (cp.derivations.first().kind == TypeDerivationKind::RvalueReference)
+                    userDeclaredMoveCtor = true;
+                else if (cp.derivations.first().kind == TypeDerivationKind::LvalueReference)
+                    userDeclaredCopyCtor = true;
+            }
+            continue;
+        }
+        if (c->kind != StatementKind::OverloadedOperator
+                || c->command != QLatin1String("operator=")
+                || cn->parameters.isEmpty() || !cn->parameters.first().type)
+            continue;
+        TypeInfo rawP = substituteTypePattern(*cn->parameters.first().type,
+                                              classBindings->values,
+                                              classBindings->parameterPacks, evaluation);
+        TypeInfo p = resolveTrivialityMemberParam(rawP, selfType, clsDecl, classBindings, evaluation);
+        if (p.qualifiedName.isEmpty()) {
+            evaluation.trivialityIncomplete = true;
+            candidateListIncomplete = true;
+            continue;
+        }
+        const bool isMoveKind = !p.derivations.isEmpty()
+                && p.derivations.first().kind == TypeDerivationKind::RvalueReference;
+        if (isTrivialitySelfType(p, clsDecl)) {
+            if (isMoveKind)
+                hasExplicitMove = true;
+            else
+                hasExplicitCopy = true;
+        }
+        EvaluationContext paramConvEval = evaluation;
+        const auto conv = parameterConversionForTriviality(p, resolvedFrom, classBindings,
+                                                           cls->parentScope.lock(), paramConvEval);
+        if (conv == ArgumentConversion::NoMatch)
+            continue;
+        AssignCandidate cand;
+        cand.param = p;
+        cand.isMoveKind = isMoveKind;
+        cand.deleted = cn->definitionKind == DeclaratorDefinitionKind::Deleted;
+        cand.score = int(conv) * 8 + (isMoveKind && fromIsLvalue ? 2 : 0);
+        candidates.append(cand);
+    }
+
+    if (!hasExplicitCopy) {
+        TypeInfo copyParam = baseTo;
+        copyParam.derivations.prepend(TypeDerivation::lvalueReference());
+        copyParam.qualifiers |= TypeQualifier::Const;
+        copyParam.qualifiedNameText.clear();
+        QSet<const AbstractStatement *> delVisited;
+                bool deletedByMove = userDeclaredMoveCtor;
+        if (!deletedByMove) {
+            for (const PStatement &mc : cls->children) {
+                auto mcn = std::dynamic_pointer_cast<Statement>(mc);
+                if (!mcn || !mcn->templateParameters.isEmpty() || mcn->parameters.isEmpty()
+                        || !mcn->parameters.first().type)
+                    continue;
+                if (mc->kind != StatementKind::OverloadedOperator || mc->command != QLatin1String("operator="))
+                    continue;
+                TypeInfo mp = substituteTypePattern(*mcn->parameters.first().type,
+                                                    classBindings->values,
+                                                    classBindings->parameterPacks, evaluation);
+                mp = resolveType(mp, classBindings, cls->parentScope.lock(), evaluation);
+                if (isTrivialitySelfType(mp, clsDecl) && !mp.derivations.isEmpty()
+                        && mp.derivations.first().kind == TypeDerivationKind::RvalueReference)
+                    deletedByMove = true;
+            }
+        }
+        EvaluationContext convEval = evaluation;
+        const auto conv = parameterConversionForTriviality(copyParam, resolvedFrom,
+                                                           classBindings,
+                                                           cls->parentScope.lock(), convEval);
+        if (conv != ArgumentConversion::NoMatch) {
+            AssignCandidate cand;
+            cand.param = copyParam;
+            cand.deleted = deletedByMove || implicitAssignmentDeleted(
+                        baseTo, false, context, classBindings, delVisited, evaluation);
+                cand.score = int(conv) * 8 + (fromIsLvalue ? 0 : 4);
+            candidates.append(cand);
+        }
+    }
+    if (!hasExplicitMove && !hasUserDtor && !hasExplicitCopy
+            && !userDeclaredCopyCtor && !userDeclaredMoveCtor) {
+        TypeInfo moveParam = baseTo;
+        moveParam.derivations.prepend(TypeDerivation::rvalueReference());
+        moveParam.qualifiedNameText.clear();
+        QSet<const AbstractStatement *> delVisited;
+        EvaluationContext convEval = evaluation;
+        const auto conv = parameterConversionForTriviality(moveParam, resolvedFrom,
+                                                           classBindings,
+                                                           cls->parentScope.lock(), convEval);
+        if (conv != ArgumentConversion::NoMatch) {
+            AssignCandidate cand;
+            cand.param = moveParam;
+            cand.isMoveKind = true;
+            cand.deleted = implicitAssignmentDeleted(baseTo, true, context, classBindings,
+                                                     delVisited, evaluation);
+                cand.score = int(conv) * 8 + (fromIsLvalue ? 4 : 0);
+            candidates.append(cand);
+        }
+    }
+
+    evaluation.trivialityIncomplete = outerIncompleteBeforeCandidates || candidateListIncomplete;
+    int bestIndex = -1;
+    int bestScore = 0x7fffffff;
+    for (int i = 0; i < candidates.size(); ++i) {
+        const AssignCandidate &cand = candidates[i];
+        if (cand.score < bestScore) {
+            bestScore = cand.score;
+            bestIndex = i;
+        }
+    }
+    if (bestIndex < 0)
+        return false;
+    const AssignCandidate &winner = candidates[bestIndex];
+    if (winner.deleted)
+        return false;
+    return true;
 }
 
 bool CppTypeResolver::isTriviallyDestructibleType(
@@ -5689,6 +6364,158 @@ QString CppTypeResolver::evaluateConstantValue(
         const QString &text, const PTemplateBindingFrame &bindings,
         const PStatement &context, EvaluationContext &evaluation) const
 {
+    const QString trimmedExpr = text.trimmed();
+    if (trimmedExpr.startsWith(QLatin1String("sizeof")) && trimmedExpr.contains("...")) {
+        CppTokenizer sizePackTokenizer;
+        sizePackTokenizer.tokenize({trimmedExpr});
+        const auto &spt = sizePackTokenizer.tokens();
+        if (spt.size() == 5 && spt.at(0).text == QLatin1String("sizeof")
+                && spt.at(1).text == QLatin1String("...")
+                && spt.at(2).text == QLatin1String("(")
+                && spt.at(3).kind == CppTokenizer::TokenKind::Identifier
+                && spt.at(4).text == QLatin1String(")")) {
+            const QVector<TemplateArgument> *pk = findParameterPack(bindings, spt.at(3).text);
+            if (pk)
+                return QString::number(pk->size());
+        }
+    }
+    if (trimmedExpr.contains(QLatin1String("..."))) {
+        CppTokenizer packTokenizer;
+        packTokenizer.tokenize({trimmedExpr});
+        const auto &pt = packTokenizer.tokens();
+        int foldBegin = 0;
+        int foldEnd = pt.size();
+        while (foldBegin < foldEnd && pt.at(foldBegin).text == QLatin1String("(")
+               && pt.at(foldBegin).matchingBracketIndex == foldEnd - 1) {
+            ++foldBegin;
+            --foldEnd;
+        }
+        if (foldEnd - foldBegin >= 4) {
+            QString foldOp;
+            int innerStart = -1;
+            int innerEnd = -1;
+            if (pt.at(foldEnd - 1).text == QLatin1String("...")
+                    && (pt.at(foldEnd - 2).text == QLatin1String("&&")
+                        || pt.at(foldEnd - 2).text == QLatin1String("||"))) {
+                foldOp = pt.at(foldEnd - 2).text;
+                innerStart = foldBegin;
+                innerEnd = foldEnd - 2;
+            } else if (pt.at(foldBegin).text == QLatin1String("...")
+                       && (pt.at(foldBegin + 1).text == QLatin1String("&&")
+                           || pt.at(foldBegin + 1).text == QLatin1String("||"))) {
+                foldOp = pt.at(foldBegin + 1).text;
+                innerStart = foldBegin + 2;
+                innerEnd = foldEnd;
+            }
+            if (innerStart >= 0) {
+                QSet<QString> foldPacks;
+                int packSize = -1;
+                bool foldOk = true;
+                for (int ti = innerStart; ti < innerEnd; ++ti) {
+                    if (pt.at(ti).kind != CppTokenizer::TokenKind::Identifier)
+                        continue;
+                    if (ti > innerStart && pt.at(ti - 1).text == QLatin1String("::"))
+                        continue;
+                    const QVector<TemplateArgument> *pk = findParameterPack(bindings, pt.at(ti).text);
+                    if (!pk)
+                        continue;
+                    if (packSize < 0)
+                        packSize = pk->size();
+                    else if (packSize != pk->size())
+                        foldOk = false;
+                    foldPacks.insert(pt.at(ti).text);
+                }
+                if (foldOk && !foldPacks.isEmpty() && packSize >= 0) {
+                    if (packSize == 0)
+                        return foldOp == QLatin1String("&&") ? QStringLiteral("true")
+                                                             : QStringLiteral("false");
+                    QStringList terms;
+                    for (int ei = 0; ei < packSize; ++ei) {
+                        QStringList innerParts;
+                        for (int ti = innerStart; ti < innerEnd; ++ti) {
+                            const QString packText = pt.at(ti).text;
+                            if (foldPacks.contains(packText)
+                                    && pt.at(ti).kind == CppTokenizer::TokenKind::Identifier
+                                    && (ti == innerStart
+                                        || pt.at(ti - 1).text != QLatin1String("::"))) {
+                                const QVector<TemplateArgument> &elems =
+                                        *findParameterPack(bindings, packText);
+                                const TemplateArgument &el = elems.at(ei);
+                                innerParts.append(el.kind == TemplateArgumentKind::Type && el.type
+                                        ? el.type->toString() : el.constantExpression);
+                            } else {
+                                innerParts.append(packText);
+                            }
+                        }
+                        terms.append(QStringLiteral("(")
+                                     + joinExpressionTokens(innerParts) + QLatin1Char(')'));
+                    }
+                    return evaluateConstantValue(
+                                terms.join(QStringLiteral(" ") + foldOp + QLatin1Char(' ')),
+                                bindings, context, evaluation);
+                }
+            }
+        }
+        bool hasPackExpand = false;
+        for (int ti = 0; ti + 1 < pt.size(); ++ti) {
+            if (pt.at(ti).kind == CppTokenizer::TokenKind::Identifier
+                    && pt.at(ti + 1).text == QLatin1String("...")
+                    && (ti == 0 || pt.at(ti - 1).text != QLatin1String("::"))
+                    && findParameterPack(bindings, pt.at(ti).text)) {
+                hasPackExpand = true;
+                break;
+            }
+        }
+        if (hasPackExpand) {
+            QStringList rebuilt;
+            for (int ti = 0; ti < pt.size(); ++ti) {
+                const auto &tok = pt.at(ti);
+                const bool isPackDots = tok.kind == CppTokenizer::TokenKind::Identifier
+                        && ti + 1 < pt.size() && pt.at(ti + 1).text == QLatin1String("...")
+                        && (ti == 0 || pt.at(ti - 1).text != QLatin1String("::"));
+                if (isPackDots) {
+                    const QVector<TemplateArgument> *pk = findParameterPack(bindings, tok.text);
+                    if (pk) {
+                        if (pk->isEmpty()) {
+                            if (!rebuilt.isEmpty() && rebuilt.last() == QLatin1String(","))
+                                rebuilt.removeLast();
+                        } else {
+                            for (int ei = 0; ei < pk->size(); ++ei) {
+                                if (ei > 0)
+                                    rebuilt.append(QStringLiteral(","));
+                                const TemplateArgument &el = pk->at(ei);
+                                rebuilt.append(el.kind == TemplateArgumentKind::Type && el.type
+                                        ? el.type->toString() : el.constantExpression);
+                            }
+                        }
+                        ++ti;
+                        continue;
+                    }
+                }
+                rebuilt.append(tok.text);
+            }
+            const QString expandedText = joinExpressionTokens(rebuilt);
+            if (expandedText != trimmedExpr)
+                return evaluateConstantValue(expandedText, bindings, context, evaluation);
+        }
+    }
+    if (trimmedExpr.startsWith(QLatin1String("bool(")) && trimmedExpr.endsWith(')')) {
+        CppTokenizer castTokenizer;
+        castTokenizer.tokenize({trimmedExpr});
+        const auto &castTokens = castTokenizer.tokens();
+        if (castTokens.size() >= 3 && castTokens.at(0).text == QLatin1String("bool")
+                && castTokens.at(1).text == QLatin1String("(")
+                && castTokens.at(1).matchingBracketIndex == castTokens.size() - 1) {
+            const QString innerValue = evaluateConstantValue(
+                        trimmedExpr.mid(5, trimmedExpr.size() - 6), bindings, context, evaluation);
+            if (innerValue == QLatin1String("true") || innerValue == QLatin1String("false"))
+                return innerValue;
+            bool numOk = false;
+            const qlonglong num = innerValue.toLongLong(&numOk, 0);
+            if (numOk)
+                return num != 0 ? QStringLiteral("true") : QStringLiteral("false");
+        }
+    }
     QString expression = text.trimmed();
     if (expression.startsWith("noexcept(") && expression.endsWith(')')) {
         ConstraintSatisfaction result = evaluateNoexceptExpression(
@@ -5787,6 +6614,8 @@ QString CppTypeResolver::evaluateConstantValue(
     QString constant = resolveConstantExpression(expression, bindings, context, evaluation);
     if (constant == "true" || constant == "false")
         return constant;
+    if (expression.endsWith(QLatin1String("::value")) && evaluation.trivialityIncomplete)
+        return {};
     QString numeric = constant;
     while (numeric.endsWith('U') || numeric.endsWith('u')
            || numeric.endsWith('L') || numeric.endsWith('l')) {
@@ -5854,10 +6683,25 @@ QString CppTypeResolver::evaluateConstantValue(
         return argumentParts;
     };
 
+    if (expression.startsWith(QLatin1String("__has_trivial_destructor("))
+            && expression.endsWith(')')) {
+        const QString prefix = QStringLiteral("__has_trivial_destructor(");
+        TypeInfo argument = parseTypeText(
+                    expression.mid(prefix.size(), expression.size() - prefix.size() - 1),
+                    evaluation);
+        argument = resolveType(argument, bindings, context, evaluation);
+        if (argument.qualifiedName.isEmpty())
+            return {};
+        evaluation.trivialityIncomplete = false;
+        QSet<const AbstractStatement *> visited;
+        return hasTrivialDestructorProperty(argument, context, bindings, visited, evaluation)
+                ? QStringLiteral("true") : QStringLiteral("false");
+    }
     if ((constantBuiltins.contains(QStringLiteral("__is_trivially_destructible("))
          || expression.startsWith(QLatin1String("__is_trivially_copyable("))
          || expression.startsWith(QLatin1String("__is_trivially_constructible("))
-         || expression.startsWith(QLatin1String("__is_trivially_assignable(")))
+         || expression.startsWith(QLatin1String("__is_trivially_assignable("))
+         || expression.startsWith(QLatin1String("__is_assignable(")))
             && expression.endsWith(')')) {
         if (expression.startsWith(QLatin1String("__is_trivially_destructible("))) {
             const QString prefix = QStringLiteral("__is_trivially_destructible(");
@@ -5867,8 +6711,10 @@ QString CppTypeResolver::evaluateConstantValue(
             argument = resolveType(argument, bindings, context, evaluation);
             if (argument.qualifiedName.isEmpty())
                 return {};
-            return isTriviallyDestructibleType(argument, context, bindings, evaluation)
-                    ? QStringLiteral("true") : QStringLiteral("false");
+            const bool trivialDtor = isTriviallyDestructibleType(argument, context,
+                                                                    bindings, evaluation);
+            return evaluation.trivialityIncomplete
+                    ? QString() : (trivialDtor ? QStringLiteral("true") : QStringLiteral("false"));
         }
         if (expression.startsWith(QLatin1String("__is_trivially_copyable("))) {
             const QString prefix = QStringLiteral("__is_trivially_copyable(");
@@ -5878,8 +6724,9 @@ QString CppTypeResolver::evaluateConstantValue(
             argument = resolveType(argument, bindings, context, evaluation);
             if (argument.qualifiedName.isEmpty())
                 return {};
-            return isTriviallyCopyableType(argument, context, bindings, evaluation)
-                    ? QStringLiteral("true") : QStringLiteral("false");
+            const bool trivialCopy = isTriviallyCopyableType(argument, context, bindings, evaluation);
+            return evaluation.trivialityIncomplete
+                    ? QString() : (trivialCopy ? QStringLiteral("true") : QStringLiteral("false"));
         }
         if (expression.startsWith(QLatin1String("__is_trivially_constructible("))) {
             const QString prefix = QStringLiteral("__is_trivially_constructible(");
@@ -5899,7 +6746,24 @@ QString CppTypeResolver::evaluateConstantValue(
                     return {};
                 args.append(a);
             }
-            return isTriviallyConstructibleType(target, args, context, bindings, evaluation)
+            const bool trivialCtor = isTriviallyConstructibleType(target, args, context,
+                                                                 bindings, evaluation);
+            return evaluation.trivialityIncomplete
+                    ? QString() : (trivialCtor ? QStringLiteral("true") : QStringLiteral("false"));
+        }
+        if (expression.startsWith(QLatin1String("__is_assignable("))) {
+            const QString prefix = QStringLiteral("__is_assignable(");
+            const QStringList parts = splitBuiltinArguments(
+                        expression.mid(prefix.size(), expression.size() - prefix.size() - 1));
+            if (parts.count() != 2)
+                return {};
+            TypeInfo to = resolveType(parseTypeText(parts[0].trimmed(), evaluation),
+                                      bindings, context, evaluation);
+            TypeInfo from = resolveType(parseTypeText(parts[1].trimmed(), evaluation),
+                                        bindings, context, evaluation);
+            if (to.qualifiedName.isEmpty() || from.qualifiedName.isEmpty())
+                return {};
+            return isAssignableType(to, from, context, bindings, evaluation)
                     ? QStringLiteral("true") : QStringLiteral("false");
         }
         if (expression.startsWith(QLatin1String("__is_trivially_assignable("))) {
@@ -5914,8 +6778,9 @@ QString CppTypeResolver::evaluateConstantValue(
                                         bindings, context, evaluation);
             if (to.qualifiedName.isEmpty() || from.qualifiedName.isEmpty())
                 return {};
-            return isTriviallyAssignableType(to, from, context, bindings, evaluation)
-                    ? QStringLiteral("true") : QStringLiteral("false");
+            const bool trivialAssign = isTriviallyAssignableType(to, from, context, bindings, evaluation);
+            return evaluation.trivialityIncomplete
+                    ? QString() : (trivialAssign ? QStringLiteral("true") : QStringLiteral("false"));
         }
     }
 
@@ -6093,14 +6958,38 @@ QString CppTypeResolver::evaluateConstantValue(
     if (variableType.qualifiedName.isEmpty())
         return QString();
     materializeTemplateArguments(variableType, evaluation);
-    for (TemplateArgument &argument : variableType.templateArguments) {
-        if (argument.kind != TemplateArgumentKind::Type || !argument.type)
+    QVector<TemplateArgument> expandedArguments;
+    bool packExpandedInVar = false;
+    for (const TemplateArgument &argument : variableType.templateArguments) {
+        if (argument.kind != TemplateArgumentKind::Type || !argument.type) {
+            expandedArguments.append(argument);
             continue;
+        }
+        if (const QVector<TemplateArgument> *pack = findParameterPack(
+                    bindings, argument.type->qualifiedName)) {
+            packExpandedInVar = true;
+            for (const TemplateArgument &element : *pack) {
+                if (element.kind != TemplateArgumentKind::Type || !element.type)
+                    return QString();
+                TypeInfo resolvedElement = resolveType(*element.type, bindings, context, evaluation);
+                if (resolvedElement.qualifiedName.isEmpty())
+                    return QString();
+                TemplateArgument resolvedArg = element;
+                resolvedArg.type = std::make_shared<TypeInfo>(resolvedElement);
+                expandedArguments.append(resolvedArg);
+            }
+            continue;
+        }
         TypeInfo resolved = resolveType(*argument.type, bindings, context, evaluation);
         if (resolved.qualifiedName.isEmpty())
             return QString();
-        argument.type = std::make_shared<TypeInfo>(resolved);
+        TemplateArgument resolvedArg = argument;
+        resolvedArg.type = std::make_shared<TypeInfo>(resolved);
+        expandedArguments.append(resolvedArg);
     }
+    variableType.templateArguments = expandedArguments;
+    if (packExpandedInVar)
+        variableType.qualifiedNameText.clear();
     PStatement variable;
     PTemplateBindingFrame variableBindings = bindings;
     auto isVariable = [](const PStatement &statement) {
@@ -6149,7 +7038,9 @@ QString CppTypeResolver::evaluateConstantValue(
     const auto normalVariable = std::dynamic_pointer_cast<Statement>(variable);
     bool variableTemplate = normalVariable->templateKind != TemplateDeclarationKind::None;
     bool staticConstMember = statementIsStatic(variable)
-            && normalVariable->typeInfo.qualifiers.testFlag(TypeQualifier::Const);
+            && (normalVariable->typeInfo.qualifiers.testFlag(TypeQualifier::Const)
+                || normalVariable->declSpecifierProperties.testFlag(DeclSpecifierProperty::Constexpr)
+                || variable->properties.testFlag(StatementProperty::Constexpr));
     if (!variableTemplate && !staticConstMember)
         return QString();
 
@@ -6407,6 +7298,35 @@ QString CppTypeResolver::resolveConstantExpression(
                                               convertibleEvaluation, resolvedTarget);
         return convertible ? "true" : "false";
     }
+    if ((traitName == "is_assignable" || traitName == "is_copy_assignable"
+         || traitName == "is_move_assignable")) {
+        QVector<TypeInfo> aArgs;
+        for (const TemplateArgument &ta : trait.type.templateArguments) {
+            if (ta.kind != TemplateArgumentKind::Type || !ta.type)
+                return text.trimmed();
+            TypeInfo resolved = resolveType(*ta.type, logicalBindings, logicalContext, evaluation);
+            if (resolved.qualifiedName.isEmpty())
+                return text.trimmed();
+            aArgs.append(resolved);
+        }
+        bool ok = false;
+        bool value = false;
+        if (traitName == "is_assignable" && aArgs.count() == 2) {
+            value = isAssignableType(aArgs[0], aArgs[1], logicalContext, logicalBindings, evaluation);
+            ok = true;
+        } else if (aArgs.count() == 1) {
+            TypeInfo lhs = applyTypeBuiltin("__add_lvalue_reference", aArgs[0]);
+            TypeInfo src = aArgs[0];
+            if (traitName == "is_copy_assignable")
+                src.qualifiers |= TypeQualifier::Const;
+            src = applyTypeBuiltin(traitName == "is_copy_assignable" ? "__add_lvalue_reference"
+                                                                     : "__add_rvalue_reference", src);
+            value = isAssignableType(lhs, src, logicalContext, logicalBindings, evaluation);
+            ok = true;
+        }
+        if (ok)
+            return value ? QStringLiteral("true") : QStringLiteral("false");
+    }
     if (traitName == "is_trivially_copyable"
             || traitName == "is_trivially_destructible"
             || traitName == "is_trivially_constructible"
@@ -6470,7 +7390,7 @@ QString CppTypeResolver::resolveConstantExpression(
             value = isTriviallyAssignableType(lhs, src, logicalContext, logicalBindings, evaluation);
             ok = true;
         }
-        if (ok)
+        if (ok && !evaluation.trivialityIncomplete)
             return value ? QStringLiteral("true") : QStringLiteral("false");
     }
     return text.trimmed();
@@ -6563,7 +7483,8 @@ CppTypeResolver::PTemplateBindingFrame CppTypeResolver::declarationBindings(
                 pack.append(materialized.templateArguments[argumentIndex]);
             }
             ++result->revision;
-            result->parameterPacks.insert(parameter.name, pack);
+            if (!parameter.name.isEmpty())
+                result->parameterPacks.insert(parameter.name, pack);
             continue;
         }
         TemplateArgument argument;
@@ -6590,7 +7511,8 @@ CppTypeResolver::PTemplateBindingFrame CppTypeResolver::declarationBindings(
             continue;
         }
         ++result->revision;
-        result->values.insert(parameter.name, argument);
+        if (!parameter.name.isEmpty())
+            result->values.insert(parameter.name, argument);
     }
     if (cacheEnabled && result->complete
             && evaluation.operationCount <= 4096 && !evaluation.resolutionFailed) {
