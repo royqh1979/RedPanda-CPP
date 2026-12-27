@@ -35,7 +35,7 @@ QVector<TextMatch> BasicSearcher::findAll(const QString &text)
         int next = text.indexOf(pattern(), start, sensitivity);
         if (next < 0)
             break;
-        results.append({next, pattern().length()});
+        results.append({next, (int)pattern().length()});
         start = next + pattern().length();
     }
     return results;

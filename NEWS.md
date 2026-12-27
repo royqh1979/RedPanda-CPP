@@ -25,6 +25,8 @@ Red Panda C++ Version 4.0
   - fix: Match trailing parameter pack patterns and unnamed template parameter positions in partial specializations, and substitute multi-segment type patterns per segment.
   - fix: Evaluate implicit copy constructors in is_constructible when only other constructors are user-declared.
   - fix: Align triviality results for std::optional and complex bases with GCC and return Unknown instead of unverified values when triviality evaluation is incomplete.
+  - fix: Add missing Qt includes and avoid volatile narrowing casts in tests so Qt6 Linux and Qt6 Clang builds compile cleanly.
+  - ci: Drop deprecated MSYS2 MINGW64 job and build Homebrew bottles through a local tap since Homebrew no longer loads local formula paths by name lookup.
   - fix: Backfill unnamed merged template parameter names from sibling declarations so commented-out forward parameter names do not collide under an empty key.
   - fix: Record pure virtual specifiers and non-static member default initializers on Statements so abstract and default-constructor triviality checks are accurate.
   - fix: Strip top-level cv (not pointee cv) in __remove_cv/__remove_cvref and restore cursor when speculative function-suffix parse in parseTypeText does not consume to end.

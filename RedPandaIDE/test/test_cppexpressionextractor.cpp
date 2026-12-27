@@ -554,5 +554,7 @@ void TestCppExpressionExtractor::test_profile()
                          << " sessionTokens=" << sessionTokenCount
                          << " lineTokens=" << lineTokenCount
                          << " lineUnits=" << lineUnitCount;
-    QCOMPARE(newTokenCount, sessionTokenCount);
+    const qint64 newTokenCountValue = newTokenCount;
+    const qint64 sessionTokenCountValue = sessionTokenCount;
+    QCOMPARE(newTokenCountValue, sessionTokenCountValue);
 }

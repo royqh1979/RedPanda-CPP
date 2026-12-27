@@ -14,10 +14,17 @@ mkdir -p "$TMP_FOLDER"
 # fallback: 0.0.r3456.g789abcd
 VERSION=$(git describe --long --tags | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g') || VERSION="0.0.r$(git rev-list HEAD --count).g$(git rev-parse --short HEAD)"
 
+TAP_NAME="redpanda/local"
+if brew tap | grep -qx "$TAP_NAME"; then
+  env HOMEBREW_DEVELOPER=1 brew untap "$TAP_NAME"
+fi
+env HOMEBREW_DEVELOPER=1 brew tap-new --no-git "$TAP_NAME"
+TAP_FORMULA_DIR="$(brew --repo)/Library/Taps/redpanda/homebrew-local/Formula"
+
 sed \
   -e "s/__VERSION__/$VERSION/" \
   -e "s|__URL__|file://$TMP_FOLDER/RedPanda-CPP.tar.gz|" \
-  packages/brew/redpanda-cpp.rb.in >"$TMP_FOLDER/redpanda-cpp.rb"
+  packages/brew/redpanda-cpp.rb.in >"$TAP_FORMULA_DIR/redpanda-cpp.rb"
 
 git archive --prefix="RedPanda-CPP/" -o "$TMP_FOLDER/RedPanda-CPP.tar.gz" HEAD
 
@@ -28,8 +35,8 @@ git archive --prefix="RedPanda-CPP/" -o "$TMP_FOLDER/RedPanda-CPP.tar.gz" HEAD
       brew remove redpanda-cpp
   fi
   env HOMEBREW_DEVELOPER=1 \
-    brew install -v --build-bottle --formula ./redpanda-cpp.rb
-  brew bottle -v --force-core-tap --no-rebuild redpanda-cpp
+    brew install -v --build-bottle redpanda/local/redpanda-cpp
+  brew bottle -v --force-core-tap --no-rebuild redpanda/local/redpanda-cpp
 )
 
 mkdir -p dist
