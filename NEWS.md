@@ -9,6 +9,7 @@ Red Panda C++ Version 4.0
   - enhancement: Compare token text via inline code-unit loops and bracket char switches instead of Qt compareStrings calls.
   - enhancement: Parse plain qualified type names without re-tokenizing strings on cache misses.
   - enhancement: Use struct cache keys for template binding frames and type recursion guards instead of concatenated address strings.
+  - enhancement: Render type and parameter text without intermediate QStringList and redundant trimmed copies.
   - enhancement: Classify keywords into a compact token field and dispatch declaration keywords by integer enum.
   - enhancement: Bound control-header recovery skips to file and scope delimiters without building discarded strings.
   - enhancement: Reuse session file line caches and load file lines without per-line character copies.

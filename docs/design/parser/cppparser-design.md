@@ -118,7 +118,7 @@ CppPreprocessor 从 hard define `__cplusplus` 和 `__STDC_VERSION__` 保存去�
 
 CppParser 的唯一生产路径为 preprocess → CppTokenizer → CppSyntaxParser → CppStatementBuilder。FileBoundary token 在读取后保存新文件名，DeclarationInfo 也携带实际文件；递归创建子声明时使用 child 的文件，include 内容不登记到宿主的 ParsedFileInfo。旧 handler、token 改写和字符串类型手术不保留。
 
-同一实体的声明和定义合并到一个 Statement。所有 Statement 以 StatementOccurrence 集合保存多个 declarations；普通 Statement 的 definition 单独保存当前位置及 HasDefinition，不重复登记为 declaration occurrence。失效只移除对应 occurrence；definition 失效后保持为空，不得用 declaration 回填。只有 declarations 与 definition 均不存在时才删除普通 Statement。声明说明符合并及 namespace 重开的 inline 属性按剩余 occurrences 计算，参数不重复创建。变量统一使用 StatementKind::Variable，global/local/class-local 由 StatementScope 区分。typeInfo.toString 保留完整结构化类型，Statement::type() 生成旧 API 所需的存储类别、返回类型及数组/函数指针兼容文本。
+同一实体的声明和定义合并到一个 Statement。所有 Statement 以 StatementOccurrence 集合保存多个 declarations；普通 Statement 的 definition 单独保存当前位置及 HasDefinition，不重复登记为 declaration occurrence。失效只移除对应 occurrence；definition 失效后保持为空，不得用 declaration 回填。只有 declarations 与 definition 均不存在时才删除普通 Statement。声明说明符合并及 namespace 重开的 inline 属性按剩余 occurrences 计算，参数不重复创建。变量统一使用 StatementKind::Variable，global/local/class-local 由 StatementScope 区分。typeInfo.toString 保留完整结构化类型，`renderType` 直接按字符视图追加模板实参、参数列表与分隔符（不经 `QStringList` join），首尾无空白时直接返回 COW 串而不重复 `trimmed()` 拷贝；Statement::type() 生成旧 API 所需的存储类别、返回类型及数组/函数指针兼容文本。
 
 merge 的候选查询使用独立的无锁 doFindXXX 实现。局部声明只枚举当前词法作用域的直接 children，不同 Block 的同名局部声明不合并。非局部声明按实际 fullName 沿 children 和 InlineAlias 查找候选，再按 kind、normalizedArgs、约束和跨边界祖先筛选；children 映射（`StatementMap`）统一用 `equal_range` 迭代器直接遍历，不通过 `values()` 拷贝中间 `QList`，单段全名结果对同一候选指针按首次出现顺序去重（两个调用方均只取首个匹配项）。命名 namespace 已按 fullName 全局合并，不通过重开节点索引收集多个 namespace Statement。候选不存在时直接返回空，不线性扫描全量 Statement，也不使用单结果查询失败后的兜底。
 

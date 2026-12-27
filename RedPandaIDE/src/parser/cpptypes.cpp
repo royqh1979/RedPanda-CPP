@@ -27,12 +27,20 @@ bool isSuffix(TypeDerivationKind kind)
 
 QString renderParameters(const TypeDerivation &derivation)
 {
-    QStringList parts;
-    for (const ParameterInfo &parameter : derivation.parameters)
-        parts.append(parameter.toString());
-    if (derivation.functionProperties.testFlag(FunctionProperty::Variadic))
-        parts.append("...");
-    return parts.join(", ");
+    QString result;
+    bool first = true;
+    for (const ParameterInfo &parameter : derivation.parameters) {
+        if (!first)
+            result += QLatin1String(", ");
+        first = false;
+        result += parameter.toString();
+    }
+    if (derivation.functionProperties.testFlag(FunctionProperty::Variadic)) {
+        if (!first)
+            result += QLatin1String(", ");
+        result += QLatin1String("...");
+    }
+    return result;
 }
 
 QString renderDeclarator(const QString &name, const QVector<TypeDerivation> &derivations,
@@ -91,29 +99,37 @@ QString renderType(const TypeInfo &type, const QString &name = QString())
 {
     if (name.isEmpty() && type.qualifiers == TypeQualifiers()
             && type.derivations.isEmpty() && type.templateArguments.isEmpty()) {
-        return type.qualifiedNameText.contains('<')
-                ? type.qualifiedNameText.trimmed() : type.qualifiedName.trimmed();
+        const QString &text = type.qualifiedNameText.contains('<')
+                ? type.qualifiedNameText : type.qualifiedName;
+        if (text.isEmpty() || (!text.front().isSpace() && !text.back().isSpace()))
+            return text;
+        return text.trimmed();
     }
     QString result;
     if (type.qualifiers.testFlag(TypeQualifier::Const))
-        result += "const ";
+        result += QLatin1String("const ");
     if (type.qualifiers.testFlag(TypeQualifier::Volatile))
-        result += "volatile ";
+        result += QLatin1String("volatile ");
     bool useQualifiedNameText = type.templateArguments.isEmpty()
             && type.qualifiedNameText.contains('<');
     result += useQualifiedNameText ? type.qualifiedNameText : type.qualifiedName;
     if (!useQualifiedNameText && !type.templateArguments.isEmpty()) {
-        QStringList arguments;
-        for (const TemplateArgument &argument : type.templateArguments)
-            arguments.append(argument.toString());
-        result += "<" + arguments.join(",") + ">";
+        result += QLatin1Char('<');
+        for (int i = 0; i < type.templateArguments.count(); ++i) {
+            if (i > 0)
+                result += QLatin1Char(',');
+            result += type.templateArguments[i].toString();
+        }
+        result += QLatin1Char('>');
     }
     QString declarator = renderDeclarator(name, type.derivations, true);
     if (!declarator.isEmpty()) {
         if (!result.isEmpty())
-            result += ' ';
+            result += QLatin1Char(' ');
         result += declarator;
     }
+    if (result.isEmpty() || (!result.front().isSpace() && !result.back().isSpace()))
+        return result;
     return result.trimmed();
 }
 }
