@@ -432,13 +432,13 @@ void TestCppExpressionEvaluator::test_expression_evaluator_numeric_conversions()
 
     QCOMPARE(evaluate("shortValue + charValue").type.qualifiedName, "int");
     QCOMPARE(evaluate("flag ? shortValue : charValue").type.qualifiedName, "int");
-#ifdef Q_OS_WIN
-    QCOMPARE(evaluate("longValue + unsignedIntValue").type.qualifiedName, "unsigned long");
-    QCOMPARE(evaluate("longLongValue + unsignedLongValue").type.qualifiedName, "long long");
-#else
-    QCOMPARE(evaluate("longValue + unsignedIntValue").type.qualifiedName, "long");
-    QCOMPARE(evaluate("longLongValue + unsignedLongValue").type.qualifiedName, "unsigned long long");
-#endif
+    if (sizeof(long) == 4) {
+        QCOMPARE(evaluate("longValue + unsignedIntValue").type.qualifiedName, "unsigned long");
+        QCOMPARE(evaluate("longLongValue + unsignedLongValue").type.qualifiedName, "long long");
+    } else {
+        QCOMPARE(evaluate("longValue + unsignedIntValue").type.qualifiedName, "long");
+        QCOMPARE(evaluate("longLongValue + unsignedLongValue").type.qualifiedName, "unsigned long long");
+    }
 }
 
 void TestCppExpressionEvaluator::test_expression_evaluator_forbids_model_changes_outside_parse()

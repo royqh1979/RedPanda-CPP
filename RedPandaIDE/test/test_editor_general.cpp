@@ -415,7 +415,7 @@ void TestEditorGeneral::test_completion_after_member_operator()
     CppParser::parseFileBlocking(parser, "main.cpp", "");
     mEditor->setFilename("main.cpp");
     mEditor->loadContent(editorLines);
-    mEditor->setCaretPos({mEditor->lineText(4).length(), 4});
+    mEditor->setCaretPos({(int)mEditor->lineText(4).length(), 4});
     mEditor->setCppParser(parser);
     CodeCompletionSettings completionSettings(mSettingsPersistor.get());
     completionSettings.setEnabled(true);
@@ -471,7 +471,7 @@ void TestEditorGeneral::test_completion_after_using_includes_namespaces()
         mEditor->setFileType(FileType::CppSource, false);
         mEditor->setFilename("main.cpp");
         mEditor->loadContent(editorLines);
-        mEditor->setCaretPos({mEditor->lineText(2).length(), 2});
+        mEditor->setCaretPos({(int)mEditor->lineText(2).length(), 2});
         mEditor->setCppParser(parser);
         CodeCompletionSettings completionSettings(mSettingsPersistor.get());
         completionSettings.setEnabled(true);
@@ -526,7 +526,7 @@ void TestEditorGeneral::test_completion_using_declaration_member_operator()
     mEditor->setFileType(FileType::CppSource, false);
     mEditor->setFilename("main.cpp");
     mEditor->loadContent(editorLines);
-    mEditor->setCaretPos({mEditor->lineText(1).length(), 1});
+    mEditor->setCaretPos({(int)mEditor->lineText(1).length(), 1});
     mEditor->setCppParser(parser);
     CodeCompletionSettings completionSettings(mSettingsPersistor.get());
     completionSettings.setEnabled(true);
@@ -581,7 +581,7 @@ void TestEditorGeneral::test_completion_using_namespace_member_operator()
     CppParser::parseFileBlocking(parser, "main.cpp", "");
     mEditor->setFilename("main.cpp");
     mEditor->loadContent(editorLines);
-    mEditor->setCaretPos({mEditor->lineText(7).length(), 7});
+    mEditor->setCaretPos({(int)mEditor->lineText(7).length(), 7});
     mEditor->setCppParser(parser);
     CodeCompletionSettings completionSettings(mSettingsPersistor.get());
     completionSettings.setEnabled(true);
@@ -627,7 +627,7 @@ void TestEditorGeneral::test_completion_context_analysis()
         mEditor->setCppParser(parser);
         mEditor->loadContent(lines);
         int line = lines.size() - 1;
-        mEditor->setCaretPos({lines[line].size(), line});
+        mEditor->setCaretPos({(int)lines[line].size(), line});
         Editor::CompletionContext context = mEditor->completionContextAt(mEditor->caretPos());
         QVERIFY2(context.kind == expected,
                  qPrintable(QString("%1 (actual %2, expected %3)")
@@ -685,7 +685,7 @@ void TestEditorGeneral::test_completion_literal_operator_suffix()
     mEditor->setFileType(FileType::CppSource, false);
     mEditor->setFilename("main.cpp");
     mEditor->loadContent(editorLines);
-    mEditor->setCaretPos({mEditor->lineText(0).length(), 0});
+    mEditor->setCaretPos({(int)mEditor->lineText(0).length(), 0});
     mEditor->setCppParser(parser);
     CodeCompletionSettings completionSettings(mSettingsPersistor.get());
     completionSettings.setEnabled(true);
@@ -773,7 +773,7 @@ void TestEditorGeneral::test_completion_after_type_is_suppressed()
             mEditor->setFileType(FileType::CppSource, false);
             mEditor->setFilename("main.cpp");
             mEditor->loadContent(editorLines);
-            mEditor->setCaretPos({mEditor->lineText(test.line).length(), test.line});
+            mEditor->setCaretPos({(int)mEditor->lineText(test.line).length(), test.line});
             mEditor->setCppParser(parser);
             CodeCompletionSettings completionSettings(mSettingsPersistor.get());
             completionSettings.setEnabled(true);
@@ -853,7 +853,7 @@ void TestEditorGeneral::test_parser_hint_resolved_call_signature()
         int line = lines.indexOf(source);
         QVERIFY(line >= 0);
         QStringList tokens = expression.split(' ', Qt::SkipEmptyParts);
-        QString hint = mEditor->getParserHint(tokens, {source.indexOf(tokens.last()) + 2, line});
+        QString hint = mEditor->getParserHint(tokens, {(int)source.indexOf(tokens.last()) + 2, line});
         QVERIFY2(hint.contains(expected), qPrintable(hint));
     };
     check("  lst.remove(\"lala\");", "lst . remove",
@@ -879,7 +879,7 @@ void TestEditorGeneral::test_completion_of_cplusplus_macro_after_ifdef()
     mEditor->setFilename("main.cpp");
     mEditor->setFileType(FileType::CppSource, false);
     mEditor->loadContent("#ifdef _");
-    mEditor->setCaretPos({mEditor->lineText(0).length(), 0});
+    mEditor->setCaretPos({(int)mEditor->lineText(0).length(), 0});
     mEditor->setCppParser(parser);
     CodeCompletionSettings completionSettings(mSettingsPersistor.get());
     completionSettings.setEnabled(true);
@@ -932,7 +932,7 @@ void TestEditorGeneral::test_parser_hint_standard_library_remove()
 
     int removeLine = lines.indexOf("    lst.remove(\"lala\");");
     QString hint = mEditor->getParserHint({"lst", ".", "remove"},
-                                          {lines[removeLine].indexOf("remove") + 2, removeLine});
+                                          {(int)lines[removeLine].indexOf("remove") + 2, removeLine});
     QVERIFY2(hint.contains("void std::list::remove(const std::string &__value)"),
              qPrintable(hint));
     QVERIFY2(!hint.contains("value_type"), qPrintable(hint));
@@ -941,7 +941,7 @@ void TestEditorGeneral::test_parser_hint_standard_library_remove()
 
     int sizeLine = lines.indexOf("    lst.size();");
     QString sizeHint = mEditor->getParserHint({"lst", ".", "size"},
-                                              {lines[sizeLine].indexOf("size") + 2, sizeLine});
+                                              {(int)lines[sizeLine].indexOf("size") + 2, sizeLine});
     QVERIFY2(sizeHint.contains("long long unsigned int std::list::size() const"),
              qPrintable(sizeHint));
     QVERIFY2(!sizeHint.contains("size_type"), qPrintable(sizeHint));
@@ -972,7 +972,7 @@ void TestEditorGeneral::test_parser_hint_standard_library_nested_return_type()
     mEditor->setFilename(listTcc);
     mEditor->loadContent(lines);
     mEditor->setCppParser(parser);
-    const QSynedit::CharPos pos{lines[line].indexOf("__remove_return_type") + 2, line};
+    const QSynedit::CharPos pos{(int)lines[line].indexOf("__remove_return_type") + 2, line};
     const QStringList expression = CppExpressionExtractor::extract(
                 mEditor.get(), mEditor->syntaxer(), pos);
     QCOMPARE(expression, (QStringList{"list", "<", "_Tp", ",", "_Alloc", ">", "::",
@@ -1012,7 +1012,7 @@ void TestEditorGeneral::test_completion_confirm_abort_from_standard_library()
     mEditor->setFilename(filename);
     mEditor->setFileType(FileType::CppSource, false);
     mEditor->loadContent(lines);
-    mEditor->setCaretPos({mEditor->lineText(3).length(), 3});
+    mEditor->setCaretPos({(int)mEditor->lineText(3).length(), 3});
     mEditor->setCppParser(parser);
     CodeCompletionSettings completionSettings(mSettingsPersistor.get());
     completionSettings.load();
@@ -1046,7 +1046,7 @@ void TestEditorGeneral::test_completion_confirm_abort_from_standard_library()
     QTest::keyClick(view, Qt::Key_Return);
 
     QCOMPARE(mEditor->lineText(3), QString("    std::unordered_map<std::abort()"));
-    QCOMPARE(mEditor->caretPos(), (QSynedit::CharPos{mEditor->lineText(3).length(), 3}));
+    QCOMPARE(mEditor->caretPos(), (QSynedit::CharPos{(int)mEditor->lineText(3).length(), 3}));
     QVERIFY(!popup.isVisible());
     mEditor->setCompletionPopup(nullptr);
     mEditor->setCodeCompletionSettings(nullptr);
@@ -1091,7 +1091,7 @@ void TestEditorGeneral::test_parser_hint_unqualified_std_remove()
 
     int removeLine = lines.indexOf("    lst.remove(\"lala\");");
     QString hint = mEditor->getParserHint({"lst", ".", "remove"},
-                                          {lines[removeLine].indexOf("remove") + 2, removeLine});
+                                          {(int)lines[removeLine].indexOf("remove") + 2, removeLine});
     QVERIFY2(hint.contains("void std::list::remove(const std::string &__value)"),
              qPrintable(hint));
     QVERIFY2(!hint.contains("basic_string"), qPrintable(hint));
@@ -1137,7 +1137,7 @@ void TestEditorGeneral::test_completion_using_string_member()
     mEditor->setFilename(filename);
     mEditor->setFileType(FileType::CppSource, false);
     mEditor->loadContent(lines);
-    mEditor->setCaretPos({mEditor->lineText(6).length(), 6});
+    mEditor->setCaretPos({(int)mEditor->lineText(6).length(), 6});
     mEditor->setCppParser(parser);
 
     CodeCompletionPopup popup(mColorManager.get(), nullptr);
@@ -1188,7 +1188,7 @@ void TestEditorGeneral::test_completion_confirm_const_noarg_function()
     mEditor->setFilename(filename);
     mEditor->setFileType(FileType::CppSource, false);
     mEditor->loadContent(lines);
-    mEditor->setCaretPos({mEditor->lineText(5).length(), 5});
+    mEditor->setCaretPos({(int)mEditor->lineText(5).length(), 5});
     mEditor->setCppParser(parser);
     CodeCompletionSettings completionSettings(mSettingsPersistor.get());
     completionSettings.load();
@@ -1219,7 +1219,7 @@ void TestEditorGeneral::test_completion_confirm_const_noarg_function()
     QTest::keyClick(view, Qt::Key_Return);
 
     QCOMPARE(mEditor->lineText(5), QString("    que.back()"));
-    QCOMPARE(mEditor->caretPos(), (QSynedit::CharPos{mEditor->lineText(5).length(), 5}));
+    QCOMPARE(mEditor->caretPos(), (QSynedit::CharPos{(int)mEditor->lineText(5).length(), 5}));
     QVERIFY(!popup.isVisible());
     mEditor->setCompletionPopup(nullptr);
     mEditor->setCodeCompletionSettings(nullptr);

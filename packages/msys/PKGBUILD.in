@@ -69,10 +69,7 @@ build() {
 }
 
 check() {
-    # TODO: `CTEST_OUTPUT_ON_FAILURE` does not work in CI
-    env \
-        CTEST_OUTPUT_ON_FAILURE=1 \
-            cmake --build "build-${MSYSTEM}" --target test
+    (cd "build-${MSYSTEM}" && env QT_FORCE_STDERR_LOGGING=1 ctest --output-on-failure)
 }
 
 package() {

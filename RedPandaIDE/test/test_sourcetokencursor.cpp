@@ -222,7 +222,7 @@ void TestSourceTokenCursor::test_comments_resource()
     const QStringList trailing{
         " ", " ", "", "", "", "", "", " ", " ", " ", " ", " ", "", " "
     };
-    expectTokens(lines, SourcePosition{0, 0}, expected, trailing, true, SourcePosition{13, lines.last().size()});
+    expectTokens(lines, SourcePosition{0, 0}, expected, trailing, true, SourcePosition{13, (int)lines.last().size()});
 }
 
 void TestSourceTokenCursor::test_last_line_backslash()

@@ -897,11 +897,11 @@ bool MacroEngine::collectArgs(QVector<PreprocessedToken> &collected,
             } else if (token.text == QLatin1String(")")) {
                 --depth;
                 if (depth == 0) {
-                    args.append(ArgRange{argStart, collected.size() - 1});
+                    args.append(ArgRange{argStart, (int)collected.size() - 1});
                     return true;
                 }
             } else if (token.text == QLatin1String(",") && depth == 1) {
-                args.append(ArgRange{argStart, collected.size() - 1});
+                args.append(ArgRange{argStart, (int)collected.size() - 1});
                 argStart = collected.size();
             }
         }

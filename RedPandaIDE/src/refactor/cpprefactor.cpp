@@ -373,7 +373,7 @@ SymbolReferenceFile CppRefactor::findOccurrencesInFile(
                                        {line, start}, token, parser->language()))
                         continue;
                     result.references.append(
-                                {fileName, line, start, token.length(), lineText,
+                                {fileName, line, start, (int)token.length(), lineText,
                                  referenceRole(target, fileName, {line, start})});
                     break;
                 }

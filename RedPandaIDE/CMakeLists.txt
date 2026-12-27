@@ -476,7 +476,9 @@ target_compile_definitions(test-widgets PRIVATE
     LIBEXECDIR=\"${CMAKE_INSTALL_LIBEXECDIR}\"
     REDPANDA_CPP_VERSION=\"${REDPANDA_VERSION}\"
     ARCH_X86_64=1
-    ARCH_X86=1)
+    ARCH_X86=1
+
+    QT_TESTCASE_SOURCEDIR="${CMAKE_CURRENT_SOURCE_DIR}/test")
 
 add_test(
     NAME test-widgets
