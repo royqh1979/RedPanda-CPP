@@ -137,6 +137,7 @@ public:
     QString languageName() const override;
     ProgrammingLanguage language() const override;
     QString getToken() const override;
+    int getTokenLen() const override { return mRun - mTokenPos; }
     const PTokenAttribute &getTokenAttribute() const override;
     TokenType getTokenType() const override;
     int getTokenPos() override;
