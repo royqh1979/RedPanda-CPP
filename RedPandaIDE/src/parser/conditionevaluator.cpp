@@ -45,7 +45,8 @@ bool ConditionEvaluator::isBuiltinSupportedInHasBuiltin(CppCompilerType type, QS
         "__remove_extent", "__remove_reference", "__remove_cv", "__remove_cvref",
         "__remove_pointer", "__remove_all_extents", "__decay",
         "__is_pointer", "__is_reference", "__is_const", "__is_volatile",
-        "__is_function", "__is_object", "__is_convertible", "__array_rank"
+        "__is_function", "__is_object", "__is_convertible", "__array_rank",
+        "__is_member_pointer", "__is_member_object_pointer", "__is_member_function_pointer"
     };
     auto contains = [name](const char *const *list, int count) {
         for (int i = 0; i < count; ++i) {

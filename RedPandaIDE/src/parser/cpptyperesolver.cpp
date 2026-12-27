@@ -435,7 +435,8 @@ const QStringList &constantBuiltinsForCompiler(CppCompilerType compilerType)
     static const QStringList gcc{
         "__is_array(", "__is_constructible(", "__is_pointer(", "__is_reference(",
         "__is_const(", "__is_volatile(", "__is_function(", "__is_object(", "__is_convertible(",
-        "__array_rank("
+        "__array_rank(", "__is_member_pointer(", "__is_member_object_pointer(",
+        "__is_member_function_pointer("
     };
     static const QStringList clang{
         "__is_array(", "__is_constructible(", "__is_trivially_destructible(",
@@ -4565,7 +4566,9 @@ QString CppTypeResolver::evaluateConstantValue(
             int kind;
         } predicateKinds[] = {
             {"__is_pointer(", 0}, {"__is_reference(", 1}, {"__is_const(", 2},
-            {"__is_volatile(", 3}, {"__is_function(", 4}, {"__is_object(", 5}
+            {"__is_volatile(", 3}, {"__is_function(", 4}, {"__is_object(", 5},
+            {"__is_member_pointer(", 6}, {"__is_member_object_pointer(", 7},
+            {"__is_member_function_pointer(", 8}
         };
         for (const auto &predicate : predicateKinds) {
             const QLatin1String prefix(predicate.prefix);
@@ -4614,6 +4617,19 @@ QString CppTypeResolver::evaluateConstantValue(
             case 5:
                 value = !(hasOuter && (outerKind == TypeDerivationKind::Function || isRefKind(outerKind)))
                         && !(argument.derivations.isEmpty() && argument.qualifiedName == "void");
+                break;
+            case 6:
+                value = hasOuter && outerKind == TypeDerivationKind::MemberPointer;
+                break;
+            case 7:
+                value = hasOuter && outerKind == TypeDerivationKind::MemberPointer
+                        && !(argument.derivations.size() > 1
+                             && argument.derivations[1].kind == TypeDerivationKind::Function);
+                break;
+            case 8:
+                value = hasOuter && outerKind == TypeDerivationKind::MemberPointer
+                        && argument.derivations.size() > 1
+                        && argument.derivations[1].kind == TypeDerivationKind::Function;
                 break;
             }
             return value ? QStringLiteral("true") : QStringLiteral("false");
