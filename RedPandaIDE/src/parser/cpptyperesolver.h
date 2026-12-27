@@ -114,6 +114,42 @@ inline uint qHash(const ResolvedTypeKey &key, uint seed = 0) noexcept
     return result;
 }
 
+struct BindingFrameCacheKey {
+    const void *declaration = nullptr;
+    const void *lexicalParent = nullptr;
+    QString instanceText;
+
+    bool operator==(const BindingFrameCacheKey &other) const
+    {
+        return declaration == other.declaration
+                && lexicalParent == other.lexicalParent
+                && instanceText == other.instanceText;
+    }
+};
+
+inline uint qHash(const BindingFrameCacheKey &key, uint seed = 0) noexcept
+{
+    return qHash(key.instanceText, seed) ^ qHash(reinterpret_cast<quintptr>(key.declaration), seed)
+            ^ qHash(reinterpret_cast<quintptr>(key.lexicalParent), seed);
+}
+
+struct ResolvingTypeGuardKey {
+    QString type;
+    const void *context = nullptr;
+    const void *owner = nullptr;
+
+    bool operator==(const ResolvingTypeGuardKey &other) const
+    {
+        return context == other.context && owner == other.owner && type == other.type;
+    }
+};
+
+inline uint qHash(const ResolvingTypeGuardKey &key, uint seed = 0) noexcept
+{
+    return qHash(key.type, seed) ^ qHash(reinterpret_cast<quintptr>(key.context), seed)
+            ^ qHash(reinterpret_cast<quintptr>(key.owner), seed);
+}
+
 struct CallResolution {
     PStatement statement;
     PTemplateBindingFrame bindings;
@@ -176,7 +212,7 @@ public:
         EvaluationContext();
         CacheLevels caches = CacheLevel::All;
         QSet<QString> aliases;
-        QSet<QString> resolvingTypes;
+        QSet<ResolvingTypeGuardKey> resolvingTypes;
         QSet<QString> resolvingConstraints;
         std::shared_ptr<QHash<QString, TypeInfo>> parsedTypeTexts =
                 std::make_shared<QHash<QString, TypeInfo>>();
@@ -184,8 +220,8 @@ public:
                 std::make_shared<QHash<QString, ParsedTypeName>>();
         std::shared_ptr<QHash<QString, ParsedTypeName>> parsedTypePatterns =
                 std::make_shared<QHash<QString, ParsedTypeName>>();
-        std::shared_ptr<QHash<QString, PTemplateBindingFrame>> bindingFrames =
-                std::make_shared<QHash<QString, PTemplateBindingFrame>>();
+        std::shared_ptr<QHash<BindingFrameCacheKey, PTemplateBindingFrame>> bindingFrames =
+                std::make_shared<QHash<BindingFrameCacheKey, PTemplateBindingFrame>>();
         std::shared_ptr<QHash<QString, ClassInstance>> selectedSpecializations =
                 std::make_shared<QHash<QString, ClassInstance>>();
         std::shared_ptr<QHash<ResolvedTypeKey, ClassInstance>> resolvedTypes =

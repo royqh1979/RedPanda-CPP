@@ -583,15 +583,16 @@ PStatement invocableReturnContext(const PStatement &statement)
             ? statement : statement->parentScope.lock();
 }
 
+template <typename T>
 struct ResolutionGuard {
-    ResolutionGuard(QSet<QString> &active, const QString &key) : active(active), key(key) {
+    ResolutionGuard(QSet<T> &active, const T &key) : active(active), key(key) {
         active.insert(key);
     }
     ~ResolutionGuard() {
         active.remove(key);
     }
-    QSet<QString> &active;
-    QString key;
+    QSet<T> &active;
+    T key;
 };
 
 void appendConstraintToken(QString &target, const QString &text)
@@ -2268,16 +2269,17 @@ CppTypeResolver::ClassInstance CppTypeResolver::resolveTypeInstance(
     QString typeString = profiledTypeString(type);
     bool cacheEnabled = !evaluation.allowModelChanges
             && evaluation.caches.testFlag(CacheLevel::ResolvedType);
+    PStatement referenceDeclaration = type.declaration.lock();
     ResolvedTypeKey cacheKey;
     if (cacheEnabled) {
-        cacheKey = {typeString, type.declaration.lock().get(), context.get(), bindings};
+        cacheKey = {typeString, referenceDeclaration.get(), context.get(), bindings};
         auto cached = evaluation.resolvedTypes->constFind(cacheKey);
         traceSyntaxAttempt("resolveType", typeString, cached != evaluation.resolvedTypes->constEnd());
         if (cached != evaluation.resolvedTypes->constEnd())
             return cached.value();
     }
-    QString resolutionKey = (context ? context->fullName : QString()) + "|" + typeString
-            + "|" + (bindings && bindings->owner ? bindings->owner->fullName : QString());
+    const ResolvingTypeGuardKey resolutionKey{typeString, context.get(),
+                                              bindings && bindings->owner ? bindings->owner : nullptr};
     if (evaluation.resolvingTypes.contains(resolutionKey)) {
         evaluation.resolutionFailed = true;
         return {};
@@ -2376,7 +2378,6 @@ CppTypeResolver::ClassInstance CppTypeResolver::resolveTypeInstance(
 
     QVector<TypeNameSegment> segments;
     bool globallyQualified = false;
-    PStatement referenceDeclaration = type.declaration.lock();
     if (referenceDeclaration && referenceDeclaration->fullName == type.qualifiedName
             && (!type.templateArguments.isEmpty() || !type.qualifiedNameText.contains('<'))) {
         TypeNameSegment segment;
@@ -4875,12 +4876,12 @@ CppTypeResolver::PTemplateBindingFrame CppTypeResolver::declarationBindings(
     if (declarationScope && declarationScope->kind != StatementKind::Namespace)
         lexicalParent = outerBindings;
     QString instanceText = profiledTypeString(instance);
-    QString cacheKey = QString::number(reinterpret_cast<quintptr>(declaration.get()), 16) + "|"
-            + QString::number(reinterpret_cast<quintptr>(lexicalParent.get()), 16) + "|" + instanceText;
+    const BindingFrameCacheKey cacheKey{declaration.get(), lexicalParent.get(), instanceText};
     bool cacheEnabled = evaluation.caches.testFlag(CacheLevel::BindingFrame);
     auto cached = cacheEnabled ? evaluation.bindingFrames->constFind(cacheKey)
                                : evaluation.bindingFrames->constEnd();
-    traceSyntaxAttempt("declarationBindings", cacheKey, cached != evaluation.bindingFrames->constEnd());
+    traceSyntaxAttempt("declarationBindings", instanceText,
+                       cached != evaluation.bindingFrames->constEnd());
     if (cached != evaluation.bindingFrames->constEnd())
         return cached.value();
     auto result = std::make_shared<TemplateBindingFrame>();
@@ -4892,9 +4893,10 @@ CppTypeResolver::PTemplateBindingFrame CppTypeResolver::declarationBindings(
 
     TypeInfo materialized = instance;
     materializeTemplateArguments(materialized, evaluation);
-    int parameterCount = std::dynamic_pointer_cast<Statement>(declaration)->templateParameters.count();
+    const auto normalDeclaration = std::dynamic_pointer_cast<Statement>(declaration);
+    int parameterCount = normalDeclaration->templateParameters.count();
     for (int i = 0; i < parameterCount; ++i) {
-        const TemplateParameterInfo &parameter = std::dynamic_pointer_cast<Statement>(declaration)->templateParameters[i];
+        const TemplateParameterInfo &parameter = normalDeclaration->templateParameters[i];
         if (parameter.parameterPack) {
             QVector<TemplateArgument> pack;
             for (int argumentIndex = i; argumentIndex < materialized.templateArguments.count();
@@ -4910,8 +4912,8 @@ CppTypeResolver::PTemplateBindingFrame CppTypeResolver::declarationBindings(
             argument = materialized.templateArguments[i];
         } else {
             QString defaultText = parameter.defaultArgumentText;
-            if (defaultText.isEmpty() && i < std::dynamic_pointer_cast<Statement>(declaration)->inheritedDefaultArgumentTexts.count())
-                defaultText = std::dynamic_pointer_cast<Statement>(declaration)->inheritedDefaultArgumentTexts[i];
+            if (defaultText.isEmpty() && i < normalDeclaration->inheritedDefaultArgumentTexts.count())
+                defaultText = normalDeclaration->inheritedDefaultArgumentTexts[i];
             if (!defaultText.isEmpty()) {
                 argument = resolveArgument(defaultText, parameter.kind, result,
                                            declaration->parentScope.lock(), evaluation);
