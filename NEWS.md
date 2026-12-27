@@ -1,5 +1,6 @@
 Red Panda C++ Version 4.0
 
+  - enhancement: Speed up CppSyntaxer identifier and keyword lexing by probing an open-addressing keyword hash table directly on string slices instead of allocating a QString per identifier, and track the previous else keyword with a flag.
   - enhancement: Add Syntaxer::getTokenLen() and use it for callers that only need token length.
 
   - enhancement: Reduce QSynEdit paint and folding lookup overhead with binary search in foldStartAtLine and fold candidate range boundaries in checkFoldRange, skipping layout hash lookups in non-wrapped line stepping, reusing one line-scan syntaxer per paint pass, and trimming redundant syntaxer state and glyph string work.

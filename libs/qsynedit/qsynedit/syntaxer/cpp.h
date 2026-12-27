@@ -17,6 +17,7 @@
 #ifndef QSYNEDIT_CPP_SYNTAXER_H
 #define QSYNEDIT_CPP_SYNTAXER_H
 #include "syntaxer.h"
+#include "qt_utils/stringviewhashmap.h"
 #include <QSet>
 
 namespace QSynedit {
@@ -219,9 +220,12 @@ private:
 
     bool mHandleLastBackSlash;
 
-    QString mLastKeyword;
+    bool mLastKeywordIsElse = false;
 
     QSet<QString> mCustomTypeKeywords;
+    QStringViewHashMap<char> mCustomKeywordIndex;
+
+    void rebuildCustomKeywordIndex();
 
     PTokenAttribute mPreprocessorAttribute;
     PTokenAttribute mInvalidAttribute;

@@ -672,6 +672,105 @@ void TestCppSyntaxer::test_create_instance_copies_settings()
     QCOMPARE(mSyntaxer.keywordAttribute()->foreground(), QColor(1, 2, 3));
 }
 
+void TestCppSyntaxer::test_keyword_slice_lookup_variants()
+{
+    QSynedit::CppSyntaxer syntaxer;
+    for (const QString &kw : {QStringLiteral("if"), QStringLiteral("for"), QStringLiteral("try"),
+                              QStringLiteral("catch"), QStringLiteral("else"), QStringLiteral("while"),
+                              QStringLiteral("do")}) {
+        QVERIFY2(QSynedit::CppSyntaxer::Keywords.contains(kw), qPrintable(kw));
+    }
+
+    for (const QString &kw : QSynedit::CppSyntaxer::Keywords) {
+        QVERIFY2(syntaxer.isKeyword(kw), qPrintable(kw));
+        syntaxer.setLine(0, kw + " x;", 1);
+        QCOMPARE(syntaxer.getTokenType(), QSynedit::TokenType::Keyword);
+    }
+    for (const QString &nonKw : {QStringLiteral("elsewhere"), QStringLiteral("ifa"),
+                                 QStringLiteral("dose"), QStringLiteral("catch2"),
+                                 QStringLiteral("for_"), QStringLiteral("while2"),
+                                 QStringLiteral("variable"), QStringLiteral("myint")}) {
+        QVERIFY(!syntaxer.isKeyword(nonKw));
+        syntaxer.setLine(0, nonKw, 1);
+        QCOMPARE(syntaxer.getTokenType(), QSynedit::TokenType::Identifier);
+    }
+
+    syntaxer.setCustomTypeKeywords({"mytype", "elsex"});
+    QVERIFY(syntaxer.isKeyword("mytype"));
+    syntaxer.setLine(0, "mytype value;", 1);
+    QCOMPARE(syntaxer.getTokenType(), QSynedit::TokenType::Keyword);
+    syntaxer.setLine(0, "elsex value;", 1);
+    QCOMPARE(syntaxer.getTokenType(), QSynedit::TokenType::Keyword);
+    syntaxer.setLine(0, "plainVar value;", 1);
+    QCOMPARE(syntaxer.getTokenType(), QSynedit::TokenType::Identifier);
+    syntaxer.setCustomTypeKeywords({});
+
+    // Larger custom keyword set exercises hash index sizing/collisions and clone rebuild
+    QSet<QString> customWords;
+    for (int i = 0; i < 80; ++i)
+        customWords.insert(QString("custom_kw_%1").arg(i));
+    syntaxer.setCustomTypeKeywords(customWords);
+    QVERIFY(syntaxer.customTypeKeywords() == customWords);
+    for (int i = 0; i < 80; ++i) {
+        syntaxer.setLine(0, QString("custom_kw_%1").arg(i), 1);
+        QCOMPARE(syntaxer.getTokenType(), QSynedit::TokenType::Keyword);
+        syntaxer.setLine(0, QString("custom_kw_%1x").arg(i), 1);
+        QCOMPARE(syntaxer.getTokenType(), QSynedit::TokenType::Identifier);
+    }
+    auto clone = std::dynamic_pointer_cast<QSynedit::CppSyntaxer>(syntaxer.createInstance());
+    QVERIFY(clone);
+    QVERIFY(clone->customTypeKeywords() == customWords);
+    clone->setLine(0, "custom_kw_37 x;", 1);
+    QCOMPARE(clone->getTokenType(), QSynedit::TokenType::Keyword);
+
+    // Replacing custom keyword set must drop all previously indexed keys
+    syntaxer.setCustomTypeKeywords({"replacement_only", "other_key"});
+    syntaxer.setLine(0, "replacement_only", 1);
+    QCOMPARE(syntaxer.getTokenType(), QSynedit::TokenType::Keyword);
+    syntaxer.setLine(0, "custom_kw_37", 1);
+    QCOMPARE(syntaxer.getTokenType(), QSynedit::TokenType::Identifier);
+    syntaxer.setLine(0, "mytype", 1);
+    QCOMPARE(syntaxer.getTokenType(), QSynedit::TokenType::Identifier);
+    syntaxer.setCustomTypeKeywords({});
+    syntaxer.setLine(0, "replacement_only", 1);
+    QCOMPARE(syntaxer.getTokenType(), QSynedit::TokenType::Identifier);
+
+    // Exact else-if statement indent rules driven by previous keyword being "else"
+    auto statementKeywords = [](const QString &text) {
+        QSynedit::CppSyntaxer s;
+        s.setLine(0, text, 1);
+        s.nextToEol();
+        QStringList keywords;
+        for (const QSynedit::IndentInfo &info : s.getState()->indents) {
+            if (info.type == QSynedit::IndentType::Statement)
+                keywords.append(info.keyword);
+        }
+        return keywords;
+    };
+    QCOMPARE(statementKeywords(QStringLiteral("else if (a)")), QStringList{QStringLiteral("if")});
+    QCOMPARE(statementKeywords(QStringLiteral("else   if (a)")), QStringList{QStringLiteral("if")});
+    QCOMPARE(statementKeywords(QStringLiteral("else\tif (a)")), QStringList{QStringLiteral("if")});
+    QCOMPARE(statementKeywords(QStringLiteral("else foo if (a)")),
+             QStringList({QStringLiteral("else"), QStringLiteral("if")}));
+    QCOMPARE(statementKeywords(QStringLiteral("else /*c*/ if (a)")),
+             QStringList({QStringLiteral("else"), QStringLiteral("if")}));
+
+    // setLine resets previous-keyword tracking across lines (matches original mLastKeyword = "")
+    QSynedit::CppSyntaxer multiLine;
+    multiLine.setLine(0, "else", 1);
+    multiLine.nextToEol();
+    QSynedit::PSyntaxState line0State = multiLine.getState();
+    multiLine.setState(line0State);
+    multiLine.setLine(1, "if (a)", 2);
+    multiLine.nextToEol();
+    QStringList line1Keywords;
+    for (const QSynedit::IndentInfo &info : multiLine.getState()->indents) {
+        if (info.type == QSynedit::IndentType::Statement)
+            line1Keywords.append(info.keyword);
+    }
+    QCOMPARE(line1Keywords, QStringList({QStringLiteral("else"), QStringLiteral("if")}));
+}
+
 void TestCppSyntaxer::test_get_token_len_contract()
 {
     QSynedit::CppSyntaxer cpp;
