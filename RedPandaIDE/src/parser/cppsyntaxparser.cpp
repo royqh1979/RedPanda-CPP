@@ -122,7 +122,9 @@ bool CppSyntaxParser::parseDeclaration(DeclarationInfo &result)
     SourcePosition start = mCursor.current().position;
     result = DeclarationInfo();
     result.fileName = mCursor.current().fileName;
-    if (mCursor.currentText() == QLatin1String("extern") && mCursor.peek().text == QLatin1String("template")) {
+    const CppKeyword kw = mCursor.current().keyword;
+    const CppKeyword peekKw = mCursor.peek().keyword;
+    if (kw == CppKeyword::Extern && peekKw == CppKeyword::Template) {
         result.specifiers.properties.setFlag(DeclSpecifierProperty::Extern);
         mCursor.advance();
         mCursor.advance();
@@ -131,19 +133,19 @@ bool CppSyntaxParser::parseDeclaration(DeclarationInfo &result)
         result = DeclarationInfo();
         return false;
     }
-    if (mCursor.currentText() == QLatin1String("inline")
-            && mCursor.peek().text == QLatin1String("namespace")) {
+    if (kw == CppKeyword::Inline && peekKw == CppKeyword::Namespace) {
         result.specifiers.properties.setFlag(DeclSpecifierProperty::Inline);
         mCursor.advance();
     }
-    if (mCursor.currentText() == QLatin1String("typedef")
-            && (mCursor.peek().text == QLatin1String("class") || mCursor.peek().text == QLatin1String("struct")
-                || mCursor.peek().text == QLatin1String("union") || mCursor.peek().text == QLatin1String("enum"))) {
+    if (kw == CppKeyword::Typedef
+            && (peekKw == CppKeyword::Class || peekKw == CppKeyword::Struct
+                || peekKw == CppKeyword::Union || peekKw == CppKeyword::Enum)) {
         result.specifiers.properties.setFlag(DeclSpecifierProperty::Typedef);
         mCursor.advance();
     }
-    bool classKey = mCursor.currentText() == QLatin1String("class") || mCursor.currentText() == QLatin1String("struct")
-            || mCursor.currentText() == QLatin1String("union");
+    const CppKeyword bodyKw = mCursor.current().keyword;
+    bool classKey = bodyKw == CppKeyword::Class || bodyKw == CppKeyword::Struct
+            || bodyKw == CppKeyword::Union;
     bool classDefinitionOrForwardDeclaration = result.specifiers.properties.testFlag(
                 DeclSpecifierProperty::Typedef);
     if (classKey && !classDefinitionOrForwardDeclaration) {
@@ -157,13 +159,13 @@ bool CppSyntaxParser::parseDeclaration(DeclarationInfo &result)
         mCursor.restore(classStart);
     }
     bool success = false;
-    if (mCursor.currentText() == QLatin1String("namespace"))
+    if (bodyKw == CppKeyword::Namespace)
         success = parseNamespace(result);
     else if (classKey && classDefinitionOrForwardDeclaration)
         success = parseClass(result);
-    else if (mCursor.currentText() == QLatin1String("enum"))
+    else if (bodyKw == CppKeyword::Enum)
         success = parseEnum(result);
-    else if (mCursor.currentText() == QLatin1String("using"))
+    else if (bodyKw == CppKeyword::Using)
         success = parseUsing(result);
     else
         success = mDeclarationParser.parseSimpleDeclaration(result);
@@ -470,10 +472,24 @@ void CppSyntaxParser::finishRanges(DeclarationInfo &result, const SourcePosition
     result.range.end = mCursor.peek(-1).position;
 }
 
+void CppSyntaxParser::skipUntil(const QSet<QString> &delimiters)
+{
+    while (!mCursor.atEnd() && mCursor.current().kind != CppTokenizer::TokenKind::FileBoundary
+           && mCursor.currentText() != QLatin1String("}")
+           && !delimiters.contains(mCursor.currentText().toString())) {
+        if (mCursor.current().matchingBracketIndex > mCursor.index())
+            skipBalanced();
+        else
+            mCursor.advance();
+    }
+}
+
 QString CppSyntaxParser::readUntil(const QSet<QString> &delimiters)
 {
     QString result;
-    while (!mCursor.atEnd() && !delimiters.contains(mCursor.currentText().toString())) {
+    while (!mCursor.atEnd() && mCursor.current().kind != CppTokenizer::TokenKind::FileBoundary
+           && mCursor.currentText() != QLatin1String("}")
+           && !delimiters.contains(mCursor.currentText().toString())) {
         const QStringView text = mCursor.currentText();
         if (mCursor.current().matchingBracketIndex > mCursor.index())
             result += readBalanced(mCursor);
@@ -657,7 +673,7 @@ bool CppSyntaxParser::parseFor(DeclarationInfo &result)
         result.declarators.append(loopVariable);
         TokenCursor::Checkpoint expressionStart = mCursor.checkpoint();
         result.rangeExpressionPosition = mCursor.current().position;
-        result.rangeExpression = readUntil({")"});
+        skipUntil({")"});
         result.rangeExpressionTokens = {expressionStart.index, mCursor.index()};
         mCursor.consume(")");
         return parseStatementBody(result);
@@ -670,7 +686,7 @@ bool CppSyntaxParser::parseFor(DeclarationInfo &result)
         result.children.append(initializer);
     } else {
         mCursor.restore(initializerStart);
-        readUntil({";"});
+        skipUntil({";"});
         mCursor.consume(";");
     }
 
@@ -684,15 +700,15 @@ bool CppSyntaxParser::parseFor(DeclarationInfo &result)
         result.declarators.append(rangeVariable);
         TokenCursor::Checkpoint expressionStart = mCursor.checkpoint();
         result.rangeExpressionPosition = mCursor.current().position;
-        result.rangeExpression = readUntil({")"});
+        skipUntil({")"});
         result.rangeExpressionTokens = {expressionStart.index, mCursor.index()};
         mCursor.consume(")");
         return parseStatementBody(result);
     }
     mCursor.restore(rangeStart);
-    readUntil({";"});
+    skipUntil({";"});
     mCursor.consume(";");
-    readUntil({")"});
+    skipUntil({")"});
     mCursor.consume(")");
     return parseStatementBody(result);
 }
@@ -715,7 +731,7 @@ bool CppSyntaxParser::parseCatch(DeclarationInfo &result)
             mCursor.restore(exceptionStart);
     }
     if (mCursor.currentText() != QLatin1String(")"))
-        readUntil({")"});
+        skipUntil({")"});
     mCursor.consume(")");
     return parseStatementBody(result);
 }
@@ -732,11 +748,11 @@ bool CppSyntaxParser::parseControlBlock(DeclarationInfo &result)
             result.children.append(conditionDeclaration);
             mCursor.consume(";");
             if (mCursor.currentText() != QLatin1String(")"))
-                readUntil({")"});
+                skipUntil({")"});
             mCursor.consume(")");
         } else {
             mCursor.restore(conditionStart);
-            readUntil({")"});
+            skipUntil({")"});
             mCursor.consume(")");
         }
     }

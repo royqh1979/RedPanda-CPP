@@ -272,7 +272,13 @@ private:
         mCurrentToken.atBol = ts.logicalLine != mLastTokenLogicalLine;
         mCurrentToken.matchingBracketIndex = -1;
         mCurrentToken.noExpand = false;
-        mCurrentToken.identifierHash = kind == CppTokenizer::TokenKind::Identifier ? hashIdentifierText(spelling) : 0;
+        if (kind == CppTokenizer::TokenKind::Identifier) {
+            mCurrentToken.identifierHash = hashIdentifierText(spelling);
+            mCurrentToken.keyword = lookupCppKeyword(mCurrentToken.identifierHash, spelling);
+        } else {
+            mCurrentToken.identifierHash = 0;
+            mCurrentToken.keyword = CppKeyword::None;
+        }
         mLastTokenLogicalLine = ts.logicalLine;
         return true;
     }

@@ -798,3 +798,45 @@ void TestMacroEngine::test_condition_builtins()
     QVERIFY(evalCondition(engine, QStringLiteral("__has_feature(cxx_rvalue_references)"), value) && value == 0);
     QVERIFY(evalCondition(engine, QStringLiteral("__building_module(Foo)"), value) && value == 0);
 }
+
+void TestMacroEngine::test_macro_expansion_keyword_field_invariant()
+{
+    DefineMap defs;
+    PDefine kw = std::make_shared<Define>();
+    kw->name = QStringLiteral("KW");
+    kw->value = QStringLiteral("static");
+    MacroEngine::compileReplacementList(kw);
+    defs.insert(kw->name, kw);
+
+    PDefine cat = std::make_shared<Define>();
+    cat->name = QStringLiteral("CAT");
+    cat->args = QStringLiteral("(a,b)");
+    cat->value = QStringLiteral("a##b");
+    MacroEngine::compileReplacementList(cat);
+    defs.insert(cat->name, cat);
+
+    MacroEngine engine = makeEngine(defs);
+    const QVector<PreprocessedToken> input = lexLine(QStringLiteral("KW x; CAT(sta,tic) y; and b;"));
+    const QVector<PreprocessedToken> out = engine.expandTokens(input);
+    int staticKeywords = 0;
+    for (const PreprocessedToken &t : out) {
+        if (t.kind == Kind::Identifier) {
+            QCOMPARE(t.keyword, lookupCppKeyword(hashIdentifierText(t.text), t.text));
+            if (t.keyword == CppKeyword::Static)
+                ++staticKeywords;
+        } else {
+            QCOMPARE(t.keyword, CppKeyword::None);
+        }
+    }
+    QCOMPARE(staticKeywords, 2); // one from macro body copy, one from ## paste
+
+    const QVector<PreprocessedToken> condOut = engine.expandConditionTokens(
+            lexLine(QStringLiteral("static and unknown_kw")));
+    QVERIFY(!condOut.isEmpty());
+    for (const PreprocessedToken &t : condOut) {
+        if (t.kind == Kind::Identifier)
+            QCOMPARE(t.keyword, lookupCppKeyword(hashIdentifierText(t.text), t.text));
+        else
+            QCOMPARE(t.keyword, CppKeyword::None);
+    }
+}

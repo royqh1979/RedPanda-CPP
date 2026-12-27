@@ -44,6 +44,9 @@ public:
     struct Token {
         QString text;
         SourcePosition position;
+        // Pairs (), [] and {} (stores the matching token index on either side), not only [].
+        // '<' and '>' are never paired here. Unmatched opening tokens point to the next
+        // FileBoundary (or token count); unmatched closing tokens stay -1.
         int matchingBracketIndex = -1;
         TokenKind kind = TokenKind::Operator;
         QString fileName;

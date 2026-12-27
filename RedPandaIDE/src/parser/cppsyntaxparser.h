@@ -41,6 +41,7 @@ private:
     bool parseStatementBody(DeclarationInfo &result);
 
     QString readUntil(const QSet<QString> &delimiters);
+    void skipUntil(const QSet<QString> &delimiters);
     QStringList readBaseClasses();
     void skipBalanced();
     void skipDeclaration();

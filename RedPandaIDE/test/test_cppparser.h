@@ -88,6 +88,7 @@ private slots:
     void test_parallel_lambda_arguments();
     void test_qualified_name_lookup_preserves_template_scope();
     void test_qualified_name_splitter();
+    void test_unterminated_condition_does_not_run_past_header_boundary();
 };
 
 
