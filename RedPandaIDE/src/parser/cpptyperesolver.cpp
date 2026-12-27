@@ -4528,7 +4528,9 @@ bool CppTypeResolver::isTrivialityScalarType(const TypeInfo &type, const PStatem
         return false;
     if (type.qualifiedName.endsWith(QLatin1String("nullptr_t")))
         return true;
-    if (type.derivations.isEmpty() && isBuiltinTypeName(type.qualifiedName))
+    if (type.derivations.isEmpty()
+            && (isBuiltinTypeName(type.qualifiedName)
+                || !canonicalArithmeticType(type).qualifiedName.isEmpty()))
         return true;
     PStatement decl = type.declaration.lock();
     if (!decl)
@@ -4579,7 +4581,8 @@ bool CppTypeResolver::fillTrivialityClassParts(
             continue;
         if (child->kind == StatementKind::Variable) {
             if (statementIsStatic(child)
-                    || member->declSpecifierProperties.testFlag(DeclSpecifierProperty::Static))
+                    || member->declSpecifierProperties.testFlag(DeclSpecifierProperty::Static)
+                    || !member->templateParameters.isEmpty() || child->command.isEmpty())
                 continue;
             TypeInfo memberType = substituteTypePattern(member->typeInfo, values, packs, evaluation);
             memberType = resolveType(memberType, classBindings, scopeContext, evaluation);
@@ -4727,8 +4730,10 @@ bool CppTypeResolver::hasTrivialDestructorProperty(
     PTemplateBindingFrame classBindings;
     PStatement clsDecl = trivialityClassDeclaration(type, context, bindings, classBindings,
                                                     evaluation);
-    if (!clsDecl)
+    if (!clsDecl) {
+        evaluation.trivialityIncomplete = true;
         return false;
+    }
     if (visited.contains(clsDecl.get()))
         return true;
     TrivialityVisitGuard guard(visited, clsDecl.get());
@@ -4746,8 +4751,10 @@ bool CppTypeResolver::hasTrivialDestructorProperty(
     TrivialityClassParts parts;
     QSet<const AbstractStatement *> baseVisited;
     baseVisited.insert(clsDecl.get());
-    if (!fillTrivialityClassParts(clsDecl, classBindings, context, evaluation, parts, baseVisited))
+    if (!fillTrivialityClassParts(clsDecl, classBindings, context, evaluation, parts, baseVisited)) {
+        evaluation.trivialityIncomplete = true;
         return false;
+    }
     for (const auto &base : parts.bases) {
         if (!hasTrivialDestructorProperty(base.first, context, classBindings, visited, evaluation))
             return false;
@@ -4775,8 +4782,12 @@ bool CppTypeResolver::hasNonDeletedTrivialDestructor(
         PTemplateBindingFrame classBindings;
         PStatement clsDecl = trivialityClassDeclaration(t, context, bindings, classBindings,
                                                         evaluation);
-        if (!clsDecl)
-            return isTrivialityScalarType(t, context) || isTrivialityPointerLike(t);
+        if (!clsDecl) {
+            if (isTrivialityScalarType(t, context) || isTrivialityPointerLike(t))
+                return true;
+            evaluation.trivialityIncomplete = true;
+            return false;
+        }
         if (seen.contains(clsDecl.get()))
             return true;
         TrivialityVisitGuard guard(seen, clsDecl.get());
@@ -4790,8 +4801,10 @@ bool CppTypeResolver::hasNonDeletedTrivialDestructor(
         TrivialityClassParts parts;
         QSet<const AbstractStatement *> baseVisited;
         baseVisited.insert(clsDecl.get());
-        if (!fillTrivialityClassParts(clsDecl, classBindings, context, evaluation, parts, baseVisited))
+        if (!fillTrivialityClassParts(clsDecl, classBindings, context, evaluation, parts, baseVisited)) {
+            evaluation.trivialityIncomplete = true;
             return false;
+        }
         for (const auto &base : parts.bases) {
             if (!check(base.first, seen))
                 return false;
@@ -4823,34 +4836,55 @@ bool CppTypeResolver::hasTrivialCopyMoveCtorProperty(
     PTemplateBindingFrame classBindings;
     PStatement clsDecl = trivialityClassDeclaration(type, context, bindings, classBindings,
                                                     evaluation);
-    if (!clsDecl || visited.contains(clsDecl.get()))
+    if (visited.contains(clsDecl.get()))
         return true;
+    if (!clsDecl) {
+        evaluation.trivialityIncomplete = true;
+        return false;
+    }
     TrivialityVisitGuard guard(visited, clsDecl.get());
     TrivialityClassParts parts;
     QSet<const AbstractStatement *> baseVisited;
     baseVisited.insert(clsDecl.get());
-    if (!fillTrivialityClassParts(clsDecl, classBindings, context, evaluation, parts, baseVisited))
+    if (!fillTrivialityClassParts(clsDecl, classBindings, context, evaluation, parts, baseVisited)) {
+        evaluation.trivialityIncomplete = true;
         return false;
+    }
     if (parts.hasVirtualFunctions || parts.hasVirtualBase)
         return false;
     auto cls = std::dynamic_pointer_cast<Statement>(clsDecl);
-    const TypeInfo resolvedType = resolveType(type, bindings, context, evaluation);
+    bool hasNonTemplateMoveCtor = false;
+    bool suppressImplicitMove = false;
     for (const PStatement &c : cls->children) {
         auto cn = std::dynamic_pointer_cast<Statement>(c);
-        if (!cn || c->kind != StatementKind::Constructor || !cn->templateParameters.isEmpty()
-                || cn->parameters.isEmpty() || !cn->parameters.first().type)
+        if (!cn || !cn->templateParameters.isEmpty())
+            continue;
+        if (c->kind == StatementKind::Destructor)
+            suppressImplicitMove = true;
+        if (c->kind == StatementKind::OverloadedOperator && c->command == QLatin1String("operator="))
+            suppressImplicitMove = true;
+        if (c->kind != StatementKind::Constructor || cn->parameters.isEmpty()
+                || !cn->parameters.first().type)
             continue;
         TypeInfo paramType = substituteTypePattern(
                     *cn->parameters.first().type, classBindings->values,
                     classBindings->parameterPacks, evaluation);
         paramType = resolveType(paramType, classBindings, cls->parentScope.lock(), evaluation);
         const int ctorKind = classifySpecialCtor(c, clsDecl->fullName, paramType);
+        if (ctorKind == 1)
+            suppressImplicitMove = true;
+        if (ctorKind == 2)
+            hasNonTemplateMoveCtor = true;
         if (ctorKind == 0 || (ctorKind == 2) != moveOperation)
             continue;
         if (cn->definitionKind == DeclaratorDefinitionKind::None)
             return false;
     }
-    Q_UNUSED(resolvedType);
+    if (moveOperation && !hasNonTemplateMoveCtor && suppressImplicitMove) {
+        QSet<const AbstractStatement *> fallbackVisited;
+        return hasTrivialCopyMoveCtorProperty(type, false, context, bindings,
+                                              fallbackVisited, evaluation);
+    }
     for (const auto &base : parts.bases) {
         if (!hasTrivialCopyMoveCtorProperty(base.first, moveOperation, context,
                                             classBindings, visited, evaluation))
@@ -4881,23 +4915,36 @@ bool CppTypeResolver::hasTrivialCopyMoveAssignProperty(
     PTemplateBindingFrame classBindings;
     PStatement clsDecl = trivialityClassDeclaration(type, context, bindings, classBindings,
                                                     evaluation);
-    if (!clsDecl || visited.contains(clsDecl.get()))
+    if (visited.contains(clsDecl.get()))
         return true;
+    if (!clsDecl) {
+        evaluation.trivialityIncomplete = true;
+        return false;
+    }
     TrivialityVisitGuard guard(visited, clsDecl.get());
     TrivialityClassParts parts;
     QSet<const AbstractStatement *> baseVisited;
     baseVisited.insert(clsDecl.get());
-    if (!fillTrivialityClassParts(clsDecl, classBindings, context, evaluation, parts, baseVisited))
+    if (!fillTrivialityClassParts(clsDecl, classBindings, context, evaluation, parts, baseVisited)) {
+        evaluation.trivialityIncomplete = true;
         return false;
+    }
     if (parts.hasVirtualFunctions || parts.hasVirtualBase)
         return false;
     auto cls = std::dynamic_pointer_cast<Statement>(clsDecl);
+    bool hasNonTemplateMoveAssign = false;
+    bool suppressImplicitMoveAssign = false;
     for (const PStatement &c : cls->children) {
         auto cn = std::dynamic_pointer_cast<Statement>(c);
-        if (!cn || c->kind != StatementKind::OverloadedOperator
+        if (!cn || !cn->templateParameters.isEmpty())
+            continue;
+        if (c->kind == StatementKind::Destructor || c->kind == StatementKind::Constructor) {
+            suppressImplicitMoveAssign = true;
+            continue;
+        }
+        if (c->kind != StatementKind::OverloadedOperator
                 || c->command != QLatin1String("operator=")
-                || !cn->templateParameters.isEmpty() || cn->parameters.isEmpty()
-                || !cn->parameters.first().type)
+                || cn->parameters.isEmpty() || !cn->parameters.first().type)
             continue;
         TypeInfo paramType = substituteTypePattern(
                     *cn->parameters.first().type, classBindings->values,
@@ -4905,10 +4952,18 @@ bool CppTypeResolver::hasTrivialCopyMoveAssignProperty(
         paramType = resolveType(paramType, classBindings, cls->parentScope.lock(), evaluation);
         const bool isMoveAssign = !paramType.derivations.isEmpty()
                 && paramType.derivations.first().kind == TypeDerivationKind::RvalueReference;
+        suppressImplicitMoveAssign = true;
+        if (isMoveAssign)
+            hasNonTemplateMoveAssign = true;
         if (isMoveAssign != moveOperation)
             continue;
         if (cn->definitionKind == DeclaratorDefinitionKind::None)
             return false;
+    }
+    if (moveOperation && !hasNonTemplateMoveAssign && suppressImplicitMoveAssign) {
+        QSet<const AbstractStatement *> fallbackVisited;
+        return hasTrivialCopyMoveAssignProperty(type, false, context, bindings,
+                                                fallbackVisited, evaluation);
     }
     for (const auto &base : parts.bases) {
         if (!hasTrivialCopyMoveAssignProperty(base.first, moveOperation, context,
@@ -4945,14 +5000,20 @@ bool CppTypeResolver::hasNonDeletedTrivialDefaultCtor(
     PTemplateBindingFrame classBindings;
     PStatement clsDecl = trivialityClassDeclaration(type, context, bindings, classBindings,
                                                     evaluation);
-    if (!clsDecl || visited.contains(clsDecl.get()))
+    if (visited.contains(clsDecl.get()))
         return false;
+    if (!clsDecl) {
+        evaluation.trivialityIncomplete = true;
+        return false;
+    }
     TrivialityVisitGuard guard(visited, clsDecl.get());
     TrivialityClassParts parts;
     QSet<const AbstractStatement *> baseVisited;
     baseVisited.insert(clsDecl.get());
-    if (!fillTrivialityClassParts(clsDecl, classBindings, context, evaluation, parts, baseVisited))
+    if (!fillTrivialityClassParts(clsDecl, classBindings, context, evaluation, parts, baseVisited)) {
+        evaluation.trivialityIncomplete = true;
         return false;
+    }
     if (parts.hasVirtualFunctions || parts.hasVirtualBase)
         return false;
     for (const auto &member : parts.members) {
@@ -5013,8 +5074,10 @@ bool CppTypeResolver::implicitAssignmentDeleted(
     PTemplateBindingFrame classBindings;
     PStatement clsDecl = trivialityClassDeclaration(type, context, bindings, classBindings,
                                                     evaluation);
-    if (!clsDecl)
+    if (!clsDecl) {
+        evaluation.trivialityIncomplete = true;
         return true;
+    }
     if (visited.contains(clsDecl.get()))
         return false;
     TrivialityVisitGuard guard(visited, clsDecl.get());
@@ -5068,8 +5131,10 @@ bool CppTypeResolver::implicitAssignmentDeleted(
     TrivialityClassParts parts;
     QSet<const AbstractStatement *> baseVisited;
     baseVisited.insert(clsDecl.get());
-    if (!fillTrivialityClassParts(clsDecl, classBindings, context, evaluation, parts, baseVisited))
+    if (!fillTrivialityClassParts(clsDecl, classBindings, context, evaluation, parts, baseVisited)) {
+        evaluation.trivialityIncomplete = true;
         return true;
+    }
     for (const auto &base : parts.bases) {
         if (implicitAssignmentDeleted(base.first, moveOperation, context, classBindings,
                                       visited, evaluation))
@@ -5081,6 +5146,36 @@ bool CppTypeResolver::implicitAssignmentDeleted(
             return true;
     }
     return false;
+}
+
+CppTypeResolver::ArgumentConversion CppTypeResolver::parameterConversionForTriviality(
+        const TypeInfo &parameter, const TypeInfo &argument,
+        const PTemplateBindingFrame &bindings, const PStatement &context,
+        EvaluationContext &evaluation) const
+{
+    if (isTrivialityRefKind(parameter)) {
+        const bool paramLvalue = isTrivialityLvalueRef(parameter);
+        const bool argLvalue = isTrivialityLvalueRef(argument);
+        const TypeInfo paramInner = trivialityStripOuter(parameter);
+        const TypeInfo argInner = isTrivialityRefKind(argument)
+                ? trivialityStripOuter(argument) : argument;
+        const bool paramConst = trivialityTopLevelCv(paramInner, TypeQualifier::Const);
+        const bool argConst = trivialityTopLevelCv(argInner, TypeQualifier::Const);
+        if (paramLvalue && !argLvalue && !paramConst)
+            return ArgumentConversion::NoMatch;
+        if (!paramLvalue && argLvalue)
+            return ArgumentConversion::NoMatch;
+        if (argConst && !paramConst)
+            return ArgumentConversion::NoMatch;
+    }
+    EvaluationContext convEval = evaluation;
+    convEval.strictPointerConversions = true;
+    TypeInfo resolvedParam;
+    const ArgumentConversion result = classifyArgumentConversion(parameter, argument, bindings,
+                                                                 context, convEval, resolvedParam);
+    if (result != ArgumentConversion::NoMatch && resolvedParam.qualifiedName.isEmpty())
+        return ArgumentConversion::NoMatch;
+    return result;
 }
 
 bool CppTypeResolver::typeNeedsUserConversionCall(
@@ -5100,8 +5195,9 @@ bool CppTypeResolver::typeNeedsUserConversionCall(
     auto srcNormal = std::dynamic_pointer_cast<Statement>(srcCls);
     for (const PStatement &c : srcNormal->children) {
         if (c && c->kind == StatementKind::OverloadedOperator
-                && c->command.startsWith(QLatin1String("operator"))
-                && c->command != QLatin1String("operator="))
+                && c->command.startsWith(QLatin1String("operator "))
+                && !c->command.startsWith(QLatin1String("operator new"))
+                && !c->command.startsWith(QLatin1String("operator delete")))
             return true;
     }
     return false;
@@ -5109,8 +5205,9 @@ bool CppTypeResolver::typeNeedsUserConversionCall(
 
 bool CppTypeResolver::isTriviallyCopyableType(
         const TypeInfo &type, const PStatement &context,
-        const PTemplateBindingFrame &bindings, EvaluationContext &evaluation) const
+        const PTemplateBindingFrame &bindings,         EvaluationContext &evaluation) const
 {
+    evaluation.trivialityIncomplete = false;
     if (isTrivialityRefKind(type) || isTrivialityVoid(type) || isTrivialityFunction(type))
         return false;
     TypeInfo stripped = type;
@@ -5141,13 +5238,14 @@ bool CppTypeResolver::isTriviallyConstructibleType(
         const PStatement &context, const PTemplateBindingFrame &bindings,
         EvaluationContext &evaluation) const
 {
+    evaluation.trivialityIncomplete = false;
     if (isTrivialityVoid(target) || isTrivialityFunction(target))
         return false;
     if (arguments.count() > 1)
         return false;
-    if (isTrivialityArray(target) && arguments.count() == 1)
-        return false;
     if (isTrivialityArray(target)) {
+        if (arguments.count() == 1)
+            return false;
         for (const TypeDerivation &d : target.derivations) {
             if (d.kind != TypeDerivationKind::Array)
                 break;
@@ -5161,8 +5259,9 @@ bool CppTypeResolver::isTriviallyConstructibleType(
             if (!hasDigit)
                 return false;
         }
-        return isTriviallyConstructibleType(trivialityStripOuter(target), arguments, context,
-                                            bindings, evaluation);
+        QSet<const AbstractStatement *> visited;
+        return hasNonDeletedTrivialDefaultCtor(trivialityStripOuter(target), false, context,
+                                               bindings, visited, evaluation);
     }
 
     TypeInfo resolvedTarget = resolveType(target, bindings, context, evaluation);
@@ -5175,8 +5274,22 @@ bool CppTypeResolver::isTriviallyConstructibleType(
         TypeInfo resolvedArg = resolveType(arguments.first(), bindings, context, evaluation);
         if (resolvedArg.qualifiedName.isEmpty())
             return false;
+        TypeInfo targetInner = trivialityStripOuter(resolvedTarget);
+        TypeInfo argInner = isTrivialityRefKind(resolvedArg)
+                ? trivialityStripOuter(resolvedArg) : resolvedArg;
+        const bool argIsLvalue = isTrivialityLvalueRef(resolvedArg);
+        const bool targetIsLvalue = isTrivialityLvalueRef(resolvedTarget);
+        const bool targetConst = trivialityTopLevelCv(targetInner, TypeQualifier::Const);
+        const bool argConst = trivialityTopLevelCv(argInner, TypeQualifier::Const);
+        if (targetIsLvalue && !argIsLvalue && !targetConst)
+            return false;
+        if (!targetIsLvalue && argIsLvalue)
+            return false;
+        if (argConst && !targetConst)
+            return false;
         TypeInfo resolvedParam;
         EvaluationContext convEval = evaluation;
+        convEval.strictPointerConversions = true;
         if (!compatibleArgument(resolvedTarget, resolvedArg, bindings, context, convEval,
                                 resolvedParam))
             return false;
@@ -5191,6 +5304,7 @@ bool CppTypeResolver::isTriviallyConstructibleType(
             return false;
         TypeInfo resolvedParam;
         EvaluationContext convEval = evaluation;
+        convEval.strictPointerConversions = true;
         if (!compatibleArgument(resolvedTarget, resolvedArg, bindings, context, convEval,
                                 resolvedParam))
             return false;
@@ -5202,7 +5316,11 @@ bool CppTypeResolver::isTriviallyConstructibleType(
     PTemplateBindingFrame classBindings;
     PStatement clsDecl = trivialityClassDeclaration(resolvedTarget, context, bindings,
                                                     classBindings, evaluation);
-    if (!clsDecl || isAbstractTrivialityClass(clsDecl, context, classBindings, evaluation))
+    if (!clsDecl) {
+        evaluation.trivialityIncomplete = true;
+        return false;
+    }
+    if (isAbstractTrivialityClass(clsDecl, context, classBindings, evaluation))
         return false;
     auto cls = std::dynamic_pointer_cast<Statement>(clsDecl);
     const QString clsFullName = clsDecl->fullName;
@@ -5218,7 +5336,6 @@ bool CppTypeResolver::isTriviallyConstructibleType(
         return false;
 
     struct CtorCandidate {
-        PStatement stmt;
         TypeInfo param;
         int ctorKind = 0;
         bool deleted = false;
@@ -5228,50 +5345,70 @@ bool CppTypeResolver::isTriviallyConstructibleType(
     QVector<CtorCandidate> candidates;
     bool hasExplicitCopy = false;
     bool hasExplicitMove = false;
-    bool userDeclaredCopyOrMove = false;
-    bool hasUserDtorOrCopyAssign = false;
+    bool userDeclaredCopyCtor = false;
+    bool userDeclaredMoveCtor = false;
+    bool userDeclaredCopyAssign = false;
+    bool userDeclaredMoveAssign = false;
+    bool hasUserDtor = false;
 
     for (const PStatement &c : cls->children) {
         auto cn = std::dynamic_pointer_cast<Statement>(c);
         if (!cn)
             continue;
         if (c->kind == StatementKind::Destructor) {
-            hasUserDtorOrCopyAssign = true;
+            hasUserDtor = true;
             continue;
         }
         if (c->kind == StatementKind::OverloadedOperator && c->command == QLatin1String("operator=")) {
-            hasUserDtorOrCopyAssign = true;
+            if (cn->templateParameters.isEmpty() && !cn->parameters.isEmpty()
+                    && cn->parameters.first().type) {
+                TypeInfo opParam = resolveType(*cn->parameters.first().type, classBindings,
+                                               cls->parentScope.lock(), evaluation);
+                if (!opParam.derivations.isEmpty()
+                        && opParam.derivations.first().kind == TypeDerivationKind::RvalueReference)
+                    userDeclaredMoveAssign = true;
+                else
+                    userDeclaredCopyAssign = true;
+            }
             continue;
         }
         if (c->kind != StatementKind::Constructor || !cn->templateParameters.isEmpty()
                 || cn->parameters.isEmpty() || !cn->parameters.first().type)
             continue;
-        TypeInfo p = substituteTypePattern(*cn->parameters.first().type, classBindings->values,
-                                           classBindings->parameterPacks, evaluation);
-        p = resolveType(p, classBindings, cls->parentScope.lock(), evaluation);
+        TypeInfo rawP = substituteTypePattern(*cn->parameters.first().type,
+                                              classBindings->values,
+                                              classBindings->parameterPacks, evaluation);
+        TypeInfo p = resolveType(rawP, classBindings, cls->parentScope.lock(), evaluation);
+        if (p.qualifiedName.isEmpty()) {
+            p = resolvedTarget;
+            p.derivations = rawP.derivations;
+            p.qualifiers = rawP.qualifiers;
+            p.qualifiedNameText.clear();
+        }
+        if (p.qualifiedName.isEmpty()) {
+            evaluation.trivialityIncomplete = true;
+            continue;
+        }
         const int kind = classifySpecialCtor(c, clsFullName, p);
-        if (kind == 1)
+        if (kind == 1) {
             hasExplicitCopy = true;
-        if (kind == 2)
+            userDeclaredCopyCtor = true;
+        }
+        if (kind == 2) {
             hasExplicitMove = true;
-        if (kind == 1 || kind == 2) {
-            userDeclaredCopyOrMove = true;
+            userDeclaredMoveCtor = true;
         }
         EvaluationContext paramConvEval = evaluation;
-        TypeInfo resolvedParam;
-        if (!compatibleArgument(p, arg, bindings, context, paramConvEval, resolvedParam))
+        const auto conv = parameterConversionForTriviality(
+                    p, arg, classBindings, cls->parentScope.lock(), paramConvEval);
+        if (conv == ArgumentConversion::NoMatch)
             continue;
-        const bool argIsLvalue = isTrivialityLvalueRef(arg);
-        const bool paramIsLvalue = !p.derivations.isEmpty()
-                && p.derivations.first().kind == TypeDerivationKind::LvalueReference;
         CtorCandidate cand;
-        cand.stmt = c;
         cand.param = p;
         cand.ctorKind = kind;
         cand.deleted = cn->definitionKind == DeclaratorDefinitionKind::Deleted;
         cand.trivialDefaulted = cn->definitionKind == DeclaratorDefinitionKind::Defaulted;
-        cand.score = (paramIsLvalue == argIsLvalue ? 0 : 4)
-                + (trivialityTopLevelCv(trivialityStripOuter(p), TypeQualifier::Const) ? 1 : 0);
+        cand.score = int(conv) * 8 + (cand.deleted ? 2 : 0);
         candidates.append(cand);
     }
 
@@ -5279,42 +5416,44 @@ bool CppTypeResolver::isTriviallyConstructibleType(
         TypeInfo copyParam = resolvedTarget;
         copyParam.derivations.prepend(TypeDerivation::lvalueReference());
         copyParam.qualifiers |= TypeQualifier::Const;
-        CtorCandidate cand;
-        cand.param = copyParam;
-        cand.ctorKind = 1;
-        cand.deleted = false;
-        cand.trivialDefaulted = true;
-        cand.score = 3;
-        candidates.append(cand);
+        copyParam.qualifiedNameText.clear();
+        EvaluationContext convEval = evaluation;
+        const auto conv = parameterConversionForTriviality(copyParam, arg, classBindings,
+                                                           cls->parentScope.lock(), convEval);
+        if (conv != ArgumentConversion::NoMatch) {
+            CtorCandidate cand;
+            cand.param = copyParam;
+            cand.ctorKind = 1;
+            cand.deleted = userDeclaredMoveCtor || userDeclaredMoveAssign;
+            cand.trivialDefaulted = true;
+            cand.score = int(conv) * 8 + 1;
+            candidates.append(cand);
+        }
     }
-    if (!hasExplicitMove && !userDeclaredCopyOrMove && !hasUserDtorOrCopyAssign) {
+    if (!hasExplicitMove && !userDeclaredCopyCtor && !userDeclaredMoveCtor
+            && !userDeclaredCopyAssign && !userDeclaredMoveAssign && !hasUserDtor) {
         TypeInfo moveParam = resolvedTarget;
         moveParam.derivations.prepend(TypeDerivation::rvalueReference());
-        CtorCandidate cand;
-        cand.param = moveParam;
-        cand.ctorKind = 2;
-        cand.deleted = false;
-        cand.trivialDefaulted = true;
-        cand.score = 3;
-        candidates.append(cand);
+        moveParam.qualifiedNameText.clear();
+        EvaluationContext convEval = evaluation;
+        const auto conv = parameterConversionForTriviality(moveParam, arg, classBindings,
+                                                           cls->parentScope.lock(), convEval);
+        if (conv != ArgumentConversion::NoMatch) {
+            CtorCandidate cand;
+            cand.param = moveParam;
+            cand.ctorKind = 2;
+            cand.deleted = false;
+            cand.trivialDefaulted = true;
+            cand.score = int(conv) * 8 + 1;
+            candidates.append(cand);
+        }
     }
 
     int bestIndex = -1;
     int bestScore = 0x7fffffff;
     for (int i = 0; i < candidates.size(); ++i) {
         const CtorCandidate &cand = candidates[i];
-        bool viable = false;
-        if (cand.stmt) {
-            EvaluationContext matchEval = evaluation;
-            matchEval.operationCount = 0;
-            viable = bool(matchFunctionCandidate(cand.stmt, {arg}, {}, matchEval, {}, nullptr,
-                                                false)) || cand.deleted;
-        } else {
-            TypeInfo resolvedParam;
-            EvaluationContext convEval = evaluation;
-            viable = compatibleArgument(cand.param, arg, bindings, context, convEval, resolvedParam);
-        }
-        if (viable && cand.score < bestScore) {
+        if (cand.score < bestScore) {
             bestScore = cand.score;
             bestIndex = i;
         }
@@ -5335,6 +5474,7 @@ bool CppTypeResolver::isTriviallyAssignableType(
         const TypeInfo &to, const TypeInfo &from, const PStatement &context,
         const PTemplateBindingFrame &bindings, EvaluationContext &evaluation) const
 {
+    evaluation.trivialityIncomplete = false;
     if (isTrivialityVoid(to) || isTrivialityFunction(to) || isTrivialityArray(to))
         return false;
     TypeInfo resolvedTo = resolveType(to, bindings, context, evaluation);
@@ -5342,7 +5482,6 @@ bool CppTypeResolver::isTriviallyAssignableType(
     if (resolvedTo.qualifiedName.isEmpty() || resolvedFrom.qualifiedName.isEmpty())
         return false;
 
-    const bool lhsIsLvalue = isTrivialityLvalueRef(resolvedTo);
     const bool fromIsLvalue = isTrivialityLvalueRef(resolvedFrom);
     TypeInfo baseTo = isTrivialityRefKind(resolvedTo) ? trivialityStripOuter(resolvedTo) : resolvedTo;
     if (trivialityTopLevelCv(baseTo, TypeQualifier::Const))
@@ -5351,6 +5490,7 @@ bool CppTypeResolver::isTriviallyAssignableType(
     if (isTrivialityArray(baseTo) || isTrivialityFunction(baseTo))
         return false;
 
+    const bool lhsIsLvalue = isTrivialityLvalueRef(resolvedTo);
     if (isTrivialityPointerLike(baseTo) || isTrivialityScalarType(baseTo, context)) {
         if (!lhsIsLvalue)
             return false;
@@ -5358,6 +5498,7 @@ bool CppTypeResolver::isTriviallyAssignableType(
         targetParam.derivations.prepend(TypeDerivation::lvalueReference());
         TypeInfo resolvedParam;
         EvaluationContext convEval = evaluation;
+        convEval.strictPointerConversions = true;
         if (!compatibleArgument(targetParam, resolvedFrom, bindings, context, convEval, resolvedParam))
             return false;
         return !typeNeedsUserConversionCall(resolvedFrom, baseTo, context, bindings, evaluation);
@@ -5366,61 +5507,83 @@ bool CppTypeResolver::isTriviallyAssignableType(
     PTemplateBindingFrame classBindings;
     PStatement clsDecl = trivialityClassDeclaration(baseTo, context, bindings, classBindings,
                                                     evaluation);
-    if (!clsDecl || isAbstractTrivialityClass(clsDecl, context, classBindings, evaluation))
+    if (!clsDecl) {
+        evaluation.trivialityIncomplete = true;
+        return false;
+    }
+    if (isAbstractTrivialityClass(clsDecl, context, classBindings, evaluation))
         return false;
     auto cls = std::dynamic_pointer_cast<Statement>(clsDecl);
-    TypeInfo lhsRef = baseTo;
-    lhsRef.derivations.prepend(lhsIsLvalue ? TypeDerivation::lvalueReference()
-                                           : TypeDerivation::rvalueReference());
 
     struct AssignCandidate {
-        PStatement stmt;
         TypeInfo param;
         bool isMoveKind = false;
         bool deleted = false;
         bool defaulted = false;
-        bool implicitCandidate = false;
         int score = 0;
     };
     QVector<AssignCandidate> candidates;
     bool hasExplicitCopy = false;
     bool hasExplicitMove = false;
+    bool userDeclaredCopyCtor = false;
+    bool userDeclaredMoveCtor = false;
     bool hasUserDtor = false;
 
     for (const PStatement &c : cls->children) {
         auto cn = std::dynamic_pointer_cast<Statement>(c);
-        if (!cn)
+        if (!cn || !cn->templateParameters.isEmpty())
             continue;
         if (c->kind == StatementKind::Destructor) {
             hasUserDtor = true;
             continue;
         }
+        if (c->kind == StatementKind::Constructor && !cn->parameters.isEmpty()
+                && cn->parameters.first().type) {
+            TypeInfo cp = resolveType(*cn->parameters.first().type, classBindings,
+                                      cls->parentScope.lock(), evaluation);
+            if (cp.qualifiedName == clsDecl->fullName && !cp.derivations.isEmpty()) {
+                if (cp.derivations.first().kind == TypeDerivationKind::RvalueReference)
+                    userDeclaredMoveCtor = true;
+                else if (cp.derivations.first().kind == TypeDerivationKind::LvalueReference)
+                    userDeclaredCopyCtor = true;
+            }
+            continue;
+        }
         if (c->kind != StatementKind::OverloadedOperator
                 || c->command != QLatin1String("operator=")
-                || !cn->templateParameters.isEmpty() || cn->parameters.isEmpty()
-                || !cn->parameters.first().type)
+                || cn->parameters.isEmpty() || !cn->parameters.first().type)
             continue;
-        TypeInfo p = substituteTypePattern(*cn->parameters.first().type, classBindings->values,
-                                           classBindings->parameterPacks, evaluation);
-        p = resolveType(p, classBindings, cls->parentScope.lock(), evaluation);
+        TypeInfo rawP = substituteTypePattern(*cn->parameters.first().type,
+                                              classBindings->values,
+                                              classBindings->parameterPacks, evaluation);
+        TypeInfo p = resolveType(rawP, classBindings, cls->parentScope.lock(), evaluation);
+        if (p.qualifiedName.isEmpty()) {
+            p = baseTo;
+            p.derivations = rawP.derivations;
+            p.qualifiers = rawP.qualifiers;
+            p.qualifiedNameText.clear();
+        }
+        if (p.qualifiedName.isEmpty()) {
+            evaluation.trivialityIncomplete = true;
+            continue;
+        }
         const bool isMoveKind = !p.derivations.isEmpty()
                 && p.derivations.first().kind == TypeDerivationKind::RvalueReference;
         if (isMoveKind)
             hasExplicitMove = true;
         else
             hasExplicitCopy = true;
-        TypeInfo resolvedParam;
         EvaluationContext paramConvEval = evaluation;
-        if (!compatibleArgument(p, resolvedFrom, bindings, context, paramConvEval, resolvedParam))
+        const auto conv = parameterConversionForTriviality(p, resolvedFrom, classBindings,
+                                                           cls->parentScope.lock(), paramConvEval);
+        if (conv == ArgumentConversion::NoMatch)
             continue;
         AssignCandidate cand;
-        cand.stmt = c;
         cand.param = p;
         cand.isMoveKind = isMoveKind;
         cand.deleted = cn->definitionKind == DeclaratorDefinitionKind::Deleted;
         cand.defaulted = cn->definitionKind == DeclaratorDefinitionKind::Defaulted;
-        cand.score = ((isMoveKind ? false : true) == fromIsLvalue ? 0 : 4)
-                + (trivialityTopLevelCv(trivialityStripOuter(p), TypeQualifier::Const) ? 1 : 0);
+        cand.score = int(conv) * 8 + (isMoveKind && fromIsLvalue ? 2 : 0);
         candidates.append(cand);
     }
 
@@ -5428,78 +5591,65 @@ bool CppTypeResolver::isTriviallyAssignableType(
         TypeInfo copyParam = baseTo;
         copyParam.derivations.prepend(TypeDerivation::lvalueReference());
         copyParam.qualifiers |= TypeQualifier::Const;
+        copyParam.qualifiedNameText.clear();
         QSet<const AbstractStatement *> delVisited;
-        bool deletedByMove = false;
-        for (const PStatement &c : cls->children) {
-            auto cn = std::dynamic_pointer_cast<Statement>(c);
-            if (!cn || !cn->templateParameters.isEmpty())
-                continue;
-            if (c->kind == StatementKind::Constructor && !cn->parameters.isEmpty()
-                    && cn->parameters.first().type) {
-                TypeInfo p = resolveType(*cn->parameters.first().type, classBindings,
-                                         cls->parentScope.lock(), evaluation);
-                if (!p.derivations.isEmpty()
-                        && p.derivations.first().kind == TypeDerivationKind::RvalueReference)
-                    deletedByMove = true;
-            }
-            if (c->kind == StatementKind::OverloadedOperator
-                    && c->command == QLatin1String("operator=")
-                    && !cn->parameters.isEmpty() && cn->parameters.first().type) {
-                TypeInfo p = resolveType(*cn->parameters.first().type, classBindings,
-                                         cls->parentScope.lock(), evaluation);
-                if (!p.derivations.isEmpty()
-                        && p.derivations.first().kind == TypeDerivationKind::RvalueReference)
+                bool deletedByMove = userDeclaredMoveCtor;
+        if (!deletedByMove) {
+            for (const PStatement &mc : cls->children) {
+                auto mcn = std::dynamic_pointer_cast<Statement>(mc);
+                if (!mcn || !mcn->templateParameters.isEmpty() || mcn->parameters.isEmpty()
+                        || !mcn->parameters.first().type)
+                    continue;
+                if (mc->kind != StatementKind::OverloadedOperator || mc->command != QLatin1String("operator="))
+                    continue;
+                TypeInfo mp = resolveType(*mcn->parameters.first().type, classBindings,
+                                          cls->parentScope.lock(), evaluation);
+                if (!mp.derivations.isEmpty()
+                        && mp.derivations.first().kind == TypeDerivationKind::RvalueReference)
                     deletedByMove = true;
             }
         }
-        AssignCandidate cand;
-        cand.param = copyParam;
-        cand.deleted = deletedByMove || implicitAssignmentDeleted(
-                    baseTo, false, context, classBindings, delVisited, evaluation);
-        cand.defaulted = !deletedByMove;
-        cand.implicitCandidate = true;
-        cand.score = fromIsLvalue ? 3 : 7;
-        candidates.append(cand);
+        EvaluationContext convEval = evaluation;
+        const auto conv = parameterConversionForTriviality(copyParam, resolvedFrom,
+                                                           classBindings,
+                                                           cls->parentScope.lock(), convEval);
+        if (conv != ArgumentConversion::NoMatch) {
+            AssignCandidate cand;
+            cand.param = copyParam;
+            cand.deleted = deletedByMove || implicitAssignmentDeleted(
+                        baseTo, false, context, classBindings, delVisited, evaluation);
+            cand.defaulted = !cand.deleted;
+            cand.score = int(conv) * 8 + (fromIsLvalue ? 0 : 4);
+            candidates.append(cand);
+        }
     }
-    if (!hasExplicitMove && !hasUserDtor && !hasExplicitCopy) {
+    if (!hasExplicitMove && !hasUserDtor && !hasExplicitCopy
+            && !userDeclaredCopyCtor && !userDeclaredMoveCtor) {
         TypeInfo moveParam = baseTo;
         moveParam.derivations.prepend(TypeDerivation::rvalueReference());
+        moveParam.qualifiedNameText.clear();
         QSet<const AbstractStatement *> delVisited;
-        AssignCandidate cand;
-        cand.param = moveParam;
-        cand.isMoveKind = true;
-        cand.deleted = implicitAssignmentDeleted(baseTo, true, context, classBindings,
-                                                 delVisited, evaluation);
-        cand.defaulted = true;
-        cand.implicitCandidate = true;
-        cand.score = fromIsLvalue ? 5 : 1;
-        candidates.append(cand);
+        EvaluationContext convEval = evaluation;
+        const auto conv = parameterConversionForTriviality(moveParam, resolvedFrom,
+                                                           classBindings,
+                                                           cls->parentScope.lock(), convEval);
+        if (conv != ArgumentConversion::NoMatch) {
+            AssignCandidate cand;
+            cand.param = moveParam;
+            cand.isMoveKind = true;
+            cand.deleted = implicitAssignmentDeleted(baseTo, true, context, classBindings,
+                                                     delVisited, evaluation);
+            cand.defaulted = !cand.deleted;
+            cand.score = int(conv) * 8 + (fromIsLvalue ? 4 : 0);
+            candidates.append(cand);
+        }
     }
 
     int bestIndex = -1;
     int bestScore = 0x7fffffff;
     for (int i = 0; i < candidates.size(); ++i) {
         const AssignCandidate &cand = candidates[i];
-        bool viable = false;
-        if (cand.stmt) {
-            if (cand.deleted) {
-                TypeInfo resolvedParam;
-                EvaluationContext convEval = evaluation;
-                viable = compatibleArgument(cand.param, resolvedFrom, bindings, context,
-                                            convEval, resolvedParam);
-            } else {
-                EvaluationContext matchEval = evaluation;
-                matchEval.operationCount = 0;
-                viable = bool(matchFunctionCandidate(cand.stmt, {resolvedFrom}, {}, matchEval,
-                                                    {}, nullptr, false));
-            }
-        } else {
-            TypeInfo resolvedParam;
-            EvaluationContext convEval = evaluation;
-            viable = compatibleArgument(cand.param, resolvedFrom, bindings, context,
-                                        convEval, resolvedParam);
-        }
-        if (viable && cand.score < bestScore) {
+        if (cand.score < bestScore) {
             bestScore = cand.score;
             bestIndex = i;
         }
@@ -5518,8 +5668,9 @@ bool CppTypeResolver::isTriviallyAssignableType(
 
 bool CppTypeResolver::isTriviallyDestructibleType(
         const TypeInfo &type, const PStatement &context,
-        const PTemplateBindingFrame &bindings, EvaluationContext &evaluation) const
+        const PTemplateBindingFrame &bindings,         EvaluationContext &evaluation) const
 {
+    evaluation.trivialityIncomplete = false;
     if (isTrivialityVoid(type) || isTrivialityFunction(type))
         return false;
     if (isTrivialityRefKind(type)) {

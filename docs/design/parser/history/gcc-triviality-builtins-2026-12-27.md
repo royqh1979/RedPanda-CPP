@@ -1,6 +1,17 @@
-# GCC triviality 内建与标准 trait 求值补全方案（待确认实施）
+# GCC triviality 内建与标准 trait 求值补全方案与实施记录（2026-12-27 完成）
 
-> 状态：2026-12-27 已完成源码/本地模型核对与 GCC 15.3 实测基准，**方案待用户确认后再编码**。本文只记录分析与待实施方案，不代表当前设计现状。
+> 状态：2026-12-27 已完成小步 A（短路求值器 + 元数据标志 + `std::is_trivially_*` 映射）与小步 B（GCC 对拍与放行决策）并提交。本文作为历史实施记录归档；当前设计现状见 `../cpptype-evaluation-design.md` 与 `../cppparser-design.md`。
+
+## 0. 最终实施结论与验收摘要（2026-12-27）
+
+- 小步 A 已在提交 `a727b94b` 落地：新增 `StatementProperty::PureVirtual` 与 `HasDefaultInitializer`，替换旧通用循环，修正 `std::is_trivially_*` 直接参数映射并把 9 个标准 trait 名加入 GCC `constantTraitsForCompiler`。Release 与 Debug 全量 `ctest` 均 7/7 通过，Statement 数不变（61231）。
+- 小步 B 的 533 项 GCC 15.3（`-std=c++17`）对拍覆盖标量/cv/引用/数组/约 70 个复杂自定义结构（deleted/defaulted/用户自定义特殊成员、NSDMI、const/引用/数组/引用数组成员、多态/纯虚/继承/虚基类）以及真实 STL 类型（`string`/`wstring`/`string_view`/`vector`/`pair`/`tuple`/`optional`/`shared_ptr`/`unique_ptr` 等）：
+  - 初轮对拍 39 项不一致，经根因修正（引用绑定值类别与 cv 规则、`strictPointerConversions`、数组 0 参构造不查元素析构、移动构造/赋值抑制隐式拷贝/移动成员规则与回退到拷贝重载、`children` 中模板参数伪 `Variable` 节点过滤、`parameterConversionForTriviality` 统一形参绑定检查、`operator[]` 等非转换算子不再被误判为用户转换调用、自引用形参 `qualifiedName` 为空时的回退重建）后收敛到 **530/533 完全一致、0 空串**。
+  - 剩余 3 项全部为 `std::optional<int>`（GCC=1 而短路给 false），根因是其继承的 `_Enable_copy_move<is_copy_constructible_v<_Tp>, __and_v<...>, ...>` 策略基类以 5 个变量模板/别名模板构成的非类型布尔实参选偏特化，当前 `resolveType` 对这类基类模板实参无法归约实例化（`fillTrivialityClassParts` 失败）。
+  - 按第 5 节既定门禁：**GCC `__has_builtin` 对这 3 个内建保持报 0**，`constantBuiltinsForCompiler` GCC 列表也不加入它们，避免 libstdc++ 切内建分支后把 `optional` 等类算错。
+  - 同时给内部 helper 补上 `EvaluationContext::trivialityIncomplete` 完整性标记：`resolveConstantExpression` 中 `std::is_trivially_*` 仅在 `complete`（未置 `trivialityIncomplete`）时返回短路值，否则回退原通用模板/`::value` 路径。
+  - 附带实测发现：GCC 15.3 **没有** `__is_trivially_destructible` 关键字（对应 GCC 内建是 `__has_trivial_destructor`，libstdc++ `is_trivially_destructible` 用 `__has_trivial_destructor` 与 `__is_destructible_safe` 组合实现），故 GCC `__has_builtin` 本就不该放行该名。
+- 固化测试：`test_cpptyperesolver` 两个 triviality 槽位（含全部易错基准用例与标准 trait 映射用例）及真实 `<bits/stdc++.h>` 下的 `test_standard_library_triviality_traits`（16 个 GCC 实测基准断言）。
 
 ## 1. 背景与目标
 

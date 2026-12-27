@@ -2255,6 +2255,51 @@ void TestCppParserStandardLibrary::test_standard_library_gcc_type_builtin_traits
     }
 }
 
+void TestCppParserStandardLibrary::test_standard_library_triviality_traits()
+{
+    QString bitsStdcpp;
+    QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString headerOnly = tmp.filePath(QStringLiteral("main.cpp"));
+    QVERIFY(writeLines(headerOnly, {"#include <bits/stdc++.h>"}));
+    CppParser::parseFileBlocking(mParser, headerOnly, "");
+    PStatement scope = mParser->findScopeStatement(headerOnly, 1);
+    CppTypeResolver resolver(mParser->statementList(), nullptr,
+                             {CppCompilerType::GCC, CppVersion::Cpp17});
+
+    const struct {
+        const char *expression;
+        const char *expected;
+    } cases[] = {
+        {"__is_trivially_copyable(int)", "true"},
+        {"__is_trivially_copyable(int&)", "false"},
+        {"__is_trivially_copyable(std::string)", "false"},
+        {"__is_trivially_copyable(std::string_view)", "true"},
+        {"__is_trivially_copyable(std::pair<int,int>)", "false"},
+        {"__is_trivially_constructible(int, double)", "true"},
+        {"__is_trivially_constructible(int&, int)", "false"},
+        {"__is_trivially_constructible(std::string_view, std::string_view)", "true"},
+        {"__is_trivially_constructible(std::pair<int,int>, const std::pair<int,int>&)", "true"},
+        {"__is_trivially_assignable(int, int)", "false"},
+        {"__is_trivially_assignable(int&, int)", "true"},
+        {"__is_trivially_assignable(std::string_view, std::string_view)", "true"},
+        {"std::is_trivially_copyable<std::string_view>::value", "true"},
+        {"std::is_trivially_copyable<std::pair<int,int>>::value", "false"},
+        {"std::is_trivially_constructible<std::pair<int,int>, std::pair<int,int>>::value", "true"},
+        {"std::is_trivially_assignable<std::string_view, std::string_view>::value", "true"}
+    };
+    QStringList failures;
+    for (const auto &test : cases) {
+        CppTypeResolver::EvaluationContext evaluation;
+        const QString actual = resolver.evaluateConstantValue(
+                    QString::fromUtf8(test.expression), {}, scope, evaluation);
+        if (actual != test.expected)
+            failures.append(QString(test.expression) + " -> " + actual);
+    }
+    QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QChar(10))));
+}
+
 void TestCppParserStandardLibrary::test_standard_library_extension_token_audit()
 {
     QString outputPath = qEnvironmentVariable("REDPANDA_PARSER_EXTENSION_AUDIT");

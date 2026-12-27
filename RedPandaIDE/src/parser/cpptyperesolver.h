@@ -211,6 +211,7 @@ public:
     struct EvaluationContext {
         EvaluationContext();
         CacheLevels caches = CacheLevel::All;
+        bool trivialityIncomplete = false;
         QSet<QString> aliases;
         QSet<ResolvingTypeGuardKey> resolvingTypes;
         QSet<QString> resolvingConstraints;
@@ -306,6 +307,7 @@ public:
 private:
     friend class CppParser;
     friend class TestCppTypeResolver;
+    friend class TestCppParserStandardLibrary;
 
     struct MemberResolution {
         PStatement statement;
@@ -440,6 +442,10 @@ private:
     bool isAbstractTrivialityClass(const PStatement &clsDecl, const PStatement &context,
                                    const PTemplateBindingFrame &classBindings,
                                    EvaluationContext &evaluation) const;
+    ArgumentConversion parameterConversionForTriviality(
+            const TypeInfo &parameter, const TypeInfo &argument,
+            const PTemplateBindingFrame &bindings, const PStatement &context,
+            EvaluationContext &evaluation) const;
     bool hasTrivialDestructorProperty(const TypeInfo &type, const PStatement &context,
                                       const PTemplateBindingFrame &bindings,
                                       QSet<const AbstractStatement *> &visited,

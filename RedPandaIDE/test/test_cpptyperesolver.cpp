@@ -1867,7 +1867,10 @@ void TestCppTypeResolver::test_type_resolver_triviality_builtins()
                 "struct PtrM { int* p; };\n"
                 "struct ConstArr { const int a[2]; };\n"
                 "struct VPoly { virtual void f(); };\n"
-                "struct Agg { int a[3]; };\n",
+                "struct Agg { int a[3]; };\n"
+                "struct DelMove { DelMove(DelMove&&) = delete; DelMove() = default; };\n"
+                "struct DelMoveA { DelMoveA& operator=(DelMoveA&&) = delete; DelMoveA() = default; };\n"
+                "struct DefaultedMove { DefaultedMove() = default; DefaultedMove(DefaultedMove&&) = default; };\n",
                 declarations));
     StatementModel model;
     CppStatementBuilder builder(model, mTokenizer);
@@ -1936,7 +1939,6 @@ void TestCppTypeResolver::test_type_resolver_triviality_builtins()
         {"__is_trivially_constructible(VirtBase)", false},
         {"__is_trivially_constructible(int[2][3])", true},
         {"__is_trivially_constructible(int[], int)", false},
-        {"__is_trivially_constructible(int[], int)", false},
         {"__is_trivially_constructible(int[2], int)", false},
         {"__is_trivially_constructible(const int[2])", true},
         {"__is_trivially_constructible(Agg, Agg)", true},
@@ -1977,7 +1979,24 @@ void TestCppTypeResolver::test_type_resolver_triviality_builtins()
         {"__is_trivially_assignable(Agg, int)", false},
         {"__is_trivially_assignable(DelCopyA&, const DelCopyA&)", false},
         {"__is_trivially_assignable(DelCopyA&, DelCopyA)", false},
-        {"__is_trivially_assignable(int&, Conv)", false}
+        {"__is_trivially_assignable(int&, Conv)", false},
+        {"__is_trivially_constructible(int*, const int*&)", false},
+        {"__is_trivially_constructible(int* const, const int* const&)", false},
+        {"__is_trivially_constructible(int**, const int**&)", false},
+        {"__is_trivially_constructible(void*, const void*&)", false},
+        {"__is_trivially_constructible(NonTrivDtor[2])", true},
+        {"__is_trivially_constructible(DeletedDtor[3])", true},
+        {"__is_trivially_constructible(DelMove, const DelMove&)", false},
+        {"__is_trivially_constructible(DelMoveA, const DelMoveA&)", false},
+        {"__is_trivially_constructible(DelMoveA, DelMoveA)", false},
+        {"__is_trivially_constructible(DefaultedMove, const DefaultedMove&)", false},
+        {"__is_trivially_constructible(Triv&, Triv)", false},
+        {"__is_trivially_constructible(Triv&, const Triv&)", false},
+        {"__is_trivially_constructible(NonTrivDtor&, NonTrivDtor)", false},
+        {"__is_trivially_assignable(Triv, HasStr)", false},
+        {"__is_trivially_assignable(Agg, int)", false},
+        {"__is_trivially_assignable(DelMove, DelMove)", false},
+        {"__is_trivially_assignable(UserAssign&, const UserAssign&)", false}
     };
     QStringList failures;
     for (const auto &test : cases) {
