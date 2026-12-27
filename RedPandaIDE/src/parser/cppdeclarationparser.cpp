@@ -482,7 +482,10 @@ bool CppDeclarationParser::parseInitDeclaratorList(DeclarationInfo &result)
         if (mCursor.consume(":")) {
             bool function = !declarator.derivations.isEmpty()
                     && declarator.derivations.first().kind == TypeDerivationKind::Function;
-            skipExpression(function ? QSet<QString>{"{"} : QSet<QString>{",", ";"}, nullptr);
+            if (function)
+                skipExpression({"{"}, nullptr);
+            else
+                skipExpression({",", ";"}, nullptr);
         }
         if (mCursor.consume(","))
             continue;
@@ -1478,7 +1481,20 @@ QString CppDeclarationParser::readBalancedToken(const QString &opening, const QS
     return result;
 }
 
-QString CppDeclarationParser::readUntilDelimiter(const QSet<QString> &delimiters,
+namespace {
+
+bool containsExprDelimiter(std::initializer_list<const char *> delimiters, QStringView text)
+{
+    for (const char *d : delimiters) {
+        if (text == QLatin1String(d))
+            return true;
+    }
+    return false;
+}
+
+} // namespace
+
+QString CppDeclarationParser::readUntilDelimiter(std::initializer_list<const char *> delimiters,
                                                   DeclaratorInfo *declarator)
 {
     TokenCursor::Checkpoint start = mCursor.checkpoint();
@@ -1488,7 +1504,7 @@ QString CppDeclarationParser::readUntilDelimiter(const QSet<QString> &delimiters
     return readConsumedText(start);
 }
 
-void CppDeclarationParser::parseExpression(DeclarationInfo &result, const QSet<QString> &delimiters)
+void CppDeclarationParser::parseExpression(DeclarationInfo &result, std::initializer_list<const char *> delimiters)
 {
     DeclaratorInfo expression;
     skipExpression(delimiters, &expression);
@@ -1633,10 +1649,10 @@ bool CppDeclarationParser::parseLambda(LambdaInfo &result)
     return true;
 }
 
-void CppDeclarationParser::skipExpression(const QSet<QString> &delimiters,
+void CppDeclarationParser::skipExpression(std::initializer_list<const char *> delimiters,
                                           DeclaratorInfo *declarator)
 {
-    while (!mCursor.atEnd() && !delimiters.contains(mCursor.currentText().toString())) {
+    while (!mCursor.atEnd() && !containsExprDelimiter(delimiters, mCursor.currentText())) {
         if (declarator && mCursor.currentText() == QLatin1String("[")) {
             auto lambda = std::make_shared<LambdaInfo>();
             if (parseLambda(*lambda)) {

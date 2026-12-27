@@ -17,6 +17,7 @@
 #ifndef CPPDECLARATIONPARSER_H
 #define CPPDECLARATIONPARSER_H
 
+#include <initializer_list>
 #include <QSet>
 #include <functional>
 #include "preprocessedtoken.h"
@@ -46,7 +47,7 @@ public:
 
     bool parseDeclaration(DeclarationInfo &result);
     bool parseSimpleDeclaration(DeclarationInfo &result);
-    void parseExpression(DeclarationInfo &result, const QSet<QString> &delimiters);
+    void parseExpression(DeclarationInfo &result, std::initializer_list<const char *> delimiters);
     bool parseTemplatePrefix(DeclarationInfo &result);
     bool parseDeclSpecifierSeq(DeclSpecifierInfo &result, bool allowConstructor = false);
     bool parseDeclarator(DeclaratorInfo &result);
@@ -79,8 +80,8 @@ private:
     QString normalizedTemplateParameter(const QString &name) const;
     void skipBalancedToken();
     bool parseLambda(LambdaInfo &result);
-    QString readUntilDelimiter(const QSet<QString> &delimiters, DeclaratorInfo *declarator);
-    void skipExpression(const QSet<QString> &delimiters, DeclaratorInfo *declarator);
+    QString readUntilDelimiter(std::initializer_list<const char *> delimiters, DeclaratorInfo *declarator);
+    void skipExpression(std::initializer_list<const char *> delimiters, DeclaratorInfo *declarator);
     void skipTemplateRequiresClause();
     void skipRequiresClause();
     void skipTemplateDefaultArgument(bool nonType = false);

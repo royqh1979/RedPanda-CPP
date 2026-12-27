@@ -28,7 +28,7 @@ Parser 通过 TokenCursor 消费 token，不再由各 handler 任意改写全局
 
 TokenCursor 和 Tokenizer 的字面量文本匹配使用 `const char *`/`QLatin1String` 重载，不为每次 `consume("...")` 或 `startsWith("...")` 构造临时 QString；动态文本仍使用 QString 重载。该约束适用于声明解析的高频比较路径，不能以统一接口为由保留隐式字符串分配。
 
-lambda 的识别由 Parser 根据上下文完成，删除 Tokenizer 的 `mLambdas` 候选队列。表达式跳过仍使用括号和分隔符结构，不建立表达式 AST。
+lambda 的识别由 Parser 根据上下文完成，删除 Tokenizer 的 `mLambdas` 候选队列。表达式跳过仍使用括号和分隔符结构，不建立表达式 AST；`skipExpression` 的分隔符参数使用栈上 `std::initializer_list<const char *>`，分隔判断直接比较 `QStringView`，不构造 `QSet` 或逐 token 临时 `QString`（`parseExpression` 与默认参数/初始化器 `readUntilDelimiter` 共用）。
 
 ### DeclaratorInfo
 
