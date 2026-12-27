@@ -552,6 +552,7 @@ public:
     bool lineHasCodeBlockDelta(int line) const;
     void loadUTF16BOMFile(QFile& file);
     void loadUTF32BOMFile(QFile& file);
+    void updateNewlineTypeFromText(const QString &text);
 private:
     DocumentLines mLines;
     QMap<size_t,PDocumentLine> mLineSeqIndice;

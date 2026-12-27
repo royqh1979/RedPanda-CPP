@@ -48,6 +48,8 @@ private slots:
     void test_load_newline_unix();
     void test_load_no_trailing_newline();
     void test_load_mixed_newlines();
+    void test_load_newline_explicit_encoding();
+    void test_load_newline_utf16_utf32_bom();
     void test_load_nonexistent_file();
     void test_load_binary_file();
     void test_load_with_utf8_encoding();

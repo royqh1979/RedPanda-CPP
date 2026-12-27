@@ -2699,6 +2699,22 @@ p, li { white-space: pre-wrap; }
 <context>
     <name>EditorMiscWidget</name>
     <message>
+        <source>Default line ending for new files</source>
+        <translation>新建文件默认换行符</translation>
+    </message>
+    <message>
+        <source>Unix (LF)</source>
+        <translation>Unix (LF)</translation>
+    </message>
+    <message>
+        <source>Windows (CR/LF)</source>
+        <translation>Windows (CRLF)</translation>
+    </message>
+    <message>
+        <source>Old Mac (CR)</source>
+        <translation>Old Mac (CR)</translation>
+    </message>
+    <message>
         <location filename="../src/settingsdialog/editormiscwidget.ui" line="+14"/>
         <source>Form</source>
         <translation>表单</translation>

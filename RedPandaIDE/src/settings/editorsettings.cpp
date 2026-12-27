@@ -33,6 +33,16 @@ void EditorSettings::setDefaultEncoding(const QByteArray &value)
     mDefaultEncoding = value;
 }
 
+QString EditorSettings::defaultNewlineType() const
+{
+    return mDefaultNewlineType;
+}
+
+void EditorSettings::setDefaultNewlineType(const QString &value)
+{
+    mDefaultNewlineType = value;
+}
+
 bool EditorSettings::autoIndent() const
 {
     return mAutoIndent;
@@ -1026,6 +1036,7 @@ void EditorSettings::doSave()
 
     //misc
     saveValue("default_encoding",mDefaultEncoding);
+    saveValue("default_newline_type",mDefaultNewlineType);
     saveValue("readonly_system_header",mReadOnlySytemHeader);
     saveValue("auto_load_last_files",mAutoLoadLastFiles);
     saveValue("default_file_cpp",mDefaultFileCpp);
@@ -1189,6 +1200,11 @@ void EditorSettings::doLoad()
         mDefaultEncoding = ENCODING_UTF8;
     else
         mDefaultEncoding = value("default_encoding", ENCODING_UTF8).toByteArray();
+#ifdef Q_OS_WIN
+    mDefaultNewlineType = stringValue("default_newline_type", QStringLiteral("CRLF"));
+#else
+    mDefaultNewlineType = stringValue("default_newline_type", QStringLiteral("LF"));
+#endif
     mAutoDetectFileEncoding = boolValue("auto_detect_file_encoding",true);
     mAutoFormatWhenSaved = boolValue("auto_format_when_saved", false);
     mRemoveTrailingSpacesWhenSaved = boolValue("remove_trailing_spaces_when_saved",false);

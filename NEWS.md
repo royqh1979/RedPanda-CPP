@@ -27,6 +27,8 @@ Red Panda C++ Version 4.0
   - fix: Align triviality results for std::optional and complex bases with GCC and return Unknown instead of unverified values when triviality evaluation is incomplete.
   - fix: Add missing Qt includes and avoid volatile narrowing casts in tests so Qt6 Linux and Qt6 Clang builds compile cleanly.
   - ci: Drop deprecated MSYS2 MINGW64 job and build Homebrew bottles through a local tap since Homebrew no longer loads local formula paths by name lookup.
+  - enhancement: Add a configurable default line ending for new files and show the current line ending in the status bar with a menu to change it.
+  - fix: Preserve original file line endings when opening with encoding auto-detection disabled, UTF-16/UTF-32 BOM files, or fallback encoding loads.
   - fix: Backfill unnamed merged template parameter names from sibling declarations so commented-out forward parameter names do not collide under an empty key.
   - fix: Record pure virtual specifiers and non-static member default initializers on Statements so abstract and default-constructor triviality checks are accurate.
   - fix: Strip top-level cv (not pointee cv) in __remove_cv/__remove_cvref and restore cursor when speculative function-suffix parse in parseTypeText does not consume to end.

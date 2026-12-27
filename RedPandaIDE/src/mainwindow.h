@@ -17,6 +17,7 @@
 #ifndef MAINWINDOW_H
 #define MAINWINDOW_H
 
+#include "qt_utils/utils.h"
 #include <QFileSystemWatcher>
 #include <QMainWindow>
 #include <QTimer>
@@ -125,6 +126,7 @@ public:
     ~MainWindow();
 
     void updateForEncodingInfo(const Editor* editor);
+    void updateForLineEndingInfo(const Editor* editor);
     void updateStatusbarForLineCol(const Editor* editor);
     void updateForStatusbarModeInfo(const Editor* editor);
     void updateStatusbarMessage(const QString& s);
@@ -378,6 +380,7 @@ private slots:
     void onClassBrowserContextMenu(const QPoint& pos);
     void onDebugConsoleContextMenu(const QPoint& pos);
     void onFileEncodingContextMenu(const QPoint& pos);
+    void onLineEndingContextMenu(const QPoint& pos);
     void onFilesViewContextMenu(const QPoint& pos);
     void onLstProblemSetContextMenu(const QPoint& pos);
     void onTableProblemCasesContextMenu(const QPoint& pos);
@@ -903,11 +906,13 @@ private slots:
     void on_actionReparse_Code_triggered();
 
 private:
+    void applyNewlineTypeToCurrentEditor(NewlineType type);
     Ui::MainWindow *ui;
     bool mFullInitialized;
     EditorManager *mEditorManager;
     QLabel *mFileInfoStatus;
     LabelWithMenu *mFileEncodingStatus;
+    LabelWithMenu *mLineEndingStatus;
     QLabel *mFileModeStatus;
     QMenu *mMenuEncoding;
     QMenu *mMenuNewline;

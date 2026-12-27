@@ -32,6 +32,7 @@
 #include <QWaitCondition>
 #include <functional>
 #include "gutter.h"
+#include "qt_utils/utils.h"
 #include "codefolding.h"
 #include "document.h"
 #include "glyphcalculator.h"
@@ -565,6 +566,9 @@ public:
 
     QString lineBreak() const;
 
+    NewlineType getNewlineType() const;
+    void setNewlineType(NewlineType type);
+
     EditorOptions getOptions() const;
     void setOptions(const EditorOptions &value);
 
@@ -653,6 +657,7 @@ signals:
     void changed();
     void gutterClicked(Qt::MouseButton button, int x, int y, int line);
     void statusChanged(QSynedit::StatusChanges changes);
+    void newlineTypeChanged();
 #ifdef QSYNEDIT_TEST
     void foldsRescaned(); // for test
     void linesReparesd(int start, int count);
