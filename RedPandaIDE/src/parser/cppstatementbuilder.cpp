@@ -405,10 +405,10 @@ QList<PStatement> CppStatementBuilder::doFindDeclarationRemainder(
     if (target != statement)
         return target ? doFindDeclarationRemainder(target, parts) : result;
     if (parts.count() == 1) {
-        const auto candidates = mModel.childrenStatements(statement->parentScope).values(
-                    statement->command);
-        for (const PStatement &candidate : candidates) {
-            PStatement resolved = resolveInlineAlias(candidate);
+        const StatementMap &children = mModel.childrenStatements(statement->parentScope);
+        const auto range = children.equal_range(statement->command);
+        for (auto it = range.first; it != range.second; ++it) {
+            PStatement resolved = resolveInlineAlias(it.value());
             if (resolved)
                 result.append(resolved);
         }
@@ -425,9 +425,10 @@ QList<PStatement> CppStatementBuilder::doFindDeclarationRemainder(
     for (int i = 1; !current.isEmpty() && i < parts.count(); ++i) {
         QList<PStatement> next;
         for (const PStatement &scope : current) {
-            const auto candidates = mModel.childrenStatements(scope).values(parts[i]);
-            for (const PStatement &candidate : candidates) {
-                PStatement resolved = resolveInlineAlias(candidate);
+            const StatementMap &children = mModel.childrenStatements(scope);
+            const auto range = children.equal_range(parts[i]);
+            for (auto it = range.first; it != range.second; ++it) {
+                PStatement resolved = resolveInlineAlias(it.value());
                 if (resolved)
                     next.append(resolved);
             }
@@ -447,10 +448,21 @@ QList<PStatement> CppStatementBuilder::doFindStatements(const QString &qualified
         return {};
 
     QList<PStatement> result;
-    const auto candidates = mModel.childrenStatements().values(parts.first());
-    for (const PStatement &candidate : candidates) {
-        if (candidate)
+    const StatementMap &globalChildren = mModel.childrenStatements();
+    const auto range = globalChildren.equal_range(parts.first());
+    for (auto it = range.first; it != range.second; ++it) {
+        const PStatement &candidate = it.value();
+        if (!candidate)
+            continue;
+        if (parts.count() == 1) {
+            const QList<PStatement> matches = doFindDeclarationRemainder(candidate, parts);
+            for (const PStatement &match : matches) {
+                if (!result.contains(match))
+                    result.append(match);
+            }
+        } else {
             result += doFindDeclarationRemainder(candidate, parts);
+        }
     }
     return result;
 }
@@ -460,22 +472,22 @@ PStatement CppStatementBuilder::doFindDeclarationToMerge(
 {
     QList<PStatement> candidates;
     if (context.scope == StatementScope::Local) {
-        const auto directCandidates = mModel.childrenStatements(context.parentScope).values(
-                    candidate->command);
-        for (const PStatement &existing : directCandidates) {
-            if (existing)
-                candidates.append(existing);
+        const StatementMap &children = mModel.childrenStatements(context.parentScope);
+        const auto range = children.equal_range(candidate->command);
+        for (auto it = range.first; it != range.second; ++it) {
+            if (it.value())
+                candidates.append(it.value());
         }
     } else {
         candidates = doFindStatements(candidate->fullName);
     }
 
+    const auto candidateNormal = std::dynamic_pointer_cast<Statement>(candidate);
     for (const PStatement &existing : candidates) {
         if (existing->fullName != candidate->fullName || existing->kind != candidate->kind)
             continue;
         if (candidate->kind != StatementKind::Namespace) {
             auto existingNormal = std::dynamic_pointer_cast<Statement>(existing);
-            auto candidateNormal = std::dynamic_pointer_cast<Statement>(candidate);
             if (existingNormal->normalizedArgs != candidateNormal->normalizedArgs
                     || !sameRequiresClause(existingNormal->templateRequiresClause,
                                            candidateNormal->templateRequiresClause)

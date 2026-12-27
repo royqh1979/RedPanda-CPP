@@ -142,6 +142,7 @@ public:
     int gtHalfConsumed() const { return mGtHalfConsumed; }
     TokenCursor subCursor(Checkpoint start, Checkpoint end) const;
     const PreprocessedToken &current() const { return (mIndex < 0 || atEnd()) ? fileEndToken() : mTokens->at(mIndex); }
+    const PreprocessedToken &tokenAt(int index) const { return mTokens->at(index); }
     const PreprocessedToken &peek(int offset = 1) const
     {
         const int target = mIndex + offset;

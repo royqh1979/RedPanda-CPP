@@ -70,14 +70,14 @@ private:
     bool isConstructorDeclaration();
     bool parseStructuredBinding(DeclarationInfo &result);
     QString parseOperatorName();
-    QString readBalancedToken(const QString &opening, const QString &closing,
+    QString readBalancedToken(const char *opening, const char *closing,
                               bool useSourceText = false, bool requireNormalized = false);
     QString readConsumedText(const TokenCursor::Checkpoint &start);
     QString normalizeParameterText(const TokenCursor::Checkpoint &start,
                                    const TokenCursor::Checkpoint &end,
                                    const SourcePosition &namePosition,
                                    bool &changed);
-    QString normalizedTemplateParameter(const QString &name) const;
+    QString normalizedTemplateParameter(QStringView name) const;
     void skipBalancedToken();
     bool parseLambda(LambdaInfo &result);
     QString readUntilDelimiter(std::initializer_list<const char *> delimiters, DeclaratorInfo *declarator);

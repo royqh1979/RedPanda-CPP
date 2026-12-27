@@ -2,6 +2,7 @@ Red Panda C++ Version 4.0
 
   - fix: Run parseFileBlocking synchronously on the parser with priority over queued nonblocking requests.
   - enhancement: Skip expression delimiters with stack-resident delimiter lists instead of per-token QSet and QString allocations.
+  - enhancement: Avoid redundant candidate list copies, parameter normalization scans and string allocations in declaration lookup and merge.
   - enhancement: Classify keywords into a compact token field and dispatch declaration keywords by integer enum.
   - enhancement: Bound control-header recovery skips to file and scope delimiters without building discarded strings.
   - enhancement: Reuse session file line caches and load file lines without per-line character copies.

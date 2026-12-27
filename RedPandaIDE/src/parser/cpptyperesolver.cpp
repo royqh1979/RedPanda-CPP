@@ -233,11 +233,18 @@ void traceResolveType(const QString &text, const PStatement &context,
 }
 
 struct ResolveOriginScope {
-    ResolveOriginScope(const QString &name)
+    explicit ResolveOriginScope(const char *name)
         : active(resolverProfile.traceEnabled)
     {
         if (active)
-            resolverProfile.resolveOriginStack.append(name);
+            resolverProfile.resolveOriginStack.append(QLatin1String(name));
+    }
+    template<typename NameFunc>
+    explicit ResolveOriginScope(NameFunc &&makeName)
+        : active(resolverProfile.traceEnabled)
+    {
+        if (active)
+            resolverProfile.resolveOriginStack.append(makeName());
     }
     ~ResolveOriginScope()
     {
@@ -296,6 +303,8 @@ bool isBuiltinTypeName(const QString &name)
         "double", "long double", "__int128", "signed __int128", "unsigned __int128",
         "__int128 signed", "__int128 unsigned", "__float128"
     };
+    if (names.contains(name))
+        return true;
     QString simplified = name.simplified();
     if (simplified.startsWith("__complex__ "))
         simplified = simplified.mid(12) + " _Complex";
@@ -2312,14 +2321,17 @@ CppTypeResolver::ClassInstance CppTypeResolver::resolveTypeInstance(
         derivation.parameters = resolvedParameters;
     }
 
-    QString decltypePrefix;
-    for (const QString &prefix : {QString("decltype("), QString("__typeof("), QString("__typeof__(")}) {
-        if (text.startsWith(prefix) && text.endsWith(")")) {
+    static const QLatin1String decltypePrefixes[] = {
+        QLatin1String("decltype("), QLatin1String("__typeof("), QLatin1String("__typeof__(")
+    };
+    QLatin1String decltypePrefix;
+    for (QLatin1String prefix : decltypePrefixes) {
+        if (text.startsWith(prefix) && text.endsWith(')')) {
             decltypePrefix = prefix;
             break;
         }
     }
-    if (!decltypePrefix.isEmpty()) {
+    if (!decltypePrefix.isNull()) {
         CppTokenizer tokenizer;
         tokenizer.tokenize({text.mid(decltypePrefix.size(),
                                       text.size() - decltypePrefix.size() - 1)});
@@ -3856,7 +3868,7 @@ PStatement CppTypeResolver::findDeclarationImpl(
 {
     ResolverProfileScope profileScope(resolverProfile.declarationLookupNs,
                                       resolverProfile.declarationLookupCalls, "findDeclaration");
-    ResolveOriginScope originScope("findDeclaration(" + qualifiedName + ")");
+    ResolveOriginScope originScope([&] { return "findDeclaration(" + qualifiedName + ")"; });
     traceDeclaration(qualifiedName, context, typesOnly);
     QString name = qualifiedName;
     PStatement initialContext = context;
@@ -3887,11 +3899,16 @@ PStatement CppTypeResolver::findDeclarationImpl(
 
     PStatement searchScope = initialContext;
     while (searchScope) {
-        if (typesOnly && searchScope->kind == StatementKind::Class
-                && searchScope->command.section('<', 0, 0) == parts.first()) {
-            return finish(matchElaboratedDeclaration(
-                              findDeclarationRemainder(searchScope, parts, typesOnly),
-                              elaboratedKind));
+        if (typesOnly && searchScope->kind == StatementKind::Class) {
+            const int lt = searchScope->command.indexOf('<');
+            const QStringView cmdView = lt >= 0
+                    ? QStringView(searchScope->command).left(lt)
+                    : QStringView(searchScope->command);
+            if (cmdView == parts.first()) {
+                return finish(matchElaboratedDeclaration(
+                                  findDeclarationRemainder(searchScope, parts, typesOnly),
+                                  elaboratedKind));
+            }
         }
         if (searchScope->kind == StatementKind::Namespace) {
             bool firstPartFound = false;
@@ -3953,9 +3970,11 @@ PStatement CppTypeResolver::findInNamespaceScope(
                                       resolverProfile.namespaceLookupCalls, "findInNamespaceScope");
     if (parts.isEmpty())
         return nullptr;
-    const auto candidates = mModel.childrenStatements(scope).values(parts.first());
+    const StatementMap &children = mModel.childrenStatements(scope);
+    const auto range = children.equal_range(parts.first());
     PStatement aliasResult;
-    for (PStatement candidate : candidates) {
+    for (auto it = range.first; it != range.second; ++it) {
+        PStatement candidate = it.value();
         if (!candidate || (typesOnly && !isTypeDeclaration(candidate)))
             continue;
         if (candidate->kind == StatementKind::InlineAlias) {
@@ -4004,13 +4023,17 @@ PStatement CppTypeResolver::findDeclarationRemainder(const PStatement &statement
             && statement->kind != StatementKind::EnumClassType) {
         return nullptr;
     }
+    if (parts.count() == 1)
+        return statement;
     QList<PStatement> current{statement};
     for (int i = 1; !current.isEmpty() && i < parts.count(); ++i) {
         QList<PStatement> next;
         QSet<const AbstractStatement *> seen;
         for (const PStatement &scope : current) {
-            const auto candidates = mModel.childrenStatements(scope).values(parts[i]);
-            for (PStatement candidate : candidates) {
+            const StatementMap &children = mModel.childrenStatements(scope);
+            const auto range = children.equal_range(parts[i]);
+            for (auto it = range.first; it != range.second; ++it) {
+                PStatement candidate = it.value();
                 if (candidate && candidate->kind == StatementKind::InlineAlias)
                     candidate = std::dynamic_pointer_cast<InlineAliasStatement>(candidate)->target.lock();
                 if (!candidate || seen.contains(candidate.get())
@@ -4071,9 +4094,11 @@ PStatement CppTypeResolver::findMemberDeclaration(const PStatement &scope, const
         visited.insert(current.get());
         ResolverProfileScope profileScope(resolverProfile.memberDfsNs,
                                           resolverProfile.memberDfsCalls, "memberDfs");
-        const auto directCandidates = mModel.childrenStatements(current).values(name);
-        for (int i = directCandidates.count() - 1; i >= 0; --i) {
-            PStatement candidate = directCandidates[i];
+        const StatementMap &children = mModel.childrenStatements(current);
+        const auto range = children.equal_range(name);
+        for (auto it = range.second; it != range.first;) {
+            --it;
+            PStatement candidate = it.value();
             if (candidate && candidate->kind == StatementKind::InlineAlias) {
                 auto alias = std::dynamic_pointer_cast<InlineAliasStatement>(candidate);
                 candidate = alias->target.lock();
