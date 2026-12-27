@@ -226,17 +226,14 @@ void TestCppExpressionExtractor::test_invalid_positions()
     QVERIFY(CppExpressionExtractor::extract(&editor, editor.syntaxer(), {0, 1}).isEmpty());
     QVERIFY(CppExpressionExtractor::extract(&editor, editor.syntaxer(), {99, 0}).isEmpty());
     QVERIFY(CppExpressionExtractor::extract(nullptr, editor.syntaxer(), {0, 0}).isEmpty());
-    CppExpressionExtractor extractor(&editor, editor.syntaxer());
-    QVERIFY(extractor.extractLine(-1, {}).isEmpty());
-    QVERIFY(extractor.extractLine(1, {}).isEmpty());
+    QVERIFY(CppExpressionExtractor::extractLine(&editor, editor.syntaxer(), -1, {}).isEmpty());
+    QVERIFY(CppExpressionExtractor::extractLine(&editor, editor.syntaxer(), 1, {}).isEmpty());
 #ifndef QT_DEBUG
     QSynedit::PSyntaxer textSyntaxer = std::make_shared<QSynedit::TextSyntaxer>();
     QVERIFY(CppExpressionExtractor::extract(&editor, textSyntaxer, {0, 0}).isEmpty());
     QVERIFY(CppExpressionExtractor::extract(&editor, QSynedit::PConstSyntaxer{}, {0, 0}).isEmpty());
-    CppExpressionExtractor textExtractor(&editor, textSyntaxer);
-    QVERIFY(textExtractor.extractLine(0, readExpressionTokens(editor, 0)).isEmpty());
-    CppExpressionExtractor emptyExtractor(&editor, QSynedit::PConstSyntaxer{});
-    QVERIFY(emptyExtractor.extractLine(0, readExpressionTokens(editor, 0)).isEmpty());
+    QVERIFY(CppExpressionExtractor::extractLine(&editor, textSyntaxer, 0, readExpressionTokens(editor, 0)).isEmpty());
+    QVERIFY(CppExpressionExtractor::extractLine(&editor, QSynedit::PConstSyntaxer{}, 0, readExpressionTokens(editor, 0)).isEmpty());
 #endif
 }
 
@@ -249,9 +246,8 @@ void TestCppExpressionExtractor::test_custom_syntaxer()
     QSynedit::QSynEdit editor;
     editor.setSyntaxer(syntaxer);
     editor.document()->setText("custom value");
-    CppExpressionExtractor extractor(&editor, editor.syntaxer());
-    QVector<CppExpressionUnit> units = extractor.extractLine(
-                0, readExpressionTokens(editor, 0));
+    QVector<CppExpressionUnit> units = CppExpressionExtractor::extractLine(
+                &editor, editor.syntaxer(), 0, readExpressionTokens(editor, 0));
     QCOMPARE(units.size(), 1);
     QCOMPARE(units.first().expression, QStringList{"value"});
 }
@@ -261,14 +257,13 @@ void TestCppExpressionExtractor::test_session()
     QSynedit::QSynEdit editor;
     editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
     editor.document()->setText("f(a()).b()");
-    CppExpressionExtractor extractor(&editor, editor.syntaxer());
-    QCOMPARE(extractor.extract({0, 0}), QStringList{"f"});
-    QCOMPARE(extractor.extract({2, 0}), QStringList{"a"});
-    QCOMPARE(extractor.extract({7, 0}),
+    QCOMPARE(CppExpressionExtractor::extract(&editor, editor.syntaxer(), {0, 0}), QStringList{"f"});
+    QCOMPARE(CppExpressionExtractor::extract(&editor, editor.syntaxer(), {2, 0}), QStringList{"a"});
+    QCOMPARE(CppExpressionExtractor::extract(&editor, editor.syntaxer(), {7, 0}),
              QStringList({"f", "(", "a", "(", ")", ")", ".", "b"}));
     QVector<CppExpressionInputToken> input = readExpressionTokens(editor, 0);
-    QVector<CppExpressionUnit> first = extractor.extractLine(0, input);
-    QVector<CppExpressionUnit> second = extractor.extractLine(0, input);
+    QVector<CppExpressionUnit> first = CppExpressionExtractor::extractLine(&editor, editor.syntaxer(), 0, input);
+    QVector<CppExpressionUnit> second = CppExpressionExtractor::extractLine(&editor, editor.syntaxer(), 0, input);
     QCOMPARE(first.size(), 1);
     QCOMPARE(second.size(), 1);
     QCOMPARE(first.first().expression, second.first().expression);
@@ -355,9 +350,9 @@ void TestCppExpressionExtractor::test_extract_line()
     QSynedit::QSynEdit editor;
     editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
     editor.document()->setText(source);
-    CppExpressionExtractor extractor(&editor, editor.syntaxer());
     QVector<CppExpressionInputToken> input = readExpressionTokens(editor, line);
-    QVector<CppExpressionUnit> units = extractor.extractLine(line, input);
+    QVector<CppExpressionUnit> units = CppExpressionExtractor::extractLine(
+                &editor, editor.syntaxer(), line, input);
     QCOMPARE(units.size(), expected.size());
 
     QSet<int> identifiers;
@@ -386,7 +381,7 @@ void TestCppExpressionExtractor::test_extract_line()
             scanner->next();
         }
         QVERIFY(targetCh >= 0);
-        QCOMPARE(unit.expression, extractor.extract({targetCh, line}));
+        QCOMPARE(unit.expression, CppExpressionExtractor::extract(&editor, editor.syntaxer(), {targetCh, line}));
         for (int j = 0; j < unit.inputTokenIndexes.size(); ++j) {
             int inputIndex = unit.inputTokenIndexes[j];
             if (inputIndex < 0)
@@ -414,8 +409,7 @@ void TestCppExpressionExtractor::test_display_input()
     input[0].text = "display";
     input[2].text = "preview";
 
-    CppExpressionExtractor extractor(&editor, editor.syntaxer());
-    QVector<CppExpressionUnit> units = extractor.extractLine(0, input);
+    QVector<CppExpressionUnit> units = CppExpressionExtractor::extractLine(&editor, editor.syntaxer(), 0, input);
     QCOMPARE(units.size(), 1);
     QCOMPARE(units.first().targetTokenIndex, 2);
     QCOMPARE(units.first().expression, QStringList({"display", ".", "preview"}));
@@ -503,12 +497,11 @@ void TestCppExpressionExtractor::test_profile()
     };
     auto runSession = [&]() {
         qint64 count = 0;
-        CppExpressionExtractor extractor(&editor, editor.syntaxer());
         QElapsedTimer timer;
         timer.start();
         for (int i = 0; i < repeat; ++i) {
             for (const QSynedit::CharPos &pos : positions)
-                count += extractor.extract(pos).size();
+                count += CppExpressionExtractor::extract(&editor, editor.syntaxer(), pos).size();
         }
         sessionTokenCount = count;
         return timer.nsecsElapsed();
@@ -516,13 +509,12 @@ void TestCppExpressionExtractor::test_profile()
     auto runLines = [&]() {
         qint64 tokenCount = 0;
         qint64 unitCount = 0;
-        CppExpressionExtractor extractor(&editor, editor.syntaxer());
         QElapsedTimer timer;
         timer.start();
         for (int i = 0; i < repeat; ++i) {
             for (int line = 0; line < editor.lineCount(); ++line) {
-                QVector<CppExpressionUnit> units = extractor.extractLine(
-                            line, readExpressionTokens(editor, line));
+                QVector<CppExpressionUnit> units = CppExpressionExtractor::extractLine(
+                            &editor, editor.syntaxer(), line, readExpressionTokens(editor, line));
                 unitCount += units.size();
                 for (const CppExpressionUnit &unit : units)
                     tokenCount += unit.expression.size();
