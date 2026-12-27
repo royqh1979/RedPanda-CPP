@@ -333,7 +333,19 @@ TypeInfo applyTypeBuiltin(const QString &name, TypeInfo result)
         }
     };
     auto clearCv = [](TypeInfo &type) {
-        type.qualifiers = TypeQualifier::None;
+        if (!type.derivations.isEmpty()) {
+            const TypeDerivationKind outer = type.derivations.first().kind;
+            if (outer == TypeDerivationKind::Pointer || outer == TypeDerivationKind::MemberPointer) {
+                type.derivations.first().qualifiers &=
+                        ~(TypeQualifier::Const | TypeQualifier::Volatile);
+                type.qualifiedNameText = type.qualifiedName;
+                return;
+            }
+            if (outer == TypeDerivationKind::LvalueReference
+                    || outer == TypeDerivationKind::RvalueReference)
+                return;
+        }
+        type.qualifiers &= ~(TypeQualifier::Const | TypeQualifier::Volatile);
         while (type.qualifiedName.startsWith("const ")
                || type.qualifiedName.startsWith("volatile ")) {
             type.qualifiedName.remove(0, type.qualifiedName.startsWith("const ") ? 6 : 9);
@@ -342,6 +354,7 @@ TypeInfo applyTypeBuiltin(const QString &name, TypeInfo result)
                || type.qualifiedName.endsWith(" volatile")) {
             type.qualifiedName.chop(type.qualifiedName.endsWith(" const") ? 6 : 9);
         }
+        type.qualifiedNameText = type.qualifiedName;
     };
     if (name == "add_lvalue_reference" || name == "__add_lvalue_reference"
             || name == "add_rvalue_reference" || name == "__add_rvalue_reference") {
@@ -386,6 +399,18 @@ TypeInfo applyTypeBuiltin(const QString &name, TypeInfo result)
                && !result.derivations.isEmpty()
                && result.derivations.first().kind == TypeDerivationKind::Pointer) {
         result.derivations.removeFirst();
+    } else if (name == "__decay") {
+        removeTopReference(result);
+        if (!result.derivations.isEmpty()
+                && result.derivations.first().kind == TypeDerivationKind::Array) {
+            result.derivations.removeFirst();
+            result.derivations.prepend(TypeDerivation::pointer());
+        } else if (!result.derivations.isEmpty()
+                   && result.derivations.first().kind == TypeDerivationKind::Function) {
+            result.derivations.prepend(TypeDerivation::pointer());
+        } else {
+            clearCv(result);
+        }
     }
     result.qualifiedNameText = result.qualifiedName;
     return result;
@@ -396,7 +421,7 @@ const QStringList &typeBuiltinsForCompiler(CppCompilerType compilerType)
     static const QStringList gcc{
         "__add_lvalue_reference", "__add_rvalue_reference", "__add_pointer",
         "__remove_extent", "__remove_reference", "__remove_cv", "__remove_cvref",
-        "__remove_pointer", "__remove_all_extents"
+        "__remove_pointer", "__remove_all_extents", "__decay"
     };
     static const QStringList clang{
         "__add_lvalue_reference", "__add_rvalue_reference", "__add_pointer",
@@ -409,7 +434,8 @@ const QStringList &constantBuiltinsForCompiler(CppCompilerType compilerType)
 {
     static const QStringList gcc{
         "__is_array(", "__is_constructible(", "__is_pointer(", "__is_reference(",
-        "__is_const(", "__is_volatile(", "__is_function(", "__is_object(", "__is_convertible("
+        "__is_const(", "__is_volatile(", "__is_function(", "__is_object(", "__is_convertible(",
+        "__array_rank("
     };
     static const QStringList clang{
         "__is_array(", "__is_constructible(", "__is_trivially_destructible(",
@@ -3180,11 +3206,13 @@ TypeInfo CppTypeResolver::parseTypeText(const QString &text, EvaluationContext &
     if (!parser.parseDeclSpecifierSeq(specifiers))
         return {};
     if (cursor.currentText() == QLatin1String("(")) {
+        TokenCursor::Checkpoint suffixStart = cursor.checkpoint();
         TypeDerivation function;
         if (parser.parseFunctionSuffix(function) && cursor.atEnd()) {
             specifiers.type.derivations.append(function);
             return specifiers.type;
         }
+        cursor.restore(suffixStart);
     }
     DeclaratorInfo declarator;
     if (!parser.parseDeclarator(declarator) || !cursor.atEnd())
@@ -4512,6 +4540,24 @@ QString CppTypeResolver::evaluateConstantValue(
             const bool ok = compatibleArgument(target, source, {}, context,
                                                convertibleEvaluation, resolvedTarget);
             return ok ? "true" : "false";
+        }
+
+        static constexpr char arrayRankPrefix[] = "__array_rank(";
+        constexpr int arrayRankLen = int(sizeof(arrayRankPrefix)) - 1;
+        if (expression.startsWith(QLatin1String(arrayRankPrefix)) && expression.endsWith(')')) {
+            TypeInfo argument = parseTypeText(
+                        expression.mid(arrayRankLen, expression.size() - arrayRankLen - 1),
+                        evaluation);
+            argument = resolveType(argument, bindings, context, evaluation);
+            if (argument.qualifiedName.isEmpty())
+                return {};
+            int rank = 0;
+            for (const TypeDerivation &derivation : argument.derivations) {
+                if (derivation.kind != TypeDerivationKind::Array)
+                    break;
+                ++rank;
+            }
+            return QString::number(rank);
         }
 
         static const struct {

@@ -214,7 +214,7 @@ bool isTypeBuiltin(QStringView text, CppCompilerType compilerType)
 {
     static const Latin1Keywords gccNames = makeKeywords({
         "__add_lvalue_reference", "__add_rvalue_reference", "__add_pointer",
-        "__remove_all_extents", "__remove_cv", "__remove_cvref", "__remove_extent",
+        "__decay", "__remove_all_extents", "__remove_cv", "__remove_cvref", "__remove_extent",
         "__remove_pointer", "__remove_reference"
     });
     if (isClangTypeBuiltin(text))

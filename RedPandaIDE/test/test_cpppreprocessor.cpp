@@ -213,7 +213,7 @@ void TestCppPreprocessor::test_replace_macros_in_constant_expression_1()
     }
     for (const char *valueBuiltin : {
              "__is_pointer", "__is_reference", "__is_const", "__is_volatile",
-             "__is_function", "__is_object", "__is_convertible"}) {
+             "__is_function", "__is_object", "__is_convertible", "__decay", "__array_rank"}) {
         QVERIFY(evalCondition(preprocessor, QString("__has_builtin(%1)").arg(valueBuiltin)));
     }
     QVERIFY(!evalCondition(preprocessor, "__has_builtin(__is_member_pointer)"));

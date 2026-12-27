@@ -794,10 +794,11 @@ void TestMacroEngine::test_condition_builtins()
     for (const QString &name : {QStringLiteral("__is_pointer"), QStringLiteral("__is_reference"),
                                 QStringLiteral("__is_const"), QStringLiteral("__is_volatile"),
                                 QStringLiteral("__is_function"), QStringLiteral("__is_object"),
-                                QStringLiteral("__is_convertible")}) {
+                                QStringLiteral("__is_convertible"), QStringLiteral("__decay"),
+                                QStringLiteral("__array_rank")}) {
         QVERIFY(ConditionEvaluator::isBuiltinSupportedInHasBuiltin(gcc, name));
     }
-    for (const QString &name : {QStringLiteral("__decay"), QStringLiteral("__is_member_pointer"),
+    for (const QString &name : {QStringLiteral("__is_member_pointer"),
                                 QStringLiteral("__type_pack_element")}) {
         QVERIFY(!ConditionEvaluator::isBuiltinSupportedInHasBuiltin(gcc, name));
     }

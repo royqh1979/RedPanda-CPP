@@ -15,6 +15,8 @@ Red Panda C++ Version 4.0
   - enhancement: Share base-class access modifier stripping without per-base temporary modifier strings.
   - enhancement: Support GCC builtin type transforms (__add_*/__remove_*) and advertise them via __has_builtin.
   - enhancement: Support GCC value type traits (__is_pointer, __is_reference, __is_const, __is_volatile, __is_function, __is_object, __is_convertible) and advertise them via __has_builtin.
+  - enhancement: Support GCC __decay and __array_rank builtins and advertise them via __has_builtin.
+  - fix: Strip top-level cv (not pointee cv) in __remove_cv/__remove_cvref and restore cursor when speculative function-suffix parse in parseTypeText does not consume to end.
   - enhancement: Classify keywords into a compact token field and dispatch declaration keywords by integer enum.
   - enhancement: Bound control-header recovery skips to file and scope delimiters without building discarded strings.
   - enhancement: Reuse session file line caches and load file lines without per-line character copies.

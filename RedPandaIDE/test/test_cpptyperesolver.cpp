@@ -1716,6 +1716,17 @@ void TestCppTypeResolver::test_type_resolver_gcc_type_builtins()
         {"__add_pointer(void)", "void *"},
         {"__remove_cv(const int)", "int"},
         {"__remove_cv(volatile int)", "int"},
+        {"__remove_cv(const int*)", "const int *"},
+        {"__remove_cv(int* const)", "int *"},
+        {"__remove_cv(const int[3])", "int [3]"},
+        {"__remove_cvref(int* const)", "int *"},
+        {"__decay(int)", "int"},
+        {"__decay(const int&)", "int"},
+        {"__decay(const int*)", "const int *"},
+        {"__decay(int* const)", "int *"},
+        {"__decay(int[3])", "int *"},
+        {"__decay(const int[3])", "const int *"},
+        {"__decay(int[2][3])", "int (*)[3]"},
         {"__remove_extent(int[2])", "int"},
         {"__remove_all_extents(int[2][3])", "int"},
         {"__remove_reference(int&)", "int"},
@@ -1813,6 +1824,44 @@ void TestCppTypeResolver::test_type_resolver_gcc_value_builtins()
         QVERIFY2(actual == test.expected,
                  qPrintable(QString(test.expression) + " -> " + actual));
     }
+}
+
+void TestCppTypeResolver::test_type_resolver_array_rank_and_member_fn_ptr()
+{
+    StatementModel model;
+    CppTypeResolver gccResolver(model, nullptr, {CppCompilerType::GCC, CppVersion::Cpp17});
+    const struct {
+        const char *expression;
+        const char *expected;
+    } cases[] = {
+        {"__array_rank(int)", "0"},
+        {"__array_rank(int*)", "0"},
+        {"__array_rank(int[3])", "1"},
+        {"__array_rank(const int[3])", "1"},
+        {"__array_rank(int[2][3])", "2"},
+        {"__array_rank(int[][3])", "2"}
+    };
+    for (const auto &test : cases) {
+        CppTypeResolver::EvaluationContext evaluation;
+        const QString actual = gccResolver.evaluateConstantValue(
+                QString::fromUtf8(test.expression), {}, {}, evaluation);
+        QVERIFY2(actual == test.expected,
+                 qPrintable(QString(test.expression) + " -> " + actual));
+    }
+
+    CppTypeResolver::EvaluationContext evaluation;
+    TypeInfo memberFnPtr = gccResolver.parseTypeText("int (C::*)()", evaluation);
+    QCOMPARE(memberFnPtr.qualifiedName, QString("int"));
+    QCOMPARE(memberFnPtr.derivations.size(), 2);
+    QCOMPARE(memberFnPtr.derivations[0].kind, TypeDerivationKind::MemberPointer);
+    QCOMPARE(memberFnPtr.derivations[0].memberClass, QString("C"));
+    QCOMPARE(memberFnPtr.derivations[1].kind, TypeDerivationKind::Function);
+
+    TypeInfo constMemberFnPtr = gccResolver.parseTypeText("int (C::* const)(double)", evaluation);
+    QCOMPARE(constMemberFnPtr.derivations.size(), 2);
+    QCOMPARE(constMemberFnPtr.derivations[0].kind, TypeDerivationKind::MemberPointer);
+    QVERIFY(constMemberFnPtr.derivations[0].qualifiers.testFlag(TypeQualifier::Const));
+    QCOMPARE(constMemberFnPtr.derivations[1].kind, TypeDerivationKind::Function);
 }
 
 void TestCppTypeResolver::test_type_resolver_expands_base_aliases_and_specializations()
@@ -2561,3 +2610,4 @@ void TestCppTypeResolver::test_type_resolver_matches_alias_patterns_structurally
                                 integer, {}, bindings, packs, stdScope, evaluation),
              CppTypeResolver::SpecializationMatch::Unknown);
 }
+
