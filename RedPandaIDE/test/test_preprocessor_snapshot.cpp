@@ -257,8 +257,8 @@ void TestPreprocessorSnapshot::test_attribute_and_extension_filtering()
 void TestPreprocessorSnapshot::test_preprocessor_tokens()
 {
     const PreprocessSnapshot snap = snapshotFromVirtualFiles(
-                {{"/virtual/main.cpp", {"#define X 1", "#define A 1\\", "2", "int v = X;"}}},
-                "/virtual/main.cpp");
+                {{"virtual/main.cpp", {"#define X 1", "#define A 1\\", "2", "int v = X;"}}},
+                "virtual/main.cpp");
     QList<int> ppIndices;
     for (int i = 0; i < snap.tokens.size(); ++i) {
         if (snap.tokens.at(i).kind == CppTokenizer::TokenKind::Preprocessor)
@@ -309,7 +309,7 @@ void TestPreprocessorSnapshot::test_snapshot_matches_reference_tokens()
 void TestPreprocessorSnapshot::test_compare_detects_mutations()
 {
     const PreprocessSnapshot snap = snapshotFromVirtualFiles(
-                {{"/virtual/main.cpp", {"int x = {1, 2};"}}}, "/virtual/main.cpp");
+                {{"virtual/main.cpp", {"int x = {1, 2};"}}}, "virtual/main.cpp");
     const TokenSnapshot base = snap.tokens;
     QVERIFY(base.size() > 8);
     QCOMPARE(base.at(0).kind, CppTokenizer::TokenKind::FileBoundary);
