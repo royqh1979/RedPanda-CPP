@@ -186,10 +186,15 @@ bool SourceTokenCursor::skipInterTokenTrivia()
 
         const QChar ch = peekChar();
         if (ch == QLatin1Char(' ') || ch == QLatin1Char('\t')) {
-            do {
-                appendPendingSpaceChars(mLine, mCol, 1);
-                advanceChar();
-            } while (peekChar() == QLatin1Char(' ') || peekChar() == QLatin1Char('\t'));
+            const int wsStart = mCol;
+            const int lineSize = line.size();
+            const QChar *d = line.constData();
+            int p = mCol;
+            while (p < lineSize && (d[p] == QLatin1Char(' ') || d[p] == QLatin1Char('\t')))
+                ++p;
+            appendPendingSpaceChars(mLine, wsStart, p - wsStart);
+            mCol = p;
+            skipSplices();
             continue;
         }
 
@@ -446,6 +451,23 @@ int SourceTokenCursor::literalQuoteOffset()
     if (c0 != QLatin1Char('u') && c0 != QLatin1Char('L') && c0 != QLatin1Char('U'))
         return -1;
 
+    const QString &line = (*mLines)[mLine];
+    const int lineSize = line.size();
+    if (mCol + 1 < lineSize && line.at(mCol + 1) != QLatin1Char('\\')) {
+        const QChar c1 = line.at(mCol + 1);
+        if (isQuote(c1))
+            return 1;
+        if (c0 == QLatin1Char('u') && c1 == QLatin1Char('8') && mCol + 2 < lineSize) {
+            const QChar c2 = line.at(mCol + 2);
+            if (isQuote(c2))
+                return 2;
+            if (c2 != QLatin1Char('\\'))
+                return -1;
+        } else if (!(c0 == QLatin1Char('u') && c1 == QLatin1Char('8'))) {
+            return -1;
+        }
+    }
+
     const SourcePosition savedPos = savePosition();
     advanceChar();
     const QChar c1 = peekChar();
@@ -482,9 +504,20 @@ bool SourceTokenCursor::scanIdentifier(const TokenStart &ts)
     SegmentAccumulator acc(*mTextArena, mLines, mLine, ts.position.column);
     while (true) {
         const QString &line = (*mLines)[mLine];
-        if (mCol >= line.size())
+        const int lineSize = line.size();
+        if (mCol >= lineSize)
             break;
-        const int len = cppIdPartCodePointLen(line.constData() + mCol);
+        const QChar *d = line.constData();
+        int p = mCol;
+        while (p < lineSize && cppIdPartCodePointLen(d + p) == 1)
+            ++p;
+        if (p > mCol) {
+            mCol = p;
+            if (skipSplices())
+                acc.cutSegment(p, mLine, QString(), mCol);
+            continue;
+        }
+        const int len = cppIdPartCodePointLen(d + mCol);
         if (len <= 0)
             break;
         for (int i = 0; i < len; ++i)
@@ -550,8 +583,18 @@ bool SourceTokenCursor::scanDirectiveHead(const TokenStart &ts)
     const QString &startLineText = (*mLines)[startLine];
     advanceChar();
 
-    while (peekChar() == QLatin1Char(' ') || peekChar() == QLatin1Char('\t'))
-        advanceChar();
+    while (mLine < mLines->size()) {
+        const QString &wsLine = (*mLines)[mLine];
+        const int wsSize = wsLine.size();
+        const QChar *d = wsLine.constData();
+        int p = mCol;
+        while (p < wsSize && (d[p] == QLatin1Char(' ') || d[p] == QLatin1Char('\t')))
+            ++p;
+        if (p == mCol)
+            break;
+        mCol = p;
+        skipSplices();
+    }
 
     const int kwLine = mLine, kwCh = mCol;
     QChar chars[128];
@@ -559,7 +602,23 @@ bool SourceTokenCursor::scanDirectiveHead(const TokenStart &ts)
     if (mLine < mLines->size() && mCol < (*mLines)[mLine].size()
             && cppIdStartCodePointLen((*mLines)[mLine].constData() + mCol) > 0) {
         while (mLine < mLines->size() && n < 128) {
-            const int partLen = cppIdPartCodePointLen((*mLines)[mLine].constData() + mCol);
+            const QString &kwLineText = (*mLines)[mLine];
+            const int kwSize = kwLineText.size();
+            const QChar *d = kwLineText.constData();
+            int p = mCol;
+            while (p < kwSize && n + (p - mCol) < 128 && cppIdPartCodePointLen(d + p) == 1)
+                ++p;
+            const int count = p - mCol;
+            if (count > 0) {
+                std::memcpy(chars + n, d + mCol, static_cast<size_t>(count) * sizeof(QChar));
+                n += count;
+                mCol = p;
+                skipSplices();
+                continue;
+            }
+            if (mCol >= kwSize)
+                break;
+            const int partLen = cppIdPartCodePointLen(d + mCol);
             if (partLen <= 0)
                 break;
             for (int j = 0; j < partLen && n < 128; ++j) {

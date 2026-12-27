@@ -87,6 +87,30 @@ struct CppKeywordTable {
 
 CppKeywordTable makeCppKeywordTable();
 
+template <typename Left, typename Right>
+inline bool tokenTextEquals(const Left &lhs, const Right &rhs) noexcept
+{
+    const qsizetype n = lhs.size();
+    if (n != rhs.size())
+        return false;
+    for (qsizetype i = 0; i < n; ++i)
+        if (lhs.at(i).unicode() != rhs.at(i).unicode())
+            return false;
+    return true;
+}
+
+template <typename Left, typename Right>
+inline int compareTokenText(const Left &lhs, const Right &rhs) noexcept
+{
+    const qsizetype n = qMin(qsizetype(lhs.size()), qsizetype(rhs.size()));
+    for (qsizetype i = 0; i < n; ++i) {
+        const int diff = int(lhs.at(i).unicode()) - int(rhs.at(i).unicode());
+        if (diff != 0)
+            return diff;
+    }
+    return int(lhs.size()) - int(rhs.size());
+}
+
 inline CppKeyword lookupCppKeyword(quint32 identifierHash, QStringView text)
 {
     static const CppKeywordTable table = makeCppKeywordTable();
@@ -94,7 +118,7 @@ inline CppKeyword lookupCppKeyword(quint32 identifierHash, QStringView text)
     while (table.entries[pos].keyword != CppKeyword::None) {
         const CppKeywordSlot &slot = table.entries[pos];
         if (slot.hash == identifierHash
-                && text == QLatin1String(slot.name, slot.length))
+                && tokenTextEquals(text, QLatin1String(slot.name, slot.length)))
             return slot.keyword;
         pos = (pos + 1) & 511;
     }
@@ -142,6 +166,7 @@ public:
     int gtHalfConsumed() const { return mGtHalfConsumed; }
     TokenCursor subCursor(Checkpoint start, Checkpoint end) const;
     const PreprocessedToken &current() const { return (mIndex < 0 || atEnd()) ? fileEndToken() : mTokens->at(mIndex); }
+    const PreprocessedToken &tokenAt(int index) const { return mTokens->at(index); }
     const PreprocessedToken &peek(int offset = 1) const
     {
         const int target = mIndex + offset;
@@ -182,9 +207,9 @@ private:
     template <typename TextLike>
     bool consumeImpl(const TextLike &text)
     {
-        if (text == QLatin1String(">"))
+        if (text.size() == 1 && text.at(0).unicode() == '>')
             return consumeGreater();
-        if (atEnd() || currentText() != text)
+        if (atEnd() || !tokenTextEquals(currentText(), text))
             return false;
         advance();
         return true;

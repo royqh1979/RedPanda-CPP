@@ -572,32 +572,40 @@ int DirectiveEngine::appendToken(const PreprocessedToken &token)
     stored.matchingBracketIndex = -1;
     if (token.kind == Kind::FileBoundary) {
         mBoundaryIndices.append(index);
-    } else if (token.kind == Kind::Operator) {
-        const QStringView text = token.text;
-        if (text == QLatin1String("{")) {
+    } else if (token.kind == Kind::Operator && token.text.size() == 1) {
+        switch (token.text.at(0).unicode()) {
+        case '{':
             mUnmatchedBraces.append(index);
-        } else if (text == QLatin1String("}")) {
+            break;
+        case '}':
             if (!mUnmatchedBraces.isEmpty()) {
                 const int open = mUnmatchedBraces.takeLast();
                 mSession.tokens[open].matchingBracketIndex = index;
                 stored.matchingBracketIndex = open;
             }
-        } else if (text == QLatin1String("[")) {
+            break;
+        case '[':
             mUnmatchedBrackets.append(index);
-        } else if (text == QLatin1String("]")) {
+            break;
+        case ']':
             if (!mUnmatchedBrackets.isEmpty()) {
                 const int open = mUnmatchedBrackets.takeLast();
                 mSession.tokens[open].matchingBracketIndex = index;
                 stored.matchingBracketIndex = open;
             }
-        } else if (text == QLatin1String("(")) {
+            break;
+        case '(':
             mUnmatchedParentheses.append(index);
-        } else if (text == QLatin1String(")")) {
+            break;
+        case ')':
             if (!mUnmatchedParentheses.isEmpty()) {
                 const int open = mUnmatchedParentheses.takeLast();
                 mSession.tokens[open].matchingBracketIndex = index;
                 stored.matchingBracketIndex = open;
             }
+            break;
+        default:
+            break;
         }
     }
     return index;
@@ -685,7 +693,8 @@ inline void DirectiveEngine::appendCodeTokenFiltered(const PreprocessedToken &to
         fs.attrCandidateIndex = -1;
     }
 
-    if (token.kind == Kind::Operator && token.text == QLatin1String("[")) {
+    if (token.kind == Kind::Operator && token.text.size() == 1
+            && token.text.at(0) == QLatin1Char('[')) {
         fs.attrCandidateIndex = appendTokenAfterAttrFilter(token);
         fs.attrCandidateIsBracket = true;
         return;

@@ -67,11 +67,11 @@ bool TokenCursor::consumeGreater()
 {
     if (atEnd())
         return false;
-    if (current().text == QLatin1String(">>") && mGtHalfConsumed == 0) {
+    if (tokenTextEquals(current().text, QLatin1String(">>")) && mGtHalfConsumed == 0) {
         mGtHalfConsumed = 1;
         return true;
     }
-    if (currentText() == QLatin1String(">")) {
+    if (tokenTextEquals(currentText(), QLatin1String(">"))) {
         advance();
         return true;
     }
