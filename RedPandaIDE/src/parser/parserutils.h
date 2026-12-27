@@ -340,7 +340,9 @@ enum class StatementProperty {
     Volatile =            0x1000,
     LvalueReference =     0x2000,
     RvalueReference =     0x4000,
-    Variadic =            0x8000
+    Variadic =            0x8000,
+    PureVirtual =         0x10000,
+    HasDefaultInitializer = 0x20000
 };
 
 Q_DECLARE_FLAGS(StatementProperties, StatementProperty)

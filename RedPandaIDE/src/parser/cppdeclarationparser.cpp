@@ -462,6 +462,16 @@ bool CppDeclarationParser::parseInitDeclaratorList(DeclarationInfo &result)
             } else if (function && mCursor.consume("delete")) {
                 result.declarators.last().definitionKind = DeclaratorDefinitionKind::Deleted;
                 explicitDefinition = true;
+            } else if (function && mCursor.currentText() == QLatin1String("0")) {
+                TokenCursor::Checkpoint next = mCursor.checkpoint();
+                mCursor.advance();
+                if (tokenTextEquals(mCursor.currentText(), QLatin1String(";"))
+                        || tokenTextEquals(mCursor.currentText(), QLatin1String(","))) {
+                    result.declarators.last().pureVirtual = true;
+                    explicitDefinition = true;
+                } else {
+                    mCursor.restore(next);
+                }
             }
             if (!explicitDefinition) {
                 result.declarators.last().initializerPosition = mCursor.current().position;

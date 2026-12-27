@@ -541,6 +541,10 @@ PStatement CppStatementBuilder::mergeDeclaration(const PStatement &candidate,
         existingStatement->trailingReturnType = candidateStatement->trailingReturnType;
     if (!candidateStatement->baseClasses.isEmpty())
         existingStatement->baseClasses = candidateStatement->baseClasses;
+    if (candidateStatement->properties.testFlag(StatementProperty::PureVirtual))
+        existingStatement->properties.setFlag(StatementProperty::PureVirtual);
+    if (candidateStatement->properties.testFlag(StatementProperty::HasDefaultInitializer))
+        existingStatement->properties.setFlag(StatementProperty::HasDefaultInitializer);
 
     bool useCandidate = statementHasDefinition(candidate) || !hadDefinition;
     QVector<TemplateParameterInfo> merged = useCandidate
@@ -924,6 +928,13 @@ PStatement CppStatementBuilder::createStatement(const DeclarationInfo &declarati
                                   declaration.specifiers.properties.testFlag(DeclSpecifierProperty::Constexpr));
     statement->properties.setFlag(StatementProperty::InProject, context.inProject);
     statement->properties.setFlag(StatementProperty::InSystemHeader, context.inSystemHeader);
+    statement->properties.setFlag(StatementProperty::PureVirtual, declarator.pureVirtual);
+    statement->properties.setFlag(StatementProperty::HasDefaultInitializer,
+                                  kind == StatementKind::Variable
+                                  && !statement->properties.testFlag(StatementProperty::Static)
+                                  && declarator.initializerPosition.isValid()
+                                  && context.parentScope
+                                  && context.parentScope->kind == StatementKind::Class);
 
     if (kind == StatementKind::Namespace) {
         auto nameSpace = std::dynamic_pointer_cast<NamespaceStatement>(statement);

@@ -54,6 +54,8 @@ private slots:
     void test_type_resolver_gcc_value_builtins();
     void test_type_resolver_array_rank_and_member_fn_ptr();
     void test_type_resolver_type_pack_element();
+    void test_type_resolver_triviality_builtins();
+    void test_type_resolver_triviality_standard_traits();
     void test_type_resolver_internal_member_interfaces();
     void test_type_resolver_internal_binding_interfaces();
     void test_type_resolver_ranks_partial_function_candidates();

@@ -421,6 +421,70 @@ private:
             const TypeInfo &target, const QVector<TypeInfo> &arguments,
             const PStatement &context, const PTemplateBindingFrame &bindings,
             EvaluationContext &evaluation) const;
+
+    struct TrivialityClassParts {
+        QVector<std::pair<TypeInfo, bool>> bases;
+        QVector<std::pair<TypeInfo, bool>> members;
+        bool hasVirtualFunctions = false;
+        bool hasVirtualBase = false;
+    };
+    bool isTrivialityScalarType(const TypeInfo &type, const PStatement &context) const;
+    PStatement trivialityClassDeclaration(const TypeInfo &type, const PStatement &context,
+                                          const PTemplateBindingFrame &outerBindings,
+                                          PTemplateBindingFrame &classBindings,
+                                          EvaluationContext &evaluation) const;
+    bool fillTrivialityClassParts(const PStatement &clsDecl, const PTemplateBindingFrame &classBindings,
+                                  const PStatement &context, EvaluationContext &evaluation,
+                                  TrivialityClassParts &parts,
+                                  QSet<const AbstractStatement *> &baseVisited) const;
+    bool isAbstractTrivialityClass(const PStatement &clsDecl, const PStatement &context,
+                                   const PTemplateBindingFrame &classBindings,
+                                   EvaluationContext &evaluation) const;
+    bool hasTrivialDestructorProperty(const TypeInfo &type, const PStatement &context,
+                                      const PTemplateBindingFrame &bindings,
+                                      QSet<const AbstractStatement *> &visited,
+                                      EvaluationContext &evaluation) const;
+    bool hasNonDeletedTrivialDestructor(const TypeInfo &type, const PStatement &context,
+                                        const PTemplateBindingFrame &bindings,
+                                        EvaluationContext &evaluation) const;
+    bool hasTrivialCopyMoveCtorProperty(const TypeInfo &type, bool moveOperation,
+                                        const PStatement &context,
+                                        const PTemplateBindingFrame &bindings,
+                                        QSet<const AbstractStatement *> &visited,
+                                        EvaluationContext &evaluation) const;
+    bool hasTrivialCopyMoveAssignProperty(const TypeInfo &type, bool moveOperation,
+                                          const PStatement &context,
+                                          const PTemplateBindingFrame &bindings,
+                                          QSet<const AbstractStatement *> &visited,
+                                          EvaluationContext &evaluation) const;
+    bool hasNonDeletedTrivialDefaultCtor(const TypeInfo &type, bool asNonStaticMember,
+                                         const PStatement &context,
+                                         const PTemplateBindingFrame &bindings,
+                                         QSet<const AbstractStatement *> &visited,
+                                         EvaluationContext &evaluation) const;
+    bool implicitAssignmentDeleted(const TypeInfo &type, bool moveOperation,
+                                   const PStatement &context,
+                                   const PTemplateBindingFrame &bindings,
+                                   QSet<const AbstractStatement *> &visited,
+                                   EvaluationContext &evaluation) const;
+    bool typeNeedsUserConversionCall(const TypeInfo &from, const TypeInfo &parameter,
+                                     const PStatement &context,
+                                     const PTemplateBindingFrame &bindings,
+                                     EvaluationContext &evaluation) const;
+    bool isTriviallyCopyableType(const TypeInfo &type, const PStatement &context,
+                                 const PTemplateBindingFrame &bindings,
+                                 EvaluationContext &evaluation) const;
+    bool isTriviallyConstructibleType(const TypeInfo &target, const QVector<TypeInfo> &arguments,
+                                      const PStatement &context,
+                                      const PTemplateBindingFrame &bindings,
+                                      EvaluationContext &evaluation) const;
+    bool isTriviallyAssignableType(const TypeInfo &to, const TypeInfo &from,
+                                   const PStatement &context,
+                                   const PTemplateBindingFrame &bindings,
+                                   EvaluationContext &evaluation) const;
+    bool isTriviallyDestructibleType(const TypeInfo &type, const PStatement &context,
+                                     const PTemplateBindingFrame &bindings,
+                                     EvaluationContext &evaluation) const;
     TypeInfo traitMemberType(const ClassInstance &instance, const QString &memberName,
                              EvaluationContext &evaluation) const;
     const TemplateArgument *findBinding(const PTemplateBindingFrame &bindings,

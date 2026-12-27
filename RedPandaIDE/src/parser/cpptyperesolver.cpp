@@ -450,6 +450,10 @@ const QSet<QString> &constantTraitsForCompiler(CppCompilerType compilerType)
     static const QSet<QString> gcc{
         "integral_constant", "is_array", "is_void", "is_reference",
         "is_lvalue_reference", "is_rvalue_reference", "is_convertible",
+        "is_trivially_destructible", "is_trivially_constructible",
+        "is_trivially_default_constructible", "is_trivially_copy_constructible",
+        "is_trivially_move_constructible", "is_trivially_assignable",
+        "is_trivially_copy_assignable", "is_trivially_move_assignable", "is_trivially_copyable",
         "__is_nothrow_invocable", "is_nothrow_invocable", "__and_", "__or_", "__not_",
         "__is_fast_hash", "__all"
     };
@@ -4388,6 +4392,1148 @@ ConstraintSatisfaction CppTypeResolver::evaluateConstraintAtom(
     return ConstraintSatisfaction::Unknown;
 }
 
+namespace {
+
+bool isTrivialityRefKind(const TypeInfo &type)
+{
+    if (type.derivations.isEmpty())
+        return false;
+    const TypeDerivationKind kind = type.derivations.first().kind;
+    return kind == TypeDerivationKind::LvalueReference
+            || kind == TypeDerivationKind::RvalueReference;
+}
+
+bool isTrivialityLvalueRef(const TypeInfo &type)
+{
+    return !type.derivations.isEmpty()
+            && type.derivations.first().kind == TypeDerivationKind::LvalueReference;
+}
+
+bool isTrivialityArray(const TypeInfo &type)
+{
+    return !type.derivations.isEmpty()
+            && type.derivations.first().kind == TypeDerivationKind::Array;
+}
+
+bool isTrivialityFunction(const TypeInfo &type)
+{
+    return !type.derivations.isEmpty()
+            && type.derivations.first().kind == TypeDerivationKind::Function;
+}
+
+bool isTrivialityPointerLike(const TypeInfo &type)
+{
+    if (type.derivations.isEmpty())
+        return false;
+    const TypeDerivationKind kind = type.derivations.first().kind;
+    return kind == TypeDerivationKind::Pointer || kind == TypeDerivationKind::MemberPointer;
+}
+
+bool isTrivialityVoid(const TypeInfo &type)
+{
+    return type.derivations.isEmpty() && type.qualifiedName == QLatin1String("void");
+}
+
+TypeInfo trivialityStripOuter(const TypeInfo &type)
+{
+    TypeInfo result = type;
+    if (!result.derivations.isEmpty())
+        result.derivations.removeFirst();
+    return result;
+}
+
+bool trivialityTopLevelCv(const TypeInfo &type, TypeQualifier flag)
+{
+    if (type.derivations.isEmpty())
+        return type.qualifiers.testFlag(flag);
+    const TypeDerivationKind outer = type.derivations.first().kind;
+    if (outer == TypeDerivationKind::LvalueReference
+            || outer == TypeDerivationKind::RvalueReference)
+        return false;
+    if (outer == TypeDerivationKind::Pointer || outer == TypeDerivationKind::MemberPointer)
+        return type.derivations.first().qualifiers.testFlag(flag);
+    return type.qualifiers.testFlag(flag);
+}
+
+struct TrivialityVisitGuard {
+    QSet<const AbstractStatement *> &visited;
+    const AbstractStatement *key;
+    bool inserted = false;
+    TrivialityVisitGuard(QSet<const AbstractStatement *> &v, const AbstractStatement *k)
+        : visited(v), key(k)
+    {
+        if (key && !visited.contains(key)) {
+            visited.insert(key);
+            inserted = true;
+        }
+    }
+    ~TrivialityVisitGuard()
+    {
+        if (inserted)
+            visited.remove(key);
+    }
+};
+
+QString cleanBaseSpecifierText(const QString &text, bool &isVirtualBase)
+{
+    QString result = text.trimmed();
+    isVirtualBase = false;
+    static const QLatin1String prefixes[] = {
+        QLatin1String("public "), QLatin1String("protected "),
+        QLatin1String("private "), QLatin1String("virtual ")
+    };
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (QLatin1String prefix : prefixes) {
+            if (result.startsWith(prefix)) {
+                if (prefix == QLatin1String("virtual "))
+                    isVirtualBase = true;
+                result = result.mid(prefix.size()).trimmed();
+                changed = true;
+            }
+        }
+    }
+    return result;
+}
+
+int classifySpecialCtor(const PStatement &ctor, const QString &classFullName,
+                        const TypeInfo &paramType)
+{
+    if (!ctor || ctor->kind != StatementKind::Constructor
+            || !std::dynamic_pointer_cast<Statement>(ctor)->templateParameters.isEmpty()
+            || std::dynamic_pointer_cast<Statement>(ctor)->parameters.isEmpty())
+        return 0;
+    if (classFullName.isEmpty() || paramType.qualifiedName != classFullName)
+        return 0;
+    if (paramType.derivations.isEmpty())
+        return 0;
+    const TypeDerivationKind kind = paramType.derivations.first().kind;
+    if (kind == TypeDerivationKind::LvalueReference)
+        return 1;
+    if (kind == TypeDerivationKind::RvalueReference)
+        return 2;
+    return 0;
+}
+
+} // namespace
+
+bool CppTypeResolver::isTrivialityScalarType(const TypeInfo &type, const PStatement &context) const
+{
+    if (isTrivialityVoid(type) || isTrivialityFunction(type) || isTrivialityRefKind(type))
+        return false;
+    if (isTrivialityPointerLike(type))
+        return true;
+    if (isTrivialityArray(type))
+        return false;
+    if (type.qualifiedName.endsWith(QLatin1String("nullptr_t")))
+        return true;
+    if (type.derivations.isEmpty() && isBuiltinTypeName(type.qualifiedName))
+        return true;
+    PStatement decl = type.declaration.lock();
+    if (!decl)
+        decl = findDeclaration(type.qualifiedName, context, true);
+    return decl && (decl->kind == StatementKind::EnumType
+                    || decl->kind == StatementKind::EnumClassType);
+}
+
+PStatement CppTypeResolver::trivialityClassDeclaration(
+        const TypeInfo &type, const PStatement &context,
+        const PTemplateBindingFrame &outerBindings,
+        PTemplateBindingFrame &classBindings, EvaluationContext &evaluation) const
+{
+    TypeInfo resolved = resolveType(type, outerBindings, context, evaluation);
+    if (resolved.qualifiedName.isEmpty() || isTrivialityRefKind(resolved)
+            || isTrivialityArray(resolved) || isTrivialityFunction(resolved))
+        return {};
+    PStatement decl = resolved.declaration.lock();
+    if (!decl)
+        decl = findDeclaration(resolved.qualifiedName, context, true);
+    if (!decl || decl->kind != StatementKind::Class)
+        return {};
+    classBindings = declarationBindings(decl, resolved, outerBindings, evaluation);
+    return decl;
+}
+
+bool CppTypeResolver::fillTrivialityClassParts(
+        const PStatement &clsDecl, const PTemplateBindingFrame &classBindings,
+        const PStatement &context, EvaluationContext &evaluation,
+        TrivialityClassParts &parts, QSet<const AbstractStatement *> &baseVisited) const
+{
+    auto cls = std::dynamic_pointer_cast<Statement>(clsDecl);
+    if (!cls)
+        return false;
+    PStatement scopeContext = cls->parentScope.lock();
+    const TemplateBindings values = classBindings ? classBindings->values : TemplateBindings();
+    const QHash<QString, QVector<TemplateArgument>> packs =
+            classBindings ? classBindings->parameterPacks
+                          : QHash<QString, QVector<TemplateArgument>>();
+    parts.bases.clear();
+    parts.members.clear();
+    parts.hasVirtualFunctions = false;
+    parts.hasVirtualBase = false;
+
+    for (const PStatement &child : cls->children) {
+        auto member = std::dynamic_pointer_cast<Statement>(child);
+        if (!member)
+            continue;
+        if (child->kind == StatementKind::Variable) {
+            if (statementIsStatic(child)
+                    || member->declSpecifierProperties.testFlag(DeclSpecifierProperty::Static))
+                continue;
+            TypeInfo memberType = substituteTypePattern(member->typeInfo, values, packs, evaluation);
+            memberType = resolveType(memberType, classBindings, scopeContext, evaluation);
+            if (memberType.qualifiedName.isEmpty())
+                return false;
+            parts.members.append({memberType,
+                                  child->properties.testFlag(StatementProperty::HasDefaultInitializer)});
+        } else if (child->kind == StatementKind::Function
+                   || child->kind == StatementKind::OverloadedOperator
+                   || child->kind == StatementKind::Destructor
+                   || child->kind == StatementKind::Constructor) {
+            if (child->properties.testFlag(StatementProperty::Virtual)
+                    || child->properties.testFlag(StatementProperty::Override))
+                parts.hasVirtualFunctions = true;
+        }
+    }
+
+    for (const QString &baseText : cls->baseClasses) {
+        bool isVirtualBase = false;
+        const QString clean = cleanBaseSpecifierText(baseText, isVirtualBase);
+        TypeInfo baseType = parseTypeText(clean, evaluation);
+        baseType = substituteTypePattern(baseType, values, packs, evaluation);
+        baseType = resolveType(baseType, classBindings, scopeContext, evaluation);
+        if (baseType.qualifiedName.isEmpty())
+            return false;
+        parts.bases.append({baseType, isVirtualBase});
+        if (isVirtualBase)
+            parts.hasVirtualBase = true;
+    }
+
+    std::function<bool(const PStatement &)> hierarchyHasVirtualFunction =
+            [&](const PStatement &decl) -> bool {
+        if (!decl)
+            return false;
+        QSet<const AbstractStatement *> localVisited;
+        std::function<bool(const PStatement &)> walk = [&](const PStatement &d) -> bool {
+            if (!d || localVisited.contains(d.get()))
+                return false;
+            localVisited.insert(d.get());
+            auto ds = std::dynamic_pointer_cast<Statement>(d);
+            if (ds) {
+                for (const PStatement &c : ds->children) {
+                    if (c && (c->kind == StatementKind::Function
+                              || c->kind == StatementKind::OverloadedOperator
+                              || c->kind == StatementKind::Destructor)
+                            && (c->properties.testFlag(StatementProperty::Virtual)
+                                || c->properties.testFlag(StatementProperty::Override)))
+                        return true;
+                }
+                for (const QString &bt : ds->baseClasses) {
+                    bool vb = false;
+                    TypeInfo btType = parseTypeText(cleanBaseSpecifierText(bt, vb), evaluation);
+                    btType = resolveType(btType, classBindings, scopeContext, evaluation);
+                    PStatement bDecl = btType.declaration.lock();
+                    if (!bDecl && !btType.qualifiedName.isEmpty())
+                        bDecl = findDeclaration(btType.qualifiedName, scopeContext, true);
+                    if (walk(bDecl))
+                        return true;
+                }
+            }
+            return false;
+        };
+        return walk(decl);
+    };
+    parts.hasVirtualFunctions = parts.hasVirtualFunctions
+            || hierarchyHasVirtualFunction(clsDecl);
+
+    for (const auto &baseEntry : parts.bases) {
+        PTemplateBindingFrame baseBindings;
+        PStatement baseDecl = trivialityClassDeclaration(
+                    baseEntry.first, scopeContext, classBindings, baseBindings, evaluation);
+        if (baseDecl && !baseVisited.contains(baseDecl.get())) {
+            baseVisited.insert(baseDecl.get());
+            TrivialityClassParts baseParts;
+            fillTrivialityClassParts(baseDecl, baseBindings, scopeContext, evaluation,
+                                     baseParts, baseVisited);
+            parts.hasVirtualBase |= baseParts.hasVirtualBase;
+            baseVisited.remove(baseDecl.get());
+        }
+    }
+    return true;
+}
+
+bool CppTypeResolver::isAbstractTrivialityClass(
+        const PStatement &clsDecl, const PStatement &context,
+        const PTemplateBindingFrame &classBindings, EvaluationContext &evaluation) const
+{
+    QSet<const AbstractStatement *> visited;
+    std::function<QSet<QString>(const PStatement &)> pureNames =
+            [&](const PStatement &decl) -> QSet<QString> {
+        QSet<QString> result;
+        if (!decl || visited.contains(decl.get()))
+            return result;
+        visited.insert(decl.get());
+        auto normal = std::dynamic_pointer_cast<Statement>(decl);
+        QSet<QString> overriddenHere;
+        if (normal) {
+            for (const PStatement &c : normal->children) {
+                if (!c || (c->kind != StatementKind::Function
+                           && c->kind != StatementKind::OverloadedOperator))
+                    continue;
+                if (c->properties.testFlag(StatementProperty::PureVirtual))
+                    result.insert(c->command);
+                else
+                    overriddenHere.insert(c->command);
+            }
+        }
+        for (const QString &name : overriddenHere)
+            result.remove(name);
+        if (normal) {
+            for (const QString &bt : normal->baseClasses) {
+                bool vb = false;
+                TypeInfo bType = parseTypeText(cleanBaseSpecifierText(bt, vb), evaluation);
+                bType = resolveType(bType, classBindings, context, evaluation);
+                PStatement bDecl = bType.declaration.lock();
+                if (!bDecl && !bType.qualifiedName.isEmpty())
+                    bDecl = findDeclaration(bType.qualifiedName, context, true);
+                const QSet<QString> basePure = pureNames(bDecl);
+                for (const QString &name : basePure) {
+                    if (!overriddenHere.contains(name))
+                        result.insert(name);
+                }
+            }
+        }
+        visited.remove(decl.get());
+        return result;
+    };
+    return !pureNames(clsDecl).isEmpty();
+}
+
+bool CppTypeResolver::hasTrivialDestructorProperty(
+        const TypeInfo &type, const PStatement &context,
+        const PTemplateBindingFrame &bindings, QSet<const AbstractStatement *> &visited,
+        EvaluationContext &evaluation) const
+{
+    if (isTrivialityRefKind(type))
+        return true;
+    if (isTrivialityArray(type))
+        return hasTrivialDestructorProperty(trivialityStripOuter(type), context, bindings,
+                                            visited, evaluation);
+    if (isTrivialityPointerLike(type) || isTrivialityScalarType(type, context))
+        return true;
+    if (isTrivialityVoid(type) || isTrivialityFunction(type))
+        return false;
+    PTemplateBindingFrame classBindings;
+    PStatement clsDecl = trivialityClassDeclaration(type, context, bindings, classBindings,
+                                                    evaluation);
+    if (!clsDecl)
+        return false;
+    if (visited.contains(clsDecl.get()))
+        return true;
+    TrivialityVisitGuard guard(visited, clsDecl.get());
+    auto cls = std::dynamic_pointer_cast<Statement>(clsDecl);
+    for (const PStatement &c : cls->children) {
+        auto cn = std::dynamic_pointer_cast<Statement>(c);
+        if (!cn || c->kind != StatementKind::Destructor || !cn->templateParameters.isEmpty())
+            continue;
+        if (cn->definitionKind != DeclaratorDefinitionKind::Defaulted
+                && cn->definitionKind != DeclaratorDefinitionKind::Deleted)
+            return false;
+        if (c->properties.testFlag(StatementProperty::Virtual))
+            return false;
+    }
+    TrivialityClassParts parts;
+    QSet<const AbstractStatement *> baseVisited;
+    baseVisited.insert(clsDecl.get());
+    if (!fillTrivialityClassParts(clsDecl, classBindings, context, evaluation, parts, baseVisited))
+        return false;
+    for (const auto &base : parts.bases) {
+        if (!hasTrivialDestructorProperty(base.first, context, classBindings, visited, evaluation))
+            return false;
+    }
+    for (const auto &member : parts.members) {
+        if (!hasTrivialDestructorProperty(member.first, context, classBindings, visited, evaluation))
+            return false;
+    }
+    return true;
+}
+
+bool CppTypeResolver::hasNonDeletedTrivialDestructor(
+        const TypeInfo &type, const PStatement &context,
+        const PTemplateBindingFrame &bindings, EvaluationContext &evaluation) const
+{
+    QSet<const AbstractStatement *> visited;
+    std::function<bool(const TypeInfo &, QSet<const AbstractStatement *>&)> check =
+            [&](const TypeInfo &t, QSet<const AbstractStatement *> &seen) -> bool {
+        if (isTrivialityRefKind(t))
+            return true;
+        if (isTrivialityArray(t))
+            return check(trivialityStripOuter(t), seen);
+        if (isTrivialityVoid(t) || isTrivialityFunction(t))
+            return false;
+        PTemplateBindingFrame classBindings;
+        PStatement clsDecl = trivialityClassDeclaration(t, context, bindings, classBindings,
+                                                        evaluation);
+        if (!clsDecl)
+            return isTrivialityScalarType(t, context) || isTrivialityPointerLike(t);
+        if (seen.contains(clsDecl.get()))
+            return true;
+        TrivialityVisitGuard guard(seen, clsDecl.get());
+        auto cls = std::dynamic_pointer_cast<Statement>(clsDecl);
+        for (const PStatement &c : cls->children) {
+            auto cn = std::dynamic_pointer_cast<Statement>(c);
+            if (cn && c->kind == StatementKind::Destructor && cn->templateParameters.isEmpty()
+                    && cn->definitionKind == DeclaratorDefinitionKind::Deleted)
+                return false;
+        }
+        TrivialityClassParts parts;
+        QSet<const AbstractStatement *> baseVisited;
+        baseVisited.insert(clsDecl.get());
+        if (!fillTrivialityClassParts(clsDecl, classBindings, context, evaluation, parts, baseVisited))
+            return false;
+        for (const auto &base : parts.bases) {
+            if (!check(base.first, seen))
+                return false;
+        }
+        for (const auto &member : parts.members) {
+            if (!check(member.first, seen))
+                return false;
+        }
+        QSet<const AbstractStatement *> propertyVisited;
+        return hasTrivialDestructorProperty(t, context, classBindings, propertyVisited, evaluation);
+    };
+    return check(type, visited);
+}
+
+bool CppTypeResolver::hasTrivialCopyMoveCtorProperty(
+        const TypeInfo &type, bool moveOperation, const PStatement &context,
+        const PTemplateBindingFrame &bindings, QSet<const AbstractStatement *> &visited,
+        EvaluationContext &evaluation) const
+{
+    if (isTrivialityRefKind(type) || isTrivialityPointerLike(type))
+        return true;
+    if (isTrivialityArray(type))
+        return hasTrivialCopyMoveCtorProperty(trivialityStripOuter(type), moveOperation,
+                                              context, bindings, visited, evaluation);
+    if (isTrivialityScalarType(type, context))
+        return true;
+    if (isTrivialityVoid(type) || isTrivialityFunction(type))
+        return false;
+    PTemplateBindingFrame classBindings;
+    PStatement clsDecl = trivialityClassDeclaration(type, context, bindings, classBindings,
+                                                    evaluation);
+    if (!clsDecl || visited.contains(clsDecl.get()))
+        return true;
+    TrivialityVisitGuard guard(visited, clsDecl.get());
+    TrivialityClassParts parts;
+    QSet<const AbstractStatement *> baseVisited;
+    baseVisited.insert(clsDecl.get());
+    if (!fillTrivialityClassParts(clsDecl, classBindings, context, evaluation, parts, baseVisited))
+        return false;
+    if (parts.hasVirtualFunctions || parts.hasVirtualBase)
+        return false;
+    auto cls = std::dynamic_pointer_cast<Statement>(clsDecl);
+    const TypeInfo resolvedType = resolveType(type, bindings, context, evaluation);
+    for (const PStatement &c : cls->children) {
+        auto cn = std::dynamic_pointer_cast<Statement>(c);
+        if (!cn || c->kind != StatementKind::Constructor || !cn->templateParameters.isEmpty()
+                || cn->parameters.isEmpty() || !cn->parameters.first().type)
+            continue;
+        TypeInfo paramType = substituteTypePattern(
+                    *cn->parameters.first().type, classBindings->values,
+                    classBindings->parameterPacks, evaluation);
+        paramType = resolveType(paramType, classBindings, cls->parentScope.lock(), evaluation);
+        const int ctorKind = classifySpecialCtor(c, clsDecl->fullName, paramType);
+        if (ctorKind == 0 || (ctorKind == 2) != moveOperation)
+            continue;
+        if (cn->definitionKind == DeclaratorDefinitionKind::None)
+            return false;
+    }
+    Q_UNUSED(resolvedType);
+    for (const auto &base : parts.bases) {
+        if (!hasTrivialCopyMoveCtorProperty(base.first, moveOperation, context,
+                                            classBindings, visited, evaluation))
+            return false;
+    }
+    for (const auto &member : parts.members) {
+        if (!hasTrivialCopyMoveCtorProperty(member.first, moveOperation, context,
+                                            classBindings, visited, evaluation))
+            return false;
+    }
+    return true;
+}
+
+bool CppTypeResolver::hasTrivialCopyMoveAssignProperty(
+        const TypeInfo &type, bool moveOperation, const PStatement &context,
+        const PTemplateBindingFrame &bindings, QSet<const AbstractStatement *> &visited,
+        EvaluationContext &evaluation) const
+{
+    if (isTrivialityRefKind(type) || isTrivialityPointerLike(type))
+        return true;
+    if (isTrivialityArray(type))
+        return hasTrivialCopyMoveAssignProperty(trivialityStripOuter(type), moveOperation,
+                                                context, bindings, visited, evaluation);
+    if (isTrivialityScalarType(type, context))
+        return true;
+    if (isTrivialityVoid(type) || isTrivialityFunction(type))
+        return false;
+    PTemplateBindingFrame classBindings;
+    PStatement clsDecl = trivialityClassDeclaration(type, context, bindings, classBindings,
+                                                    evaluation);
+    if (!clsDecl || visited.contains(clsDecl.get()))
+        return true;
+    TrivialityVisitGuard guard(visited, clsDecl.get());
+    TrivialityClassParts parts;
+    QSet<const AbstractStatement *> baseVisited;
+    baseVisited.insert(clsDecl.get());
+    if (!fillTrivialityClassParts(clsDecl, classBindings, context, evaluation, parts, baseVisited))
+        return false;
+    if (parts.hasVirtualFunctions || parts.hasVirtualBase)
+        return false;
+    auto cls = std::dynamic_pointer_cast<Statement>(clsDecl);
+    for (const PStatement &c : cls->children) {
+        auto cn = std::dynamic_pointer_cast<Statement>(c);
+        if (!cn || c->kind != StatementKind::OverloadedOperator
+                || c->command != QLatin1String("operator=")
+                || !cn->templateParameters.isEmpty() || cn->parameters.isEmpty()
+                || !cn->parameters.first().type)
+            continue;
+        TypeInfo paramType = substituteTypePattern(
+                    *cn->parameters.first().type, classBindings->values,
+                    classBindings->parameterPacks, evaluation);
+        paramType = resolveType(paramType, classBindings, cls->parentScope.lock(), evaluation);
+        const bool isMoveAssign = !paramType.derivations.isEmpty()
+                && paramType.derivations.first().kind == TypeDerivationKind::RvalueReference;
+        if (isMoveAssign != moveOperation)
+            continue;
+        if (cn->definitionKind == DeclaratorDefinitionKind::None)
+            return false;
+    }
+    for (const auto &base : parts.bases) {
+        if (!hasTrivialCopyMoveAssignProperty(base.first, moveOperation, context,
+                                              classBindings, visited, evaluation))
+            return false;
+    }
+    for (const auto &member : parts.members) {
+        if (!hasTrivialCopyMoveAssignProperty(member.first, moveOperation, context,
+                                              classBindings, visited, evaluation))
+            return false;
+    }
+    return true;
+}
+
+bool CppTypeResolver::hasNonDeletedTrivialDefaultCtor(
+        const TypeInfo &type, bool asNonStaticMember, const PStatement &context,
+        const PTemplateBindingFrame &bindings, QSet<const AbstractStatement *> &visited,
+        EvaluationContext &evaluation) const
+{
+    if (isTrivialityRefKind(type))
+        return false;
+    if (isTrivialityArray(type))
+        return hasNonDeletedTrivialDefaultCtor(trivialityStripOuter(type), asNonStaticMember,
+                                               context, bindings, visited, evaluation);
+    if (isTrivialityPointerLike(type))
+        return true;
+    if (isTrivialityScalarType(type, context)) {
+        if (asNonStaticMember && trivialityTopLevelCv(type, TypeQualifier::Const))
+            return false;
+        return true;
+    }
+    if (isTrivialityVoid(type) || isTrivialityFunction(type))
+        return false;
+    PTemplateBindingFrame classBindings;
+    PStatement clsDecl = trivialityClassDeclaration(type, context, bindings, classBindings,
+                                                    evaluation);
+    if (!clsDecl || visited.contains(clsDecl.get()))
+        return false;
+    TrivialityVisitGuard guard(visited, clsDecl.get());
+    TrivialityClassParts parts;
+    QSet<const AbstractStatement *> baseVisited;
+    baseVisited.insert(clsDecl.get());
+    if (!fillTrivialityClassParts(clsDecl, classBindings, context, evaluation, parts, baseVisited))
+        return false;
+    if (parts.hasVirtualFunctions || parts.hasVirtualBase)
+        return false;
+    for (const auto &member : parts.members) {
+        if (member.second)
+            return false;
+        if (!hasNonDeletedTrivialDefaultCtor(member.first, true, context, classBindings,
+                                             visited, evaluation))
+            return false;
+    }
+    for (const auto &base : parts.bases) {
+        if (!hasNonDeletedTrivialDefaultCtor(base.first, false, context, classBindings,
+                                             visited, evaluation))
+            return false;
+    }
+    auto cls = std::dynamic_pointer_cast<Statement>(clsDecl);
+    bool hasUserDeclaredCtor = false;
+    bool hasDefaultCtorCandidate = false;
+    bool hasDefaultedDefaultCtor = false;
+    for (const PStatement &c : cls->children) {
+        auto cn = std::dynamic_pointer_cast<Statement>(c);
+        if (!cn || c->kind != StatementKind::Constructor)
+            continue;
+        hasUserDeclaredCtor = true;
+        if (!cn->templateParameters.isEmpty())
+            continue;
+        bool acceptsZero = true;
+        for (const ParameterInfo &p : cn->parameters) {
+            if (p.defaultArgumentText.isEmpty()) {
+                acceptsZero = false;
+                break;
+            }
+        }
+        if (!acceptsZero)
+            continue;
+        hasDefaultCtorCandidate = true;
+        if (cn->definitionKind == DeclaratorDefinitionKind::Defaulted)
+            hasDefaultedDefaultCtor = true;
+    }
+    if (!hasUserDeclaredCtor)
+        return true;
+    return hasDefaultCtorCandidate && hasDefaultedDefaultCtor;
+}
+
+bool CppTypeResolver::implicitAssignmentDeleted(
+        const TypeInfo &type, bool moveOperation, const PStatement &context,
+        const PTemplateBindingFrame &bindings, QSet<const AbstractStatement *> &visited,
+        EvaluationContext &evaluation) const
+{
+    if (isTrivialityRefKind(type))
+        return true;
+    if (isTrivialityArray(type))
+        return implicitAssignmentDeleted(trivialityStripOuter(type), moveOperation,
+                                         context, bindings, visited, evaluation);
+    if (isTrivialityPointerLike(type) || isTrivialityScalarType(type, context))
+        return trivialityTopLevelCv(type, TypeQualifier::Const);
+    if (isTrivialityVoid(type) || isTrivialityFunction(type))
+        return true;
+    PTemplateBindingFrame classBindings;
+    PStatement clsDecl = trivialityClassDeclaration(type, context, bindings, classBindings,
+                                                    evaluation);
+    if (!clsDecl)
+        return true;
+    if (visited.contains(clsDecl.get()))
+        return false;
+    TrivialityVisitGuard guard(visited, clsDecl.get());
+    auto cls = std::dynamic_pointer_cast<Statement>(clsDecl);
+    bool hasExplicitCopyOrMove = false;
+    bool allMatchingDeleted = true;
+    for (const PStatement &c : cls->children) {
+        auto cn = std::dynamic_pointer_cast<Statement>(c);
+        if (!cn || c->kind != StatementKind::OverloadedOperator
+                || c->command != QLatin1String("operator=")
+                || !cn->templateParameters.isEmpty() || cn->parameters.isEmpty()
+                || !cn->parameters.first().type)
+            continue;
+        TypeInfo paramType = resolveType(*cn->parameters.first().type, classBindings,
+                                         cls->parentScope.lock(), evaluation);
+        const bool isMoveAssign = !paramType.derivations.isEmpty()
+                && paramType.derivations.first().kind == TypeDerivationKind::RvalueReference;
+        if (isMoveAssign == moveOperation) {
+            hasExplicitCopyOrMove = true;
+            if (cn->definitionKind != DeclaratorDefinitionKind::Deleted)
+                allMatchingDeleted = false;
+        }
+    }
+    if (hasExplicitCopyOrMove)
+        return allMatchingDeleted;
+    if (!moveOperation) {
+        for (const PStatement &c : cls->children) {
+            auto cn = std::dynamic_pointer_cast<Statement>(c);
+            if (!cn || !cn->templateParameters.isEmpty())
+                continue;
+            if (c->kind == StatementKind::Constructor && !cn->parameters.isEmpty()
+                    && cn->parameters.first().type) {
+                TypeInfo p = resolveType(*cn->parameters.first().type, classBindings,
+                                         cls->parentScope.lock(), evaluation);
+                if (!p.derivations.isEmpty()
+                        && p.derivations.first().kind == TypeDerivationKind::RvalueReference
+                        && p.qualifiedName == clsDecl->fullName)
+                    return true;
+            }
+            if (c->kind == StatementKind::OverloadedOperator
+                    && c->command == QLatin1String("operator=")) {
+                TypeInfo p = cn->parameters.isEmpty() || !cn->parameters.first().type
+                        ? TypeInfo() : resolveType(*cn->parameters.first().type, classBindings,
+                                                  cls->parentScope.lock(), evaluation);
+                if (!p.derivations.isEmpty()
+                        && p.derivations.first().kind == TypeDerivationKind::RvalueReference)
+                    return true;
+            }
+        }
+    }
+    TrivialityClassParts parts;
+    QSet<const AbstractStatement *> baseVisited;
+    baseVisited.insert(clsDecl.get());
+    if (!fillTrivialityClassParts(clsDecl, classBindings, context, evaluation, parts, baseVisited))
+        return true;
+    for (const auto &base : parts.bases) {
+        if (implicitAssignmentDeleted(base.first, moveOperation, context, classBindings,
+                                      visited, evaluation))
+            return true;
+    }
+    for (const auto &member : parts.members) {
+        if (implicitAssignmentDeleted(member.first, moveOperation, context, classBindings,
+                                      visited, evaluation))
+            return true;
+    }
+    return false;
+}
+
+bool CppTypeResolver::typeNeedsUserConversionCall(
+        const TypeInfo &from, const TypeInfo &parameter, const PStatement &context,
+        const PTemplateBindingFrame &bindings, EvaluationContext &evaluation) const
+{
+    TypeInfo src = isTrivialityRefKind(from) ? trivialityStripOuter(from) : from;
+    TypeInfo dst = isTrivialityRefKind(parameter) ? trivialityStripOuter(parameter) : parameter;
+    if (src.qualifiedName == dst.qualifiedName)
+        return false;
+    if (isTrivialityScalarType(src, context) || isTrivialityPointerLike(src))
+        return false;
+    PTemplateBindingFrame srcBindings;
+    PStatement srcCls = trivialityClassDeclaration(src, context, bindings, srcBindings, evaluation);
+    if (!srcCls)
+        return false;
+    auto srcNormal = std::dynamic_pointer_cast<Statement>(srcCls);
+    for (const PStatement &c : srcNormal->children) {
+        if (c && c->kind == StatementKind::OverloadedOperator
+                && c->command.startsWith(QLatin1String("operator"))
+                && c->command != QLatin1String("operator="))
+            return true;
+    }
+    return false;
+}
+
+bool CppTypeResolver::isTriviallyCopyableType(
+        const TypeInfo &type, const PStatement &context,
+        const PTemplateBindingFrame &bindings, EvaluationContext &evaluation) const
+{
+    if (isTrivialityRefKind(type) || isTrivialityVoid(type) || isTrivialityFunction(type))
+        return false;
+    TypeInfo stripped = type;
+    while (isTrivialityArray(stripped))
+        stripped = trivialityStripOuter(stripped);
+    if (isTrivialityPointerLike(stripped) || isTrivialityScalarType(stripped, context))
+        return true;
+    QSet<const AbstractStatement *> visited;
+    if (!hasTrivialDestructorProperty(stripped, context, bindings, visited, evaluation))
+        return false;
+    visited.clear();
+    if (!hasTrivialCopyMoveCtorProperty(stripped, false, context, bindings, visited, evaluation))
+        return false;
+    visited.clear();
+    if (!hasTrivialCopyMoveCtorProperty(stripped, true, context, bindings, visited, evaluation))
+        return false;
+    visited.clear();
+    if (!hasTrivialCopyMoveAssignProperty(stripped, false, context, bindings, visited, evaluation))
+        return false;
+    visited.clear();
+    if (!hasTrivialCopyMoveAssignProperty(stripped, true, context, bindings, visited, evaluation))
+        return false;
+    return true;
+}
+
+bool CppTypeResolver::isTriviallyConstructibleType(
+        const TypeInfo &target, const QVector<TypeInfo> &arguments,
+        const PStatement &context, const PTemplateBindingFrame &bindings,
+        EvaluationContext &evaluation) const
+{
+    if (isTrivialityVoid(target) || isTrivialityFunction(target))
+        return false;
+    if (arguments.count() > 1)
+        return false;
+    if (isTrivialityArray(target) && arguments.count() == 1)
+        return false;
+    if (isTrivialityArray(target)) {
+        for (const TypeDerivation &d : target.derivations) {
+            if (d.kind != TypeDerivationKind::Array)
+                break;
+            bool hasDigit = false;
+            for (const QChar ch : d.text) {
+                if (ch.isDigit()) {
+                    hasDigit = true;
+                    break;
+                }
+            }
+            if (!hasDigit)
+                return false;
+        }
+        return isTriviallyConstructibleType(trivialityStripOuter(target), arguments, context,
+                                            bindings, evaluation);
+    }
+
+    TypeInfo resolvedTarget = resolveType(target, bindings, context, evaluation);
+    if (resolvedTarget.qualifiedName.isEmpty())
+        return false;
+
+    if (isTrivialityRefKind(resolvedTarget)) {
+        if (arguments.count() != 1)
+            return false;
+        TypeInfo resolvedArg = resolveType(arguments.first(), bindings, context, evaluation);
+        if (resolvedArg.qualifiedName.isEmpty())
+            return false;
+        TypeInfo resolvedParam;
+        EvaluationContext convEval = evaluation;
+        if (!compatibleArgument(resolvedTarget, resolvedArg, bindings, context, convEval,
+                                resolvedParam))
+            return false;
+        return !typeNeedsUserConversionCall(resolvedArg, resolvedTarget, context, bindings, evaluation);
+    }
+
+    if (isTrivialityPointerLike(resolvedTarget) || isTrivialityScalarType(resolvedTarget, context)) {
+        if (arguments.isEmpty())
+            return true;
+        TypeInfo resolvedArg = resolveType(arguments.first(), bindings, context, evaluation);
+        if (resolvedArg.qualifiedName.isEmpty())
+            return false;
+        TypeInfo resolvedParam;
+        EvaluationContext convEval = evaluation;
+        if (!compatibleArgument(resolvedTarget, resolvedArg, bindings, context, convEval,
+                                resolvedParam))
+            return false;
+        return !typeNeedsUserConversionCall(resolvedArg, resolvedTarget, context, bindings, evaluation);
+    }
+
+    if (!hasNonDeletedTrivialDestructor(resolvedTarget, context, bindings, evaluation))
+        return false;
+    PTemplateBindingFrame classBindings;
+    PStatement clsDecl = trivialityClassDeclaration(resolvedTarget, context, bindings,
+                                                    classBindings, evaluation);
+    if (!clsDecl || isAbstractTrivialityClass(clsDecl, context, classBindings, evaluation))
+        return false;
+    auto cls = std::dynamic_pointer_cast<Statement>(clsDecl);
+    const QString clsFullName = clsDecl->fullName;
+
+    if (arguments.isEmpty()) {
+        QSet<const AbstractStatement *> visited;
+        return hasNonDeletedTrivialDefaultCtor(resolvedTarget, false, context, classBindings,
+                                               visited, evaluation);
+    }
+
+    const TypeInfo arg = resolveType(arguments.first(), bindings, context, evaluation);
+    if (arg.qualifiedName.isEmpty())
+        return false;
+
+    struct CtorCandidate {
+        PStatement stmt;
+        TypeInfo param;
+        int ctorKind = 0;
+        bool deleted = false;
+        bool trivialDefaulted = false;
+        int score = 0;
+    };
+    QVector<CtorCandidate> candidates;
+    bool hasExplicitCopy = false;
+    bool hasExplicitMove = false;
+    bool userDeclaredCopyOrMove = false;
+    bool hasUserDtorOrCopyAssign = false;
+
+    for (const PStatement &c : cls->children) {
+        auto cn = std::dynamic_pointer_cast<Statement>(c);
+        if (!cn)
+            continue;
+        if (c->kind == StatementKind::Destructor) {
+            hasUserDtorOrCopyAssign = true;
+            continue;
+        }
+        if (c->kind == StatementKind::OverloadedOperator && c->command == QLatin1String("operator=")) {
+            hasUserDtorOrCopyAssign = true;
+            continue;
+        }
+        if (c->kind != StatementKind::Constructor || !cn->templateParameters.isEmpty()
+                || cn->parameters.isEmpty() || !cn->parameters.first().type)
+            continue;
+        TypeInfo p = substituteTypePattern(*cn->parameters.first().type, classBindings->values,
+                                           classBindings->parameterPacks, evaluation);
+        p = resolveType(p, classBindings, cls->parentScope.lock(), evaluation);
+        const int kind = classifySpecialCtor(c, clsFullName, p);
+        if (kind == 1)
+            hasExplicitCopy = true;
+        if (kind == 2)
+            hasExplicitMove = true;
+        if (kind == 1 || kind == 2) {
+            userDeclaredCopyOrMove = true;
+        }
+        EvaluationContext paramConvEval = evaluation;
+        TypeInfo resolvedParam;
+        if (!compatibleArgument(p, arg, bindings, context, paramConvEval, resolvedParam))
+            continue;
+        const bool argIsLvalue = isTrivialityLvalueRef(arg);
+        const bool paramIsLvalue = !p.derivations.isEmpty()
+                && p.derivations.first().kind == TypeDerivationKind::LvalueReference;
+        CtorCandidate cand;
+        cand.stmt = c;
+        cand.param = p;
+        cand.ctorKind = kind;
+        cand.deleted = cn->definitionKind == DeclaratorDefinitionKind::Deleted;
+        cand.trivialDefaulted = cn->definitionKind == DeclaratorDefinitionKind::Defaulted;
+        cand.score = (paramIsLvalue == argIsLvalue ? 0 : 4)
+                + (trivialityTopLevelCv(trivialityStripOuter(p), TypeQualifier::Const) ? 1 : 0);
+        candidates.append(cand);
+    }
+
+    if (!hasExplicitCopy) {
+        TypeInfo copyParam = resolvedTarget;
+        copyParam.derivations.prepend(TypeDerivation::lvalueReference());
+        copyParam.qualifiers |= TypeQualifier::Const;
+        CtorCandidate cand;
+        cand.param = copyParam;
+        cand.ctorKind = 1;
+        cand.deleted = false;
+        cand.trivialDefaulted = true;
+        cand.score = 3;
+        candidates.append(cand);
+    }
+    if (!hasExplicitMove && !userDeclaredCopyOrMove && !hasUserDtorOrCopyAssign) {
+        TypeInfo moveParam = resolvedTarget;
+        moveParam.derivations.prepend(TypeDerivation::rvalueReference());
+        CtorCandidate cand;
+        cand.param = moveParam;
+        cand.ctorKind = 2;
+        cand.deleted = false;
+        cand.trivialDefaulted = true;
+        cand.score = 3;
+        candidates.append(cand);
+    }
+
+    int bestIndex = -1;
+    int bestScore = 0x7fffffff;
+    for (int i = 0; i < candidates.size(); ++i) {
+        const CtorCandidate &cand = candidates[i];
+        bool viable = false;
+        if (cand.stmt) {
+            EvaluationContext matchEval = evaluation;
+            matchEval.operationCount = 0;
+            viable = bool(matchFunctionCandidate(cand.stmt, {arg}, {}, matchEval, {}, nullptr,
+                                                false)) || cand.deleted;
+        } else {
+            TypeInfo resolvedParam;
+            EvaluationContext convEval = evaluation;
+            viable = compatibleArgument(cand.param, arg, bindings, context, convEval, resolvedParam);
+        }
+        if (viable && cand.score < bestScore) {
+            bestScore = cand.score;
+            bestIndex = i;
+        }
+    }
+    if (bestIndex < 0)
+        return false;
+    const CtorCandidate &winner = candidates[bestIndex];
+    if (winner.deleted || !winner.trivialDefaulted || winner.ctorKind == 0)
+        return false;
+    if (typeNeedsUserConversionCall(arg, winner.param, context, classBindings, evaluation))
+        return false;
+    QSet<const AbstractStatement *> visited;
+    return hasTrivialCopyMoveCtorProperty(resolvedTarget, winner.ctorKind == 2, context,
+                                          classBindings, visited, evaluation);
+}
+
+bool CppTypeResolver::isTriviallyAssignableType(
+        const TypeInfo &to, const TypeInfo &from, const PStatement &context,
+        const PTemplateBindingFrame &bindings, EvaluationContext &evaluation) const
+{
+    if (isTrivialityVoid(to) || isTrivialityFunction(to) || isTrivialityArray(to))
+        return false;
+    TypeInfo resolvedTo = resolveType(to, bindings, context, evaluation);
+    TypeInfo resolvedFrom = resolveType(from, bindings, context, evaluation);
+    if (resolvedTo.qualifiedName.isEmpty() || resolvedFrom.qualifiedName.isEmpty())
+        return false;
+
+    const bool lhsIsLvalue = isTrivialityLvalueRef(resolvedTo);
+    const bool fromIsLvalue = isTrivialityLvalueRef(resolvedFrom);
+    TypeInfo baseTo = isTrivialityRefKind(resolvedTo) ? trivialityStripOuter(resolvedTo) : resolvedTo;
+    if (trivialityTopLevelCv(baseTo, TypeQualifier::Const))
+        return false;
+    baseTo.qualifiers &= ~(TypeQualifier::Const | TypeQualifier::Volatile);
+    if (isTrivialityArray(baseTo) || isTrivialityFunction(baseTo))
+        return false;
+
+    if (isTrivialityPointerLike(baseTo) || isTrivialityScalarType(baseTo, context)) {
+        if (!lhsIsLvalue)
+            return false;
+        TypeInfo targetParam = baseTo;
+        targetParam.derivations.prepend(TypeDerivation::lvalueReference());
+        TypeInfo resolvedParam;
+        EvaluationContext convEval = evaluation;
+        if (!compatibleArgument(targetParam, resolvedFrom, bindings, context, convEval, resolvedParam))
+            return false;
+        return !typeNeedsUserConversionCall(resolvedFrom, baseTo, context, bindings, evaluation);
+    }
+
+    PTemplateBindingFrame classBindings;
+    PStatement clsDecl = trivialityClassDeclaration(baseTo, context, bindings, classBindings,
+                                                    evaluation);
+    if (!clsDecl || isAbstractTrivialityClass(clsDecl, context, classBindings, evaluation))
+        return false;
+    auto cls = std::dynamic_pointer_cast<Statement>(clsDecl);
+    TypeInfo lhsRef = baseTo;
+    lhsRef.derivations.prepend(lhsIsLvalue ? TypeDerivation::lvalueReference()
+                                           : TypeDerivation::rvalueReference());
+
+    struct AssignCandidate {
+        PStatement stmt;
+        TypeInfo param;
+        bool isMoveKind = false;
+        bool deleted = false;
+        bool defaulted = false;
+        bool implicitCandidate = false;
+        int score = 0;
+    };
+    QVector<AssignCandidate> candidates;
+    bool hasExplicitCopy = false;
+    bool hasExplicitMove = false;
+    bool hasUserDtor = false;
+
+    for (const PStatement &c : cls->children) {
+        auto cn = std::dynamic_pointer_cast<Statement>(c);
+        if (!cn)
+            continue;
+        if (c->kind == StatementKind::Destructor) {
+            hasUserDtor = true;
+            continue;
+        }
+        if (c->kind != StatementKind::OverloadedOperator
+                || c->command != QLatin1String("operator=")
+                || !cn->templateParameters.isEmpty() || cn->parameters.isEmpty()
+                || !cn->parameters.first().type)
+            continue;
+        TypeInfo p = substituteTypePattern(*cn->parameters.first().type, classBindings->values,
+                                           classBindings->parameterPacks, evaluation);
+        p = resolveType(p, classBindings, cls->parentScope.lock(), evaluation);
+        const bool isMoveKind = !p.derivations.isEmpty()
+                && p.derivations.first().kind == TypeDerivationKind::RvalueReference;
+        if (isMoveKind)
+            hasExplicitMove = true;
+        else
+            hasExplicitCopy = true;
+        TypeInfo resolvedParam;
+        EvaluationContext paramConvEval = evaluation;
+        if (!compatibleArgument(p, resolvedFrom, bindings, context, paramConvEval, resolvedParam))
+            continue;
+        AssignCandidate cand;
+        cand.stmt = c;
+        cand.param = p;
+        cand.isMoveKind = isMoveKind;
+        cand.deleted = cn->definitionKind == DeclaratorDefinitionKind::Deleted;
+        cand.defaulted = cn->definitionKind == DeclaratorDefinitionKind::Defaulted;
+        cand.score = ((isMoveKind ? false : true) == fromIsLvalue ? 0 : 4)
+                + (trivialityTopLevelCv(trivialityStripOuter(p), TypeQualifier::Const) ? 1 : 0);
+        candidates.append(cand);
+    }
+
+    if (!hasExplicitCopy) {
+        TypeInfo copyParam = baseTo;
+        copyParam.derivations.prepend(TypeDerivation::lvalueReference());
+        copyParam.qualifiers |= TypeQualifier::Const;
+        QSet<const AbstractStatement *> delVisited;
+        bool deletedByMove = false;
+        for (const PStatement &c : cls->children) {
+            auto cn = std::dynamic_pointer_cast<Statement>(c);
+            if (!cn || !cn->templateParameters.isEmpty())
+                continue;
+            if (c->kind == StatementKind::Constructor && !cn->parameters.isEmpty()
+                    && cn->parameters.first().type) {
+                TypeInfo p = resolveType(*cn->parameters.first().type, classBindings,
+                                         cls->parentScope.lock(), evaluation);
+                if (!p.derivations.isEmpty()
+                        && p.derivations.first().kind == TypeDerivationKind::RvalueReference)
+                    deletedByMove = true;
+            }
+            if (c->kind == StatementKind::OverloadedOperator
+                    && c->command == QLatin1String("operator=")
+                    && !cn->parameters.isEmpty() && cn->parameters.first().type) {
+                TypeInfo p = resolveType(*cn->parameters.first().type, classBindings,
+                                         cls->parentScope.lock(), evaluation);
+                if (!p.derivations.isEmpty()
+                        && p.derivations.first().kind == TypeDerivationKind::RvalueReference)
+                    deletedByMove = true;
+            }
+        }
+        AssignCandidate cand;
+        cand.param = copyParam;
+        cand.deleted = deletedByMove || implicitAssignmentDeleted(
+                    baseTo, false, context, classBindings, delVisited, evaluation);
+        cand.defaulted = !deletedByMove;
+        cand.implicitCandidate = true;
+        cand.score = fromIsLvalue ? 3 : 7;
+        candidates.append(cand);
+    }
+    if (!hasExplicitMove && !hasUserDtor && !hasExplicitCopy) {
+        TypeInfo moveParam = baseTo;
+        moveParam.derivations.prepend(TypeDerivation::rvalueReference());
+        QSet<const AbstractStatement *> delVisited;
+        AssignCandidate cand;
+        cand.param = moveParam;
+        cand.isMoveKind = true;
+        cand.deleted = implicitAssignmentDeleted(baseTo, true, context, classBindings,
+                                                 delVisited, evaluation);
+        cand.defaulted = true;
+        cand.implicitCandidate = true;
+        cand.score = fromIsLvalue ? 5 : 1;
+        candidates.append(cand);
+    }
+
+    int bestIndex = -1;
+    int bestScore = 0x7fffffff;
+    for (int i = 0; i < candidates.size(); ++i) {
+        const AssignCandidate &cand = candidates[i];
+        bool viable = false;
+        if (cand.stmt) {
+            if (cand.deleted) {
+                TypeInfo resolvedParam;
+                EvaluationContext convEval = evaluation;
+                viable = compatibleArgument(cand.param, resolvedFrom, bindings, context,
+                                            convEval, resolvedParam);
+            } else {
+                EvaluationContext matchEval = evaluation;
+                matchEval.operationCount = 0;
+                viable = bool(matchFunctionCandidate(cand.stmt, {resolvedFrom}, {}, matchEval,
+                                                    {}, nullptr, false));
+            }
+        } else {
+            TypeInfo resolvedParam;
+            EvaluationContext convEval = evaluation;
+            viable = compatibleArgument(cand.param, resolvedFrom, bindings, context,
+                                        convEval, resolvedParam);
+        }
+        if (viable && cand.score < bestScore) {
+            bestScore = cand.score;
+            bestIndex = i;
+        }
+    }
+    if (bestIndex < 0)
+        return false;
+    const AssignCandidate &winner = candidates[bestIndex];
+    if (winner.deleted || !winner.defaulted)
+        return false;
+    if (typeNeedsUserConversionCall(resolvedFrom, winner.param, context, classBindings, evaluation))
+        return false;
+    QSet<const AbstractStatement *> visited;
+    return hasTrivialCopyMoveAssignProperty(baseTo, winner.isMoveKind, context, classBindings,
+                                            visited, evaluation);
+}
+
+bool CppTypeResolver::isTriviallyDestructibleType(
+        const TypeInfo &type, const PStatement &context,
+        const PTemplateBindingFrame &bindings, EvaluationContext &evaluation) const
+{
+    if (isTrivialityVoid(type) || isTrivialityFunction(type))
+        return false;
+    if (isTrivialityRefKind(type)) {
+        TypeInfo base = trivialityStripOuter(type);
+        if (isTrivialityVoid(base))
+            return false;
+        return true;
+    }
+    if (!hasNonDeletedTrivialDestructor(type, context, bindings, evaluation))
+        return false;
+    return true;
+}
+
+
 QString CppTypeResolver::evaluateConstantValue(
         const QString &text, const PTemplateBindingFrame &bindings,
         const PStatement &context, EvaluationContext &evaluation) const
@@ -4556,6 +5702,71 @@ QString CppTypeResolver::evaluateConstantValue(
         argumentParts.append(argumentsText.mid(partStart));
         return argumentParts;
     };
+
+    if ((constantBuiltins.contains(QStringLiteral("__is_trivially_destructible("))
+         || expression.startsWith(QLatin1String("__is_trivially_copyable("))
+         || expression.startsWith(QLatin1String("__is_trivially_constructible("))
+         || expression.startsWith(QLatin1String("__is_trivially_assignable(")))
+            && expression.endsWith(')')) {
+        if (expression.startsWith(QLatin1String("__is_trivially_destructible("))) {
+            const QString prefix = QStringLiteral("__is_trivially_destructible(");
+            TypeInfo argument = parseTypeText(
+                        expression.mid(prefix.size(), expression.size() - prefix.size() - 1),
+                        evaluation);
+            argument = resolveType(argument, bindings, context, evaluation);
+            if (argument.qualifiedName.isEmpty())
+                return {};
+            return isTriviallyDestructibleType(argument, context, bindings, evaluation)
+                    ? QStringLiteral("true") : QStringLiteral("false");
+        }
+        if (expression.startsWith(QLatin1String("__is_trivially_copyable("))) {
+            const QString prefix = QStringLiteral("__is_trivially_copyable(");
+            TypeInfo argument = parseTypeText(
+                        expression.mid(prefix.size(), expression.size() - prefix.size() - 1),
+                        evaluation);
+            argument = resolveType(argument, bindings, context, evaluation);
+            if (argument.qualifiedName.isEmpty())
+                return {};
+            return isTriviallyCopyableType(argument, context, bindings, evaluation)
+                    ? QStringLiteral("true") : QStringLiteral("false");
+        }
+        if (expression.startsWith(QLatin1String("__is_trivially_constructible("))) {
+            const QString prefix = QStringLiteral("__is_trivially_constructible(");
+            const QStringList parts = splitBuiltinArguments(
+                        expression.mid(prefix.size(), expression.size() - prefix.size() - 1));
+            if (parts.isEmpty())
+                return {};
+            TypeInfo target = resolveType(parseTypeText(parts[0].trimmed(), evaluation),
+                                          bindings, context, evaluation);
+            if (target.qualifiedName.isEmpty())
+                return {};
+            QVector<TypeInfo> args;
+            for (int i = 1; i < parts.size(); ++i) {
+                TypeInfo a = resolveType(parseTypeText(parts[i].trimmed(), evaluation),
+                                         bindings, context, evaluation);
+                if (a.qualifiedName.isEmpty())
+                    return {};
+                args.append(a);
+            }
+            return isTriviallyConstructibleType(target, args, context, bindings, evaluation)
+                    ? QStringLiteral("true") : QStringLiteral("false");
+        }
+        if (expression.startsWith(QLatin1String("__is_trivially_assignable("))) {
+            const QString prefix = QStringLiteral("__is_trivially_assignable(");
+            const QStringList parts = splitBuiltinArguments(
+                        expression.mid(prefix.size(), expression.size() - prefix.size() - 1));
+            if (parts.count() != 2)
+                return {};
+            TypeInfo to = resolveType(parseTypeText(parts[0].trimmed(), evaluation),
+                                      bindings, context, evaluation);
+            TypeInfo from = resolveType(parseTypeText(parts[1].trimmed(), evaluation),
+                                        bindings, context, evaluation);
+            if (to.qualifiedName.isEmpty() || from.qualifiedName.isEmpty())
+                return {};
+            return isTriviallyAssignableType(to, from, context, bindings, evaluation)
+                    ? QStringLiteral("true") : QStringLiteral("false");
+        }
+    }
 
     if (mOptions.compilerType != CppCompilerType::Clang) {
         static constexpr char convertiblePrefix[] = "__is_convertible(";
@@ -5045,24 +6256,71 @@ QString CppTypeResolver::resolveConstantExpression(
                                               convertibleEvaluation, resolvedTarget);
         return convertible ? "true" : "false";
     }
-    static const QHash<QString, QString> trivialTraits{
-        {"is_trivially_destructible", "__is_trivially_destructible(%1)"},
-        {"is_trivially_constructible", "__is_trivially_constructible(%1)"},
-        {"is_trivially_default_constructible", "__is_trivially_constructible(%1)"},
-        {"is_trivially_copy_constructible", "__is_trivially_constructible(%1,const %1&)"},
-        {"is_trivially_move_constructible", "__is_trivially_constructible(%1,%1&&)"},
-        {"is_trivially_assignable", "__is_trivially_assignable(%1)"},
-        {"is_trivially_copy_assignable", "__is_trivially_assignable(%1&,const %1&)"},
-        {"is_trivially_move_assignable", "__is_trivially_assignable(%1&,%1&&)"},
-        {"is_trivially_copyable", "__is_trivially_copyable(%1)"}
-    };
-    auto trivial = trivialTraits.constFind(traitName);
-    if (trivial != trivialTraits.constEnd()) {
-        QStringList arguments;
-        for (const TemplateArgument &templateArgument : trait.type.templateArguments)
-            arguments.append(templateArgument.toString());
-        return evaluateConstantValue(trivial.value().arg(arguments.join(",")),
-                                     logicalBindings, logicalContext, evaluation);
+    if (traitName == "is_trivially_copyable"
+            || traitName == "is_trivially_destructible"
+            || traitName == "is_trivially_constructible"
+            || traitName == "is_trivially_default_constructible"
+            || traitName == "is_trivially_copy_constructible"
+            || traitName == "is_trivially_move_constructible"
+            || traitName == "is_trivially_assignable"
+            || traitName == "is_trivially_copy_assignable"
+            || traitName == "is_trivially_move_assignable") {
+        QVector<TypeInfo> traitArgs;
+        for (const TemplateArgument &ta : trait.type.templateArguments) {
+            if (ta.kind != TemplateArgumentKind::Type || !ta.type)
+                return text.trimmed();
+            TypeInfo resolved = resolveType(*ta.type, logicalBindings, logicalContext, evaluation);
+            if (resolved.qualifiedName.isEmpty())
+                return text.trimmed();
+            traitArgs.append(resolved);
+        }
+        bool ok = false;
+        bool value = false;
+        if (traitName == "is_trivially_copyable" && traitArgs.count() == 1) {
+            value = isTriviallyCopyableType(traitArgs[0], logicalContext, logicalBindings, evaluation);
+            ok = true;
+        } else if (traitName == "is_trivially_destructible" && traitArgs.count() == 1) {
+            value = isTriviallyDestructibleType(traitArgs[0], logicalContext, logicalBindings, evaluation);
+            ok = true;
+        } else if (traitName == "is_trivially_constructible" && traitArgs.count() >= 1) {
+            value = isTriviallyConstructibleType(traitArgs[0], traitArgs.mid(1), logicalContext,
+                                                logicalBindings, evaluation);
+            ok = true;
+        } else if (traitName == "is_trivially_default_constructible" && traitArgs.count() == 1) {
+            value = isTriviallyConstructibleType(traitArgs[0], {}, logicalContext,
+                                                logicalBindings, evaluation);
+            ok = true;
+        } else if (traitName == "is_trivially_copy_constructible" && traitArgs.count() == 1) {
+            TypeInfo src = traitArgs[0];
+            src.qualifiers |= TypeQualifier::Const;
+            src = applyTypeBuiltin("__add_lvalue_reference", src);
+            value = isTriviallyConstructibleType(traitArgs[0], {src}, logicalContext,
+                                                logicalBindings, evaluation);
+            ok = true;
+        } else if (traitName == "is_trivially_move_constructible" && traitArgs.count() == 1) {
+            TypeInfo src = applyTypeBuiltin("__add_rvalue_reference", traitArgs[0]);
+            value = isTriviallyConstructibleType(traitArgs[0], {src}, logicalContext,
+                                                logicalBindings, evaluation);
+            ok = true;
+        } else if (traitName == "is_trivially_assignable" && traitArgs.count() == 2) {
+            value = isTriviallyAssignableType(traitArgs[0], traitArgs[1], logicalContext,
+                                              logicalBindings, evaluation);
+            ok = true;
+        } else if (traitName == "is_trivially_copy_assignable" && traitArgs.count() == 1) {
+            TypeInfo lhs = applyTypeBuiltin("__add_lvalue_reference", traitArgs[0]);
+            TypeInfo src = traitArgs[0];
+            src.qualifiers |= TypeQualifier::Const;
+            src = applyTypeBuiltin("__add_lvalue_reference", src);
+            value = isTriviallyAssignableType(lhs, src, logicalContext, logicalBindings, evaluation);
+            ok = true;
+        } else if (traitName == "is_trivially_move_assignable" && traitArgs.count() == 1) {
+            TypeInfo lhs = applyTypeBuiltin("__add_lvalue_reference", traitArgs[0]);
+            TypeInfo src = applyTypeBuiltin("__add_rvalue_reference", traitArgs[0]);
+            value = isTriviallyAssignableType(lhs, src, logicalContext, logicalBindings, evaluation);
+            ok = true;
+        }
+        if (ok)
+            return value ? QStringLiteral("true") : QStringLiteral("false");
     }
     return text.trimmed();
 }
