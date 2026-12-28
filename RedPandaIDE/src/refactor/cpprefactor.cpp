@@ -152,13 +152,13 @@ bool CppRefactor::findOccurrences(
     return doFindOccurrences(editor, statement, {statement}, scope, results);
 }
 
-static QString baseCommand(QString command)
+static QStringView baseCommand(QStringView command)
 {
-    if (command.startsWith('~'))
-        command.remove(0, 1);
-    int angle = command.indexOf('<');
+    if (command.startsWith(QLatin1Char('~')))
+        command = command.mid(1);
+    const int angle = command.indexOf(QLatin1Char('<'));
     if (angle >= 0)
-        command.truncate(angle);
+        command = command.left(angle);
     return command;
 }
 
@@ -229,7 +229,7 @@ static bool matchesTarget(
     }
     if (tokenStatement && sharesOccurrence(tokenStatement, target))
         return true;
-    if (baseCommand(target->command) != token)
+    if (baseCommand(target->command) != QStringView(token))
         return false;
     if (tokenStatement && tokenStatement->kind != target->kind
             && tokenStatement->kind != StatementKind::Class
@@ -370,7 +370,7 @@ static SymbolReferenceFile matchFileIdentifiers(
     result.newlineType = scan.newlineType;
     QSet<QString> targetBaseNames;
     for (const PStatement &target : targets)
-        targetBaseNames.insert(baseCommand(target->command));
+        targetBaseNames.insert(baseCommand(target->command).toString());
 
     int currentLine = -1;
     bool lineActive = false;
@@ -889,7 +889,7 @@ QVector<PStatement> CppRefactor::collectClassTargets(
         return {};
     parser->statementList().forEachStatement([&](const PStatement &candidate) {
         if (candidate->kind == StatementKind::Class
-                && baseCommand(candidate->command) == classStatement->command
+                && baseCommand(candidate->command) == QStringView(classStatement->command)
                 && parentName(candidate) == parentName(classStatement)) {
             targets.insert(candidate);
         }

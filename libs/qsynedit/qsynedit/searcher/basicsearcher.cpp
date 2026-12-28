@@ -26,17 +26,19 @@ BasicSearcher::BasicSearcher(QObject *parent):Searcher(parent)
 QVector<TextMatch> BasicSearcher::findAll(const QString &text)
 {
     QVector<TextMatch> results;
-    if (pattern().isEmpty())
+    const QString &pat = pattern();
+    const int patLength = pat.length();
+    if (pat.isEmpty())
         return results;
     int start = 0;
     Qt::CaseSensitivity sensitivity = options().testFlag(ssoMatchCase)
             ? Qt::CaseSensitive : Qt::CaseInsensitive;
     while (true) {
-        int next = text.indexOf(pattern(), start, sensitivity);
+        int next = text.indexOf(pat, start, sensitivity);
         if (next < 0)
             break;
-        results.append({next, (int)pattern().length()});
-        start = next + pattern().length();
+        results.append({next, patLength});
+        start = next + patLength;
     }
     return results;
 }

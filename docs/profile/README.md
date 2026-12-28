@@ -53,7 +53,11 @@
 - `problems/problemset-validator-baseline.md` — 大期望输出文件比对基线、场景和运行方法。
 - `problems/problemset-validator-result.md` — 无分配逐行比对的优化结果与限制。
 
-## 5. 关联文档
+## 5. 搜索与重构
+
+- `search/optimization-results.md` — Find References、Find in Files 进度节流、BasicSearcher 与 baseCommand 的 A/B profile 数据、已撤回负优化记录与复现工具。
+
+## 6. 关联文档
 
 - 总体设计：`../design/architecture.md`。
 - QSynEdit 设计：`../design/qsynedit/qsynedit-design.md`。

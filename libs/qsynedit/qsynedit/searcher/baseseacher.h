@@ -46,7 +46,7 @@ class Searcher : public QObject
     Q_OBJECT
 public:
     explicit Searcher(QObject *parent = nullptr);
-    QString pattern();
+    const QString &pattern() const;
     virtual void setPattern(const QString& value);
     virtual QVector<TextMatch> findAll(const QString& text) = 0;
     virtual QString replace(const QString& aOccurrence, const QString& aReplacement) = 0;

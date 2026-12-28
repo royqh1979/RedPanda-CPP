@@ -36,7 +36,7 @@
 - 枚举目录或项目文件；
 - 打开并读取文件、生成匹配（委托 `FileSearchEngine`，不为纯搜索创建临时 QSynEdit）；
 - 显示进度和处理取消（进度刷新由 `SearchProgressThrottle` 按 60ms 间隔节流，进度文本先更新再调模态 `setValue`；模态 `setValue` 内部已执行 `processEvents`，不再重复显式调用，`wasCanceled` 每文件/目录仍照常检查）；
-- 生成搜索结果模型（经 `onBatch` 每批最多 256 项追加，无匹配文件不加入结果模型；结果行显示文本经 `FileSearchEngine::displayLineText` 仅在含 `\t` 时生成替换副本，否则共享原行缓冲不 detach）。
+- 生成搜索结果模型（经 `onBatch` 每批最多 256 项追加，无匹配文件不加入结果模型；结果行 `item->text` 赋原始行后 `replace('\t',' ')`——Qt `QString::replace` 在无匹配字符时本身不 detach，不再额外做 `contains` 预扫）。
 
 `doSearch()` 仍在主窗口 UI 线程同步执行编排逻辑，难以独立测试，也无法准确区分文件枚举、IO、匹配和结果模型生成的成本。
 
@@ -401,6 +401,8 @@ Go to Definition/Declaration 与引用查找使用相同的精确目标匹配规
 - 无已选项时不修改文档、不创建编辑事务。
 
 ## 性能基线与优化顺序
+
+实测优化 A/B 数据与复现脚本说明见 [Profile 结果](../../profile/search/optimization-results.md)。
 
 修改前后使用同一组临时数据，分别记录：
 
