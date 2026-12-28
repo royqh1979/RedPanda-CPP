@@ -24,6 +24,7 @@ private slots:
     void test_evaluator_internal_evaluation_stages();
     void test_expression_evaluator_nonmember_binary_operators();
     void test_evaluator_internal_type_operations();
+    void test_function_pointer_and_typedef_eval();
 };
 
 #endif // TEST_CPPEXPRESSIONEVALUATOR_H

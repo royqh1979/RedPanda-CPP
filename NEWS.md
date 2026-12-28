@@ -1,5 +1,9 @@
 Red Panda C++ Version 4.0
 
+  - fix: Keep Function derivations in function type typedefs instead of stripping them from typeInfo so function typedef pointers resolve to the correct function type.
+  - fix: Support calling function pointer variables (including typedef pointers, member function pointer fields and function-type-typedef pointers) in expression evaluation, and decay bare function names to function pointers in call arguments instead of matching int parameters.
+  - enhancement: Show parameter hints in function tips for function pointer variables (raw pointers, typedef-named pointers and function-type-typedef pointers).
+
   - enhancement: Cut AST statement memory footprint by sinking fields into single-inheritance leaf classes tracked by familyMask, storing templatePattern as a nullable shared_ptr and removing dead fields and downcast helper wrappers.
 
   - enhancement: Speed up CppSyntaxer identifier and keyword lexing by probing an open-addressing keyword hash table directly on string slices instead of allocating a QString per identifier, and track the previous else keyword with a flag.

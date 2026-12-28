@@ -306,6 +306,7 @@ public:
 
 private:
     friend class CppParser;
+    friend class TypeOperationRegistry;
     friend class TestCppTypeResolver;
     friend class TestCppParserStandardLibrary;
 

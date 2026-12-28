@@ -4398,6 +4398,27 @@ void Editor::updateFunctionTip(bool showTip)
         mFunctionTooltip->clearTips();
         QList<PStatement> statements = mParser->getListOfFunctions(
                     mFilename, s, functionNamePos.line);
+        if (statements.isEmpty() && !functionExpression.isEmpty()) {
+            QStringList fnTokens = functionExpression;
+            EvalResult callee = mParser->evalExpression(mFilename, fnTokens, currentScope);
+            const int fnIndex = functionCallDerivationIndex(callee.type);
+            PStatement calleeStmt = callee.statement ? callee.statement : callee.baseStatement;
+            if (fnIndex >= 0 && calleeStmt) {
+                TypeInfo retType = callee.type;
+                retType.derivations.remove(0, fnIndex + 1);
+                EvalResult call;
+                call.type = retType;
+                call.invocation.statement = calleeStmt;
+                call.invocation.bindings = callee.invocation.bindings;
+                const QVector<CppParser::FunctionCallDisplay> displays =
+                        mParser->functionCallDisplays({call});
+                if (!displays.isEmpty() && !displays[0].fullName.isEmpty()) {
+                    mFunctionTooltip->addTip(displays[0].name, displays[0].fullName,
+                                             displays[0].returnType, displays[0].parameters,
+                                             displays[0].suffix);
+                }
+            }
+        }
         auto addStatement = [&](const PStatement &statement) {
             mFunctionTooltip->addTip(
                         statement->command,

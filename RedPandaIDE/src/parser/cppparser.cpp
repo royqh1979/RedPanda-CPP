@@ -1443,8 +1443,39 @@ CppParser::FunctionCallDisplay CppParser::doFunctionCallDisplay(
     PStatement statement = result.invocation.statement;
     if (!statement)
         return display;
-    if (!isFunctionStatement(statement))
+    if (!isFunctionStatement(statement)) {
+        if (statement->kind == StatementKind::Namespace
+                || statement->kind == StatementKind::InlineAlias)
+            return display;
+        TypeInfo fpType = resolver.resolveInContext(
+                    static_cast<const Statement *>(statement.get())->typeInfo,
+                    result.invocation.bindings, statement->parentScope.lock(), &evaluation).type;
+        const int fnIndex = functionCallDerivationIndex(fpType);
+        if (fnIndex < 0)
+            return display;
+        display.name = statement->command;
+        display.fullName = displayStatementName(statement, true);
+        display.suffix.clear();
+        for (const ParameterInfo &parameter : fpType.derivations[fnIndex].parameters) {
+            ParameterInfo parameterDisplay = parameter;
+            if (parameter.type) {
+                TypeInfo resolved = resolver.resolveInContext(
+                            *parameter.type, result.invocation.bindings,
+                            statement->parentScope.lock(), &evaluation).type;
+                if (!resolved.qualifiedName.isEmpty())
+                    parameterDisplay.type = std::make_shared<TypeInfo>(resolved);
+            }
+            QString text = parameterDisplay.toString();
+            if (!parameter.defaultArgumentText.isEmpty())
+                text += " = " + parameter.defaultArgumentText;
+            display.parameters.append(text);
+        }
+        TypeInfo returnType = fpType;
+        returnType.derivations.remove(0, fnIndex + 1);
+        display.returnType = !result.type.qualifiedName.isEmpty()
+                ? result.type.toString() : returnType.toString();
         return display;
+    }
     const auto *normal = static_cast<const FunctionStatement *>(statement.get());
     display.name = statement->command;
     display.fullName = displayStatementName(statement, true);

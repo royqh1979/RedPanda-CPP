@@ -222,6 +222,33 @@ struct TypeInfo {
     QString toString() const;
 };
 
+// Returns the index of the Function derivation for a function pointer/function reference
+// type (derivations are ordered outermost-first), or -1 if not callable as a function type.
+inline int functionCallDerivationIndex(const TypeInfo &type)
+{
+    if (type.derivations.isEmpty())
+        return -1;
+    int i = 0;
+    if (type.derivations.first().kind == TypeDerivationKind::LvalueReference
+            || type.derivations.first().kind == TypeDerivationKind::RvalueReference) {
+        while (i < type.derivations.size()
+               && (type.derivations[i].kind == TypeDerivationKind::LvalueReference
+                   || type.derivations[i].kind == TypeDerivationKind::RvalueReference)) {
+            ++i;
+        }
+    }
+    if (i + 1 < type.derivations.size()
+            && type.derivations[i].kind == TypeDerivationKind::Pointer
+            && type.derivations[i + 1].kind == TypeDerivationKind::Function) {
+        return i + 1;
+    }
+    if (i < type.derivations.size()
+            && type.derivations[i].kind == TypeDerivationKind::Function) {
+        return i;
+    }
+    return -1;
+}
+
 enum class ArithmeticCategory {
     None,
     Integral,

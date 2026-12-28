@@ -1015,3 +1015,93 @@ void TestCppExpressionEvaluator::test_evaluator_internal_type_operations()
     QCOMPARE(evaluator.applyBinary(foo, memberPointer, ".*", {}, &evaluation).type.qualifiedName,
              "int");
 }
+
+void TestCppExpressionEvaluator::test_function_pointer_and_typedef_eval()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "typedef int (*IntFp)(int a, double b);\n"
+                "typedef void FnSig(int a, double b);\n"
+                "typedef int (*DefFp)(int a, int b = 3);\n"
+                "typedef int* (*PtrRetFp)(int a);\n"
+                "int target(int a, double b) { return a; }\n"
+                "void useRaw(int (*cb)(int a, double b)) {}\n"
+                "void useInt(int v) {}\n"
+                "int (*rawFp)(int a, double b) = target;\n"
+                "IntFp typedFp = target;\n"
+                "FnSig *sigPtr = 0;\n"
+                "DefFp defFp;\n"
+                "PtrRetFp ptrFp;\n"
+                "struct Holder { int (*cb)(int a, double b); };\n"
+                "Holder holder;\n"
+                "IntFp makeIntFn();\n"
+                "int (**ppFp)(int a, double b);\n"
+                "int callParam(int (*cb)(int a, double b)) { return cb(1, 2.0); }\n",
+                declarations));
+    StatementModel model;
+    CppStatementBuilder builder(model, mTokenizer);
+    StatementBuildContext context;
+    context.fileName = "/tmp/fn_ptr_eval.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+    CppTypeResolver resolver(model);
+    TypeOperationRegistry operations(resolver);
+    CppExpressionEvaluator evaluator(model, resolver, operations);
+    auto evaluate = [&](const QString &text, const PStatement &ctx = PStatement()) {
+        CppTokenizer tokens;
+        tokens.tokenize({text});
+        return evaluator.evaluate(tokens, ctx);
+    };
+
+    // raw pointer, typedef pointer, and function-type-typedef pointer calls
+    for (const QString &expr : {QStringLiteral("rawFp(1, 2.0)"),
+                                QStringLiteral("(*rawFp)(1, 2.0)"),
+                                QStringLiteral("typedFp(1, 2.0)")}) {
+        EvalResult r = evaluate(expr);
+        QVERIFY2(r.isValid(), qPrintable("expected valid: " + expr));
+        QCOMPARE(r.type.qualifiedName, QStringLiteral("int"));
+    }
+    EvalResult sigCall = evaluate("sigPtr(1, 2.0)");
+    QVERIFY2(sigCall.isValid(), "expected FnSig* call valid");
+    QCOMPARE(sigCall.type.qualifiedName, QStringLiteral("void"));
+
+    // function pointer parameter call within enclosing function context
+    PStatement caller = findStatement(model.childrenStatements(), "callParam");
+    QVERIFY(caller);
+    EvalResult paramCall = evaluate("cb(1, 2.0)", caller);
+    QVERIFY(paramCall.isValid());
+    QCOMPARE(paramCall.type.qualifiedName, QStringLiteral("int"));
+
+    // default argument and pointer return type
+    EvalResult defCall = evaluate("defFp(1)");
+    QVERIFY(defCall.isValid());
+    QCOMPARE(defCall.type.qualifiedName, QStringLiteral("int"));
+    QVERIFY(!evaluate("defFp()").isValid());
+    EvalResult ptrRet = evaluate("ptrFp(1)");
+    QVERIFY(ptrRet.isValid());
+    QCOMPARE(ptrRet.type.qualifiedName, QStringLiteral("int"));
+    QVERIFY(!ptrRet.type.derivations.isEmpty());
+    QCOMPARE(ptrRet.type.derivations.first().kind, TypeDerivationKind::Pointer);
+
+    // argument count / type mismatch rejected
+    QVERIFY(!evaluate("rawFp()").isValid());
+    QVERIFY(!evaluate("rawFp(1, 2.0, 3.0)").isValid());
+    QVERIFY(!evaluate("rawFp(\"bad\", 2.0)").isValid());
+
+    // chained call returning function pointer, dereferenced double pointer and struct field function pointer
+    EvalResult chained = evaluate("makeIntFn()(1, 2.0)");
+    QVERIFY(chained.isValid());
+    QCOMPARE(chained.type.qualifiedName, QStringLiteral("int"));
+    EvalResult derefCall = evaluate("(*ppFp)(1, 2.0)");
+    QVERIFY(derefCall.isValid());
+    QCOMPARE(derefCall.type.qualifiedName, QStringLiteral("int"));
+    EvalResult fieldCall = evaluate("holder.cb(1, 2.0)");
+    QVERIFY2(fieldCall.isValid(), "member field function pointer call should be valid");
+    QCOMPARE(fieldCall.type.qualifiedName, QStringLiteral("int"));
+
+    // bare function name decays to function pointer for arguments (never matches int)
+    QVERIFY(evaluate("useRaw(target)").isValid());
+    QVERIFY(evaluate("useRaw(rawFp)").isValid());
+    QVERIFY(!evaluate("useInt(target)").isValid());
+    QVERIFY(!evaluate("useRaw(123)").isValid());
+}

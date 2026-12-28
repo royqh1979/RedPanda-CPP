@@ -488,6 +488,20 @@ EvalResult CppExpressionEvaluator::evaluatePostfixTail(
             } else if (call) {
                 member = mResolver.invokeMember(receiver, memberName, arguments, explicitArguments,
                                                 evaluation);
+                if (explicitArguments.isEmpty() && member.type.qualifiedName.isEmpty()) {
+                    MemberEvalResult field = mResolver.memberAccess(receiver, memberName, evaluation);
+                    if (functionCallDerivationIndex(field.type) >= 0) {
+                        TypeInfo calledType = mOperations.invokeResult(
+                                    field.type, arguments, evaluation, &member.invocation);
+                        if (!calledType.qualifiedName.isEmpty()) {
+                            member.statement = field.statement;
+                            member.type = calledType;
+                            member.invocation.statement = field.statement;
+                            member.instance = mResolver.resolveInstance(
+                                        calledType, {}, {}, evaluation);
+                        }
+                    }
+                }
             } else {
                 member = mResolver.memberAccess(receiver, memberName, evaluation);
             }
@@ -570,11 +584,18 @@ EvalResult CppExpressionEvaluator::evaluatePostfixTail(
                 result.instance = called;
                 updateInvocationTrace(evaluation, result);
             } else {
+                const PStatement calleeStatement = result.statement
+                        ? result.statement : result.baseStatement;
+                const bool functionPointerCall = functionCallDerivationIndex(result.type) >= 0;
                 QVector<TypeInfo> arguments;
                 if (!evaluateArguments(tokens, index, end, context, arguments, evaluation))
                     return {};
                 result.type = mOperations.invokeResult(result.type, arguments, evaluation,
                                                        &result.invocation);
+                if (functionPointerCall && !result.invocation.statement
+                        && !result.type.qualifiedName.isEmpty()) {
+                    result.invocation.statement = calleeStatement;
+                }
                 result.instance = mResolver.resolveInstance(result.type, {}, {}, evaluation);
             }
             result.kind = EvalStatementKind::Variable;
@@ -958,6 +979,17 @@ bool CppExpressionEvaluator::evaluateArguments(
             EvalResult argument = evaluateBinary(tokens, index, end, context, 2, evaluation);
             if (!argument.isValid())
                 return false;
+            if (argument.kind == EvalStatementKind::Function) {
+                PStatement fnStmt = argument.statement ? argument.statement : argument.baseStatement;
+                if (isFunctionStatement(fnStmt)) {
+                    const auto *fn = static_cast<const FunctionStatement *>(fnStmt.get());
+                    QVector<TypeDerivation> derivations;
+                    derivations.append(TypeDerivation::pointer());
+                    derivations.append(TypeDerivation::function(fn->parameters));
+                    derivations += argument.type.derivations;
+                    argument.type.derivations = derivations;
+                }
+            }
             arguments.append(argument.type);
         }
         if (index < end && tokens[index].text == ",") {
