@@ -75,7 +75,7 @@
 | parameter pack 求值与展开 | 部分支持 | 只支持当前明确验收的绑定/展开；复杂依赖包返回类型不属于完整支持 | `cpptype-evaluation-design.md` 的范围限制 |
 | `extern template` | 部分支持 | 按显式实例化声明消费并保留 extern；实例化语义不展开 | `test_extern_template_class_declaration`、真实标准库场景 |
 | SFINAE、通用 detection idiom | 不支持 | 仅支持明确验收的有限形式，不实现通用替换失败规则 | `cpptype-evaluation-design.md` |
-| CTAD / deduction guide 求值 | 不支持 | guide 语法可消费但不生成 Statement，也不进行 CTAD | `cppparser-design.md` 的 CTAD 边界 |
+| CTAD / deduction guide 求值 | 部分支持 | 类模板构造隐式 guide 和显式 guide 的普通花括号/圆括号/等号初始化可推导为具体类型（如真实 STL `std::pair`、用户类模板，结果必须完全具体化）；guide 不生成 Statement 或 children；`initializer_list` 特有过载决议、参数包构造推导、包大小常量表达式（如 `array<T, sizeof...(U)>`）和别名模板 CTAD 不支持并回退裸类名 | `test_cpp17_ctad`、`test_standard_library_ctad` |
 
 ## 6. Lambda、语句与控制流
 

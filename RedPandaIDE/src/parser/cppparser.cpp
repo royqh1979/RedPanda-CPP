@@ -302,6 +302,18 @@ void CppParser::removeStatementsInFile(
                 if (fileInfo)
                     fileInfo->removeStatement(statement);
             }
+            if (statement->kind == StatementKind::Class) {
+                auto *cls = static_cast<ClassStatement *>(statement.get());
+                for (int i = cls->deductionGuides.size() - 1; i >= 0; --i) {
+                    const DeductionGuideInfo &g = cls->deductionGuides.at(i);
+                    const QString owner = g.boundaryAncestor.isEmpty()
+                            ? g.fileName : g.boundaryAncestor;
+                    if ((g.fileName == fileName || owner == fileName)
+                            && (!preservedFiles || !preservedFiles->contains(g.fileName))) {
+                        cls->deductionGuides.remove(i);
+                    }
+                }
+            }
             if (statement->kind == StatementKind::Namespace) {
                 mStatementList->removeNamespaceDeclarations(statement, fileName, preservedFiles);
                 continue;

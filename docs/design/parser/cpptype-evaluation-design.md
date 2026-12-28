@@ -279,7 +279,7 @@ triviality 求值不再走按 `toString()` 比较参数的旧通用循环，而�
 - 完整重载决议、隐式转换序列和模板特化排序的完整规则；
 - 通用 constexpr 求值和任意模板元编程；
 - 超出当前逻辑 trait 非类型实参场景的通用 parameter pack 展开、包索引和依赖包的复杂返回类型；
-- CTAD、deduction guide 求值；
+- 完整 CTAD 重载决议（当前仅支持构造函数隐式 guide 与显式 guide 的基础推导，见 `cppparser-design.md`）；
 - 函数体模板实例化、auto 函数返回类型的通用函数体推导；
 - 完整表达式 AST 或实例化 Statement 树；
 - shared_ptr/unique_ptr 数组形式的验收；

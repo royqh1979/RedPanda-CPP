@@ -108,7 +108,7 @@ ranges/views 最后处理，并在共同基础稳定后单独设计。开始前�
 
 - parameter pack 展开、包索引和依赖包的返回类型。
 - 通用 SFINAE 和 detection idiom；当前 `void_t` 只覆盖已验收的有限形式，不能外推为通用支持。
-- CTAD 与 deduction guide 求值；guide 当前只消费语法，不生成 Statement。
+- CTAD 已支持普通构造函数隐式 guide 和显式 guide 的基础推导（guide 不生成 Statement，细节见 `cppparser-design.md`）；`initializer_list` 特有过载决议、参数包构造推导和包大小常量表达式仍未支持。
 - 完整重载决议、隐式转换序列和模板特化排序。
 - auto 函数返回类型的通用函数体推导。
 - 通用 constexpr 与任意模板元编程不在本计划内。

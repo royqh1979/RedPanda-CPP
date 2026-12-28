@@ -50,6 +50,9 @@ public:
                         CppTypeResolver::EvaluationContext *evaluation = nullptr) const;
     TypeInfo tupleElement(const TypeInfo &tuple, int index,
                           CppTypeResolver::EvaluationContext *evaluation = nullptr) const;
+    TypeInfo deducedClassTemplateType(const QList<PStatement> &guideCandidates,
+                                      const QVector<TypeInfo> &arguments,
+                                      CppTypeResolver::EvaluationContext *evaluation = nullptr) const;
 
 private:
     friend class TestTypeOperationRegistry;

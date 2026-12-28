@@ -1663,7 +1663,7 @@ void TestCppStatementBuilder::test_statement_kind_and_family_contract()
     QCOMPARE(sizeof(DeclaratorStatement), size_t(256));
     QCOMPARE(sizeof(ScopeStatement), size_t(272));
     QCOMPARE(sizeof(NamespaceStatement), size_t(272));
-    QCOMPARE(sizeof(ClassStatement), size_t(288));
+    QCOMPARE(sizeof(ClassStatement), size_t(296));
     QCOMPARE(sizeof(EnumScopeStatement), size_t(272));
     QCOMPARE(sizeof(FunctionStatement), size_t(312));
     QCOMPARE(sizeof(BodyScopeStatement), size_t(272));

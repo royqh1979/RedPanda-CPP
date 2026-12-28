@@ -269,3 +269,18 @@ Statement 比第 2 节净增 15 项已逐项核对：`numeric_limits<unsigned __
 | **中位数** | **314** | **115** | **293** | **86** | **585** | **1016** |
 
 单位均为 ms，Statement 三次均为 **61356**。Statement 构建中位数由第 13 节的 92 ms 降至 86 ms；完整 Parse 与第 13 节的 1011 ms 相差 5 ms，属于本轮波动。首版约 172 ms 的构建成本已不再存在，且实现不依赖 RHS 查找或实例化。
+
+## 15. 2026-12-28 C++17 结构化绑定与基础 CTAD 验收
+
+工具链：GCC 15.3.0（`D:/MinGW`）+ libstdc++、C++17、Qt 5 Release，入口 `test_standard_library_parse_baseline`（Tokenize 已并入 Preprocess 故为 0）。CTAD 验收用相邻两个已编译 exe（基线为 CTAD 前的 `master` 合并 `b41aea39`）同目录交错各跑 8 轮，去前 2 轮取后 6 轮中位数，无并发构建；设置 `LC_ALL=C`，无详细插桩。
+
+| 指标 | CTAD 前基线 | CTAD 实现 | 差值 |
+| --- | ---: | ---: | ---: |
+| Preprocess (ms) | 219.50 | 216.50 | −3.00 |
+| Parse declarations (ms) | 96.31 | 97.43 | +1.12 |
+| Build statements (ms) | 133.98 | 135.50 | +1.52 |
+| 完整 Parse completeParseMs (ms) | 463.50（范围 456–491） | 464.00（范围 456–477） | +0.50 |
+
+完整 Parse 中位数差 **0.5 ms（约 0.1%）**，处于波动范围内；两侧 Statement 数均为 **61,277**（CTAD 不为标准库产生额外 Statement）。为消除普通非模板初始化变量的无效 `findStatement` 查找，CTAD 入口先用首 token 为 `{`/`(` 做零分配预筛；预筛前初版 Build statements 曾达约 140 ms 中位数，预筛后回落到约 135 ms。
+
+测试覆盖 `test_cpp17_ctad`（自定义类模板隐式/显式 guide、`{}`/`()` 初始化、成员类型求值、guide 修改后文件失效重解析替换、未绑定模板形参拒绝回退）与 `test_standard_library_ctad`（真实 libstdc++ `std::pair` 推出 `<int,double>`，tuple/vector/array 的参数包/initializer_list/包大小常量形式回退裸类名且不泄漏未绑定形参）。
