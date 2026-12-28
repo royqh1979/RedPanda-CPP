@@ -655,7 +655,7 @@ void CodeCompletionPopup::getCompletionFor(
                 if (!codeIn->code.isEmpty() && !codeIn->prefix.isEmpty()) {
                     PStatement statement = StatementFactory::createUserCodeSnippet(
                                 PStatement(), codeIn->prefix, codeIn->prefix);
-                    toStatement(statement)->value = codeIn->code;
+                    static_cast<Statement *>(statement.get())->value = codeIn->code;
                     mFullCompletionStatementList.append(statement);
                 }
             }
@@ -703,9 +703,10 @@ void CodeCompletionPopup::getCompletionFor(
                 }
 
                 // add members of all usings (in current scope ) and not added before
-                const QSet<QString> *usingList = scopeStatement->kind == StatementKind::Namespace
-                        ? &toNamespaceStatement(scopeStatement)->usingList
-                        : &toStatement(scopeStatement)->usingList;
+                static const QSet<QString> emptyUsingList;
+                const QSet<QString> *usingList = isScopeStatement(scopeStatement)
+                        ? &static_cast<const ScopeStatement *>(scopeStatement.get())->usingList
+                        : &emptyUsingList;
                 foreach (const QString& namespaceName, *usingList) {
                     PStatementList namespaceStatementsList =
                             mParser->findNamespace(namespaceName, true);
@@ -716,29 +717,9 @@ void CodeCompletionPopup::getCompletionFor(
                     }
                 }
                 if (scopeStatement->kind == StatementKind::Lambda) {
-                    StatementOccurrence declaration = statementDeclarationForNavigation(scopeStatement, fileName);
-                    foreach (const QString& phrase, toStatement(scopeStatement)->lambdaCaptures) {
-                        if (phrase=="&" || phrase == "=" || phrase =="this")
-                            continue;
-                        PStatement statement = mParser->findStatementOf(
-                            declaration.fileName,
-                                phrase,declaration.range.start.line);
-                        if (statement)
-                            addStatement(statement,declaration.fileName, declaration.range.start.line);
-                    }
-                    if (toStatement(scopeStatement)->lambdaCaptures.contains("&")
-                            || toStatement(scopeStatement)->lambdaCaptures.contains("=")) {
+                    do {
                         scopeStatement = scopeStatement->parentScope.lock();
-                    } else if (toStatement(scopeStatement)->lambdaCaptures.contains("this")) {
-                        do {
-                            scopeStatement = scopeStatement->parentScope.lock();
-                        } while (scopeStatement && scopeStatement->kind!=StatementKind::Class
-                                 && scopeStatement->kind!=StatementKind::Namespace);
-                    } else {
-                        do {
-                            scopeStatement = scopeStatement->parentScope.lock();
-                        } while (scopeStatement && scopeStatement->kind!=StatementKind::Namespace);
-                    }
+                    } while (scopeStatement && scopeStatement->kind!=StatementKind::Namespace);
                     continue;
                 }
                 scopeStatement=scopeStatement->parentScope.lock();
@@ -987,7 +968,7 @@ void CodeCompletionPopup::getCompletionListForLabels(const QString &fileName, in
                 || scopeStatement->kind == StatementKind::Lambda)
                 ) {
             foreach(const PStatement &child,
-                    toStatement(scopeStatement)->children) {
+                    static_cast<ScopeStatement *>(scopeStatement.get())->children) {
                 if (!child)
                     continue;
                 if (child->kind == StatementKind::Label) {

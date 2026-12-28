@@ -207,7 +207,7 @@ PStatement resolveInlineAlias(const PStatement &statement)
 {
     if (!statement || statement->kind != StatementKind::InlineAlias)
         return statement;
-    return toInlineAliasStatement(statement)->target.lock();
+    return static_cast<InlineAliasStatement *>(statement.get())->target.lock();
 }
 
 QString className(const DeclaratorInfo &declarator, const StatementBuildContext &context)
@@ -491,17 +491,23 @@ PStatement CppStatementBuilder::doFindDeclarationToMerge(
         candidates = doFindStatements(candidate->fullName);
     }
 
-    const auto candidateNormal = toStatement(candidate);
     for (const PStatement &existing : candidates) {
         if (existing->fullName != candidate->fullName || existing->kind != candidate->kind)
             continue;
-        if (candidate->kind != StatementKind::Namespace) {
-            auto existingNormal = toStatement(existing);
+        if (candidate->kind != StatementKind::Namespace
+                && candidate->kind != StatementKind::InlineAlias) {
+            const auto *existingNormal = static_cast<const Statement *>(existing.get());
+            const auto *candidateNormal = static_cast<const Statement *>(candidate.get());
+            const auto *existingFn = isFunctionStatement(existing)
+                    ? static_cast<const FunctionStatement *>(existing.get()) : nullptr;
+            const auto *candidateFn = isFunctionStatement(candidate)
+                    ? static_cast<const FunctionStatement *>(candidate.get()) : nullptr;
             if (existingNormal->normalizedArgs != candidateNormal->normalizedArgs
                     || !sameRequiresClause(existingNormal->templateRequiresClause,
                                            candidateNormal->templateRequiresClause)
-                    || !sameRequiresClause(existingNormal->requiresClause,
-                                           candidateNormal->requiresClause)) {
+                    || (existingFn && candidateFn
+                        && !sameRequiresClause(existingFn->requiresClause,
+                                               candidateFn->requiresClause))) {
                 continue;
             }
         }
@@ -527,20 +533,31 @@ PStatement CppStatementBuilder::mergeDeclaration(const PStatement &candidate,
         existing->definition = candidate->definition;
         setStatementHasDefinition(existing, true);
     }
-    auto existingStatement = toStatement(existing);
-    auto candidateStatement = toStatement(candidate);
+    auto *existingStatement = static_cast<Statement *>(existing.get());
+    auto *candidateStatement = static_cast<Statement *>(candidate.get());
     if (statementHasDefinition(candidate)) {
         existingStatement->typeInfo = candidateStatement->typeInfo;
-        existingStatement->parameters = candidateStatement->parameters;
         existingStatement->args = candidateStatement->args;
         existingStatement->normalizedArgs = candidateStatement->normalizedArgs;
-        existingStatement->noexceptKind = candidateStatement->noexceptKind;
-        existingStatement->noexceptExpression = candidateStatement->noexceptExpression;
+        if (isFunctionStatement(existing) && isFunctionStatement(candidate)) {
+            auto *existingFn = static_cast<FunctionStatement *>(existing.get());
+            const auto *candidateFn = static_cast<const FunctionStatement *>(candidate.get());
+            existingFn->parameters = candidateFn->parameters;
+            existingFn->noexceptKind = candidateFn->noexceptKind;
+            existingFn->noexceptExpression = candidateFn->noexceptExpression;
+        }
     }
-    if (!candidateStatement->trailingReturnType.isEmpty())
-        existingStatement->trailingReturnType = candidateStatement->trailingReturnType;
-    if (!candidateStatement->baseClasses.isEmpty())
-        existingStatement->baseClasses = candidateStatement->baseClasses;
+    if (isFunctionStatement(existing) && isFunctionStatement(candidate)) {
+        auto *existingFn = static_cast<FunctionStatement *>(existing.get());
+        const auto *candidateFn = static_cast<const FunctionStatement *>(candidate.get());
+        if (!candidateFn->trailingReturnType.isEmpty())
+            existingFn->trailingReturnType = candidateFn->trailingReturnType;
+    }
+    if (existing->kind == StatementKind::Class && candidate->kind == StatementKind::Class) {
+        const auto &candidateBases = static_cast<const ClassStatement *>(candidate.get())->baseClasses;
+        if (!candidateBases.isEmpty())
+            static_cast<ClassStatement *>(existing.get())->baseClasses = candidateBases;
+    }
     if (candidateStatement->properties.testFlag(StatementProperty::PureVirtual))
         existingStatement->properties.setFlag(StatementProperty::PureVirtual);
     if (candidateStatement->properties.testFlag(StatementProperty::HasDefaultInitializer))
@@ -598,8 +615,11 @@ PStatement CppStatementBuilder::mergeDeclaration(const PStatement &candidate,
     existingStatement->inheritedDefaultArgumentTexts = inherited;
     if (!candidateStatement->templateRequiresClause.isEmpty())
         existingStatement->templateRequiresClause = candidateStatement->templateRequiresClause;
-    if (!candidateStatement->requiresClause.isEmpty())
-        existingStatement->requiresClause = candidateStatement->requiresClause;
+    if (isFunctionStatement(existing) && isFunctionStatement(candidate)) {
+        const auto *candidateFn = static_cast<const FunctionStatement *>(candidate.get());
+        if (!candidateFn->requiresClause.isEmpty())
+            static_cast<FunctionStatement *>(existing.get())->requiresClause = candidateFn->requiresClause;
+    }
     existingStatement->declSpecifierProperties |= candidateStatement->declSpecifierProperties;
     if (!statementHasDefinition(candidate)) {
         for (const StatementOccurrence &occurrence : candidate->declarations) {
@@ -792,7 +812,7 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::build(
                 && (declaration.kind == DeclarationKind::Class
                     || declaration.kind == DeclarationKind::Enum)) {
             PStatement actualType = result.isEmpty() ? PStatement() : result.first().lock();
-            auto normal = toStatement(statement);
+            auto *normal = static_cast<Statement *>(statement.get());
             normal->typeInfo.qualifiedName = actualType
                     ? actualType->fullName : declaration.declarators.first().name;
             normal->typeInfo.declaration = actualType;
@@ -841,9 +861,8 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::build(
                         context.fileName, enumerator.range, context.boundaryAncestor,
                         declaration.specifiers.properties};
                     setStatementHasDefinition(enumStatement, true);
-                    auto normal = toStatement(enumStatement);
-                    normal->typeInfo.qualifiedName = statement->fullName;
-                    normal->value = validValue ? QString::number(numericValue) : enumerator.value;
+                    enumStatement->typeInfo.qualifiedName = statement->fullName;
+                    enumStatement->value = validValue ? QString::number(numericValue) : enumerator.value;
                     enumStatement->properties.setFlag(StatementProperty::InProject, context.inProject);
                     enumStatement->properties.setFlag(StatementProperty::InSystemHeader,
                                                       context.inSystemHeader);
@@ -862,11 +881,12 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::build(
                 }
             }
         }
-        if (isFunction(declarator)) {
+        if (isFunction(declarator) && isScopeStatement(statement)) {
             const TypeDerivation &function = declarator.derivations.first();
+            const StatementMap &scopeChildren = static_cast<const ScopeStatement *>(statement.get())->children;
             for (const ParameterInfo &parameter : function.parameters) {
                 if (!parameter.name.isEmpty()) {
-                    if (merged && toStatement(statement)->children.contains(parameter.name))
+                    if (merged && scopeChildren.contains(parameter.name))
                         continue;
                     PStatement parameterStatement = createParameter(parameter, context, statement);
                     mModel.add(parameterStatement);
@@ -875,7 +895,7 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::build(
                 }
             }
             if (declaration.bodyRange.isValid()) {
-                if (!toStatement(statement)->children.contains("__func__")) {
+                if (!scopeChildren.contains("__func__")) {
                     QString functionName = statement->command;
                     if (statement->kind == StatementKind::OverloadedOperator)
                         functionName = "operator" + functionName;
@@ -892,11 +912,10 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::build(
                     funcVariable->properties.setFlag(StatementProperty::InProject, context.inProject);
                     funcVariable->properties.setFlag(StatementProperty::InSystemHeader,
                                                      context.inSystemHeader);
-                    auto normal = toStatement(funcVariable);
-                    normal->typeInfo.qualifiedName = "char";
-                    normal->typeInfo.qualifiers = TypeQualifier::Const;
-                    normal->typeInfo.derivations.append(TypeDerivation::array("[]"));
-                    normal->value = "\"" + functionName + "\"";
+                    funcVariable->typeInfo.qualifiedName = "char";
+                    funcVariable->typeInfo.qualifiers = TypeQualifier::Const;
+                    funcVariable->typeInfo.derivations.append(TypeDerivation::array("[]"));
+                    funcVariable->value = "\"" + functionName + "\"";
                     mModel.add(funcVariable);
                     if (context.fileInfo)
                         context.fileInfo->addStatement(funcVariable);
@@ -942,8 +961,7 @@ PStatement CppStatementBuilder::createStatement(const DeclarationInfo &declarati
                                   && context.parentScope->kind == StatementKind::Class);
 
     if (kind == StatementKind::Namespace) {
-        auto nameSpace = toNamespaceStatement(statement);
-        nameSpace->declSpecifierProperties = declaration.specifiers.properties;
+        statement->declSpecifierProperties = declaration.specifiers.properties;
         if (declaration.bodyRange.isValid()
                 || declarator.definitionKind != DeclaratorDefinitionKind::None) {
             statement->definition = StatementOccurrence{
@@ -954,44 +972,51 @@ PStatement CppStatementBuilder::createStatement(const DeclarationInfo &declarati
         return statement;
     }
 
-    auto normalStatement = toStatement(statement);
-    normalStatement->classKey = declaration.classKey;
+    auto *normalStatement = static_cast<Statement *>(statement.get());
+    auto *fnStatement = isFunctionStatement(statement)
+            ? static_cast<FunctionStatement *>(statement.get()) : nullptr;
+    if (kind == StatementKind::Class)
+        static_cast<ClassStatement *>(statement.get())->classKey = declaration.classKey;
     normalStatement->templateKind = declaration.templateKind;
     normalStatement->templateRequiresClause = declaration.templateRequiresClause;
     if (declaration.templateKind == TemplateDeclarationKind::PartialSpecialization
             || declaration.templateKind == TemplateDeclarationKind::ExplicitSpecialization) {
-        normalStatement->templatePattern = declarator.templatePattern;
+        normalStatement->templatePattern = std::make_shared<TypeInfo>(declarator.templatePattern);
     }
     normalStatement->templateParameters = declaration.templateParameters;
     int outerTemplateParameterCount = 0;
     if (!declarator.qualifier.isEmpty()) {
         for (PStatement scope = context.parentScope;
              scope && scope->kind != StatementKind::Namespace; scope = scope->parentScope.lock()) {
-            auto normalScope = toStatement(scope);
-            if (!normalScope)
+            if (scope->kind == StatementKind::InlineAlias)
                 break;
+            const auto *normalScope = static_cast<const Statement *>(scope.get());
             outerTemplateParameterCount += normalScope->templateParameters.count();
         }
     }
     normalStatement->functionTemplateParameterCount = qMax(
                 0, declaration.templateParameters.count() - outerTemplateParameterCount);
     normalStatement->declSpecifierProperties = declaration.specifiers.properties;
-    normalStatement->definitionKind = declarator.definitionKind;
-    normalStatement->baseClasses = declaration.baseClasses;
+    if (fnStatement)
+        fnStatement->definitionKind = declarator.definitionKind;
+    if (kind == StatementKind::Class)
+        static_cast<ClassStatement *>(statement.get())->baseClasses = declaration.baseClasses;
     normalStatement->typeInfo = declaration.specifiers.type;
     normalStatement->typeInfo.derivations += declarator.derivations;
     if (isFunction(declarator)) {
         const TypeDerivation function = declarator.derivations.first();
-        normalStatement->requiresClause = function.requiresClause;
-        normalStatement->noexceptKind = function.noexceptKind;
-        normalStatement->noexceptExpression = function.noexceptExpression;
-        normalStatement->trailingReturnType = function.trailingReturnType;
         normalStatement->typeInfo.derivations.removeFirst();
-        normalStatement->parameters = function.parameters;
         normalStatement->args = renderParameterList(function, true);
         normalStatement->normalizedArgs = function.normalizedArgs.isEmpty()
                 ? renderNormalizedParameters(function, declaration.templateParameters)
                 : function.normalizedArgs;
+        if (fnStatement) {
+            fnStatement->requiresClause = function.requiresClause;
+            fnStatement->noexceptKind = function.noexceptKind;
+            fnStatement->noexceptExpression = function.noexceptExpression;
+            fnStatement->trailingReturnType = function.trailingReturnType;
+            fnStatement->parameters = function.parameters;
+        }
         statement->properties.setFlag(StatementProperty::Override,
                                       function.functionProperties.testFlag(FunctionProperty::Override));
         statement->properties.setFlag(StatementProperty::Variadic,
@@ -1014,7 +1039,6 @@ PStatement CppStatementBuilder::createStatement(const DeclarationInfo &declarati
             if (derivation.kind == TypeDerivationKind::Function) {
                 bool empty = derivation.parameters.isEmpty()
                         && !derivation.functionProperties.testFlag(FunctionProperty::Variadic);
-                normalStatement->parameters = derivation.parameters;
                 normalStatement->args += empty ? "( )" : renderParameterList(derivation, true);
                 normalStatement->normalizedArgs += empty
                         ? "( )" : derivation.normalizedArgs.isEmpty()
@@ -1135,7 +1159,7 @@ PStatement CppStatementBuilder::createParameter(const ParameterInfo &parameter,
         context.boundaryAncestor, {}};
     setStatementHasDefinition(statement, true);
     if (parameter.type)
-        toStatement(statement)->typeInfo = *parameter.type;
+        static_cast<Statement *>(statement.get())->typeInfo = *parameter.type;
     statement->properties.setFlag(StatementProperty::InProject, context.inProject);
     statement->properties.setFlag(StatementProperty::InSystemHeader, context.inSystemHeader);
     return statement;
@@ -1198,16 +1222,14 @@ void CppStatementBuilder::createInlineAliases(const PStatement &statement,
 {
     PStatement target = statement;
     if (target && target->kind == StatementKind::InlineAlias) {
-        auto alias = toInlineAliasStatement(target);
-        target = alias->target.lock();
+        target = static_cast<InlineAliasStatement *>(target.get())->target.lock();
         if (!target)
             return;
     }
     PStatement scope = context.parentScope;
     while (scope && scope->kind == StatementKind::Namespace) {
-        auto nameSpace = toNamespaceStatement(scope);
         bool transparent = scope->command.isEmpty()
-                || nameSpace->declSpecifierProperties.testFlag(DeclSpecifierProperty::Inline);
+                || scope->declSpecifierProperties.testFlag(DeclSpecifierProperty::Inline);
         if (!transparent)
             break;
         PStatement parent = scope->parentScope.lock();
@@ -1303,9 +1325,8 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::buildNamespace(
                                         StatementKind::Namespace);
             mModel.add(statement);
         }
-        auto nameSpace = toNamespaceStatement(statement);
         bool becameInline = declaration.specifiers.properties.testFlag(DeclSpecifierProperty::Inline)
-                && !nameSpace->declSpecifierProperties.testFlag(DeclSpecifierProperty::Inline);
+                && !statement->declSpecifierProperties.testFlag(DeclSpecifierProperty::Inline);
         mModel.addNamespaceDeclaration(
                     statement, current.fileName, declaration.range, current.boundaryAncestor,
                     declaration.specifiers.properties.testFlag(DeclSpecifierProperty::Inline));
@@ -1340,11 +1361,8 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::buildUsing(
     const QString &target = declaration.declarators.first().name;
     if (declaration.usingKind == UsingDeclarationKind::Namespace
             || declaration.usingKind == UsingDeclarationKind::Enum) {
-        if (context.parentScope) {
-            if (context.parentScope->kind == StatementKind::Namespace)
-                toNamespaceStatement(context.parentScope)->usingList.insert(target);
-            else
-                toStatement(context.parentScope)->usingList.insert(target);
+        if (isScopeStatement(context.parentScope)) {
+            static_cast<ScopeStatement *>(context.parentScope.get())->usingList.insert(target);
         } else if (context.fileInfo)
             context.fileInfo->addUsing(target);
         return result;
@@ -1356,7 +1374,8 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::buildUsing(
     alias->command = separator >= 0 ? target.mid(separator + 2) : target;
     alias->fullName = context.parentScope && !context.parentScope->fullName.isEmpty()
             ? context.parentScope->fullName + "::" + alias->command : alias->command;
-    toStatement(alias)->value = target;
+    auto *aliasStmt = static_cast<Statement *>(alias.get());
+    aliasStmt->value = target;
     PStatement targetStatement = mTypeResolver.findStatement(target, context.parentScope);
     if (targetStatement) {
         if (targetStatement->kind == StatementKind::Class
@@ -1364,13 +1383,13 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::buildUsing(
                 || targetStatement->kind == StatementKind::Typedef
                 || targetStatement->kind == StatementKind::Alias
                 || targetStatement->kind == StatementKind::Namespace) {
-            toStatement(alias)->typeInfo.qualifiedName = targetStatement->fullName;
-            toStatement(alias)->typeInfo.declaration = targetStatement;
-        } else {
-            toStatement(alias)->typeInfo = toStatement(targetStatement)->typeInfo;
+            aliasStmt->typeInfo.qualifiedName = targetStatement->fullName;
+            aliasStmt->typeInfo.declaration = targetStatement;
+        } else if (targetStatement->kind != StatementKind::InlineAlias) {
+            aliasStmt->typeInfo = static_cast<const Statement *>(targetStatement.get())->typeInfo;
         }
     } else {
-        toStatement(alias)->typeInfo.qualifiedName = target;
+        aliasStmt->typeInfo.qualifiedName = target;
     }
     mModel.add(alias);
     createInlineAliases(alias, context);
@@ -1428,17 +1447,17 @@ void CppStatementBuilder::buildLambdas(const QVector<std::shared_ptr<LambdaInfo>
         call->properties.setFlag(StatementProperty::Const, !info->isMutable);
         call->properties.setFlag(StatementProperty::InProject, context.inProject);
         call->properties.setFlag(StatementProperty::InSystemHeader, context.inSystemHeader);
-        auto normalCall = toStatement(call);
-        normalCall->noexceptKind = info->noexceptKind;
-        normalCall->noexceptExpression = info->noexceptExpression;
-        normalCall->typeInfo = info->returnType;
-        normalCall->typeInfo.qualifiedName = info->hasTrailingReturnType
+        auto *callFn = static_cast<FunctionStatement *>(call.get());
+        callFn->noexceptKind = info->noexceptKind;
+        callFn->noexceptExpression = info->noexceptExpression;
+        call->typeInfo = info->returnType;
+        call->typeInfo.qualifiedName = info->hasTrailingReturnType
                 ? info->returnType.qualifiedName : "auto";
         TypeDerivation function = TypeDerivation::function(info->parameters);
         function.qualifiers.setFlag(TypeQualifier::Const, !info->isMutable);
-        normalCall->parameters = info->parameters;
-        normalCall->args = renderParameterList(function, true);
-        normalCall->normalizedArgs = renderNormalizedParameters(function, {});
+        callFn->parameters = info->parameters;
+        call->args = renderParameterList(function, true);
+        callFn->normalizedArgs = renderNormalizedParameters(function, {});
         mModel.add(call);
         if (context.fileInfo)
             context.fileInfo->addStatement(call);
@@ -1459,13 +1478,13 @@ void CppStatementBuilder::buildLambdas(const QVector<std::shared_ptr<LambdaInfo>
 
         if (!info->hasTrailingReturnType) {
             if (info->returnExpression.isEmpty()) {
-                normalCall->typeInfo.qualifiedName = "void";
+                call->typeInfo.qualifiedName = "void";
             } else {
                 CppTokenizer returnTokenizer;
                 returnTokenizer.setTokens(info->returnExpression);
                 EvalResult returned = mExpressionEvaluator.evaluate(returnTokenizer, call);
                 if (returned.isValid())
-                    normalCall->typeInfo = returned.type;
+                    call->typeInfo = returned.type;
             }
         }
     }

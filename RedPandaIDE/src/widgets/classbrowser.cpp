@@ -139,14 +139,15 @@ QVariant ClassBrowserModel::data(const QModelIndex &index, int role) const
             if (!(statementType(node->statement).isEmpty())) {
                 if ( (node->statement->kind == StatementKind::Variable)
                      || (node->statement->kind == StatementKind::Typedef) ) {
-                    if (toStatement(node->statement)->args.isEmpty())
+                    const QString &args = static_cast<const Statement *>(node->statement.get())->args;
+                    if (args.isEmpty())
                         return node->statement->command + " : " + statementType(node->statement);
-                    else if (toStatement(node->statement)->args.startsWith("("))
+                    else if (args.startsWith("("))
                         return QString("%1 : %2 (*)%3").arg(node->statement->command,
                                                             statementType(node->statement),
-                                                            toStatement(node->statement)->args);
+                                                            args);
                     else
-                        return node->statement->command + " : " + statementType(node->statement) + toStatement(node->statement)->args;
+                        return node->statement->command + " : " + statementType(node->statement) + args;
                 } else if (node->statement->kind == StatementKind::Function) {
                     return node->statement->command + statementDisplayArgs(node->statement) + " : " + statementType(node->statement);
                 } else if (node->statement->kind == StatementKind::OverloadedOperator) {
@@ -163,8 +164,9 @@ QVariant ClassBrowserModel::data(const QModelIndex &index, int role) const
                 }
             }
             if (node->statement->kind == StatementKind::Enum) {
-                if (!toStatement(node->statement)->value.isEmpty())
-                    return node->statement->command + toStatement(node->statement)->args + QString("(%1)").arg(toStatement(node->statement)->value);
+                const auto *enumVal = static_cast<const Statement *>(node->statement.get());
+                if (!enumVal->value.isEmpty())
+                    return node->statement->command + enumVal->args + QString("(%1)").arg(enumVal->value);
                 else
                     return node->statement->command;
             }
@@ -276,7 +278,7 @@ QString ClassBrowserModel::generateStatementKey(const PStatement& statement) con
     QString normalizedArgs;
     if (statement->kind != StatementKind::Namespace
             && statement->kind != StatementKind::InlineAlias)
-        normalizedArgs = toStatement(statement)->normalizedArgs;
+        normalizedArgs = static_cast<const Statement *>(statement.get())->normalizedArgs;
 
     return QString("%1+%2+%3")
                 .arg(statement->fullName, normalizedArgs)
@@ -500,8 +502,8 @@ QModelIndex ClassBrowserModel::modelIndexForStatement(const PStatement &statemen
     if (!parser)
         return QModelIndex();
     StatementOccurrence definition = statementDefinitionForNavigation(statement);
-    auto normal = toStatement(statement);
-    if (!definition.range.start.isValid() || !normal)
+    auto *normal = static_cast<const Statement *>(statement.get());
+    if (!definition.range.start.isValid())
         return QModelIndex();
     PStatement enumType = parser->findStatement(normal->typeInfo.qualifiedName);
     if (!enumType)

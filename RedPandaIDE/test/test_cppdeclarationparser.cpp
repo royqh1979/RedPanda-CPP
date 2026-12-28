@@ -1063,7 +1063,7 @@ void TestCppDeclarationParser::test_constructor_declarations_with_specifiers()
 
     PStatement c = resolver.findStatement("C");
     QVERIFY(c);
-    const auto constructors = std::dynamic_pointer_cast<Statement>(c)->children.values("C");
+    const auto constructors = std::dynamic_pointer_cast<ScopeStatement>(c)->children.values("C");
     QCOMPARE(constructors.count(), 2);
     bool defaultConstructor = false;
     bool explicitConstructor = false;
@@ -1072,7 +1072,7 @@ void TestCppDeclarationParser::test_constructor_declarations_with_specifiers()
         QVERIFY(constructor);
         QCOMPARE(constructor->kind, StatementKind::Constructor);
         QVERIFY(statementHasDefinition(constructor));
-        if (std::dynamic_pointer_cast<Statement>(constructor)->parameters.isEmpty()) {
+        if (std::dynamic_pointer_cast<FunctionStatement>(constructor)->parameters.isEmpty()) {
             defaultConstructor = true;
             QVERIFY(std::dynamic_pointer_cast<Statement>(constructor)->declSpecifierProperties.testFlag(DeclSpecifierProperty::Constexpr));
         } else {
@@ -1081,12 +1081,12 @@ void TestCppDeclarationParser::test_constructor_declarations_with_specifiers()
         }
     }
     QVERIFY(defaultConstructor && explicitConstructor);
-    for (const std::weak_ptr<AbstractStatement> &weak : std::dynamic_pointer_cast<Statement>(c)->children)
+    for (const std::weak_ptr<AbstractStatement> &weak : std::dynamic_pointer_cast<ScopeStatement>(c)->children)
         QVERIFY(!weak.lock()->command.isEmpty());
 
     PStatement box = resolver.findStatement("Box");
     QVERIFY(box);
-    PStatement boxConstructor = findStatement(std::dynamic_pointer_cast<Statement>(box)->children, "Box");
+    PStatement boxConstructor = findStatement(std::dynamic_pointer_cast<ScopeStatement>(box)->children, "Box");
     QVERIFY(boxConstructor);
     QCOMPARE(boxConstructor->kind, StatementKind::Constructor);
 }

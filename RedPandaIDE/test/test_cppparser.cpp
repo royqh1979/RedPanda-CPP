@@ -695,7 +695,7 @@ void TestCppParser::test_trailing_return_member_template()
     QVERIFY(result.isValid());
     QCOMPARE(result.type.qualifiedName, "int");
     QVERIFY(result.invocation.statement);
-    QVERIFY(std::dynamic_pointer_cast<Statement>(result.invocation.statement)->trailingReturnType.contains(
+    QVERIFY(std::dynamic_pointer_cast<FunctionStatement>(result.invocation.statement)->trailingReturnType.contains(
         "_M_find_tr"));
 }
 
@@ -1229,27 +1229,27 @@ void TestCppParser::test_struct()
     QCOMPARE(statement->command, "TTT");
     QCOMPARE(statement->kind, StatementKind::Class);
     PStatement child;
-    child = std::dynamic_pointer_cast<Statement>(statement)->children.value("xxx");
+    child = std::dynamic_pointer_cast<ScopeStatement>(statement)->children.value("xxx");
     QCOMPARE(child->command,"xxx");
     QCOMPARE(child->kind,StatementKind::Variable);
     QCOMPARE(child->fullName,"TTT::xxx");
     QCOMPARE(statementType(child), "int");
     QCOMPARE(child->accessibility, StatementAccessibility::Public);
-    child = std::dynamic_pointer_cast<Statement>(statement)->children.value("yyy");
+    child = std::dynamic_pointer_cast<ScopeStatement>(statement)->children.value("yyy");
     QCOMPARE(child->command,"yyy");
     QCOMPARE(child->kind,StatementKind::Variable);
     QCOMPARE(child->fullName,"TTT::yyy");
     QCOMPARE(statementType(child), "short");
     QCOMPARE(child->accessibility, StatementAccessibility::Public);
-    child = std::dynamic_pointer_cast<Statement>(statement)->children.value("zzz");
+    child = std::dynamic_pointer_cast<ScopeStatement>(statement)->children.value("zzz");
     QCOMPARE(child->command,"zzz");
     QCOMPARE(child->kind,StatementKind::Variable);
     QCOMPARE(child->fullName,"TTT::zzz");
     QCOMPARE(statementType(child), "double");
     QCOMPARE(child->accessibility, StatementAccessibility::Public);
 
-    QCOMPARE(std::dynamic_pointer_cast<Statement>(statement)->children.count(),4);
-    child = std::dynamic_pointer_cast<Statement>(statement)->children.value("ppp");
+    QCOMPARE(std::dynamic_pointer_cast<ScopeStatement>(statement)->children.count(),4);
+    child = std::dynamic_pointer_cast<ScopeStatement>(statement)->children.value("ppp");
     QCOMPARE(child->command,"ppp");
     QCOMPARE(child->kind,StatementKind::Variable);
     QCOMPARE(child->fullName,"TTT::ppp");
@@ -1318,11 +1318,11 @@ void TestCppParser::test_deleted_function_statements()
 
     PStatement atomicFlag = mParser->findStatement("atomic_flag");
     QVERIFY(atomicFlag);
-    PStatement assignment = std::dynamic_pointer_cast<Statement>(atomicFlag)->children.value(
+    PStatement assignment = std::dynamic_pointer_cast<ScopeStatement>(atomicFlag)->children.value(
                 "operator=");
     QVERIFY(assignment);
     QCOMPARE(assignment->kind, StatementKind::OverloadedOperator);
-    QCOMPARE(std::dynamic_pointer_cast<Statement>(assignment)->definitionKind,
+    QCOMPARE(std::dynamic_pointer_cast<FunctionStatement>(assignment)->definitionKind,
              DeclaratorDefinitionKind::Deleted);
     QVERIFY(!statementHasDefinition(assignment));
     QVERIFY(!assignment->declarations.isEmpty());
@@ -1518,7 +1518,7 @@ void TestCppParser::test_label_statements()
 
     PStatement function = mParser->findStatement("f");
     QVERIFY(function);
-    PStatement label = std::dynamic_pointer_cast<Statement>(function)->children.value("retry");
+    PStatement label = std::dynamic_pointer_cast<ScopeStatement>(function)->children.value("retry");
     QVERIFY(label);
     QCOMPARE(label->kind, StatementKind::Label);
     QCOMPARE(label->fullName, "f::retry");
@@ -1527,7 +1527,7 @@ void TestCppParser::test_label_statements()
 
     PStatement notLabels = mParser->findStatement("g");
     QVERIFY(notLabels);
-    for (const std::weak_ptr<AbstractStatement> &weak : std::dynamic_pointer_cast<Statement>(notLabels)->children) {
+    for (const std::weak_ptr<AbstractStatement> &weak : std::dynamic_pointer_cast<ScopeStatement>(notLabels)->children) {
         PStatement child = weak.lock();
         QVERIFY(!child || child->kind != StatementKind::Label);
     }
@@ -2032,7 +2032,7 @@ void TestCppParser::test_member_declaration_definition_in_namespace()
     QVERIFY(parent);
     QCOMPARE(parent->fullName, QString("N::C"));
     bool memberIndexed = false;
-    for (const std::weak_ptr<AbstractStatement> &weak : std::dynamic_pointer_cast<Statement>(parent)->children.values("method")) {
+    for (const std::weak_ptr<AbstractStatement> &weak : std::dynamic_pointer_cast<ScopeStatement>(parent)->children.values("method")) {
         if (weak.lock() == statement) {
             memberIndexed = true;
             break;
@@ -2134,11 +2134,11 @@ void TestCppParser::test_local_declarations_in_disjoint_blocks_remain_distinct()
     PStatement function = mParser->findStatement("f");
     QVERIFY(function);
     QList<PStatement> variables;
-    for (const std::weak_ptr<AbstractStatement> &weakBlock : std::dynamic_pointer_cast<Statement>(function)->children) {
+    for (const std::weak_ptr<AbstractStatement> &weakBlock : std::dynamic_pointer_cast<ScopeStatement>(function)->children) {
         PStatement block = weakBlock.lock();
         if (!block || block->kind != StatementKind::Block)
             continue;
-        for (const std::weak_ptr<AbstractStatement> &weak : std::dynamic_pointer_cast<Statement>(block)->children.values("value")) {
+        for (const std::weak_ptr<AbstractStatement> &weak : std::dynamic_pointer_cast<ScopeStatement>(block)->children.values("value")) {
             if (PStatement variable = weak.lock())
                 variables.append(variable);
         }

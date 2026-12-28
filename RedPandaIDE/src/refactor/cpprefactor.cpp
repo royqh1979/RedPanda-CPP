@@ -137,10 +137,8 @@ bool CppRefactor::findOccurrences(
             PStatement scopeStatement = editor->parser()->findStatement(scopeFullName);
             if (!scopeStatement)
                 return false;
-            statement = scopeStatement->kind == StatementKind::Namespace
-                    ? toNamespaceStatement(scopeStatement)
-                        ->children.value(keyword)
-                    : toStatement(scopeStatement)
+            if (isScopeStatement(scopeStatement))
+                statement = static_cast<ScopeStatement *>(scopeStatement.get())
                         ->children.value(keyword);
         } else {
             statement = editor->parser()->findStatement(keyword);
@@ -434,8 +432,8 @@ static bool sameFunctionSignature(
 {
     if (!isFunction(left) || !isFunction(right))
         return false;
-    auto normalLeft = toStatement(left);
-    auto normalRight = toStatement(right);
+    auto *normalLeft = static_cast<const FunctionStatement *>(left.get());
+    auto *normalRight = static_cast<const FunctionStatement *>(right.get());
     return normalLeft->normalizedArgs == normalRight->normalizedArgs
             && left->properties.testFlag(StatementProperty::Const)
                 == right->properties.testFlag(StatementProperty::Const)
@@ -499,7 +497,9 @@ static SymbolIdentity symbolIdentity(
         result.occurrences.append(declaration);
     if (statementHasDefinition(statement))
         result.occurrences.append(statement->definition);
-    if (auto normal = toStatement(statement)) {
+    if (statement->kind != StatementKind::Namespace
+            && statement->kind != StatementKind::InlineAlias) {
+        const auto *normal = static_cast<const Statement *>(statement.get());
         result.externalDeclaration = normal->declSpecifierProperties.testFlag(
                     DeclSpecifierProperty::Extern);
         if (language == ParserLanguage::CPlusPlus
@@ -512,7 +512,7 @@ static SymbolIdentity symbolIdentity(
                         DeclSpecifierProperty::Constexpr)))
             result.internalLinkage = true;
         if (hasCallableSignature(statement)) {
-            result.normalizedArgs = normal->normalizedArgs;
+            result.normalizedArgs = static_cast<const FunctionStatement *>(statement.get())->normalizedArgs;
             result.isConst = statement->properties.testFlag(StatementProperty::Const);
             result.isLvalueReference = statement->properties.testFlag(
                         StatementProperty::LvalueReference);
@@ -741,14 +741,14 @@ void CppRefactor::collectOverrides(
     PStatement parent = statement->parentScope.lock();
     if (!parent || parent->kind != StatementKind::Class)
         return;
-    auto normalParent = toStatement(parent);
+    auto *normalParent = static_cast<ClassStatement *>(parent.get());
 
     for (const QString &baseName : normalParent->baseClasses) {
         PStatement base = findClass(parser, parent, normalizedBaseName(baseName));
         if (!base)
             continue;
-        for (const PStatement &candidate : toStatement(base)
-                 ->children.values(statement->command)) {
+        for (const PStatement &candidate : parser->statementList().childrenStatements(base)
+                 .values(statement->command)) {
             if (sameSignature(statement, candidate))
                 collectOverrides(parser, candidate, targets, visited);
         }
@@ -757,7 +757,7 @@ void CppRefactor::collectOverrides(
     parser->statementList().forEachStatement([&](const PStatement &derived) {
         if (derived->kind != StatementKind::Class)
             return;
-        auto normalDerived = toStatement(derived);
+        auto *normalDerived = static_cast<ClassStatement *>(derived.get());
         bool inherits = false;
         for (const QString &baseName : normalDerived->baseClasses) {
             QString normalized = normalizedBaseName(baseName);

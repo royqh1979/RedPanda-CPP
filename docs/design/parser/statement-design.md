@@ -19,29 +19,41 @@ Statement 的 fullName 和 parentScope 始终保留实际词法路径。`std::__
 
 ## 2. Statement 类系与所有权
 
-采用有限的平级类系：
+AST 采用单继承叶子类系（只实例化叶子类，中间基类默认构造为 protected，统一经 `std::make_shared` 创建）：
 
 ```text
 AbstractStatement
-├── Statement
-├── NamespaceStatement
-└── InlineAliasStatement
+├── InlineAliasStatement
+└── Statement
+    ├── DeclaratorStatement
+    └── ScopeStatement
+        ├── NamespaceStatement
+        ├── ClassStatement
+        ├── EnumScopeStatement
+        ├── FunctionStatement
+        └── BodyScopeStatement
 ```
 
-AbstractStatement 保存公共身份、可见名称、实际父子关系、分类和 occurrence。普通 Statement 另存当前 definition 及 HasDefinition，definition 不重复存入 declarations，失效清空后不得用 declaration 回填。
+- `AbstractStatement` 保存公共身份、分类、occurrence（definition、declarations）、`properties`、`declSpecifierProperties`、`familyMask`（祖先 C++ 类系位掩码，uint32_t）以及补全临时字段（计划后续批次移出）。`declSpecifierProperties` 只在此层声明一次，definition 不重复存入 declarations，失效清空后不得用 declaration 回填。
+- `Statement` 保存 `typeInfo`（inline 值成员）、`value`、`args`、`normalizedArgs`、`templateParameters`、`inheritedDefaultArgumentTexts`（按模板参数下标索引的继承默认实参，类/函数模板共用）、`templateRequiresClause`、`templateKind`、`functionTemplateParameterCount` 与可空指针 `templatePattern`（`PTypeInfo`，仅偏特化/显式特化非空，非特化为 `nullptr`）。
+- `DeclaratorStatement`（无新增字段叶子）承载 `Variable`、`LocalVariable`、`Parameter`、`Typedef`、`Alias`、`NamespaceAlias`、`Enum`、`Preprocessor`、`Label`、`Keyword`、`UserCodeSnippet` 及非 AST 遗留 kind（`Unknown`/`GlobalVariable`/`Operator`/`KeywordType`），不使用函数形参 `parameters` 向量和 `children`。
+- `ScopeStatement` 唯一声明 `children` 与 `usingList`。`ClassStatement` 另存 `baseClasses`/`classKey`；`FunctionStatement`（`Function`/`Constructor`/`Destructor`/`OverloadedOperator`/`LiteralOperator` 共享叶子）另存 `parameters` 向量、`requiresClause`、`noexceptKind`/`noexceptExpression`、`trailingReturnType`、`definitionKind`；`EnumScopeStatement` 承载 `EnumType`/`EnumClassType`；`BodyScopeStatement` 承载 `Block`/`Lambda`；`NamespaceStatement` 承载 `Namespace`。
+- `InlineAliasStatement` 保存目标 `target` weak_ptr，不拥有目标，也不继承 `Statement` 的类型、参数、children、模板和基类字段。它使用独立的 `StatementKind::InlineAlias`。
+- 已删除零读写的 `friends` 和从不写入的 `lambdaCaptures` 字段。
 
-InlineAliasStatement 保存可见名称、实际目标和目标 weak_ptr，不拥有目标，也不继承普通 Statement 的类型、参数、children、模板和基类字段。它使用独立的 `StatementKind::InlineAlias`。
+类型判断与向下转换约定：
 
-不继续拆 VariableStatement、FunctionStatement 等完整类型树，不建立行为虚函数体系。调用方需要具体字段时先判断 StatementKind，再显式 dynamic_pointer_cast。
+- **不提供 downcast helper 函数**（不用 `toStatement` 等包装）。任何 `static_cast<子类*>(p.get())` 之前，控制流上必须已有类型判断支配（`kind`/`switch(kind)`、`familyMask` 位测试、或工厂刚创建的已知类型），判断与 cast 不要求相邻。转换所得裸指针只作当前作用域字段访问视图，身份比较/哈希/树链接一律用 `PStatement`/`AbstractStatement*`。
+- **`kind` 判断与 `familyMask` 位判断分工**：语法节点身份、特定 kind 行为语义（`Preprocessor`、`Constructor`/`Destructor`、`Lambda`/`Block`、`Alias`/`Typedef` 等）以及 `isTypeScopeKind`（4 kind）、`isFunction`（3 kind）、`isConstructorOrDestructorKind` 等语义 kind 子集用 `kind` 判断；1 kind 对应 1 叶子类的 `Class`/`Namespace`/`InlineAlias` 直接用 `kind ==` 判断。跨多 kind 共享一个字段层的场景（取任意结构作用域的 `children`/`usingList`、统一处理 5 种可调用参数）使用内联 `bool` 位谓词 `isScopeStatement`/`isFunctionStatement`（只返回 bool，不做 cast）。注意 `isScopeStatement` 集合（11 kind，含函数/块）与 `isTypeScopeKind` 集合（4 kind）不同，不能互相替代。cast 目标类型粒度不得超过前置判断粒度（如 `isScopeStatement` 后只能转 `ScopeStatement*`）。
+- `StatementKind` 枚举值与声明顺序冻结（Class Browser 按 `kind` 整数排序），快照测试锁定。现有 `kind` 谓词为 `isTypeScopeKind`、`isCompletionTypeKind`、`isConstructorOrDestructorKind`、`isEnumDeclarationKind`、`isAliasOrTypedefKind`。
+- `StatementModel::childrenStatements(s)` 对 `nullptr` 返回全局 map、对 `ScopeStatement` 子类返回其 `children`、对其它非 Scope 节点返回静态空 map 常量引用。
 
-StatementFactory 负责实际 C++ 类型与 StatementKind 一致，以及 parentScope、command、fullName 等公共初始化：
+StatementFactory 负责实际 C++ 叶子类型、`familyMask` 与 StatementKind 一致，以及 parentScope、command、fullName 等公共初始化：
 
-- createNamespace() 创建 NamespaceStatement；
-- 普通 class/function/variable 创建 Statement；
-- 普通源码 Alias 创建 Statement；
-- createInlineAlias() 创建 InlineAliasStatement，并保存目标 weak_ptr。
+- `create(kind, ...)` 对 `Namespace` 调 `createNamespace`、对 `InlineAlias` 调 `createInlineAlias`（target 为空），其余按 `createNormal` 内的 `switch(kind)` 分派到上述对应叶子类（公开 `createX` 返回签名保持 `shared_ptr<Statement>` 兼容，`createNamespace`/`createInlineAlias` 返回各自具体叶子指针）；
+- `createInlineAlias()` 创建 InlineAliasStatement 并保存目标 weak_ptr，`familyMask` 由 `createTyped<T>` 统一写 `T::FamilyMask`。
 
-工厂不使用默认参数，不承担失效和可见性逻辑。StatementModel 是唯一所有权中心，但不保存全局扁平 Statement 容器。根 StatementMap 和各实体的 children 保存强引用，形成唯一 owning scope tree；parentScope 继续保存弱引用以避免循环。ParsedFileInfo 使用独立 WeakStatementMap，只承担实际文件索引。StatementModel::count 是计数器，不提供全量 StatementList；确需全模型语义匹配的调用方使用 forEachStatement 递归 visitor，不物化全量列表。
+工厂不使用默认参数，不承担失效和可见性逻辑。StatementModel 是唯一所有权中心，但不保存全局扁平 Statement 容器。根 StatementMap 和各 ScopeStatement 的 children 保存强引用，形成唯一 owning scope tree；parentScope 继续保存弱引用以避免循环（真实 parentScope 均为 ScopeStatement）。ParsedFileInfo 使用独立 WeakStatementMap，只承担实际文件索引。StatementModel::count 是计数器，不提供全量 StatementList；确需全模型语义匹配的调用方使用 forEachStatement 递归 visitor，不物化全量列表。
 
 ## 3. StatementOccurrence 与失效归属
 

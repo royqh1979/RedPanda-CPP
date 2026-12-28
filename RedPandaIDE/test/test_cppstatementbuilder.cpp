@@ -1,4 +1,6 @@
 #include <QTest>
+#include <typeinfo>
+#include <type_traits>
 #include "test_cppstatementbuilder.h"
 
 void TestCppStatementBuilder::test_statement_factory_initializes_statements()
@@ -147,7 +149,7 @@ void TestCppStatementBuilder::test_statement_builder_expands_declarators_and_typ
     QCOMPARE(std::dynamic_pointer_cast<Statement>(pf)->args, "(char)");
     QCOMPARE(std::dynamic_pointer_cast<Statement>(pf)->normalizedArgs, "(char)");
 
-    PStatement parameter = findStatement(std::dynamic_pointer_cast<Statement>(f)->children, "value");
+    PStatement parameter = findStatement(std::dynamic_pointer_cast<ScopeStatement>(f)->children, "value");
     QVERIFY(parameter);
     QCOMPARE(parameter->kind, StatementKind::Parameter);
     QCOMPARE(statementType(parameter), "double");
@@ -179,7 +181,7 @@ void TestCppStatementBuilder::test_statement_builder_builds_elaborated_class_dec
     PStatement pointer = findStatement(globals, "pointer");
     QVERIFY(node && value && pointer);
     QCOMPARE(node->kind, StatementKind::Class);
-    auto nodeStatement = std::dynamic_pointer_cast<Statement>(node);
+    auto nodeStatement = std::dynamic_pointer_cast<ScopeStatement>(node);
     QVERIFY(findStatement(nodeStatement->children, "xxx"));
     PStatement next = findStatement(nodeStatement->children, "next");
     QVERIFY(next);
@@ -234,8 +236,8 @@ void TestCppStatementBuilder::test_statement_builder_cpp_named_typedef_redeclara
     QCOMPARE(u->kind, StatementKind::Class);
     QCOMPARE(e->kind, StatementKind::EnumType);
     QCOMPARE(usingNode->kind, StatementKind::Class);
-    QVERIFY(findStatement(std::dynamic_pointer_cast<Statement>(node)->children, "xxx"));
-    QVERIFY(findStatement(std::dynamic_pointer_cast<Statement>(node)->children, "next"));
+    QVERIFY(findStatement(std::dynamic_pointer_cast<ScopeStatement>(node)->children, "xxx"));
+    QVERIFY(findStatement(std::dynamic_pointer_cast<ScopeStatement>(node)->children, "next"));
 
     QCOMPARE(globals.values("Standalone").count(), 1);
     PStatement standalone = findStatement(globals, "Standalone");
@@ -432,7 +434,7 @@ void TestCppStatementBuilder::test_statement_builder_anonymous_typedef_derivatio
     PStatement enumDeclaration = enumType.declaration.lock();
     QVERIFY(unionDeclaration && enumDeclaration);
     QCOMPARE(unionDeclaration->kind, StatementKind::Class);
-    QCOMPARE(std::dynamic_pointer_cast<Statement>(unionDeclaration)->classKey, ClassKey::Union);
+    QCOMPARE(std::dynamic_pointer_cast<ClassStatement>(unionDeclaration)->classKey, ClassKey::Union);
     QCOMPARE(enumDeclaration->kind, StatementKind::EnumType);
 }
 
@@ -459,7 +461,7 @@ void TestCppStatementBuilder::test_statement_builder_names_anonymous_typedef_typ
     PStatement type = findStatement(globals, typeName);
     QVERIFY(type);
     QCOMPARE(type->kind, StatementKind::Class);
-    QVERIFY(findStatement(std::dynamic_pointer_cast<Statement>(type)->children, "xxx"));
+    QVERIFY(findStatement(std::dynamic_pointer_cast<ScopeStatement>(type)->children, "xxx"));
     CppTypeResolver resolver(model);
     QCOMPARE(resolver.resolve(std::dynamic_pointer_cast<Statement>(alias)->typeInfo).declaration.lock(),
              type);
@@ -490,10 +492,10 @@ void TestCppStatementBuilder::test_statement_builder_distinguishes_anonymous_typ
     PStatement secondType = findStatement(globals, secondTypeName);
     QVERIFY(firstType && secondType);
     QVERIFY(firstType != secondType);
-    QVERIFY(findStatement(std::dynamic_pointer_cast<Statement>(firstType)->children, "first"));
-    QVERIFY(!findStatement(std::dynamic_pointer_cast<Statement>(firstType)->children, "second"));
-    QVERIFY(findStatement(std::dynamic_pointer_cast<Statement>(secondType)->children, "second"));
-    QVERIFY(!findStatement(std::dynamic_pointer_cast<Statement>(secondType)->children, "first"));
+    QVERIFY(findStatement(std::dynamic_pointer_cast<ScopeStatement>(firstType)->children, "first"));
+    QVERIFY(!findStatement(std::dynamic_pointer_cast<ScopeStatement>(firstType)->children, "second"));
+    QVERIFY(findStatement(std::dynamic_pointer_cast<ScopeStatement>(secondType)->children, "second"));
+    QVERIFY(!findStatement(std::dynamic_pointer_cast<ScopeStatement>(secondType)->children, "first"));
     CppTypeResolver resolver(model);
     QCOMPARE(resolver.resolve(std::dynamic_pointer_cast<Statement>(firstAlias)->typeInfo).declaration.lock(),
              firstType);
@@ -521,7 +523,7 @@ void TestCppStatementBuilder::test_statement_builder_names_anonymous_variable_ty
     PStatement type = findStatement(globals, typeName);
     QVERIFY(type);
     QCOMPARE(type->kind, StatementKind::Class);
-    QVERIFY(findStatement(std::dynamic_pointer_cast<Statement>(type)->children, "xxx"));
+    QVERIFY(findStatement(std::dynamic_pointer_cast<ScopeStatement>(type)->children, "xxx"));
     CppTypeResolver resolver(model);
     QCOMPARE(resolver.resolve(std::dynamic_pointer_cast<Statement>(variable)->typeInfo).declaration.lock(),
              type);
@@ -555,8 +557,8 @@ void TestCppStatementBuilder::test_statement_builder_names_anonymous_enum_types(
     QVERIFY(aliasType && variableType);
     QCOMPARE(aliasType->kind, StatementKind::EnumType);
     QCOMPARE(variableType->kind, StatementKind::EnumType);
-    QVERIFY(findStatement(std::dynamic_pointer_cast<Statement>(aliasType)->children, "A"));
-    QVERIFY(findStatement(std::dynamic_pointer_cast<Statement>(variableType)->children, "B"));
+    QVERIFY(findStatement(std::dynamic_pointer_cast<ScopeStatement>(aliasType)->children, "A"));
+    QVERIFY(findStatement(std::dynamic_pointer_cast<ScopeStatement>(variableType)->children, "B"));
 }
 
 void TestCppStatementBuilder::test_statement_builder_preserves_function_and_access_properties()
@@ -588,7 +590,7 @@ void TestCppStatementBuilder::test_statement_builder_preserves_function_and_acce
 
     PStatement c = findStatement(model.childrenStatements(), "C");
     QVERIFY(c);
-    const auto overloads = std::dynamic_pointer_cast<Statement>(c)->children.values("overload");
+    const auto overloads = std::dynamic_pointer_cast<ScopeStatement>(c)->children.values("overload");
     QCOMPARE(overloads.count(), 2);
     PStatement constOverload;
     PStatement nonConstOverload;
@@ -608,12 +610,12 @@ void TestCppStatementBuilder::test_statement_builder_preserves_function_and_acce
     QCOMPARE(std::dynamic_pointer_cast<Statement>(nonConstOverload)->args, "()");
     QCOMPARE(std::dynamic_pointer_cast<Statement>(nonConstOverload)->normalizedArgs, "()");
 
-    PStatement noParams = findStatement(std::dynamic_pointer_cast<Statement>(c)->children, "noParams");
+    PStatement noParams = findStatement(std::dynamic_pointer_cast<ScopeStatement>(c)->children, "noParams");
     QVERIFY(noParams);
     QVERIFY(!statementHasParameters(noParams));
     QCOMPARE(std::dynamic_pointer_cast<Statement>(noParams)->args, "(void)");
 
-    PStatement qualifiers = findStatement(std::dynamic_pointer_cast<Statement>(c)->children, "qualifiers");
+    PStatement qualifiers = findStatement(std::dynamic_pointer_cast<ScopeStatement>(c)->children, "qualifiers");
     QVERIFY(qualifiers);
     QVERIFY(qualifiers->properties.testFlag(StatementProperty::Const));
     QVERIFY(qualifiers->properties.testFlag(StatementProperty::Volatile));
@@ -622,17 +624,17 @@ void TestCppStatementBuilder::test_statement_builder_preserves_function_and_acce
     QCOMPARE(std::dynamic_pointer_cast<Statement>(qualifiers)->args, "()");
     QCOMPARE(std::dynamic_pointer_cast<Statement>(qualifiers)->normalizedArgs, "() const volatile &");
     QCOMPARE(statementFunctionSuffix(qualifiers), QString(" const volatile &"));
-    PStatement rvalue = findStatement(std::dynamic_pointer_cast<Statement>(c)->children, "rvalue");
+    PStatement rvalue = findStatement(std::dynamic_pointer_cast<ScopeStatement>(c)->children, "rvalue");
     QVERIFY(rvalue);
     QVERIFY(rvalue->properties.testFlag(StatementProperty::RvalueReference));
     QVERIFY(!rvalue->properties.testFlag(StatementProperty::LvalueReference));
 
-    PStatement count = findStatement(std::dynamic_pointer_cast<Statement>(c)->children, "count");
+    PStatement count = findStatement(std::dynamic_pointer_cast<ScopeStatement>(c)->children, "count");
     QVERIFY(count && statementIsStatic(count));
-    QVERIFY(std::dynamic_pointer_cast<Statement>(count)->declSpecifierProperties.testFlag(DeclSpecifierProperty::Static));
-    QCOMPARE(findStatement(std::dynamic_pointer_cast<Statement>(c)->children, "protectedMethod")->accessibility,
+    QVERIFY(count->declSpecifierProperties.testFlag(DeclSpecifierProperty::Static));
+    QCOMPARE(findStatement(std::dynamic_pointer_cast<ScopeStatement>(c)->children, "protectedMethod")->accessibility,
              StatementAccessibility::Protected);
-    QCOMPARE(findStatement(std::dynamic_pointer_cast<Statement>(c)->children, "privateMethod")->accessibility,
+    QCOMPARE(findStatement(std::dynamic_pointer_cast<ScopeStatement>(c)->children, "privateMethod")->accessibility,
              StatementAccessibility::Private);
     PStatement external = findStatement(model.childrenStatements(), "external");
     QVERIFY(external);
@@ -672,15 +674,15 @@ void TestCppStatementBuilder::test_statement_builder_preserves_scopes_positions_
     QCOMPARE(c->definition.range.start, (SourcePosition{1, 2}));
     QVERIFY(statementHasDefinition(c));
 
-    PStatement constructor = findStatement(std::dynamic_pointer_cast<Statement>(c)->children, "C");
+    PStatement constructor = findStatement(std::dynamic_pointer_cast<ScopeStatement>(c)->children, "C");
     QVERIFY(constructor);
     QCOMPARE(constructor->kind, StatementKind::Constructor);
     QCOMPARE(constructor->accessibility, StatementAccessibility::Public);
-    PStatement parameter = findStatement(std::dynamic_pointer_cast<Statement>(constructor)->children, "value");
+    PStatement parameter = findStatement(std::dynamic_pointer_cast<ScopeStatement>(constructor)->children, "value");
     QVERIFY(parameter);
     QCOMPARE(parameter->definition.range.start.line, 3);
 
-    PStatement method = findStatement(std::dynamic_pointer_cast<Statement>(c)->children, "method");
+    PStatement method = findStatement(std::dynamic_pointer_cast<ScopeStatement>(c)->children, "method");
     QVERIFY(method);
     QCOMPARE(method->kind, StatementKind::Function);
     QCOMPARE(method->fullName, "N::C::method");
@@ -690,7 +692,7 @@ void TestCppStatementBuilder::test_statement_builder_preserves_scopes_positions_
     QVERIFY(method->declarations.isEmpty());
     QVERIFY(statementInSystemHeader(method));
 
-    PStatement count = findStatement(std::dynamic_pointer_cast<Statement>(c)->children, "count");
+    PStatement count = findStatement(std::dynamic_pointer_cast<ScopeStatement>(c)->children, "count");
     QVERIFY(count);
     QCOMPARE(count->kind, StatementKind::Variable);
     QCOMPARE(count->scope, StatementScope::ClassLocal);
@@ -698,7 +700,7 @@ void TestCppStatementBuilder::test_statement_builder_preserves_scopes_positions_
 
     std::weak_ptr<AbstractStatement> countReference = count;
     model.clear();
-    QVERIFY(std::dynamic_pointer_cast<Statement>(c)->children.isEmpty());
+    QVERIFY(std::dynamic_pointer_cast<ScopeStatement>(c)->children.isEmpty());
     count.reset();
     QVERIFY(countReference.expired());
 }
@@ -731,11 +733,11 @@ void TestCppStatementBuilder::test_statement_builder_assigns_out_of_line_special
     QVERIFY(c);
     QCOMPARE(c->kind, StatementKind::Class);
     QCOMPARE(model.childrenStatements(n).values("C").count(), 1);
-    PStatement constructor = findStatement(std::dynamic_pointer_cast<Statement>(c)->children, "C");
-    PStatement destructor = findStatement(std::dynamic_pointer_cast<Statement>(c)->children, "~C");
+    PStatement constructor = findStatement(std::dynamic_pointer_cast<ScopeStatement>(c)->children, "C");
+    PStatement destructor = findStatement(std::dynamic_pointer_cast<ScopeStatement>(c)->children, "~C");
     QVERIFY(constructor && destructor);
-    QCOMPARE(std::dynamic_pointer_cast<Statement>(c)->children.values("C").count(), 1);
-    QCOMPARE(std::dynamic_pointer_cast<Statement>(c)->children.values("~C").count(), 1);
+    QCOMPARE(std::dynamic_pointer_cast<ScopeStatement>(c)->children.values("C").count(), 1);
+    QCOMPARE(std::dynamic_pointer_cast<ScopeStatement>(c)->children.values("~C").count(), 1);
     QVERIFY(statementHasDefinition(constructor));
     QVERIFY(statementHasDefinition(destructor));
     QCOMPARE(constructor->parentScope.lock(), c);
@@ -744,7 +746,7 @@ void TestCppStatementBuilder::test_statement_builder_assigns_out_of_line_special
     QCOMPARE(destructor->fullName, "N::C::~C");
     QVERIFY(constructor->fullName != c->fullName);
     QVERIFY(destructor->fullName != c->fullName);
-    PStatement callOperator = findStatement(std::dynamic_pointer_cast<Statement>(c)->children, "operator()");
+    PStatement callOperator = findStatement(std::dynamic_pointer_cast<ScopeStatement>(c)->children, "operator()");
     QVERIFY(callOperator);
     QCOMPARE(callOperator->kind, StatementKind::OverloadedOperator);
     QVERIFY(statementHasDefinition(callOperator));
@@ -800,7 +802,7 @@ void TestCppStatementBuilder::test_statement_builder_merges_forward_class_with_d
 
     PStatement c = findStatement(model.childrenStatements(), "C");
     QVERIFY(c);
-    QCOMPARE(std::dynamic_pointer_cast<Statement>(c)->baseClasses, QStringList{"Base<U>"});
+    QCOMPARE(std::dynamic_pointer_cast<ClassStatement>(c)->baseClasses, QStringList{"Base<U>"});
     QCOMPARE(std::dynamic_pointer_cast<Statement>(c)->templateParameters.count(), 2);
     QVERIFY(std::dynamic_pointer_cast<Statement>(c)->templateParameters[1].defaultArgumentText.isEmpty());
     QCOMPARE(std::dynamic_pointer_cast<Statement>(c)->inheritedDefaultArgumentTexts[1], "T");
@@ -901,7 +903,7 @@ void TestCppStatementBuilder::test_statement_builder_registers_nested_body_scope
     QVERIFY(n);
     PStatement c = findStatement(model.childrenStatements(n), "C");
     QVERIFY(c);
-    PStatement method = findStatement(std::dynamic_pointer_cast<Statement>(c)->children, "method");
+    PStatement method = findStatement(std::dynamic_pointer_cast<ScopeStatement>(c)->children, "method");
     QVERIFY(method);
     QCOMPARE(fileInfo.statements().value("N::C::method").lock(), method);
     QCOMPARE(fileInfo.findScopeAt(namespaceDeclaration.bodyRange.start), n);
@@ -1071,7 +1073,7 @@ void TestCppStatementBuilder::test_function_scopes_auto_loops_catch_and_using()
         return evaluator.evaluate(expression, scope);
     };
     auto findBlock = [&](const PStatement &function, int line) {
-        const auto blocks = std::dynamic_pointer_cast<Statement>(function)->children.values("block");
+        const auto blocks = std::dynamic_pointer_cast<ScopeStatement>(function)->children.values("block");
         for (const std::weak_ptr<AbstractStatement> &weakBlock : blocks) {
             PStatement block = weakBlock.lock();
             if (block && statementDeclarationForNavigation(block, QString()).range.start.line == line)
@@ -1082,16 +1084,16 @@ void TestCppStatementBuilder::test_function_scopes_auto_loops_catch_and_using()
 
     PStatement iterate = findStatement(model.childrenStatements(), "iterate");
     QVERIFY(iterate);
-    PStatement it = findStatement(std::dynamic_pointer_cast<Statement>(iterate)->children, "it");
+    PStatement it = findStatement(std::dynamic_pointer_cast<ScopeStatement>(iterate)->children, "it");
     QVERIFY(it);
     QCOMPARE(statementType(it), "std::iterator<std::string>");
-    QCOMPARE(statementType(findStatement(std::dynamic_pointer_cast<Statement>(iterate)->children, "ratio")), "double");
-    QCOMPARE(statementType(findStatement(std::dynamic_pointer_cast<Statement>(iterate)->children, "flag")), "bool");
-    QCOMPARE(statementType(findStatement(std::dynamic_pointer_cast<Statement>(iterate)->children, "bits")), "int");
-    QCOMPARE(statementType(findStatement(std::dynamic_pointer_cast<Statement>(iterate)->children, "conditional")), "double");
-    QCOMPARE(statementType(findStatement(std::dynamic_pointer_cast<Statement>(iterate)->children, "conditionalReverse")), "double");
-    QCOMPARE(statementType(findStatement(std::dynamic_pointer_cast<Statement>(iterate)->children, "floating")), "float");
-    QCOMPARE(statementType(findStatement(std::dynamic_pointer_cast<Statement>(iterate)->children, "unsignedValue")), "unsigned int");
+    QCOMPARE(statementType(findStatement(std::dynamic_pointer_cast<ScopeStatement>(iterate)->children, "ratio")), "double");
+    QCOMPARE(statementType(findStatement(std::dynamic_pointer_cast<ScopeStatement>(iterate)->children, "flag")), "bool");
+    QCOMPARE(statementType(findStatement(std::dynamic_pointer_cast<ScopeStatement>(iterate)->children, "bits")), "int");
+    QCOMPARE(statementType(findStatement(std::dynamic_pointer_cast<ScopeStatement>(iterate)->children, "conditional")), "double");
+    QCOMPARE(statementType(findStatement(std::dynamic_pointer_cast<ScopeStatement>(iterate)->children, "conditionalReverse")), "double");
+    QCOMPARE(statementType(findStatement(std::dynamic_pointer_cast<ScopeStatement>(iterate)->children, "floating")), "float");
+    QCOMPARE(statementType(findStatement(std::dynamic_pointer_cast<ScopeStatement>(iterate)->children, "unsignedValue")), "unsigned int");
 
     PStatement whileBlock = findBlock(iterate, 21);
     QVERIFY(whileBlock);
@@ -1101,7 +1103,7 @@ void TestCppStatementBuilder::test_function_scopes_auto_loops_catch_and_using()
 
     PStatement rangeFor = findBlock(iterate, 24);
     QVERIFY(rangeFor);
-    PStatement x = findStatement(std::dynamic_pointer_cast<Statement>(rangeFor)->children, "x");
+    PStatement x = findStatement(std::dynamic_pointer_cast<ScopeStatement>(rangeFor)->children, "x");
     QVERIFY(x);
     QCOMPARE(statementType(x), "std::string");
     QCOMPARE(x->scope, StatementScope::Local);
@@ -1111,7 +1113,7 @@ void TestCppStatementBuilder::test_function_scopes_auto_loops_catch_and_using()
 
     PStatement classicFor = findBlock(iterate, 27);
     QVERIFY(classicFor);
-    PStatement i = findStatement(std::dynamic_pointer_cast<Statement>(classicFor)->children, "i");
+    PStatement i = findStatement(std::dynamic_pointer_cast<ScopeStatement>(classicFor)->children, "i");
     QVERIFY(i);
     QCOMPARE(statementType(i), "std::iterator<std::string>");
     QCOMPARE(evaluate("i->size()", classicFor).type.toString(), "unsigned long");
@@ -1119,7 +1121,7 @@ void TestCppStatementBuilder::test_function_scopes_auto_loops_catch_and_using()
 
     PStatement catchBlock = findBlock(iterate, 36);
     QVERIFY(catchBlock);
-    PStatement error = findStatement(std::dynamic_pointer_cast<Statement>(catchBlock)->children, "error");
+    PStatement error = findStatement(std::dynamic_pointer_cast<ScopeStatement>(catchBlock)->children, "error");
     QVERIFY(error);
     QCOMPARE(statementType(error), "const std::exception &");
     QCOMPARE(evaluate("error.what()", catchBlock).type.toString(), "const char *");
@@ -1128,8 +1130,8 @@ void TestCppStatementBuilder::test_function_scopes_auto_loops_catch_and_using()
 
     PStatement localUsing = findStatement(model.childrenStatements(), "localUsing");
     QVERIFY(localUsing);
-    QCOMPARE(statementType(findStatement(std::dynamic_pointer_cast<Statement>(localUsing)->children, "text")), "std::string");
-    QCOMPARE(statementType(findStatement(std::dynamic_pointer_cast<Statement>(localUsing)->children, "text2")), "std::string");
+    QCOMPARE(statementType(findStatement(std::dynamic_pointer_cast<ScopeStatement>(localUsing)->children, "text")), "std::string");
+    QCOMPARE(statementType(findStatement(std::dynamic_pointer_cast<ScopeStatement>(localUsing)->children, "text2")), "std::string");
 }
 
 
@@ -1161,7 +1163,7 @@ void TestCppStatementBuilder::test_auto_inference_nested_templates_and_multiple_
     PStatement lambda = std::dynamic_pointer_cast<Statement>(callback)->typeInfo.declaration.lock();
     QVERIFY(lambda);
     QCOMPARE(lambda->kind, StatementKind::Lambda);
-    PStatement call = findStatement(std::dynamic_pointer_cast<Statement>(lambda)->children,
+    PStatement call = findStatement(std::dynamic_pointer_cast<ScopeStatement>(lambda)->children,
                                    "operator()");
     QVERIFY(call);
     QCOMPARE(statementType(call), "int");
@@ -1189,19 +1191,19 @@ void TestCppStatementBuilder::test_lambda_inference_preserves_source_position()
     QCOMPARE(lambda->kind, StatementKind::Lambda);
     QCOMPARE(lambda->definition.fileName, "/tmp/main.cpp");
     QCOMPARE(lambda->definition.range.start, (SourcePosition{0, 16}));
-    PStatement call = findStatement(std::dynamic_pointer_cast<Statement>(lambda)->children, "operator()");
+    PStatement call = findStatement(std::dynamic_pointer_cast<ScopeStatement>(lambda)->children, "operator()");
     QVERIFY(call);
     QCOMPARE(statementType(call), "double");
     QVERIFY(call->properties.testFlag(StatementProperty::Const));
-    QCOMPARE(std::dynamic_pointer_cast<Statement>(call)->normalizedArgs, "(int) const");
-    PStatement value = findStatement(std::dynamic_pointer_cast<Statement>(call)->children, "value");
+    QCOMPARE(std::dynamic_pointer_cast<ScopeStatement>(call)->normalizedArgs, "(int) const");
+    PStatement value = findStatement(std::dynamic_pointer_cast<ScopeStatement>(call)->children, "value");
     QVERIFY(value);
     QCOMPARE(statementType(value), "int");
     PStatement mutableCallback = findStatement(model.childrenStatements(), "mutableCallback");
     QVERIFY(mutableCallback);
     PStatement mutableLambda = std::dynamic_pointer_cast<Statement>(mutableCallback)->typeInfo.declaration.lock();
     QVERIFY(mutableLambda);
-    PStatement mutableCall = findStatement(std::dynamic_pointer_cast<Statement>(mutableLambda)->children, "operator()");
+    PStatement mutableCall = findStatement(std::dynamic_pointer_cast<ScopeStatement>(mutableLambda)->children, "operator()");
     QVERIFY(mutableCall);
     QVERIFY(!mutableCall->properties.testFlag(StatementProperty::Const));
     QCOMPARE(std::dynamic_pointer_cast<Statement>(mutableCall)->normalizedArgs, "(int)");
@@ -1242,15 +1244,15 @@ void TestCppStatementBuilder::test_lambda_scope_registration_precedes_body()
 
     PStatement run = findStatement(model.childrenStatements(), "run");
     QVERIFY(run);
-    PStatement callback = findStatement(std::dynamic_pointer_cast<Statement>(run)->children,
+    PStatement callback = findStatement(std::dynamic_pointer_cast<ScopeStatement>(run)->children,
                                         "callback");
     QVERIFY(callback);
     PStatement lambda = std::dynamic_pointer_cast<Statement>(callback)->typeInfo.declaration.lock();
     QVERIFY(lambda);
-    PStatement call = findStatement(std::dynamic_pointer_cast<Statement>(lambda)->children,
+    PStatement call = findStatement(std::dynamic_pointer_cast<ScopeStatement>(lambda)->children,
                                     "operator()");
     QVERIFY(call);
-    PStatement after = findStatement(std::dynamic_pointer_cast<Statement>(call)->children,
+    PStatement after = findStatement(std::dynamic_pointer_cast<ScopeStatement>(call)->children,
                                      "after");
     QVERIFY(after);
     QCOMPARE(fileInfo.findScopeAt(after->definition.range.start), call);
@@ -1284,7 +1286,7 @@ void TestCppStatementBuilder::test_normalized_template_function_signatures()
     int mergedCount = 0;
     for (const std::weak_ptr<AbstractStatement> &weak : overloads) {
         PStatement statement = weak.lock();
-        if (statement && std::dynamic_pointer_cast<Statement>(statement)->parameters.count() == 2) {
+        if (statement && std::dynamic_pointer_cast<FunctionStatement>(statement)->parameters.count() == 2) {
             merged = statement;
             ++mergedCount;
         }
@@ -1542,7 +1544,7 @@ void TestCppStatementBuilder::test_unscoped_enumerators_have_outer_and_enum_scop
     QVERIFY(!resolver.findStatement("value"));
 }
 
-void TestCppStatementBuilder::test_statement_kind_cast_and_predicates()
+void TestCppStatementBuilder::test_statement_kind_and_family_contract()
 {
     const QList<StatementKind> allKinds = {
         StatementKind::Preprocessor, StatementKind::Unknown, StatementKind::Namespace,
@@ -1557,9 +1559,17 @@ void TestCppStatementBuilder::test_statement_kind_cast_and_predicates()
     };
     QCOMPARE(allKinds.size(), 27);
     QSet<int> uniqueValues;
-    for (StatementKind k : allKinds)
-        uniqueValues.insert(int(k));
+    for (int i = 0; i < allKinds.size(); ++i) {
+        uniqueValues.insert(int(allKinds[i]));
+        QCOMPARE(int(allKinds[i]), i); // integer snapshot: exact values and declaration order frozen
+    }
     QCOMPARE(uniqueValues.size(), allKinds.size());
+    QCOMPARE(int(StatementKind::Preprocessor), 0);
+    QCOMPARE(int(StatementKind::Class), 4);
+    QCOMPARE(int(StatementKind::Function), 10);
+    QCOMPARE(int(StatementKind::Variable), 13);
+    QCOMPARE(int(StatementKind::Parameter), 18);
+    QCOMPARE(int(StatementKind::InlineAlias), 26);
 
     const QSet<int> scopeSet = {int(StatementKind::Class), int(StatementKind::Namespace),
                                 int(StatementKind::EnumType), int(StatementKind::EnumClassType)};
@@ -1570,6 +1580,81 @@ void TestCppStatementBuilder::test_statement_kind_cast_and_predicates()
     const QSet<int> enumDeclSet = {int(StatementKind::EnumType), int(StatementKind::EnumClassType)};
     const QSet<int> aliasTypedefSet = {int(StatementKind::Alias), int(StatementKind::Typedef)};
 
+    // family bits: pairwise distinct single bits, FamilyMask matches parent mask | self bit
+    const QList<quint32> bits = {
+        AbstractStatement::FamilyBit, InlineAliasStatement::FamilyBit, Statement::FamilyBit,
+        DeclaratorStatement::FamilyBit, ScopeStatement::FamilyBit, NamespaceStatement::FamilyBit,
+        ClassStatement::FamilyBit, EnumScopeStatement::FamilyBit, FunctionStatement::FamilyBit,
+        BodyScopeStatement::FamilyBit
+    };
+    QSet<quint32> uniqueBits;
+    for (quint32 bit : bits) {
+        QVERIFY(bit != 0);
+        QVERIFY((bit & (bit - 1)) == 0);
+        QVERIFY(!uniqueBits.contains(bit));
+        uniqueBits.insert(bit);
+    }
+    QCOMPARE(InlineAliasStatement::FamilyMask, AbstractStatement::FamilyMask | CM_InlineAlias);
+    QCOMPARE(Statement::FamilyMask, AbstractStatement::FamilyMask | CM_Statement);
+    QCOMPARE(DeclaratorStatement::FamilyMask, Statement::FamilyMask | CM_Declarator);
+    QCOMPARE(ScopeStatement::FamilyMask, Statement::FamilyMask | CM_Scope);
+    QCOMPARE(NamespaceStatement::FamilyMask, ScopeStatement::FamilyMask | CM_Namespace);
+    QCOMPARE(ClassStatement::FamilyMask, ScopeStatement::FamilyMask | CM_Class);
+    QCOMPARE(EnumScopeStatement::FamilyMask, ScopeStatement::FamilyMask | CM_EnumScope);
+    QCOMPARE(FunctionStatement::FamilyMask, ScopeStatement::FamilyMask | CM_Function);
+    QCOMPARE(BodyScopeStatement::FamilyMask, ScopeStatement::FamilyMask | CM_BodyScope);
+
+    QCOMPARE(sizeof(AbstractStatement), size_t(136));
+    QCOMPARE(sizeof(InlineAliasStatement), size_t(152));
+    QCOMPARE(sizeof(Statement), size_t(280));
+    QCOMPARE(sizeof(DeclaratorStatement), size_t(280));
+    QCOMPARE(sizeof(ScopeStatement), size_t(296));
+    QCOMPARE(sizeof(NamespaceStatement), size_t(296));
+    QCOMPARE(sizeof(ClassStatement), size_t(312));
+    QCOMPARE(sizeof(EnumScopeStatement), size_t(296));
+    QCOMPARE(sizeof(FunctionStatement), size_t(336));
+    QCOMPARE(sizeof(BodyScopeStatement), size_t(296));
+
+    QSet<int> scopeFamilyKinds = {int(StatementKind::Namespace), int(StatementKind::Class),
+        int(StatementKind::EnumType), int(StatementKind::EnumClassType), int(StatementKind::Function),
+        int(StatementKind::Constructor), int(StatementKind::Destructor),
+        int(StatementKind::OverloadedOperator), int(StatementKind::LiteralOperator),
+        int(StatementKind::Block), int(StatementKind::Lambda)};
+    QSet<int> functionFamilyKinds = {int(StatementKind::Function), int(StatementKind::Constructor),
+        int(StatementKind::Destructor), int(StatementKind::OverloadedOperator),
+        int(StatementKind::LiteralOperator)};
+
+    auto checkRttiFamily = [](auto tagPtr, const PStatement &s) {
+        using T = std::remove_pointer_t<decltype(tagPtr)>;
+        bool bitSet = (s->familyMask & T::FamilyBit) != 0;
+        auto dyn = std::dynamic_pointer_cast<T>(s);
+        QCOMPARE(bitSet, dyn != nullptr);
+        if (bitSet) {
+            T *raw = static_cast<T *>(s.get());
+            QCOMPARE(raw, dyn.get());
+            QVERIFY(static_cast<AbstractStatement *>(raw) == s.get());
+        }
+    };
+
+    StatementModel model;
+    auto expectedLeafType = [](StatementKind k) -> const std::type_info * {
+        switch (k) {
+        case StatementKind::Namespace: return &typeid(NamespaceStatement);
+        case StatementKind::InlineAlias: return &typeid(InlineAliasStatement);
+        case StatementKind::Class: return &typeid(ClassStatement);
+        case StatementKind::EnumType:
+        case StatementKind::EnumClassType: return &typeid(EnumScopeStatement);
+        case StatementKind::Function:
+        case StatementKind::Constructor:
+        case StatementKind::Destructor:
+        case StatementKind::OverloadedOperator:
+        case StatementKind::LiteralOperator: return &typeid(FunctionStatement);
+        case StatementKind::Block:
+        case StatementKind::Lambda: return &typeid(BodyScopeStatement);
+        default: return &typeid(DeclaratorStatement);
+        }
+    };
+
     for (StatementKind k : allKinds) {
         QCOMPARE(isTypeScopeKind(k), scopeSet.contains(int(k)));
         QCOMPARE(isCompletionTypeKind(k), completionSet.contains(int(k)));
@@ -1577,28 +1662,129 @@ void TestCppStatementBuilder::test_statement_kind_cast_and_predicates()
         QCOMPARE(isEnumDeclarationKind(k), enumDeclSet.contains(int(k)));
         QCOMPARE(isAliasOrTypedefKind(k), aliasTypedefSet.contains(int(k)));
 
-        if (k == StatementKind::InlineAlias)
-            continue; // InlineAlias instances are built via createInlineAlias
         const PStatement s = StatementFactory::create(k, PStatement(), QStringLiteral("sym"), QStringLiteral("ns::sym"));
         QVERIFY(s);
-        QCOMPARE(toStatement(s) != nullptr, std::dynamic_pointer_cast<Statement>(s) != nullptr);
-        QCOMPARE(toNamespaceStatement(s) != nullptr, std::dynamic_pointer_cast<NamespaceStatement>(s) != nullptr);
-        QCOMPARE(toInlineAliasStatement(s) != nullptr, false);
-        if (k == StatementKind::Namespace)
-            QCOMPARE(toNamespaceStatement(s)->command, QStringLiteral("sym"));
-        else
-            QVERIFY(toStatement(s) != nullptr);
+        QCOMPARE(s->kind, k);
+        QVERIFY(typeid(*s) == *expectedLeafType(k));
+        const bool isNs = k == StatementKind::Namespace;
+        const bool isInline = k == StatementKind::InlineAlias;
+        QCOMPARE((s->familyMask & CM_Statement) != 0, !isInline);
+
+        checkRttiFamily(static_cast<AbstractStatement *>(nullptr), s);
+        checkRttiFamily(static_cast<InlineAliasStatement *>(nullptr), s);
+        checkRttiFamily(static_cast<Statement *>(nullptr), s);
+        checkRttiFamily(static_cast<DeclaratorStatement *>(nullptr), s);
+        checkRttiFamily(static_cast<ScopeStatement *>(nullptr), s);
+        checkRttiFamily(static_cast<NamespaceStatement *>(nullptr), s);
+        checkRttiFamily(static_cast<ClassStatement *>(nullptr), s);
+        checkRttiFamily(static_cast<EnumScopeStatement *>(nullptr), s);
+        checkRttiFamily(static_cast<FunctionStatement *>(nullptr), s);
+        checkRttiFamily(static_cast<BodyScopeStatement *>(nullptr), s);
+
+        QCOMPARE(isScopeStatement(s), scopeFamilyKinds.contains(int(k)));
+        QCOMPARE(isFunctionStatement(s), functionFamilyKinds.contains(int(k)));
+        QVERIFY(isScopeStatement(s) == ((s->familyMask & CM_Scope) != 0));
+        QVERIFY(isFunctionStatement(s) == ((s->familyMask & CM_Function) != 0));
+
+        // CM_Statement bit iff C++ type inherits Statement (Namespace yes, InlineAlias no)
+        QCOMPARE((s->familyMask & CM_Statement) != 0, !isInline);
+        if (isNs) {
+            QVERIFY(!isFunctionStatement(s));
+            QVERIFY(isScopeStatement(s));
+            auto *nsRaw = static_cast<NamespaceStatement *>(s.get());
+            QCOMPARE(nsRaw->command, QStringLiteral("sym"));
+            QVERIFY(nsRaw->children.isEmpty());
+        } else if (isInline) {
+            QVERIFY(!(s->familyMask & CM_Statement));
+            QVERIFY(!(s->familyMask & CM_Scope));
+            QCOMPARE(s->command, QStringLiteral("sym"));
+        } else {
+            // exact C++ Statement subobject access after kind guard
+            auto *stRaw = static_cast<Statement *>(s.get());
+            QCOMPARE(stRaw->command, QStringLiteral("sym"));
+            QVERIFY(stRaw->templateParameters.isEmpty());
+            model.add(s);
+        }
     }
 
-    const PStatement target = StatementFactory::create(StatementKind::Function, PStatement(), QStringLiteral("t"), QStringLiteral("t"));
-    const PStatement alias = StatementFactory::createInlineAlias(PStatement(), QStringLiteral("a"), QStringLiteral("ns::a"), target);
-    QVERIFY(toInlineAliasStatement(alias) != nullptr);
-    QCOMPARE(toInlineAliasStatement(alias)->target.lock(), target);
-    QVERIFY(toStatement(alias) == nullptr);
-    QVERIFY(toNamespaceStatement(alias) == nullptr);
+    QVERIFY(!isScopeStatement(PStatement()));
+    QVERIFY(!isFunctionStatement(PStatement()));
+    QCOMPARE(model.count(), 25); // all except Namespace and InlineAlias are added via model.add
+    QCOMPARE(model.childrenStatements().size(), model.count());
 
-    const PStatement nullStmt;
-    QVERIFY(toStatement(nullStmt) == nullptr);
-    QVERIFY(toNamespaceStatement(nullStmt) == nullptr);
-    QVERIFY(toInlineAliasStatement(nullStmt) == nullptr);
+    const PStatement target = StatementFactory::create(StatementKind::Function, PStatement(), QStringLiteral("t"), QStringLiteral("t"));
+    const auto alias = StatementFactory::createInlineAlias(PStatement(), QStringLiteral("a"), QStringLiteral("ns::a"), target);
+    QVERIFY(alias);
+    QCOMPARE(alias->kind, StatementKind::InlineAlias);
+    QVERIFY(typeid(*alias) == typeid(InlineAliasStatement));
+    QCOMPARE(alias->target.lock(), target);
+    checkRttiFamily(static_cast<InlineAliasStatement *>(nullptr), alias);
+    QVERIFY(!isScopeStatement(alias));
+    QVERIFY(!isFunctionStatement(alias));
+
+    // non-Scope nodes safely return an empty const children map without dereferencing null
+    PStatement varNode = StatementFactory::createVariable(PStatement(), QStringLiteral("v"), QStringLiteral("v"));
+    PStatement labelNode = StatementFactory::createLabel(PStatement(), QStringLiteral("l"), QStringLiteral("l"));
+    QVERIFY(model.childrenStatements(varNode).isEmpty());
+    QVERIFY(model.childrenStatements(labelNode).isEmpty());
+    QVERIFY(model.childrenStatements(PStatement(alias)).isEmpty());
+    QCOMPARE(&model.childrenStatements(PStatement()), &model.childrenStatements());
+    QVERIFY(&model.childrenStatements(varNode) == &model.childrenStatements(labelNode));
+}
+
+void TestCppStatementBuilder::test_statement_builder_function_typedef_and_pointer_fields()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "typedef void FType(int a, double b);\n"
+                "typedef int (*FPtr)(char c);\n"
+                "typedef int ArrT[3];\n"
+                "int (*gVar)(long x);\n"
+                "int fn(int a, double b = 0) noexcept;\n"
+                "template<typename T> requires (sizeof(T) > 2) struct Big;\n",
+                declarations, CppVersion::Cpp20));
+    StatementModel model;
+    CppStatementBuilder builder(model, mTokenizer, {CppCompilerType::GCC, CppVersion::Cpp20});
+    StatementBuildContext context;
+    context.fileName = "/tmp/family_fields.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+
+    PStatement ftype = findStatement(model.childrenStatements(), "FType");
+    PStatement fptr = findStatement(model.childrenStatements(), "FPtr");
+    PStatement gvar = findStatement(model.childrenStatements(), "gVar");
+    PStatement fn = findStatement(model.childrenStatements(), "fn");
+    QVERIFY(ftype && fptr && gvar && fn);
+
+    // function typedef: non-Scope leaf, Statement fields populated (args/normalizedArgs/typeInfo)
+    QCOMPARE(ftype->kind, StatementKind::Typedef);
+    QCOMPARE(typeid(*ftype), typeid(DeclaratorStatement));
+    QVERIFY(!isScopeStatement(ftype));
+    QVERIFY(!isFunctionStatement(ftype));
+    auto *ftypeStmt = static_cast<Statement *>(ftype.get());
+    QVERIFY(ftypeStmt->args.startsWith('('));
+    QCOMPARE(ftypeStmt->normalizedArgs, QStringLiteral("(int,double)"));
+    QVERIFY(!ftypeStmt->typeInfo.qualifiedName.isEmpty());
+    QVERIFY(model.childrenStatements(ftype).isEmpty());
+
+    // function pointer typedef & variable keep suffix args and normalizedArgs on Statement
+    auto *fptrStmt = static_cast<Statement *>(fptr.get());
+    QCOMPARE(fptr->kind, StatementKind::Typedef);
+    QVERIFY(fptr->properties.testFlag(StatementProperty::FunctionPointer));
+    QCOMPARE(fptrStmt->normalizedArgs, QStringLiteral("(char)"));
+    QVERIFY(!fptrStmt->args.isEmpty());
+
+    auto *gvarStmt = static_cast<Statement *>(gvar.get());
+    QCOMPARE(gvar->kind, StatementKind::Variable);
+    QVERIFY(gvar->properties.testFlag(StatementProperty::FunctionPointer));
+    QCOMPARE(gvarStmt->normalizedArgs, QStringLiteral("(long)"));
+
+    // callable FunctionStatement owns parameters vector and function fields
+    QVERIFY(isFunctionStatement(fn));
+    auto *fnStmt = static_cast<FunctionStatement *>(fn.get());
+    QCOMPARE(fnStmt->parameters.size(), 2);
+    QCOMPARE(fnStmt->parameters[0].name, QStringLiteral("a"));
+    QCOMPARE(fnStmt->normalizedArgs, QStringLiteral("(int,double)"));
+    QCOMPARE(fnStmt->noexceptKind, NoexceptKind::Always);
+    QVERIFY(isScopeStatement(fn));
 }

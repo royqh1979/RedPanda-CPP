@@ -34,10 +34,11 @@ public:
     const StatementMap& childrenStatements(const PStatement& statement = PStatement()) const {
         if (!statement) {
             return mGlobalStatements;
-        } else if (statement->kind == StatementKind::Namespace) {
-            return toNamespaceStatement(statement)->children;
+        } else if (isScopeStatement(statement)) {
+            return static_cast<const ScopeStatement *>(statement.get())->children;
         } else {
-            return toStatement(statement)->children;
+            static const StatementMap emptyMap;
+            return emptyMap;
         }
     }
     const StatementMap& childrenStatements(std::weak_ptr<AbstractStatement> statement) const {

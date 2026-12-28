@@ -1981,7 +1981,7 @@ void TestCppParserStandardLibrary::test_standard_library_libcxx_invocable()
                 "std::declval<std::hash<std::string>>()(std::declval<const std::string&>())");
     QVERIFY2(call.isValid(), "hash<string>(string)");
     QVERIFY(call.invocation.statement);
-    QCOMPARE(std::dynamic_pointer_cast<Statement>(call.invocation.statement)->noexceptKind,
+    QCOMPARE(std::dynamic_pointer_cast<FunctionStatement>(call.invocation.statement)->noexceptKind,
              NoexceptKind::Always);
     QCOMPARE(resolver.evaluateNoexceptExpression(
                  "noexcept(std::declval<std::hash<std::string>>()"

@@ -255,9 +255,9 @@ void TestCppExpressionEvaluator::test_expression_evaluator_builds_range_adaptor_
 
     PStatement useTransformed = findStatement(model.childrenStatements(), "useTransformed");
     QVERIFY(useTransformed);
-    PStatement loop = findStatement(std::dynamic_pointer_cast<Statement>(useTransformed)->children, "block");
+    PStatement loop = findStatement(std::dynamic_pointer_cast<ScopeStatement>(useTransformed)->children, "block");
     QVERIFY(loop);
-    PStatement x = findStatement(std::dynamic_pointer_cast<Statement>(loop)->children, "x");
+    PStatement x = findStatement(std::dynamic_pointer_cast<ScopeStatement>(loop)->children, "x");
     QVERIFY(x);
     QCOMPARE(statementType(x), "std::string");
     CppExpressionEvaluator evaluator(model, resolver, operations);
@@ -267,16 +267,16 @@ void TestCppExpressionEvaluator::test_expression_evaluator_builds_range_adaptor_
 
     PStatement useElements = findStatement(model.childrenStatements(), "useElements");
     QVERIFY(useElements);
-    PStatement elementLoop = findStatement(std::dynamic_pointer_cast<Statement>(useElements)->children, "block");
+    PStatement elementLoop = findStatement(std::dynamic_pointer_cast<ScopeStatement>(useElements)->children, "block");
     QVERIFY(elementLoop);
-    PStatement key = findStatement(std::dynamic_pointer_cast<Statement>(elementLoop)->children, "key");
+    PStatement key = findStatement(std::dynamic_pointer_cast<ScopeStatement>(elementLoop)->children, "key");
     QVERIFY(key);
     QCOMPARE(statementType(key), "std::string");
     PStatement useLambda = findStatement(model.childrenStatements(), "useLambda");
     QVERIFY(useLambda);
-    PStatement lambdaLoop = findStatement(std::dynamic_pointer_cast<Statement>(useLambda)->children, "block");
+    PStatement lambdaLoop = findStatement(std::dynamic_pointer_cast<ScopeStatement>(useLambda)->children, "block");
     QVERIFY(lambdaLoop);
-    PStatement size = findStatement(std::dynamic_pointer_cast<Statement>(lambdaLoop)->children, "size");
+    PStatement size = findStatement(std::dynamic_pointer_cast<ScopeStatement>(lambdaLoop)->children, "size");
     QVERIFY(size);
     QCOMPARE(statementType(size), "unsigned long");
 }
@@ -354,7 +354,7 @@ void TestCppExpressionEvaluator::test_expression_evaluator_preserves_constructor
     CppExpressionEvaluator evaluator(model, resolver, operations);
     PStatement classStatement = resolver.findStatement("Foo");
     QVERIFY(classStatement);
-    PStatement constructorStatement = findStatement(std::dynamic_pointer_cast<Statement>(classStatement)->children, "Foo");
+    PStatement constructorStatement = findStatement(std::dynamic_pointer_cast<ScopeStatement>(classStatement)->children, "Foo");
     QVERIFY(constructorStatement);
     QCOMPARE(constructorStatement->kind, StatementKind::Constructor);
 
@@ -570,7 +570,7 @@ void TestCppExpressionEvaluator::test_noexcept_evaluates_selected_calls()
     CppTypeResolver resolver(model);
     PStatement nonthrowing = resolver.findStatement("nonthrowing");
     QVERIFY(nonthrowing);
-    QCOMPARE(std::dynamic_pointer_cast<Statement>(nonthrowing)->noexceptKind,
+    QCOMPARE(std::dynamic_pointer_cast<FunctionStatement>(nonthrowing)->noexceptKind,
              NoexceptKind::Always);
     auto evaluate = [&](const QString &text) {
         return resolver.evaluateNoexceptExpression("noexcept(" + text + ")");
@@ -663,7 +663,7 @@ void TestCppExpressionEvaluator::test_evaluator_internal_lookup_and_results()
                      .type.qualifiedName, "Foo");
     QCOMPARE(evaluator.createResult(resolver.findStatement("V"), &evaluation).type.qualifiedName,
              "Visible");
-    PStatement constructor = findStatement(std::dynamic_pointer_cast<Statement>(foo)->children, "Foo");
+    PStatement constructor = findStatement(std::dynamic_pointer_cast<ScopeStatement>(foo)->children, "Foo");
     QVERIFY(constructor);
     EvalResult constructed = evaluator.createResult(constructor, &evaluation);
     QCOMPARE(constructed.type.qualifiedName, "Foo");

@@ -3719,7 +3719,7 @@ void Editor::completionInsert(bool appendFunc)
                 || isConstructorOrDestructorKind(statement->kind)
                 ||
                 (statement->kind == StatementKind::Preprocessor
-                  && !toStatement(statement)->args.isEmpty())) {
+                  && !static_cast<Statement *>(statement.get())->args.isEmpty())) {
             hasParameters = statementHasParameters(statement);
             CharPos pos = nextNonSpaceChar(pEnd);
             QChar nextCh;
@@ -3740,7 +3740,7 @@ void Editor::completionInsert(bool appendFunc)
     if (statement->kind == StatementKind::UserCodeSnippet) { // it's a user code template
         // insertUserCodeIn(Statement->value);
         //first move caret to the begin of the word to be replaced
-        insertCodeSnippet(toStatement(statement)->value);
+        insertCodeSnippet(static_cast<Statement *>(statement.get())->value);
     } else {
         if (statement->kind == StatementKind::Keyword
                 && !statement->command.isEmpty()
