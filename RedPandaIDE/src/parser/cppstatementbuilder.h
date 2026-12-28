@@ -73,6 +73,12 @@ private:
                      const StatementBuildContext &context) const;
     TypeInfo deduceAutoType(TypeInfo initializerType, const DeclaratorInfo &declarator,
                             const DeclSpecifierInfo &specifiers) const;
+    EvalResult evaluateTokens(const TokenRange &expressionTokens,
+                              const PStatement &evaluationContext,
+                              CppTypeResolver::EvaluationContext &evaluation) const;
+    TypeInfo deduceStructuredBindingType(const DeclarationInfo &declaration,
+                                         const DeclaratorInfo &declarator,
+                                         const PStatement &contextScope) const;
     void buildLambdas(const QVector<std::shared_ptr<LambdaInfo>> &lambdas,
                       const StatementBuildContext &context);
     void buildChildren(const DeclarationInfo &declaration,

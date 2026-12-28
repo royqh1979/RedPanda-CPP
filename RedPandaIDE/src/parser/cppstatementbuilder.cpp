@@ -16,6 +16,7 @@
  */
 #include "cppstatementbuilder.h"
 
+#include <algorithm>
 #include <limits>
 #include <QDebug>
 #include <QElapsedTimer>
@@ -1070,29 +1071,7 @@ PStatement CppStatementBuilder::createStatement(const DeclarationInfo &declarati
             if (rangeFor && evaluationContext)
                 evaluationContext = evaluationContext->parentScope.lock();
             CppTypeResolver::EvaluationContext evaluation;
-            EvalResult evaluated;
-            if (mSessionTokens) {
-                const int sliceStart = expressionTokens.start;
-                const int sliceEnd = qMin(expressionTokens.end, mSessionTokens->size());
-                CppTokenizer::TokenList slice;
-                slice.reserve(qMax(0, sliceEnd - sliceStart));
-                for (int i = sliceStart; i < sliceEnd; ++i) {
-                    const PreprocessedToken &u = mSessionTokens->at(i);
-                    CppTokenizer::Token t;
-                    t.kind = u.kind;
-                    t.text = u.text.toString();
-                    t.position = u.position;
-                    t.fileName = u.fileName;
-                    t.matchingBracketIndex = (u.matchingBracketIndex >= sliceStart && u.matchingBracketIndex < sliceEnd)
-                            ? (u.matchingBracketIndex - sliceStart) : -1;
-                    slice.append(std::move(t));
-                }
-                evaluated = mExpressionEvaluator.evaluate(slice, {0, (int)slice.size()},
-                                                          evaluationContext, &evaluation);
-            } else {
-                evaluated = mExpressionEvaluator.evaluate(*mTokenizer, expressionTokens,
-                                                          evaluationContext, &evaluation);
-            }
+            EvalResult evaluated = evaluateTokens(expressionTokens, evaluationContext, evaluation);
             if (evaluated.isValid()) {
                 TypeInfo initializerType = evaluated.type;
                 if (rangeFor) {
@@ -1108,6 +1087,11 @@ PStatement CppStatementBuilder::createStatement(const DeclarationInfo &declarati
                                                      declaration.specifiers);
             }
         }
+    } else if (declaration.structuredBinding && kind == StatementKind::Variable) {
+        TypeInfo bindingType = deduceStructuredBindingType(declaration, declarator,
+                                                           context.parentScope);
+        if (!bindingType.qualifiedName.isEmpty())
+            normalStatement->typeInfo = bindingType;
     }
 
     bool variable = kind == StatementKind::Variable || kind == StatementKind::GlobalVariable
@@ -1490,6 +1474,112 @@ void CppStatementBuilder::buildLambdas(const QVector<std::shared_ptr<LambdaInfo>
             }
         }
     }
+}
+
+EvalResult CppStatementBuilder::evaluateTokens(
+        const TokenRange &expressionTokens, const PStatement &evaluationContext,
+        CppTypeResolver::EvaluationContext &evaluation) const
+{
+    if (!expressionTokens.isValid() || expressionTokens.start >= expressionTokens.end)
+        return {};
+    if (mSessionTokens) {
+        const int sliceStart = expressionTokens.start;
+        const int sliceEnd = qMin(expressionTokens.end, mSessionTokens->size());
+        CppTokenizer::TokenList slice;
+        slice.reserve(qMax(0, sliceEnd - sliceStart));
+        for (int i = sliceStart; i < sliceEnd; ++i) {
+            const PreprocessedToken &u = mSessionTokens->at(i);
+            CppTokenizer::Token t;
+            t.kind = u.kind;
+            t.text = u.text.toString();
+            t.position = u.position;
+            t.fileName = u.fileName;
+            t.matchingBracketIndex = (u.matchingBracketIndex >= sliceStart && u.matchingBracketIndex < sliceEnd)
+                    ? (u.matchingBracketIndex - sliceStart) : -1;
+            slice.append(std::move(t));
+        }
+        return mExpressionEvaluator.evaluate(slice, {0, (int)slice.size()},
+                                             evaluationContext, &evaluation);
+    }
+    return mExpressionEvaluator.evaluate(*mTokenizer, expressionTokens,
+                                         evaluationContext, &evaluation);
+}
+
+TypeInfo CppStatementBuilder::deduceStructuredBindingType(
+        const DeclarationInfo &declaration, const DeclaratorInfo &declarator,
+        const PStatement &contextScope) const
+{
+    CppTypeResolver::EvaluationContext evaluation;
+    const bool rangeFor = declaration.rangeExpressionTokens.isValid();
+    PStatement rangeEvalScope = contextScope;
+    if (rangeFor && rangeEvalScope)
+        rangeEvalScope = rangeEvalScope->parentScope.lock();
+    const TokenRange &tokens = rangeFor ? declaration.rangeExpressionTokens
+                                        : declarator.initializerTokens;
+    EvalResult initEval = evaluateTokens(tokens, rangeFor ? rangeEvalScope : contextScope, evaluation);
+    if (!initEval.isValid())
+        return {};
+
+    auto stripReferences = [](TypeInfo type) {
+        while (!type.derivations.isEmpty()
+               && (type.derivations.first().kind == TypeDerivationKind::LvalueReference
+                   || type.derivations.first().kind == TypeDerivationKind::RvalueReference)) {
+            type.derivations.removeFirst();
+        }
+        return type;
+    };
+
+    TypeInfo baseType = stripReferences(initEval.type);
+    if (rangeFor) {
+        if (!baseType.derivations.isEmpty()
+                && baseType.derivations.first().kind == TypeDerivationKind::Array) {
+            baseType.derivations.removeFirst();
+        } else {
+            baseType = stripReferences(mTypeOperations.rangeValue(baseType, &evaluation));
+        }
+    }
+
+    const int index = declarator.structuredBindingIndex;
+    if (index < 0 || baseType.qualifiedName.isEmpty())
+        return {};
+
+    TypeInfo elementType;
+    if (!baseType.derivations.isEmpty()
+            && baseType.derivations.first().kind == TypeDerivationKind::Array) {
+        elementType = baseType;
+        elementType.derivations.removeFirst();
+    } else {
+        elementType = mTypeOperations.tupleElement(baseType, index, &evaluation);
+        if (elementType.qualifiedName.isEmpty()) {
+            ClassInstance instance = mTypeResolver.resolveInstance(
+                        baseType, {}, contextScope, &evaluation);
+            if (!instance.declaration || instance.declaration->kind != StatementKind::Class)
+                return {};
+            QVector<PStatement> members;
+            const StatementMap &children = mModel.childrenStatements(instance.declaration);
+            for (auto it = children.constBegin(); it != children.constEnd(); ++it) {
+                const PStatement &child = it.value();
+                if (child && child->kind == StatementKind::Variable && !statementIsStatic(child))
+                    members.append(child);
+            }
+            std::sort(members.begin(), members.end(), [](const PStatement &a, const PStatement &b) {
+                if (!(a->definition.range.start == b->definition.range.start))
+                    return a->definition.range.start < b->definition.range.start;
+                return a->command < b->command;
+            });
+            if (index >= members.count())
+                return {};
+            elementType = mTypeResolver.memberType(baseType, members[index]->command, &evaluation);
+            if (elementType.qualifiedName.isEmpty())
+                return {};
+        }
+    }
+
+    elementType = stripReferences(elementType);
+    elementType.qualifiers |= declaration.specifiers.type.qualifiers;
+    for (int i = declarator.derivations.count() - 1; i >= 0; --i)
+        elementType.derivations.prepend(declarator.derivations[i]);
+    return elementType;
 }
 
 TypeInfo CppStatementBuilder::deduceAutoType(TypeInfo initializerType,

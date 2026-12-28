@@ -1591,12 +1591,20 @@ void TestCppParser::test_structured_bindings()
     QFileInfo file("resources/structured-bindings.cpp");
     QVERIFY(file.exists());
     CppParser::parseFileBlocking(mParser,file.absoluteFilePath(),"");
+    const QMap<QString, QString> expectedTypes{
+        {QStringLiteral("a"), QStringLiteral("int")},
+        {QStringLiteral("b"), QStringLiteral("short")},
+        {QStringLiteral("c"), QStringLiteral("double")},
+        {QStringLiteral("d"), QStringLiteral("int")},
+        {QStringLiteral("e"), QStringLiteral("short")},
+        {QStringLiteral("g"), QStringLiteral("double")},
+    };
     for (const QString &name : QStringList{"a", "b", "c", "d", "e", "g"}) {
         PStatement statement = mParser->findStatement(name);
         QVERIFY(statement!=nullptr);
         QCOMPARE(statement->fullName,name);
         QCOMPARE(statement->kind,StatementKind::Variable);
-        QCOMPARE(statementType(statement),"auto");
+        QCOMPARE(statementType(statement), expectedTypes.value(name));
         QCOMPARE(std::dynamic_pointer_cast<Statement>(statement)->args,"");
     }
 }
@@ -2873,4 +2881,209 @@ void TestCppParser::test_function_pointer_call_display()
     CppParser::FunctionCallDisplay normal = displayFor("normalFn(1, 2.0)");
     QCOMPARE(normal.returnType, QStringLiteral("int"));
     QCOMPARE(normal.parameters, QStringList({QStringLiteral("int a"), QStringLiteral("double b")}));
+}
+
+void TestCppParser::test_cpp17_switch_init_and_structured_binding_scope()
+{
+    const QString fileName = QStringLiteral("cpp17_sb_scope.cpp");
+    const QStringList content{
+        "struct PairS { int a; double b; };",          // 0
+        "PairS getPair();",                            // 1
+        "PairS *getPairPtr();",                        // 2
+        "int getV();",                                 // 3
+        "void testFunc() {",                           // 4
+        "  if (int iv = getV(); iv > 0) { (void)iv; }", // 5
+        "  switch (int sv = getV(); sv) {",            // 6
+        "  case 1: break;",                            // 7
+        "  }",                                         // 8
+        "  (void)sv;",                                 // 9
+        "  PairS p;",                                  // 10
+        "  auto [a0, b0] = p;",                        // 11
+        "  auto& [a1, b1] = p;",                       // 12
+        "  const auto& [a2, b2] = p;",                 // 13
+        "  auto&& [a3, b3] = getPair();",              // 14
+        "  if (auto [ix, iy] = getPair(); ix > 0) { (void)ix; }", // 15
+        "  PairS arrP[2];",                            // 16
+        "  for (auto [lk, lv] : arrP) { (void)lk; (void)lv; }",   // 17
+        "  for (auto& [rk, rv] : arrP) { (void)rk; (void)rv; }",  // 18
+        "  for (const auto& [ck, cv] : arrP) { (void)ck; (void)cv; }", // 19
+        "}"
+    };
+    PCppParser parser = std::make_shared<CppParser>();
+    parser->setOnGetFileStream([&content](const QString &, QStringList &buffer, int &) {
+        buffer = content;
+        return true;
+    }, [](const QString &) { return 1; });
+    parser->addProjectFile(fileName);
+    CppParser::parseFileBlocking(parser, fileName, "");
+
+    auto evalAt = [&](const QString &expr, int line) {
+        CppTokenizer tk;
+        tk.tokenize({expr});
+        CppTokenizer::TokenList toks = tk.tokens();
+        return parser->evalExpression(fileName, toks, parser->findScopeStatement(fileName, line));
+    };
+
+    // switch init-statement variable lives in switch scope, visible inside case body, not after switch
+    PStatement sv = parser->findStatementOf(fileName, QStringLiteral("sv"), 6);
+    QVERIFY2(sv != nullptr, "switch init variable sv missing");
+    QCOMPARE(sv->kind, StatementKind::Variable);
+    QCOMPARE(sv->scope, StatementScope::Local);
+    QCOMPARE(statementType(sv), QStringLiteral("int"));
+    QVERIFY(evalAt("sv", 7).isValid());
+    QVERIFY(!evalAt("sv", 9).isValid());
+
+    // existing if init-statement contract intact
+    QVERIFY(parser->findStatementOf(fileName, QStringLiteral("iv"), 5));
+    QVERIFY(evalAt("iv", 5).isValid());
+
+    // all cv/ref structured bindings create both binding names
+    for (int line = 11; line <= 14; ++line) {
+        QStringList names;
+        if (line == 11) names = QStringList({QStringLiteral("a0"), QStringLiteral("b0")});
+        if (line == 12) names = QStringList({QStringLiteral("a1"), QStringLiteral("b1")});
+        if (line == 13) names = QStringList({QStringLiteral("a2"), QStringLiteral("b2")});
+        if (line == 14) names = QStringList({QStringLiteral("a3"), QStringLiteral("b3")});
+        for (const QString &n : names) {
+            PStatement s = parser->findStatementOf(fileName, n, line);
+            QVERIFY2(s != nullptr, qPrintable(QStringLiteral("missing structured binding ") + n));
+            QCOMPARE(s->kind, StatementKind::Variable);
+            QCOMPARE(s->scope, StatementScope::Local);
+        }
+    }
+    QCOMPARE(statementType(parser->findStatementOf(fileName, QStringLiteral("a3"), 14)),
+             QStringLiteral("int &&"));
+    QCOMPARE(statementType(parser->findStatementOf(fileName, QStringLiteral("b3"), 14)),
+             QStringLiteral("double &&"));
+
+    // if-condition structured bindings visible inside if body
+    QVERIFY(parser->findStatementOf(fileName, QStringLiteral("ix"), 15));
+    QVERIFY(parser->findStatementOf(fileName, QStringLiteral("iy"), 15));
+    QVERIFY(evalAt("ix", 15).isValid());
+
+    // range-for structured bindings visible inside loop body and not outside
+    const QStringList loopNames = {QStringLiteral("lk"), QStringLiteral("lv"), QStringLiteral("rk"),
+                                   QStringLiteral("rv"), QStringLiteral("ck"), QStringLiteral("cv")};
+    for (int i = 0; i < loopNames.size(); ++i) {
+        const QString &n = loopNames[i];
+        const int line = 17 + (i / 2);
+        PStatement s = parser->findStatementOf(fileName, n, line);
+        QVERIFY2(s != nullptr, qPrintable(QStringLiteral("missing range-for binding ") + n));
+        QCOMPARE(s->kind, StatementKind::Variable);
+        QCOMPARE(s->scope, StatementScope::Local);
+        QVERIFY2(evalAt(n, line).isValid(), qPrintable(n + " not visible inside its loop body"));
+        QVERIFY2(!evalAt(n, 20).isValid(),
+                 qPrintable(n + " leaked outside its loop body"));
+    }
+}
+
+void TestCppParser::test_cpp17_structured_binding_types()
+{
+    const QString fileName = QStringLiteral("cpp17_sb_types.cpp");
+    const QStringList content{
+        "namespace std {",                                                             // 0
+        "template<typename T> struct vector { using value_type = T; };",               // 1
+        "template<typename T1, typename T2> struct pair { T1 first; T2 second; };",    // 2
+        "template<typename A, typename B, typename C> struct tuple { A a; B b; C c; };", // 3
+        "template<typename T, int N> struct array { T data[N]; };",                    // 4
+        "}",                                                                           // 5
+        "struct Point { int x; double y; };",                                          // 6
+        "struct Ord { double zeta; int alpha; };",                                     // 7
+        "struct WithConst { const int m; long n; };",                                  // 8
+        "template<typename T> struct TmplAgg { T item; long other; };",                // 9
+        "void testSbTypes() {",                                                        // 10
+        "  int arr[3];",                                                               // 11
+        "  auto [a0, a1] = arr;",                                                      // 12
+        "  Point p;",                                                                  // 13
+        "  auto [x, y] = p;",                                                          // 14
+        "  Ord o;",                                                                    // 15
+        "  auto [z, al] = o;",                                                         // 16
+        "  const auto [cx, cy] = p;",                                                  // 17
+        "  auto& [rx, ry] = p;",                                                       // 18
+        "  const auto& [crx, cry] = p;",                                               // 19
+        "  WithConst wc;",                                                             // 20
+        "  auto [cm, cn] = wc;",                                                       // 21
+        "  TmplAgg<short> ta;",                                                        // 22
+        "  auto [ti, tn] = ta;",                                                       // 23
+        "  std::pair<int, double> pr;",                                                // 24
+        "  auto [pk, pv] = pr;",                                                       // 25
+        "  std::tuple<int, double, char> tp;",                                         // 26
+        "  auto [t0, t1, t2] = tp;",                                                   // 27
+        "  std::array<long, 3> ar;",                                                   // 28
+        "  auto [e0, e1, e2] = ar;",                                                   // 29
+        "  Point arrP[2];",                                                            // 30
+        "  for (auto [k, v] : arrP) { (void)k; }",                                     // 31
+        "  for (auto& [rk2, rv2] : arrP) { (void)rk2; }",                              // 32
+        "  for (const auto& [ck2, cv2] : arrP) { (void)ck2; }",                        // 33
+        "  std::vector<Point> vp;",                                                    // 34
+        "  for (auto [vk, vv] : vp) { (void)vk; }",                                    // 35
+        "}"                                                                            // 36
+    };
+    PCppParser parser = std::make_shared<CppParser>();
+    parser->setOnGetFileStream([&content](const QString &, QStringList &buffer, int &) {
+        buffer = content;
+        return true;
+    }, [](const QString &) { return 1; });
+    parser->addProjectFile(fileName);
+    CppParser::parseFileBlocking(parser, fileName, "");
+
+    auto checkType = [&](int line, const QString &name, const QString &expected) {
+        PStatement s = parser->findStatementOf(fileName, name, line);
+        QVERIFY2(s != nullptr, qPrintable(QStringLiteral("missing binding ") + name));
+        QCOMPARE(statementType(s), expected);
+    };
+
+    checkType(12, QStringLiteral("a0"), QStringLiteral("int"));
+    checkType(12, QStringLiteral("a1"), QStringLiteral("int"));
+    checkType(14, QStringLiteral("x"), QStringLiteral("int"));
+    checkType(14, QStringLiteral("y"), QStringLiteral("double"));
+    // member source order (zeta before alpha), not alphabetical children order
+    checkType(16, QStringLiteral("z"), QStringLiteral("double"));
+    checkType(16, QStringLiteral("al"), QStringLiteral("int"));
+    checkType(17, QStringLiteral("cx"), QStringLiteral("const int"));
+    checkType(17, QStringLiteral("cy"), QStringLiteral("const double"));
+    checkType(18, QStringLiteral("rx"), QStringLiteral("int &"));
+    checkType(18, QStringLiteral("ry"), QStringLiteral("double &"));
+    checkType(19, QStringLiteral("crx"), QStringLiteral("const int &"));
+    checkType(19, QStringLiteral("cry"), QStringLiteral("const double &"));
+    checkType(21, QStringLiteral("cm"), QStringLiteral("const int"));
+    checkType(21, QStringLiteral("cn"), QStringLiteral("long"));
+    // template argument substitution in aggregate members
+    checkType(23, QStringLiteral("ti"), QStringLiteral("short"));
+    checkType(23, QStringLiteral("tn"), QStringLiteral("long"));
+    checkType(25, QStringLiteral("pk"), QStringLiteral("int"));
+    checkType(25, QStringLiteral("pv"), QStringLiteral("double"));
+    checkType(27, QStringLiteral("t0"), QStringLiteral("int"));
+    checkType(27, QStringLiteral("t1"), QStringLiteral("double"));
+    checkType(27, QStringLiteral("t2"), QStringLiteral("char"));
+    checkType(29, QStringLiteral("e0"), QStringLiteral("long"));
+    checkType(29, QStringLiteral("e1"), QStringLiteral("long"));
+    checkType(29, QStringLiteral("e2"), QStringLiteral("long"));
+    checkType(31, QStringLiteral("k"), QStringLiteral("int"));
+    checkType(31, QStringLiteral("v"), QStringLiteral("double"));
+    checkType(32, QStringLiteral("rk2"), QStringLiteral("int &"));
+    checkType(32, QStringLiteral("rv2"), QStringLiteral("double &"));
+    checkType(33, QStringLiteral("ck2"), QStringLiteral("const int &"));
+    checkType(33, QStringLiteral("cv2"), QStringLiteral("const double &"));
+    checkType(35, QStringLiteral("vk"), QStringLiteral("int"));
+    checkType(35, QStringLiteral("vv"), QStringLiteral("double"));
+
+    auto evalAt = [&](const QString &expr, int line) {
+        CppTokenizer tk;
+        tk.tokenize({expr});
+        CppTokenizer::TokenList toks = tk.tokens();
+        return parser->evalExpression(fileName, toks, parser->findScopeStatement(fileName, line));
+    };
+    EvalResult yEval = evalAt(QStringLiteral("y"), 14);
+    QVERIFY(yEval.isValid());
+    QCOMPARE(yEval.type.qualifiedName, QStringLiteral("double"));
+    EvalResult vEval = evalAt(QStringLiteral("vv"), 35);
+    QVERIFY(vEval.isValid());
+    QCOMPARE(vEval.type.qualifiedName, QStringLiteral("double"));
+    EvalResult rxEval = evalAt(QStringLiteral("rx"), 18);
+    QVERIFY(rxEval.isValid());
+    QCOMPARE(rxEval.type.qualifiedName, QStringLiteral("int"));
+    EvalResult cryEval = evalAt(QStringLiteral("cry"), 19);
+    QVERIFY(cryEval.isValid());
+    QCOMPARE(cryEval.type.qualifiedName, QStringLiteral("double"));
 }

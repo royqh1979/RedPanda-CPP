@@ -86,10 +86,10 @@
 | trailing return 和有限返回类型推导 | 部分支持 | 显式返回优先；复杂控制流、多返回合并不完整支持 | Lambda/Eval 测试 |
 | 函数实参及普通表达式中的嵌套 lambda | 支持 | 建立形参、局部声明、bodyRange 和导航作用域 | `test_lambda_function_argument_scope`、`test_nested_lambda_function_argument_scope` |
 | 普通 Block、声明与表达式语句 | 支持 | 不建立表达式 AST；声明和表达式按上下文区分 | `TestCppParser` |
-| if/switch/for/while/do、跳转和标签 | 部分支持 | 代表性控制流和标签已覆盖；所有声明语境组合不视为完整 | Parser/Editor 测试 |
-| range-for | 支持 | 容器、数组、引用、属性、init-statement、typedef/using | `test_cppreference_range_for_syntax` |
+| if/switch/for/while/do、跳转和标签 | 部分支持 | 代表性控制流和标签已覆盖；if/switch init-statement 变量在各自控制块内可见；其它所有声明语境组合不视为完整 | `test_cpp17_switch_init_and_structured_binding_scope`、Parser/Editor 测试 |
+| range-for | 支持 | 容器、数组、引用、属性、init-statement、typedef/using、结构化绑定循环变量及类型 | `test_cppreference_range_for_syntax`、`test_cpp17_structured_binding_types` |
 | try/catch 和函数 try block | 支持 | catch 有独立局部 Block 和异常参数 | `functions.cpp`、作用域测试 |
-| 结构化绑定声明 | 部分支持 | 声明语法和绑定名可见性已覆盖；绑定名仍主要是 auto 类型，三类完整推导未实现 | `test_cppreference_structured_binding_syntax` |
+| 结构化绑定声明 | 部分支持 | `auto`/`auto&`/`const auto&`/`auto&&`、普通/if/switch/range-for 作用域及绑定名类型推导（C 数组元素、聚合非静态直接成员按源位置及模板实参替换、`std::tuple`/`std::pair`/`std::array`）；用户自定义 tuple_size/tuple_element 协议、仅含基类成员的聚合分解未支持，回退 auto | `test_structured_bindings`、`test_cpp17_switch_init_and_structured_binding_scope`、`test_cpp17_structured_binding_types` |
 
 ## 7. 有限 C++20 语法与 range/view
 

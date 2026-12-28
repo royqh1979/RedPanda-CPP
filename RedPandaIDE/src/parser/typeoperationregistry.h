@@ -48,6 +48,8 @@ public:
                                     CppTypeResolver::EvaluationContext *evaluation = nullptr) const;
     TypeInfo pipeResult(const TypeInfo &input, const TypeInfo &adaptor,
                         CppTypeResolver::EvaluationContext *evaluation = nullptr) const;
+    TypeInfo tupleElement(const TypeInfo &tuple, int index,
+                          CppTypeResolver::EvaluationContext *evaluation = nullptr) const;
 
 private:
     friend class TestTypeOperationRegistry;
@@ -58,8 +60,6 @@ private:
                           CppTypeResolver::EvaluationContext *evaluation) const;
     TypeInfo callableResult(const TypeInfo &callable,
                             CppTypeResolver::EvaluationContext *evaluation) const;
-    TypeInfo tupleElement(const TypeInfo &tuple, int index,
-                          CppTypeResolver::EvaluationContext *evaluation) const;
     TypeInfo valueFromReference(TypeInfo type) const;
 
     const CppTypeResolver &mResolver;
