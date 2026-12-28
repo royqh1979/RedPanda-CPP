@@ -53,6 +53,8 @@ public:
     bool parseTemplatePrefix(DeclarationInfo &result);
     bool parseDeclSpecifierSeq(DeclSpecifierInfo &result, bool allowConstructor = false);
     bool parseDeclarator(DeclaratorInfo &result);
+    bool parseStructuredBinding(DeclarationInfo &result);
+    bool atStructuredBindingList() const;
     bool parseInitDeclaratorList(DeclarationInfo &result);
     bool parseFunctionSuffix(TypeDerivation &function);
     bool parseParameter(ParameterInfo &result);
@@ -70,7 +72,6 @@ private:
     bool parseTypeName(TypeInfo &result);
     bool skipTemplateArguments();
     bool isConstructorDeclaration();
-    bool parseStructuredBinding(DeclarationInfo &result);
     QString parseOperatorName();
     QString readBalancedToken(const char *opening, const char *closing, bool buildText = true);
     QString readConsumedText(const TokenCursor::Checkpoint &start);

@@ -421,7 +421,7 @@ bool CppDeclarationParser::parseSimpleDeclaration(DeclarationInfo &result)
         mCursor.restore(start);
         return false;
     }
-    if (tokenTextEquals(mCursor.currentText(), QLatin1String("[")))
+    if (atStructuredBindingList())
         return parseStructuredBinding(result);
 
     if (!parseInitDeclaratorList(result)) {
@@ -515,11 +515,29 @@ bool CppDeclarationParser::parseInitDeclaratorList(DeclarationInfo &result)
     return result.declarators.count() > initialDeclaratorCount;
 }
 
+bool CppDeclarationParser::atStructuredBindingList() const
+{
+    if (tokenTextEquals(mCursor.currentText(), QLatin1String("[")))
+        return true;
+    return (tokenTextEquals(mCursor.currentText(), QLatin1String("&"))
+            || tokenTextEquals(mCursor.currentText(), QLatin1String("&&")))
+            && mCursor.peek(1).text == QLatin1String("[");
+}
+
 bool CppDeclarationParser::parseStructuredBinding(DeclarationInfo &result)
 {
     TokenCursor::Checkpoint start = mCursor.checkpoint();
+    QVector<TypeDerivation> prefix;
+    if (mCursor.consume("&")) {
+        prefix.append(TypeDerivation::lvalueReference());
+    } else if (mCursor.consume("&&")) {
+        prefix.append(TypeDerivation::rvalueReference());
+    }
+    if (!mCursor.consume("[")) {
+        mCursor.restore(start);
+        return false;
+    }
     result.structuredBinding = true;
-    mCursor.advance();
     while (!mCursor.atEnd() && !tokenTextEquals(mCursor.currentText(), QLatin1String("]"))) {
         if (mCursor.current().kind != CppTokenizer::TokenKind::Identifier) {
             mCursor.restore(start);
@@ -528,6 +546,7 @@ bool CppDeclarationParser::parseStructuredBinding(DeclarationInfo &result)
         DeclaratorInfo declarator;
         declarator.name = internText(mCursor.currentText());
         declarator.position = mCursor.current().position;
+        declarator.derivations = prefix;
         declarator.structuredBindingIndex = result.declarators.count();
         result.declarators.append(declarator);
         mCursor.advance();

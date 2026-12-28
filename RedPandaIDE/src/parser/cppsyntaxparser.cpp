@@ -604,7 +604,8 @@ bool CppSyntaxParser::parseBlock(DeclarationInfo &result)
                 result.children.append(child);
             continue;
         }
-        if (mCursor.currentText() == QLatin1String("while") || mCursor.currentText() == QLatin1String("if")) {
+        if (mCursor.currentText() == QLatin1String("while") || mCursor.currentText() == QLatin1String("if")
+                || mCursor.currentText() == QLatin1String("switch")) {
             if (!parseControlBlock(child))
                 skipDeclaration();
             else
@@ -668,10 +669,21 @@ bool CppSyntaxParser::parseFor(DeclarationInfo &result)
 
     TokenCursor::Checkpoint declarationStart = mCursor.checkpoint();
     DeclaratorInfo loopVariable;
-    if (mDeclarationParser.parseDeclSpecifierSeq(result.specifiers)
-            && mDeclarationParser.parseDeclarator(loopVariable)
-            && mCursor.consume(":")) {
-        result.declarators.append(loopVariable);
+    bool firstLoopHeaderOk = false;
+    if (mDeclarationParser.parseDeclSpecifierSeq(result.specifiers)) {
+        if (mDeclarationParser.atStructuredBindingList()) {
+            DeclarationInfo sb;
+            if (mDeclarationParser.parseStructuredBinding(sb)) {
+                result.declarators = sb.declarators;
+                result.structuredBinding = sb.structuredBinding;
+                firstLoopHeaderOk = true;
+            }
+        } else if (mDeclarationParser.parseDeclarator(loopVariable)) {
+            result.declarators.append(loopVariable);
+            firstLoopHeaderOk = true;
+        }
+    }
+    if (firstLoopHeaderOk && mCursor.consume(":")) {
         TokenCursor::Checkpoint expressionStart = mCursor.checkpoint();
         result.rangeExpressionPosition = mCursor.current().position;
         skipUntil({")"});
@@ -694,11 +706,23 @@ bool CppSyntaxParser::parseFor(DeclarationInfo &result)
     TokenCursor::Checkpoint rangeStart = mCursor.checkpoint();
     DeclSpecifierInfo rangeSpecifiers;
     DeclaratorInfo rangeVariable;
-    if (mDeclarationParser.parseDeclSpecifierSeq(rangeSpecifiers)
-            && mDeclarationParser.parseDeclarator(rangeVariable)
-            && mCursor.consume(":")) {
-        result.specifiers = rangeSpecifiers;
-        result.declarators.append(rangeVariable);
+    bool secondLoopHeaderOk = false;
+    if (mDeclarationParser.parseDeclSpecifierSeq(rangeSpecifiers)) {
+        if (mDeclarationParser.atStructuredBindingList()) {
+            DeclarationInfo sb;
+            if (mDeclarationParser.parseStructuredBinding(sb)) {
+                result.specifiers = rangeSpecifiers;
+                result.declarators = sb.declarators;
+                result.structuredBinding = sb.structuredBinding;
+                secondLoopHeaderOk = true;
+            }
+        } else if (mDeclarationParser.parseDeclarator(rangeVariable)) {
+            result.specifiers = rangeSpecifiers;
+            result.declarators.append(rangeVariable);
+            secondLoopHeaderOk = true;
+        }
+    }
+    if (secondLoopHeaderOk && mCursor.consume(":")) {
         TokenCursor::Checkpoint expressionStart = mCursor.checkpoint();
         result.rangeExpressionPosition = mCursor.current().position;
         skipUntil({")"});

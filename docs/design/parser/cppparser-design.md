@@ -161,7 +161,7 @@ StatementModel 是 Statement 的唯一所有权中心，所有权由根 Statemen
 
 ### auto 类型推导与结构化绑定的边界
 
-expression 的类型必须首先由表达式求值独立确定，结构化绑定不参与 expression 返回类型的推导。普通 `auto x = expression` 只使用表达式结果，不需要结构化绑定规则。当前不根据 `auto [a,b] = expression` 的拆分规则继续推导各绑定名的类型；解析器仍保留声明结构，但不把 initializer 的整体类型错误赋给每个绑定名，也不为此维护 publicProperties 索引。若以后确需支持绑定名类型推导，再作为独立功能设计，不与普通 auto 推导或继承成员枚举混合。
+expression 的类型必须首先由表达式求值独立确定，结构化绑定不参与 expression 返回类型的推导。普通 `auto x = expression` 只使用表达式结果，不需要结构化绑定规则。结构化绑定（含 `auto`、`auto&`、`const auto&`、`auto&&`、range-for 和 if/switch init 形式）在声明所在 Block 创建绑定名 Variable Statement，并在 `StatementBuilder::createStatement` 中按 `structuredBindingIndex` 计算各绑定名类型：数组取元素类型；tuple-like 通过 `TypeOperationRegistry::tupleElement` 处理 `std::tuple`/`std::pair`/`std::array`；其余 class 聚合取按源位置排序的非静态直接成员，经 `mTypeResolver.memberType` 做模板实参替换。range-for 先求 range 元素对象类型（原生数组去外层 Array，容器经 `rangeValue`），再按同一三类规则取成员/元素。绑定名类型保留成员自身 cv，叠加声明的 `const` 及引用 derivation。用户自定义 `tuple_size`/`tuple_element` 协议、仅有基类成员的聚合分解尚未支持，推导失败保留 `auto`，不把整体 initializer 类型错误赋给每个绑定名，也不维护额外索引。普通 auto 函数体返回类型仍留待后续专门能力处理。
 
 ### 源码位置与范围查询
 
@@ -177,7 +177,7 @@ CppScope 保存完整 SourceRange 和父索引。查询先按起点二分找到�
 
 函数体中的局部声明和控制块参与 Statement/Scope 构建，表达式语句不建立语句 AST。CppScope 不另存作用域类型，直接从其 StatementKind 取得 namespace、class、function 或 Block 语义；StatementScope 只描述声明实体的 global/local/class-local 归属。Block 使用 DummyStatement 避免作为普通符号参与补全，但 children 和 bodyRange 正常用于查询。
 
-for 和 catch 各自拥有独立 local Block：普通 for 的初始化声明、range-for 的循环变量以及 catch 的异常参数都挂在该 Block 下，块外不可见。while、if、try 和普通嵌套 `{}` 也建立 Block，外层变量通过 parentIndex 链查找。普通 for 与 range-for 不在 Statement 层区分；临时 DeclarationInfo 以 Block、rangeExpression 和循环变量 declarator 表示 range-for，range 表达式在 for 外部上下文求值。
+for 和 catch 各自拥有独立 local Block：普通 for 的初始化声明、range-for 的循环变量以及 catch 的异常参数都挂在该 Block 下，块外不可见。while、if、switch、try 和普通嵌套 `{}` 也建立 Block（switch 的 init-statement 变量位于该 Block 内，switch 外不可见），外层变量通过 parentIndex 链查找。普通 for 与 range-for 不在 Statement 层区分；临时 DeclarationInfo 以 Block、rangeExpression 和循环变量 declarator 表示 range-for，range 表达式在 for 外部上下文求值。
 
 using 不创建作用域。using namespace/using enum 记录到当前 Statement 的 usingList（全局则记录到 ParsedFileInfo），using alias 在当前作用域创建 Alias Statement，using declaration 引入目标名称及类型。引入 class/enum/typedef/alias 时必须让 `typeInfo.declaration` 保留目标 Statement，并使用目标 fullName；不能只复制展开后的类型文本，否则会在使用处丢失目标真实的词法父作用域。名称查找沿词法父链处理这些指令，局部 using 不因函数体解析而丢失。
 

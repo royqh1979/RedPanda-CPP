@@ -102,8 +102,7 @@ ranges/views 最后处理，并在共同基础稳定后单独设计。开始前�
 
 - `operator()` 成员函数和模板类成员函数（如 `A<T>::f`）等 cppreference 已记录缺口。
 - 同一声明中的多个成员函数 declarator、trailing-return 函数指针、namespace 成员函数体内 `extern` 归属、range-for 的 `char const c` 变量形式。
-- if 条件中的结构化绑定。
-- 结构化绑定目前只创建类型为 `auto` 的变量，没有数组、公开数据成员和 tuple-like 三类推导。
+- 结构化绑定已支持 `auto`/`auto&`/`const auto&`/`auto&&`、if/switch init、range-for 及三类常用类型推导（现状与证据见 `testing/syntax-coverage.md`）；尚未支持用户自定义 `tuple_size`/`tuple_element` 协议和仅含基类成员的聚合分解。
 
 ### 模板与表达式
 
