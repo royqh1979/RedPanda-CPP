@@ -231,7 +231,7 @@ void CodeCompletionPopup::addChildren(const PStatement& scopeStatement,
     if (scopeStatement && !isStatementIncluded(scopeStatement))
         return;
     auto addChild = [&](const PStatement &childStatement) {
-        if (onlyTypes && !isTypeKind(childStatement->kind))
+        if (onlyTypes && !isCompletionTypeKind(childStatement->kind))
             return;
         if (!scopeStatement) {
             StatementOccurrence declaration = statementDeclarationForNavigation(childStatement, fileName);
@@ -298,8 +298,7 @@ void CodeCompletionPopup::addStatement(const PStatement& statement, const QStrin
 {
     if (statement->command.isEmpty() || mAddedStatements.contains(statement->command))
         return;
-    if (statement->kind == StatementKind::Constructor
-            || statement->kind == StatementKind::Destructor
+    if (isConstructorOrDestructorKind(statement->kind)
             || statement->kind == StatementKind::Label
             || statement->kind == StatementKind::Block
             || statement->kind == StatementKind::Lambda
@@ -656,7 +655,7 @@ void CodeCompletionPopup::getCompletionFor(
                 if (!codeIn->code.isEmpty() && !codeIn->prefix.isEmpty()) {
                     PStatement statement = StatementFactory::createUserCodeSnippet(
                                 PStatement(), codeIn->prefix, codeIn->prefix);
-                    std::dynamic_pointer_cast<Statement>(statement)->value = codeIn->code;
+                    toStatement(statement)->value = codeIn->code;
                     mFullCompletionStatementList.append(statement);
                 }
             }
@@ -705,8 +704,8 @@ void CodeCompletionPopup::getCompletionFor(
 
                 // add members of all usings (in current scope ) and not added before
                 const QSet<QString> *usingList = scopeStatement->kind == StatementKind::Namespace
-                        ? &std::dynamic_pointer_cast<NamespaceStatement>(scopeStatement)->usingList
-                        : &std::dynamic_pointer_cast<Statement>(scopeStatement)->usingList;
+                        ? &toNamespaceStatement(scopeStatement)->usingList
+                        : &toStatement(scopeStatement)->usingList;
                 foreach (const QString& namespaceName, *usingList) {
                     PStatementList namespaceStatementsList =
                             mParser->findNamespace(namespaceName, true);
@@ -718,7 +717,7 @@ void CodeCompletionPopup::getCompletionFor(
                 }
                 if (scopeStatement->kind == StatementKind::Lambda) {
                     StatementOccurrence declaration = statementDeclarationForNavigation(scopeStatement, fileName);
-                    foreach (const QString& phrase, std::dynamic_pointer_cast<Statement>(scopeStatement)->lambdaCaptures) {
+                    foreach (const QString& phrase, toStatement(scopeStatement)->lambdaCaptures) {
                         if (phrase=="&" || phrase == "=" || phrase =="this")
                             continue;
                         PStatement statement = mParser->findStatementOf(
@@ -727,10 +726,10 @@ void CodeCompletionPopup::getCompletionFor(
                         if (statement)
                             addStatement(statement,declaration.fileName, declaration.range.start.line);
                     }
-                    if (std::dynamic_pointer_cast<Statement>(scopeStatement)->lambdaCaptures.contains("&")
-                            || std::dynamic_pointer_cast<Statement>(scopeStatement)->lambdaCaptures.contains("=")) {
+                    if (toStatement(scopeStatement)->lambdaCaptures.contains("&")
+                            || toStatement(scopeStatement)->lambdaCaptures.contains("=")) {
                         scopeStatement = scopeStatement->parentScope.lock();
-                    } else if (std::dynamic_pointer_cast<Statement>(scopeStatement)->lambdaCaptures.contains("this")) {
+                    } else if (toStatement(scopeStatement)->lambdaCaptures.contains("this")) {
                         do {
                             scopeStatement = scopeStatement->parentScope.lock();
                         } while (scopeStatement && scopeStatement->kind!=StatementKind::Class
@@ -800,7 +799,7 @@ void CodeCompletionPopup::getCompletionFor(
 
             // find the most inner scope statement that has a name (not a block)
             PStatement scopeTypeStatement = mCurrentScope;
-            while (scopeTypeStatement && !isScopeTypeKind(scopeTypeStatement->kind)) {
+            while (scopeTypeStatement && !isTypeScopeKind(scopeTypeStatement->kind)) {
                 scopeTypeStatement = scopeTypeStatement->parentScope.lock();
             }
             if (
@@ -842,8 +841,7 @@ void CodeCompletionPopup::getCompletionFor(
                     return;
                 if (!isStatementIncluded(classTypeStatement))
                     return;
-                if (classTypeStatement->kind == StatementKind::EnumType
-                        || classTypeStatement->kind == StatementKind::EnumClassType) {
+                if (isEnumDeclarationKind(classTypeStatement->kind)) {
                     const StatementList children = mParser->membersOfStatement(classTypeStatement);
                     for (const PStatement &childStatement : children)
                         addStatement(childStatement,fileName,line);
@@ -859,8 +857,7 @@ void CodeCompletionPopup::getCompletionFor(
                                || (childStatement->kind == StatementKind::Typedef
                                 || childStatement->kind == StatementKind::Class
                                 || childStatement->kind == StatementKind::Enum
-                                || childStatement->kind == StatementKind::EnumClassType
-                                || childStatement->kind == StatementKind::EnumType
+                                || isEnumDeclarationKind(childStatement->kind)
                                    )) {
                                 addStatement(childStatement,fileName,-1);
                             }
@@ -875,8 +872,7 @@ void CodeCompletionPopup::getCompletionFor(
                                || (childStatement->kind == StatementKind::Typedef
                                 || childStatement->kind == StatementKind::Class
                                 || childStatement->kind == StatementKind::Enum
-                                || childStatement->kind == StatementKind::EnumClassType
-                                || childStatement->kind == StatementKind::EnumType
+                                || isEnumDeclarationKind(childStatement->kind)
                                    )) {
                                 addStatement(childStatement,fileName,-1);
                             }
@@ -987,12 +983,11 @@ void CodeCompletionPopup::getCompletionListForLabels(const QString &fileName, in
         });
         PStatement scopeStatement = mParser->findScopeStatement(fileName,line);
         if (scopeStatement && (scopeStatement->kind == StatementKind::Function
-                || scopeStatement->kind == StatementKind::Constructor
-                || scopeStatement->kind == StatementKind::Destructor
+                || isConstructorOrDestructorKind(scopeStatement->kind)
                 || scopeStatement->kind == StatementKind::Lambda)
                 ) {
             foreach(const PStatement &child,
-                    std::dynamic_pointer_cast<Statement>(scopeStatement)->children) {
+                    toStatement(scopeStatement)->children) {
                 if (!child)
                     continue;
                 if (child->kind == StatementKind::Label) {

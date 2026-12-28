@@ -638,19 +638,6 @@ MemberOperatorType getOperatorType(const QString &phrase, int index)
     return MemberOperatorType::Other;
 }
 
-bool isScopeTypeKind(StatementKind kind)
-{
-    switch(kind) {
-    case StatementKind::Class:
-    case StatementKind::Namespace:
-    case StatementKind::EnumType:
-    case StatementKind::EnumClassType:
-        return true;
-    default:
-        return false;
-    }
-}
-
 EvalStatement::EvalStatement(
         const QString &newBaseType,
         EvalStatementKind newKind,
@@ -776,21 +763,6 @@ bool isCppControlKeyword(const QString &word)
 //    counter--;
 //    qDebug()<<"statement deleted:"<<counter<<fullName<<kind<<extractFileName(fileName)<<line;
 //}
-
-bool isTypeKind(StatementKind kind)
-{
-    switch(kind) {
-    case StatementKind::Class:
-    case StatementKind::Namespace:
-    case StatementKind::EnumType:
-    case StatementKind::EnumClassType:
-    case StatementKind::Typedef:
-    case StatementKind::Preprocessor:
-        return true;
-    default:
-        return false;
-    }
-}
 
 bool ParsedFileInfo::isLineInActiveBranch(int line) const
 {

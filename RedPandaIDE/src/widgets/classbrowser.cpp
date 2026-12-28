@@ -29,8 +29,7 @@ static bool isAnonymousType(const PStatement &statement)
     return statement
             && statement->command.startsWith("__RED_PANDA_IDE__")
             && (statement->kind == StatementKind::Class
-                || statement->kind == StatementKind::EnumType
-                || statement->kind == StatementKind::EnumClassType);
+                || isEnumDeclarationKind(statement->kind));
 }
 
 static StatementOccurrence statementOccurrenceInFile(const PStatement &statement,
@@ -140,14 +139,14 @@ QVariant ClassBrowserModel::data(const QModelIndex &index, int role) const
             if (!(statementType(node->statement).isEmpty())) {
                 if ( (node->statement->kind == StatementKind::Variable)
                      || (node->statement->kind == StatementKind::Typedef) ) {
-                    if (std::dynamic_pointer_cast<Statement>(node->statement)->args.isEmpty())
+                    if (toStatement(node->statement)->args.isEmpty())
                         return node->statement->command + " : " + statementType(node->statement);
-                    else if (std::dynamic_pointer_cast<Statement>(node->statement)->args.startsWith("("))
+                    else if (toStatement(node->statement)->args.startsWith("("))
                         return QString("%1 : %2 (*)%3").arg(node->statement->command,
                                                             statementType(node->statement),
-                                                            std::dynamic_pointer_cast<Statement>(node->statement)->args);
+                                                            toStatement(node->statement)->args);
                     else
-                        return node->statement->command + " : " + statementType(node->statement) + std::dynamic_pointer_cast<Statement>(node->statement)->args;
+                        return node->statement->command + " : " + statementType(node->statement) + toStatement(node->statement)->args;
                 } else if (node->statement->kind == StatementKind::Function) {
                     return node->statement->command + statementDisplayArgs(node->statement) + " : " + statementType(node->statement);
                 } else if (node->statement->kind == StatementKind::OverloadedOperator) {
@@ -164,8 +163,8 @@ QVariant ClassBrowserModel::data(const QModelIndex &index, int role) const
                 }
             }
             if (node->statement->kind == StatementKind::Enum) {
-                if (!std::dynamic_pointer_cast<Statement>(node->statement)->value.isEmpty())
-                    return node->statement->command + std::dynamic_pointer_cast<Statement>(node->statement)->args + QString("(%1)").arg(std::dynamic_pointer_cast<Statement>(node->statement)->value);
+                if (!toStatement(node->statement)->value.isEmpty())
+                    return node->statement->command + toStatement(node->statement)->args + QString("(%1)").arg(toStatement(node->statement)->value);
                 else
                     return node->statement->command;
             }
@@ -277,7 +276,7 @@ QString ClassBrowserModel::generateStatementKey(const PStatement& statement) con
     QString normalizedArgs;
     if (statement->kind != StatementKind::Namespace
             && statement->kind != StatementKind::InlineAlias)
-        normalizedArgs = std::dynamic_pointer_cast<Statement>(statement)->normalizedArgs;
+        normalizedArgs = toStatement(statement)->normalizedArgs;
 
     return QString("%1+%2+%3")
                 .arg(statement->fullName, normalizedArgs)
@@ -501,7 +500,7 @@ QModelIndex ClassBrowserModel::modelIndexForStatement(const PStatement &statemen
     if (!parser)
         return QModelIndex();
     StatementOccurrence definition = statementDefinitionForNavigation(statement);
-    auto normal = std::dynamic_pointer_cast<Statement>(statement);
+    auto normal = toStatement(statement);
     if (!definition.range.start.isValid() || !normal)
         return QModelIndex();
     PStatement enumType = parser->findStatement(normal->typeInfo.qualifiedName);

@@ -7,6 +7,7 @@ class TestCppStatementBuilder : public CppParserComponentTestCase
 {
     Q_OBJECT
 private slots:
+    void test_statement_kind_cast_and_predicates();
     void test_statement_factory_initializes_statements();
     void test_scope_range_queries();
     void test_scope_queries_same_line();

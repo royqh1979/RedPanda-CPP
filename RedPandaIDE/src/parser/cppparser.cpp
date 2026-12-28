@@ -224,8 +224,8 @@ void CppParser::collectPreprocessorStatements(
         if (name.isEmpty())
             continue;
         auto statement = StatementFactory::createPreprocessor(PStatement(), name, name);
-        std::dynamic_pointer_cast<Statement>(statement)->args = args;
-        std::dynamic_pointer_cast<Statement>(statement)->value = value;
+        toStatement(statement)->args = args;
+        toStatement(statement)->value = value;
         statement->definition = StatementOccurrence{
             currentFile,
             SourceRange{token.position,
@@ -561,7 +561,7 @@ QList<PStatement> CppParser::getListOfFunctions(const QString &fileName,
         for (const PStatement &candidate : candidates) {
             PStatement target = candidate;
             if (target && target->kind == StatementKind::InlineAlias)
-                target = std::dynamic_pointer_cast<InlineAliasStatement>(target)->target.lock();
+                target = toInlineAliasStatement(target)->target.lock();
             if (!target || seen.contains(target.get()))
                 continue;
             if (target->kind != StatementKind::Function
@@ -793,17 +793,17 @@ PStatement CppParser::findAliasedStatement(const PStatement &statement) const
     if (!statement)
         return {};
     if (statement->kind == StatementKind::InlineAlias)
-        return std::dynamic_pointer_cast<InlineAliasStatement>(statement)->target.lock();
-    if (statement->kind != StatementKind::Alias && statement->kind != StatementKind::Typedef)
+        return toInlineAliasStatement(statement)->target.lock();
+    if (!isAliasOrTypedefKind(statement->kind))
         return statement;
     CppTypeResolver resolver(*mStatementList, nullptr,
                              doParsingOptions());
-    if (!std::dynamic_pointer_cast<Statement>(statement)->value.isEmpty()) {
-        PStatement target = resolver.findStatement(std::dynamic_pointer_cast<Statement>(statement)->value, statement->parentScope.lock());
+    if (!toStatement(statement)->value.isEmpty()) {
+        PStatement target = resolver.findStatement(toStatement(statement)->value, statement->parentScope.lock());
         if (target)
             return target;
     }
-    return resolver.resolve(std::dynamic_pointer_cast<Statement>(statement)->typeInfo, {}, statement->parentScope.lock()).declaration.lock();
+    return resolver.resolve(toStatement(statement)->typeInfo, {}, statement->parentScope.lock()).declaration.lock();
 }
 
 QStringList CppParser::getFunctionParameterNames(const PStatement &statement) const
@@ -811,7 +811,7 @@ QStringList CppParser::getFunctionParameterNames(const PStatement &statement) co
     QStringList result;
     if (!statement)
         return result;
-    for (const ParameterInfo &parameter : std::dynamic_pointer_cast<Statement>(statement)->parameters) {
+    for (const ParameterInfo &parameter : toStatement(statement)->parameters) {
         if (!parameter.name.isEmpty())
             result.append(parameter.name);
     }
@@ -969,7 +969,7 @@ PStatement CppParser::findTypeDef(const PStatement &statement, const QString &fi
         return {};
     PParsedFileInfo info = mPreprocessor->findFileInfo(fileName);
     CppTypeResolver resolver(*mStatementList, nullptr, doParsingOptions(), info.get());
-    return resolver.resolve(std::dynamic_pointer_cast<Statement>(statement)->typeInfo, {}, statement->parentScope.lock()).declaration.lock();
+    return resolver.resolve(toStatement(statement)->typeInfo, {}, statement->parentScope.lock()).declaration.lock();
 }
 
 bool CppParser::freeze()
@@ -1069,8 +1069,8 @@ void CppParser::internalParseHardDefines()
 {
     for (const PDefine &define : mPreprocessor->hardDefines()) {
         auto statement = StatementFactory::createPreprocessor(PStatement(), define->name, define->name);
-        std::dynamic_pointer_cast<Statement>(statement)->args = define->args;
-        std::dynamic_pointer_cast<Statement>(statement)->value = define->value;
+        toStatement(statement)->args = define->args;
+        toStatement(statement)->value = define->value;
         setStatementHasDefinition(statement, true);
         mStatementList->add(statement);
     }
@@ -1193,10 +1193,10 @@ QString CppParser::prettyPrintStatement(const PStatement &statement, const QStri
             result = "#define";
             if (!statement->command.isEmpty())
                 result += ' ' + statement->command;
-            if (!std::dynamic_pointer_cast<Statement>(statement)->args.isEmpty())
-                result += ' ' + std::dynamic_pointer_cast<Statement>(statement)->args;
-            if (!std::dynamic_pointer_cast<Statement>(statement)->value.isEmpty())
-                result += ' ' + std::dynamic_pointer_cast<Statement>(statement)->value;
+            if (!toStatement(statement)->args.isEmpty())
+                result += ' ' + toStatement(statement)->args;
+            if (!toStatement(statement)->value.isEmpty())
+                result += ' ' + toStatement(statement)->value;
         }
         break;
     case StatementKind::EnumClassType:
@@ -1209,13 +1209,13 @@ QString CppParser::prettyPrintStatement(const PStatement &statement, const QStri
         if (!statementType(statement).isEmpty())
             result = statementType(statement) + "::";
         result += statement->command;
-        if (!std::dynamic_pointer_cast<Statement>(statement)->value.isEmpty())
-            result += "(" + std::dynamic_pointer_cast<Statement>(statement)->value + ")";
+        if (!toStatement(statement)->value.isEmpty())
+            result += "(" + toStatement(statement)->value + ")";
         break;
     case StatementKind::Typedef:
         result = "typedef " + statementType(statement) + " " + statement->command;
-        if (!std::dynamic_pointer_cast<Statement>(statement)->args.isEmpty())
-            result += " " + std::dynamic_pointer_cast<Statement>(statement)->args;
+        if (!toStatement(statement)->args.isEmpty())
+            result += " " + toStatement(statement)->args;
         break;
     case StatementKind::Alias:
         result = "using " + statement->fullName + " = " + statementType(statement);
@@ -1231,18 +1231,18 @@ QString CppParser::prettyPrintStatement(const PStatement &statement, const QStri
         if (statement->scope != StatementScope::Local)
             result = getScopePrefix(statement) + ' ';
         result += statementType(statement) + ' ';
-        if (statement->kind == StatementKind::Variable && std::dynamic_pointer_cast<Statement>(statement)->args.startsWith("("))
+        if (statement->kind == StatementKind::Variable && toStatement(statement)->args.startsWith("("))
             result += "(*" + statement->fullName + ")";
         else
             result += statement->fullName;
         if (statement->kind == StatementKind::Function)
             result += statementDisplayArgs(statement);
         else
-            result += std::dynamic_pointer_cast<Statement>(statement)->args;
+            result += toStatement(statement)->args;
         if ((statement->kind == StatementKind::Variable
              || statement->kind == StatementKind::LocalVariable)
-                && !std::dynamic_pointer_cast<Statement>(statement)->value.isEmpty())
-            result += " = " + std::dynamic_pointer_cast<Statement>(statement)->value;
+                && !toStatement(statement)->value.isEmpty())
+            result += " = " + toStatement(statement)->value;
         break;
     case StatementKind::OverloadedOperator:
         if (statement->scope != StatementScope::Local)
@@ -1277,7 +1277,7 @@ QString displayStatementName(const PStatement &statement, bool stripTemplateArgu
     QStringList parts;
     for (PStatement current = statement; current; current = current->parentScope.lock()) {
         if (current->kind == StatementKind::Namespace
-                && std::dynamic_pointer_cast<NamespaceStatement>(current)
+                && toNamespaceStatement(current)
                            ->declSpecifierProperties.testFlag(DeclSpecifierProperty::Inline)) {
             continue;
         }
@@ -1295,11 +1295,11 @@ QString displayStatementName(const PStatement &statement, bool stripTemplateArgu
 
 bool directTemplateParameterAlias(const PStatement &alias)
 {
-    auto aliasStatement = std::dynamic_pointer_cast<Statement>(alias);
+    auto aliasStatement = toStatement(alias);
     if (!aliasStatement)
         return false;
     for (PStatement scope = alias->parentScope.lock(); scope; scope = scope->parentScope.lock()) {
-        auto normal = std::dynamic_pointer_cast<Statement>(scope);
+        auto normal = toStatement(scope);
         if (!normal)
             continue;
         for (const TemplateParameterInfo &parameter : normal->templateParameters) {
@@ -1331,7 +1331,7 @@ TypeInfo displayResolvedType(TypeInfo type, const PStatement &classScope)
     if (alias && preserveAliasForDisplay(alias, type)) {
         type.declaration = alias;
         type.qualifiedName = displayStatementName(alias, false);
-        auto normal = std::dynamic_pointer_cast<Statement>(alias);
+        auto normal = toStatement(alias);
         if (normal && normal->templateParameters.isEmpty())
             type.templateArguments.clear();
     } else {
@@ -1378,8 +1378,7 @@ PStatement aliasForDisplay(const TypeInfo &original, const PStatement &context,
     PStatement alias = original.aliasDeclaration.lock();
     if (!alias)
         alias = original.declaration.lock();
-    if (!alias || (alias->kind != StatementKind::Alias
-                   && alias->kind != StatementKind::Typedef)) {
+    if (!alias || (!isAliasOrTypedefKind(alias->kind))) {
         alias = resolver.findStatement(original.qualifiedName, context);
     }
     if (alias && (alias->kind == StatementKind::Alias
@@ -1429,7 +1428,7 @@ CppParser::FunctionCallDisplay CppParser::doFunctionCallDisplay(
     PStatement statement = result.invocation.statement;
     if (!statement)
         return display;
-    auto normal = std::dynamic_pointer_cast<Statement>(statement);
+    auto normal = toStatement(statement);
     if (!normal)
         return display;
     display.name = statement->command;
@@ -1462,8 +1461,7 @@ CppParser::FunctionCallDisplay CppParser::doFunctionCallDisplay(
     if (statement->properties.testFlag(StatementProperty::Variadic))
         display.parameters.append("...");
 
-    if (statement->kind == StatementKind::Constructor
-            || statement->kind == StatementKind::Destructor) {
+    if (isConstructorOrDestructorKind(statement->kind)) {
         display.returnType = statementType(statement);
         return display;
     }
@@ -1496,7 +1494,7 @@ QString CppParser::prettyPrintCall(const EvalResult &result) const
     FunctionCallDisplay display = functionCallDisplay(result);
     if (display.fullName.isEmpty())
         return {};
-    auto normal = std::dynamic_pointer_cast<Statement>(statement);
+    auto normal = toStatement(statement);
     QString arguments = '(' + display.parameters.join(", ") + ')' + display.suffix;
     QString scope = getScopePrefix(statement);
     if (!scope.isEmpty())

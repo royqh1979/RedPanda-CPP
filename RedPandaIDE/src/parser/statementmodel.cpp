@@ -42,7 +42,7 @@ QString occurrenceOwner(const StatementOccurrence &occurrence)
 
 void updateNamespaceSource(const PStatement &statement)
 {
-    auto nameSpace = std::dynamic_pointer_cast<NamespaceStatement>(statement);
+    auto nameSpace = toNamespaceStatement(statement);
     if (statement->declarations.isEmpty()) {
         statement->definition = StatementOccurrence{};
         setStatementHasDefinition(statement, false);
@@ -136,7 +136,7 @@ void StatementModel::removeDeclarations(const PStatement &statement, const QStri
         else
             ++it;
     }
-    auto normal = std::dynamic_pointer_cast<Statement>(statement);
+    auto normal = toStatement(statement);
     if (!normal)
         return;
     DeclSpecifierProperties properties;
@@ -187,9 +187,9 @@ void StatementModel::clearStatementTree(const PStatement &statement)
     }
     statement->declarations.clear();
     if (statement->kind == StatementKind::Namespace)
-        std::dynamic_pointer_cast<NamespaceStatement>(statement)->children.clear();
+        toNamespaceStatement(statement)->children.clear();
     else if (statement->kind != StatementKind::InlineAlias)
-        std::dynamic_pointer_cast<Statement>(statement)->children.clear();
+        toStatement(statement)->children.clear();
 }
 
 void StatementModel::add(const PStatement& statement)
@@ -201,9 +201,9 @@ void StatementModel::add(const PStatement& statement)
     PStatement parent = statement->parentScope.lock();
     if (parent) {
         if (parent->kind == StatementKind::Namespace)
-            addMember(std::dynamic_pointer_cast<NamespaceStatement>(parent)->children, statement);
+            addMember(toNamespaceStatement(parent)->children, statement);
         else
-            addMember(std::dynamic_pointer_cast<Statement>(parent)->children, statement);
+            addMember(toStatement(parent)->children, statement);
     } else {
         addMember(mGlobalStatements, statement);
     }
@@ -218,9 +218,9 @@ void StatementModel::deleteStatement(const PStatement& statement)
     PStatement parent = statement->parentScope.lock();
     if (parent) {
         if (parent->kind == StatementKind::Namespace)
-            removed = deleteMember(std::dynamic_pointer_cast<NamespaceStatement>(parent)->children, statement);
+            removed = deleteMember(toNamespaceStatement(parent)->children, statement);
         else
-            removed = deleteMember(std::dynamic_pointer_cast<Statement>(parent)->children, statement);
+            removed = deleteMember(toStatement(parent)->children, statement);
     } else {
         removed = deleteMember(mGlobalStatements, statement);
     }
@@ -279,7 +279,7 @@ void StatementModel::dumpStatementMap(const StatementMap &map, QTextStream &out,
         QString normalizedArgs;
         QString args;
         if (statement->kind != StatementKind::Namespace) {
-            auto normal = std::dynamic_pointer_cast<Statement>(statement);
+            auto normal = toStatement(statement);
             normalizedArgs = normal->normalizedArgs;
             args = normal->args;
         }

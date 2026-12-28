@@ -1541,3 +1541,64 @@ void TestCppStatementBuilder::test_unscoped_enumerators_have_outer_and_enum_scop
     QVERIFY(resolver.findStatement("Scoped::value"));
     QVERIFY(!resolver.findStatement("value"));
 }
+
+void TestCppStatementBuilder::test_statement_kind_cast_and_predicates()
+{
+    const QList<StatementKind> allKinds = {
+        StatementKind::Preprocessor, StatementKind::Unknown, StatementKind::Namespace,
+        StatementKind::NamespaceAlias, StatementKind::Class, StatementKind::EnumType,
+        StatementKind::EnumClassType, StatementKind::Typedef, StatementKind::Constructor,
+        StatementKind::Destructor, StatementKind::Function, StatementKind::OverloadedOperator,
+        StatementKind::LiteralOperator, StatementKind::Variable, StatementKind::GlobalVariable,
+        StatementKind::LocalVariable, StatementKind::Enum, StatementKind::Operator,
+        StatementKind::Parameter, StatementKind::Block, StatementKind::Lambda,
+        StatementKind::Label, StatementKind::UserCodeSnippet, StatementKind::Keyword,
+        StatementKind::KeywordType, StatementKind::Alias, StatementKind::InlineAlias
+    };
+    QCOMPARE(allKinds.size(), 27);
+    QSet<int> uniqueValues;
+    for (StatementKind k : allKinds)
+        uniqueValues.insert(int(k));
+    QCOMPARE(uniqueValues.size(), allKinds.size());
+
+    const QSet<int> scopeSet = {int(StatementKind::Class), int(StatementKind::Namespace),
+                                int(StatementKind::EnumType), int(StatementKind::EnumClassType)};
+    QSet<int> completionSet = scopeSet;
+    completionSet.insert(int(StatementKind::Typedef));
+    completionSet.insert(int(StatementKind::Preprocessor));
+    const QSet<int> ctorDtorSet = {int(StatementKind::Constructor), int(StatementKind::Destructor)};
+    const QSet<int> enumDeclSet = {int(StatementKind::EnumType), int(StatementKind::EnumClassType)};
+    const QSet<int> aliasTypedefSet = {int(StatementKind::Alias), int(StatementKind::Typedef)};
+
+    for (StatementKind k : allKinds) {
+        QCOMPARE(isTypeScopeKind(k), scopeSet.contains(int(k)));
+        QCOMPARE(isCompletionTypeKind(k), completionSet.contains(int(k)));
+        QCOMPARE(isConstructorOrDestructorKind(k), ctorDtorSet.contains(int(k)));
+        QCOMPARE(isEnumDeclarationKind(k), enumDeclSet.contains(int(k)));
+        QCOMPARE(isAliasOrTypedefKind(k), aliasTypedefSet.contains(int(k)));
+
+        if (k == StatementKind::InlineAlias)
+            continue; // InlineAlias instances are built via createInlineAlias
+        const PStatement s = StatementFactory::create(k, PStatement(), QStringLiteral("sym"), QStringLiteral("ns::sym"));
+        QVERIFY(s);
+        QCOMPARE(toStatement(s) != nullptr, std::dynamic_pointer_cast<Statement>(s) != nullptr);
+        QCOMPARE(toNamespaceStatement(s) != nullptr, std::dynamic_pointer_cast<NamespaceStatement>(s) != nullptr);
+        QCOMPARE(toInlineAliasStatement(s) != nullptr, false);
+        if (k == StatementKind::Namespace)
+            QCOMPARE(toNamespaceStatement(s)->command, QStringLiteral("sym"));
+        else
+            QVERIFY(toStatement(s) != nullptr);
+    }
+
+    const PStatement target = StatementFactory::create(StatementKind::Function, PStatement(), QStringLiteral("t"), QStringLiteral("t"));
+    const PStatement alias = StatementFactory::createInlineAlias(PStatement(), QStringLiteral("a"), QStringLiteral("ns::a"), target);
+    QVERIFY(toInlineAliasStatement(alias) != nullptr);
+    QCOMPARE(toInlineAliasStatement(alias)->target.lock(), target);
+    QVERIFY(toStatement(alias) == nullptr);
+    QVERIFY(toNamespaceStatement(alias) == nullptr);
+
+    const PStatement nullStmt;
+    QVERIFY(toStatement(nullStmt) == nullptr);
+    QVERIFY(toNamespaceStatement(nullStmt) == nullptr);
+    QVERIFY(toInlineAliasStatement(nullStmt) == nullptr);
+}

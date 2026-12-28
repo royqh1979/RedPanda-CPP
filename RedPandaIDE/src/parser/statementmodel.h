@@ -35,9 +35,9 @@ public:
         if (!statement) {
             return mGlobalStatements;
         } else if (statement->kind == StatementKind::Namespace) {
-            return std::dynamic_pointer_cast<NamespaceStatement>(statement)->children;
+            return toNamespaceStatement(statement)->children;
         } else {
-            return std::dynamic_pointer_cast<Statement>(statement)->children;
+            return toStatement(statement)->children;
         }
     }
     const StatementMap& childrenStatements(std::weak_ptr<AbstractStatement> statement) const {

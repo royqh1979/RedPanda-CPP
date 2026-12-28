@@ -207,7 +207,7 @@ PStatement resolveInlineAlias(const PStatement &statement)
 {
     if (!statement || statement->kind != StatementKind::InlineAlias)
         return statement;
-    return std::dynamic_pointer_cast<InlineAliasStatement>(statement)->target.lock();
+    return toInlineAliasStatement(statement)->target.lock();
 }
 
 QString className(const DeclaratorInfo &declarator, const StatementBuildContext &context)
@@ -491,12 +491,12 @@ PStatement CppStatementBuilder::doFindDeclarationToMerge(
         candidates = doFindStatements(candidate->fullName);
     }
 
-    const auto candidateNormal = std::dynamic_pointer_cast<Statement>(candidate);
+    const auto candidateNormal = toStatement(candidate);
     for (const PStatement &existing : candidates) {
         if (existing->fullName != candidate->fullName || existing->kind != candidate->kind)
             continue;
         if (candidate->kind != StatementKind::Namespace) {
-            auto existingNormal = std::dynamic_pointer_cast<Statement>(existing);
+            auto existingNormal = toStatement(existing);
             if (existingNormal->normalizedArgs != candidateNormal->normalizedArgs
                     || !sameRequiresClause(existingNormal->templateRequiresClause,
                                            candidateNormal->templateRequiresClause)
@@ -527,8 +527,8 @@ PStatement CppStatementBuilder::mergeDeclaration(const PStatement &candidate,
         existing->definition = candidate->definition;
         setStatementHasDefinition(existing, true);
     }
-    auto existingStatement = std::dynamic_pointer_cast<Statement>(existing);
-    auto candidateStatement = std::dynamic_pointer_cast<Statement>(candidate);
+    auto existingStatement = toStatement(existing);
+    auto candidateStatement = toStatement(candidate);
     if (statementHasDefinition(candidate)) {
         existingStatement->typeInfo = candidateStatement->typeInfo;
         existingStatement->parameters = candidateStatement->parameters;
@@ -792,7 +792,7 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::build(
                 && (declaration.kind == DeclarationKind::Class
                     || declaration.kind == DeclarationKind::Enum)) {
             PStatement actualType = result.isEmpty() ? PStatement() : result.first().lock();
-            auto normal = std::dynamic_pointer_cast<Statement>(statement);
+            auto normal = toStatement(statement);
             normal->typeInfo.qualifiedName = actualType
                     ? actualType->fullName : declaration.declarators.first().name;
             normal->typeInfo.declaration = actualType;
@@ -819,7 +819,7 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::build(
 
         if (i == 0 && (kind == StatementKind::Class || kind == StatementKind::Namespace))
             buildChildren(declaration, context, statement, bodyScopeIndex);
-        if (i == 0 && (kind == StatementKind::EnumType || kind == StatementKind::EnumClassType)) {
+        if (i == 0 && (isEnumDeclarationKind(kind))) {
             QHash<QString, qlonglong> enumeratorValues;
             qlonglong nextEnumeratorValue = 0;
             for (const EnumeratorInfo &enumerator : declaration.enumerators) {
@@ -841,7 +841,7 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::build(
                         context.fileName, enumerator.range, context.boundaryAncestor,
                         declaration.specifiers.properties};
                     setStatementHasDefinition(enumStatement, true);
-                    auto normal = std::dynamic_pointer_cast<Statement>(enumStatement);
+                    auto normal = toStatement(enumStatement);
                     normal->typeInfo.qualifiedName = statement->fullName;
                     normal->value = validValue ? QString::number(numericValue) : enumerator.value;
                     enumStatement->properties.setFlag(StatementProperty::InProject, context.inProject);
@@ -866,7 +866,7 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::build(
             const TypeDerivation &function = declarator.derivations.first();
             for (const ParameterInfo &parameter : function.parameters) {
                 if (!parameter.name.isEmpty()) {
-                    if (merged && std::dynamic_pointer_cast<Statement>(statement)->children.contains(parameter.name))
+                    if (merged && toStatement(statement)->children.contains(parameter.name))
                         continue;
                     PStatement parameterStatement = createParameter(parameter, context, statement);
                     mModel.add(parameterStatement);
@@ -875,7 +875,7 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::build(
                 }
             }
             if (declaration.bodyRange.isValid()) {
-                if (!std::dynamic_pointer_cast<Statement>(statement)->children.contains("__func__")) {
+                if (!toStatement(statement)->children.contains("__func__")) {
                     QString functionName = statement->command;
                     if (statement->kind == StatementKind::OverloadedOperator)
                         functionName = "operator" + functionName;
@@ -892,7 +892,7 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::build(
                     funcVariable->properties.setFlag(StatementProperty::InProject, context.inProject);
                     funcVariable->properties.setFlag(StatementProperty::InSystemHeader,
                                                      context.inSystemHeader);
-                    auto normal = std::dynamic_pointer_cast<Statement>(funcVariable);
+                    auto normal = toStatement(funcVariable);
                     normal->typeInfo.qualifiedName = "char";
                     normal->typeInfo.qualifiers = TypeQualifier::Const;
                     normal->typeInfo.derivations.append(TypeDerivation::array("[]"));
@@ -916,7 +916,7 @@ PStatement CppStatementBuilder::createStatement(const DeclarationInfo &declarati
     StatementBuilderProfileScope profileScope(statementBuilderProfile.createStatementNs);
     auto statement = StatementFactory::create(
                 kind, context.parentScope, declarator.name, fullName(declarator, context));
-    if (kind == StatementKind::Constructor || kind == StatementKind::Destructor) {
+    if (isConstructorOrDestructorKind(kind)) {
         PStatement parent = context.parentScope;
         bool validParent = parent && parent->kind == StatementKind::Class
                 && withoutTemplateArguments(parent->command) == className(declarator, context);
@@ -942,7 +942,7 @@ PStatement CppStatementBuilder::createStatement(const DeclarationInfo &declarati
                                   && context.parentScope->kind == StatementKind::Class);
 
     if (kind == StatementKind::Namespace) {
-        auto nameSpace = std::dynamic_pointer_cast<NamespaceStatement>(statement);
+        auto nameSpace = toNamespaceStatement(statement);
         nameSpace->declSpecifierProperties = declaration.specifiers.properties;
         if (declaration.bodyRange.isValid()
                 || declarator.definitionKind != DeclaratorDefinitionKind::None) {
@@ -954,7 +954,7 @@ PStatement CppStatementBuilder::createStatement(const DeclarationInfo &declarati
         return statement;
     }
 
-    auto normalStatement = std::dynamic_pointer_cast<Statement>(statement);
+    auto normalStatement = toStatement(statement);
     normalStatement->classKey = declaration.classKey;
     normalStatement->templateKind = declaration.templateKind;
     normalStatement->templateRequiresClause = declaration.templateRequiresClause;
@@ -967,7 +967,7 @@ PStatement CppStatementBuilder::createStatement(const DeclarationInfo &declarati
     if (!declarator.qualifier.isEmpty()) {
         for (PStatement scope = context.parentScope;
              scope && scope->kind != StatementKind::Namespace; scope = scope->parentScope.lock()) {
-            auto normalScope = std::dynamic_pointer_cast<Statement>(scope);
+            auto normalScope = toStatement(scope);
             if (!normalScope)
                 break;
             outerTemplateParameterCount += normalScope->templateParameters.count();
@@ -1092,15 +1092,13 @@ PStatement CppStatementBuilder::createStatement(const DeclarationInfo &declarati
                     && !declaration.specifiers.properties.testFlag(
                         DeclSpecifierProperty::Inline)));
     bool hasBodyDefinition = isFunction(declarator) || kind == StatementKind::Class
-            || kind == StatementKind::Namespace || kind == StatementKind::EnumType
-            || kind == StatementKind::EnumClassType;
+            || kind == StatementKind::Namespace || isEnumDeclarationKind(kind);
     if (hasBodyDefinition && !declaration.bodyRange.isValid()
             && declarator.definitionKind != DeclaratorDefinitionKind::Defaulted)
         declarationOnly = true;
     SourceRange occurrenceRange = declaration.range;
     if (declaration.specifiers.properties.testFlag(DeclSpecifierProperty::Typedef)
-            && (kind == StatementKind::Class || kind == StatementKind::EnumType
-                || kind == StatementKind::EnumClassType) && declaration.typeStart.isValid()) {
+            && (kind == StatementKind::Class || isEnumDeclarationKind(kind)) && declaration.typeStart.isValid()) {
         occurrenceRange.start = declaration.typeStart;
     }
     if (!declarationOnly) {
@@ -1137,7 +1135,7 @@ PStatement CppStatementBuilder::createParameter(const ParameterInfo &parameter,
         context.boundaryAncestor, {}};
     setStatementHasDefinition(statement, true);
     if (parameter.type)
-        std::dynamic_pointer_cast<Statement>(statement)->typeInfo = *parameter.type;
+        toStatement(statement)->typeInfo = *parameter.type;
     statement->properties.setFlag(StatementProperty::InProject, context.inProject);
     statement->properties.setFlag(StatementProperty::InSystemHeader, context.inSystemHeader);
     return statement;
@@ -1200,14 +1198,14 @@ void CppStatementBuilder::createInlineAliases(const PStatement &statement,
 {
     PStatement target = statement;
     if (target && target->kind == StatementKind::InlineAlias) {
-        auto alias = std::dynamic_pointer_cast<InlineAliasStatement>(target);
+        auto alias = toInlineAliasStatement(target);
         target = alias->target.lock();
         if (!target)
             return;
     }
     PStatement scope = context.parentScope;
     while (scope && scope->kind == StatementKind::Namespace) {
-        auto nameSpace = std::dynamic_pointer_cast<NamespaceStatement>(scope);
+        auto nameSpace = toNamespaceStatement(scope);
         bool transparent = scope->command.isEmpty()
                 || nameSpace->declSpecifierProperties.testFlag(DeclSpecifierProperty::Inline);
         if (!transparent)
@@ -1305,7 +1303,7 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::buildNamespace(
                                         StatementKind::Namespace);
             mModel.add(statement);
         }
-        auto nameSpace = std::dynamic_pointer_cast<NamespaceStatement>(statement);
+        auto nameSpace = toNamespaceStatement(statement);
         bool becameInline = declaration.specifiers.properties.testFlag(DeclSpecifierProperty::Inline)
                 && !nameSpace->declSpecifierProperties.testFlag(DeclSpecifierProperty::Inline);
         mModel.addNamespaceDeclaration(
@@ -1344,9 +1342,9 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::buildUsing(
             || declaration.usingKind == UsingDeclarationKind::Enum) {
         if (context.parentScope) {
             if (context.parentScope->kind == StatementKind::Namespace)
-                std::dynamic_pointer_cast<NamespaceStatement>(context.parentScope)->usingList.insert(target);
+                toNamespaceStatement(context.parentScope)->usingList.insert(target);
             else
-                std::dynamic_pointer_cast<Statement>(context.parentScope)->usingList.insert(target);
+                toStatement(context.parentScope)->usingList.insert(target);
         } else if (context.fileInfo)
             context.fileInfo->addUsing(target);
         return result;
@@ -1358,22 +1356,21 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::buildUsing(
     alias->command = separator >= 0 ? target.mid(separator + 2) : target;
     alias->fullName = context.parentScope && !context.parentScope->fullName.isEmpty()
             ? context.parentScope->fullName + "::" + alias->command : alias->command;
-    std::dynamic_pointer_cast<Statement>(alias)->value = target;
+    toStatement(alias)->value = target;
     PStatement targetStatement = mTypeResolver.findStatement(target, context.parentScope);
     if (targetStatement) {
         if (targetStatement->kind == StatementKind::Class
-                || targetStatement->kind == StatementKind::EnumType
-                || targetStatement->kind == StatementKind::EnumClassType
+                || isEnumDeclarationKind(targetStatement->kind)
                 || targetStatement->kind == StatementKind::Typedef
                 || targetStatement->kind == StatementKind::Alias
                 || targetStatement->kind == StatementKind::Namespace) {
-            std::dynamic_pointer_cast<Statement>(alias)->typeInfo.qualifiedName = targetStatement->fullName;
-            std::dynamic_pointer_cast<Statement>(alias)->typeInfo.declaration = targetStatement;
+            toStatement(alias)->typeInfo.qualifiedName = targetStatement->fullName;
+            toStatement(alias)->typeInfo.declaration = targetStatement;
         } else {
-            std::dynamic_pointer_cast<Statement>(alias)->typeInfo = std::dynamic_pointer_cast<Statement>(targetStatement)->typeInfo;
+            toStatement(alias)->typeInfo = toStatement(targetStatement)->typeInfo;
         }
     } else {
-        std::dynamic_pointer_cast<Statement>(alias)->typeInfo.qualifiedName = target;
+        toStatement(alias)->typeInfo.qualifiedName = target;
     }
     mModel.add(alias);
     createInlineAliases(alias, context);
@@ -1431,7 +1428,7 @@ void CppStatementBuilder::buildLambdas(const QVector<std::shared_ptr<LambdaInfo>
         call->properties.setFlag(StatementProperty::Const, !info->isMutable);
         call->properties.setFlag(StatementProperty::InProject, context.inProject);
         call->properties.setFlag(StatementProperty::InSystemHeader, context.inSystemHeader);
-        auto normalCall = std::dynamic_pointer_cast<Statement>(call);
+        auto normalCall = toStatement(call);
         normalCall->noexceptKind = info->noexceptKind;
         normalCall->noexceptExpression = info->noexceptExpression;
         normalCall->typeInfo = info->returnType;

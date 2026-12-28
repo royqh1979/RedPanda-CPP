@@ -129,6 +129,45 @@ inline uint qHash(const StatementKind& value, uint seed) {
     return qHash((int)value, seed);
 }
 
+// StatementKind classification helpers (exact sets documented per function).
+// isTypeScopeKind: named type/namespace scope kinds.
+inline constexpr bool isTypeScopeKind(StatementKind kind)
+{
+    switch (kind) {
+    case StatementKind::Class:
+    case StatementKind::Namespace:
+    case StatementKind::EnumType:
+    case StatementKind::EnumClassType:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// isCompletionTypeKind: set accepted by the completion popup's type filter.
+// Note: keeps the historical set (includes Namespace, Typedef and Preprocessor).
+inline constexpr bool isCompletionTypeKind(StatementKind kind)
+{
+    return isTypeScopeKind(kind) || kind == StatementKind::Typedef
+            || kind == StatementKind::Preprocessor;
+}
+
+inline constexpr bool isConstructorOrDestructorKind(StatementKind kind)
+{
+    return kind == StatementKind::Constructor || kind == StatementKind::Destructor;
+}
+
+// Enum type declarations (EnumType / EnumClassType), not enum enumerators (Enum).
+inline constexpr bool isEnumDeclarationKind(StatementKind kind)
+{
+    return kind == StatementKind::EnumType || kind == StatementKind::EnumClassType;
+}
+
+inline constexpr bool isAliasOrTypedefKind(StatementKind kind)
+{
+    return kind == StatementKind::Alias || kind == StatementKind::Typedef;
+}
+
 enum class StatementScope {
     Global,
     Local,
@@ -268,6 +307,32 @@ struct InlineAliasStatement : AbstractStatement {
     std::weak_ptr<AbstractStatement> target;
 };
 
+// Kind-first inline downcast helpers: always validate pointer and kind before
+// dynamic_pointer_cast and return nullptr on mismatch. Matches StatementFactory
+// mapping (Statement for all kinds except Namespace and InlineAlias).
+inline std::shared_ptr<Statement> toStatement(const PStatement &statement)
+{
+    if (!statement || statement->kind == StatementKind::Namespace
+            || statement->kind == StatementKind::InlineAlias)
+        return nullptr;
+    return std::dynamic_pointer_cast<Statement>(statement);
+}
+
+inline std::shared_ptr<NamespaceStatement> toNamespaceStatement(const PStatement &statement)
+{
+    if (!statement || statement->kind != StatementKind::Namespace)
+        return nullptr;
+    return std::dynamic_pointer_cast<NamespaceStatement>(statement);
+}
+
+inline std::shared_ptr<InlineAliasStatement> toInlineAliasStatement(const PStatement &statement)
+{
+    if (!statement || statement->kind != StatementKind::InlineAlias)
+        return nullptr;
+    return std::dynamic_pointer_cast<InlineAliasStatement>(statement);
+}
+
+
 inline bool statementHasDefinition(const PStatement &statement) {
     return statement->properties.testFlag(StatementProperty::HasDefinition);
 }
@@ -389,7 +454,7 @@ private:
 inline QString statementType(const PStatement &statement) {
     if (!statement || statement->kind == StatementKind::Namespace)
         return QString();
-    auto normal = std::dynamic_pointer_cast<Statement>(statement);
+    auto normal = toStatement(statement);
     if (!normal)
         return QString();
     QString result;
@@ -442,13 +507,13 @@ inline QString statementFunctionSuffix(const PStatement &statement) {
 }
 
 inline QString statementDisplayArgs(const PStatement &statement) {
-    auto normal = std::dynamic_pointer_cast<Statement>(statement);
+    auto normal = toStatement(statement);
     return normal ? normal->args + statementFunctionSuffix(statement) : QString();
 }
 
 inline QStringList statementFunctionParameters(const PStatement &statement) {
     QStringList result;
-    auto normal = std::dynamic_pointer_cast<Statement>(statement);
+    auto normal = toStatement(statement);
     if (!normal)
         return result;
     for (const ParameterInfo &parameter : normal->parameters) {
@@ -463,7 +528,7 @@ inline QStringList statementFunctionParameters(const PStatement &statement) {
 }
 
 inline bool statementHasParameters(const PStatement &statement) {
-    auto normal = std::dynamic_pointer_cast<Statement>(statement);
+    auto normal = toStatement(statement);
     if (!normal)
         return false;
     if (statement->kind == StatementKind::Preprocessor)
@@ -686,8 +751,6 @@ bool isCFile(const QString& filename);
 bool isCppFile(const QString& filename);
 bool isCppKeyword(const QString& word);
 bool isCppControlKeyword(const QString& word);
-bool isScopeTypeKind(StatementKind kind);
-bool isTypeKind(StatementKind kind);
 MemberOperatorType getOperatorType(const QString& phrase, int index);
 QStringList getOwnerExpressionAndMember(
         const QStringList expression,
