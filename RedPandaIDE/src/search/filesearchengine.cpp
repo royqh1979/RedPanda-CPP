@@ -120,3 +120,26 @@ QList<QFileInfo> FileSearchEngine::collectFiles(
     }
     return files;
 }
+
+QString FileSearchEngine::displayLineText(const QString &lineText)
+{
+    if (!lineText.contains(QLatin1Char('\t')))
+        return lineText;
+    QString result = lineText;
+    result.replace(QLatin1Char('\t'), QLatin1Char(' '));
+    return result;
+}
+
+SearchProgressThrottle::SearchProgressThrottle(qint64 intervalMs)
+    : mIntervalMs(intervalMs)
+{
+}
+
+bool SearchProgressThrottle::shouldUpdateAt(qint64 elapsedMs)
+{
+    if (mHasUpdated && elapsedMs - mLastUpdateMs < mIntervalMs)
+        return false;
+    mLastUpdateMs = elapsedMs;
+    mHasUpdated = true;
+    return true;
+}

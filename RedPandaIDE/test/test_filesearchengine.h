@@ -14,6 +14,8 @@ private slots:
     void test_search_file_encoding_and_errors();
     void test_collect_files_filters_recursion_and_cancel();
     void test_profile();
+    void test_display_line_text_tab_and_sharing();
+    void test_progress_throttle_interval();
 };
 
 #endif // TEST_FILESEARCHENGINE_H

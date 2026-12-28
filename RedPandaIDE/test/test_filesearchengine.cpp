@@ -230,3 +230,34 @@ void TestFileSearchEngine::test_profile()
     qInfo().noquote() << QString("SEARCH_PROFILE scenario=read-and-match ns=%1 files=%2 matches=%3")
                          .arg(filesTimer.nsecsElapsed()).arg(files.size()).arg(fileMatches);
 }
+
+void TestFileSearchEngine::test_display_line_text_tab_and_sharing()
+{
+    QString plain = QStringLiteral("int plainLine = 123;");
+    QString sharedRef = plain; // force implicit sharing with a second handle
+    const QChar *plainData = plain.constData();
+    QString plainOut = FileSearchEngine::displayLineText(plain);
+    QCOMPARE(plainOut, plain);
+    QVERIFY(plainOut.constData() == plainData);
+    QCOMPARE(sharedRef, plain);
+    QCOMPARE(sharedRef.constData(), plainData);
+
+    QString withTabs = QStringLiteral("int\tx\t= 1;");
+    QString originalTabs = withTabs;
+    QString tabOut = FileSearchEngine::displayLineText(withTabs);
+    QCOMPARE(tabOut, QStringLiteral("int x = 1;"));
+    QCOMPARE(withTabs, originalTabs);
+    QVERIFY(tabOut.constData() != withTabs.constData());
+}
+
+void TestFileSearchEngine::test_progress_throttle_interval()
+{
+    SearchProgressThrottle throttle(60);
+    QVERIFY(throttle.shouldUpdateAt(0));
+    QVERIFY(!throttle.shouldUpdateAt(10));
+    QVERIFY(!throttle.shouldUpdateAt(59));
+    QVERIFY(throttle.shouldUpdateAt(60));
+    QVERIFY(!throttle.shouldUpdateAt(90));
+    QVERIFY(!throttle.shouldUpdateAt(119));
+    QVERIFY(throttle.shouldUpdateAt(120));
+}

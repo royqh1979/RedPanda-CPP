@@ -45,9 +45,24 @@ struct FileSearchCallbacks {
     CancelCallback shouldCancel;
 };
 
+// Decides whether a progress UI refresh should happen at a given elapsed time.
+class SearchProgressThrottle
+{
+public:
+    explicit SearchProgressThrottle(qint64 intervalMs = 60);
+    bool shouldUpdateAt(qint64 elapsedMs);
+
+private:
+    qint64 mIntervalMs;
+    qint64 mLastUpdateMs = 0;
+    bool mHasUpdated = false;
+};
+
 class FileSearchEngine {
 public:
     FileSearchEngine() = default;
+
+    static QString displayLineText(const QString &lineText);
 
     int searchText(
             const QString &fileName,
