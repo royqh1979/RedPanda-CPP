@@ -20,6 +20,7 @@
 #include <QMessageBox>
 #include <QDebug>
 #include <QProgressDialog>
+#include <QElapsedTimer>
 #include <QCompleter>
 #include <QFileDialog>
 #include <QButtonGroup>
@@ -203,12 +204,17 @@ void SearchInFileDialog::doSearch(bool replace)
         progressDlg.setWindowModality(Qt::WindowModal);
         progressDlg.show();
         QCoreApplication::processEvents();
+        QElapsedTimer progressTimer;
+        progressTimer.start();
+        SearchProgressThrottle progressThrottle(60);
         FileSearchRequest request{
             rootDir.path(), ui->txtFilters->text().split(";"),
             ui->chkSearchSubFolders->isChecked()};
         QList<QFileInfo> files = mFileSearchEngine.collectFiles(
                     request,
-                    [&progressDlg](int completed, int) {
+                    [&progressDlg, &progressTimer, &progressThrottle](int completed, int) {
+            if (!progressThrottle.shouldUpdateAt(progressTimer.elapsed()))
+                return;
             progressDlg.setLabelText(
                         SearchInFileDialog::tr(
                             "Calculating files for searching (%1)...").arg(completed));
@@ -222,9 +228,10 @@ void SearchInFileDialog::doSearch(bool replace)
         foreach (const QFileInfo &info, files) {
             QString curFilename =  info.absoluteFilePath();
             i++;
-            progressDlg.setValue(i);
-            progressDlg.setLabelText(tr("Searching %1/%2...").arg(i).arg(files.count())+"<br/>"+curFilename);
-            QCoreApplication::processEvents();
+            if (progressThrottle.shouldUpdateAt(progressTimer.elapsed())) {
+                progressDlg.setLabelText(tr("Searching %1/%2...").arg(i).arg(files.count())+"<br/>"+curFilename);
+                progressDlg.setValue(i);
+            }
             if (progressDlg.wasCanceled())
                 break;
             Editor * e = pMainWindow->editorManager()->getOpenedEditor(curFilename);
@@ -294,12 +301,16 @@ void SearchInFileDialog::doSearch(bool replace)
 
         progressDlg.setWindowModality(Qt::WindowModal);
         progressDlg.show();
+        QElapsedTimer progressTimer;
+        progressTimer.start();
+        SearchProgressThrottle progressThrottle(60);
         int i=0;
         foreach (PProjectUnit unit, pMainWindow->project()->unitList()) {
             i++;
-            progressDlg.setValue(i);
-            progressDlg.setLabelText(tr("Searching...")+"<br/>"+unit->fileName());
-            QCoreApplication::processEvents();
+            if (progressThrottle.shouldUpdateAt(progressTimer.elapsed())) {
+                progressDlg.setLabelText(tr("Searching...")+"<br/>"+unit->fileName());
+                progressDlg.setValue(i);
+            }
             if (progressDlg.wasCanceled())
                 break;
             QFileInfo info{unit->fileName()};
@@ -354,8 +365,7 @@ static void appendSearchMatches(
         item->len = match.length;
         item->parent = parentItem.get();
         item->matchedText = match.lineText.mid(match.ch, match.length);
-        item->text = match.lineText;
-        item->text.replace('\t',' ');
+        item->text = FileSearchEngine::displayLineText(match.lineText);
         parentItem->results.append(item);
     }
 }
