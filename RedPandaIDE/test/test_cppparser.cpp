@@ -3183,3 +3183,57 @@ void TestCppParser::test_cpp17_ctad()
     QCOMPARE(nbInfo.qualifiedName, QStringLiteral("NoBind"));
     QVERIFY(nbInfo.templateArguments.isEmpty());
 }
+
+void TestCppParser::test_cpp17_if_constexpr()
+{
+    const QString fileName = QStringLiteral("cpp17_if_constexpr.cpp");
+    const QStringList content{
+        "bool flagCond();",                                          // 0
+        "void testIfC() {",                                          // 1
+        "  if constexpr (int ic = 1; ic > 0) {",                     // 2
+        "    (void)ic;",                                             // 3
+        "  }",                                                       // 4
+        "  (void)ic;",                                               // 5
+        "  if constexpr (flagCond()) {",                             // 6
+        "    int innerNoInit = 2;",                                  // 7
+        "  }",                                                       // 8
+        "  if constexpr (sizeof(int) > 1) {",                        // 9
+        "    int szCondVar = 3;",                                    // 10
+        "  }",                                                       // 11
+        "}",                                                         // 12
+        "int afterIfCSentinel = 0;"                                  // 13
+    };
+    PCppParser parser = std::make_shared<CppParser>();
+    parser->setOnGetFileStream([&content](const QString &, QStringList &buffer, int &) {
+        buffer = content;
+        return true;
+    }, [](const QString &) { return 1; });
+    parser->addProjectFile(fileName);
+    CppParser::parseFileBlocking(parser, fileName, "");
+
+    auto evalAt = [&](const QString &expr, int line) {
+        CppTokenizer tk;
+        tk.tokenize({expr});
+        CppTokenizer::TokenList toks = tk.tokens();
+        return parser->evalExpression(fileName, toks, parser->findScopeStatement(fileName, line));
+    };
+
+    // init-statement variable of if constexpr lives in its control block scope
+    PStatement ic = parser->findStatementOf(fileName, QStringLiteral("ic"), 3);
+    QVERIFY2(ic != nullptr, "if constexpr init variable ic missing");
+    QCOMPARE(ic->kind, StatementKind::Variable);
+    QCOMPARE(statementType(ic), QStringLiteral("int"));
+    QVERIFY(evalAt(QStringLiteral("ic"), 3).isValid());
+    QVERIFY(!evalAt(QStringLiteral("ic"), 5).isValid());
+
+    // if constexpr without init (call condition and sizeof condition) still builds bodies and locals
+    QVERIFY(parser->findStatementOf(fileName, QStringLiteral("innerNoInit"), 7) != nullptr);
+    QVERIFY(evalAt(QStringLiteral("innerNoInit"), 7).isValid());
+    QVERIFY(!evalAt(QStringLiteral("innerNoInit"), 9).isValid());
+    QVERIFY(parser->findStatementOf(fileName, QStringLiteral("szCondVar"), 10) != nullptr);
+    QVERIFY(evalAt(QStringLiteral("szCondVar"), 10).isValid());
+
+    PStatement sentinel = parser->findStatementOf(fileName, QStringLiteral("afterIfCSentinel"), 13);
+    QVERIFY(sentinel != nullptr);
+    QCOMPARE(statementType(sentinel), QStringLiteral("int"));
+}

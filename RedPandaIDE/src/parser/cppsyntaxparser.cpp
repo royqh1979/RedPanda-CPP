@@ -765,7 +765,10 @@ bool CppSyntaxParser::parseControlBlock(DeclarationInfo &result)
 {
     result.kind = DeclarationKind::Block;
     result.range.start = mCursor.current().position;
+    const bool isIf = mCursor.currentText() == QLatin1String("if");
     mCursor.advance();
+    if (isIf)
+        mCursor.consume("constexpr");
     if (mCursor.consume("(")) {
         TokenCursor::Checkpoint conditionStart = mCursor.checkpoint();
         DeclarationInfo conditionDeclaration;

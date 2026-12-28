@@ -177,7 +177,7 @@ CppScope 保存完整 SourceRange 和父索引。查询先按起点二分找到�
 
 函数体中的局部声明和控制块参与 Statement/Scope 构建，表达式语句不建立语句 AST。CppScope 不另存作用域类型，直接从其 StatementKind 取得 namespace、class、function 或 Block 语义；StatementScope 只描述声明实体的 global/local/class-local 归属。Block 使用 DummyStatement 避免作为普通符号参与补全，但 children 和 bodyRange 正常用于查询。
 
-for 和 catch 各自拥有独立 local Block：普通 for 的初始化声明、range-for 的循环变量以及 catch 的异常参数都挂在该 Block 下，块外不可见。while、if、switch、try 和普通嵌套 `{}` 也建立 Block（switch 的 init-statement 变量位于该 Block 内，switch 外不可见），外层变量通过 parentIndex 链查找。普通 for 与 range-for 不在 Statement 层区分；临时 DeclarationInfo 以 Block、rangeExpression 和循环变量 declarator 表示 range-for，range 表达式在 for 外部上下文求值。
+for 和 catch 各自拥有独立 local Block：普通 for 的初始化声明、range-for 的循环变量以及 catch 的异常参数都挂在该 Block 下，块外不可见。while、if（含 `if constexpr`）、switch、try 和普通嵌套 `{}` 也建立 Block（if/switch 的 init-statement 变量位于该 Block 内，块外不可见；`parseControlBlock` 在 `if` 后消费可选 `constexpr` 再解析 `(...)` 条件），外层变量通过 parentIndex 链查找。普通 for 与 range-for 不在 Statement 层区分；临时 DeclarationInfo 以 Block、rangeExpression 和循环变量 declarator 表示 range-for，range 表达式在 for 外部上下文求值。
 
 using 不创建作用域。using namespace/using enum 记录到当前 Statement 的 usingList（全局则记录到 ParsedFileInfo），using alias 在当前作用域创建 Alias Statement，using declaration 引入目标名称及类型。引入 class/enum/typedef/alias 时必须让 `typeInfo.declaration` 保留目标 Statement，并使用目标 fullName；不能只复制展开后的类型文本，否则会在使用处丢失目标真实的词法父作用域。名称查找沿词法父链处理这些指令，局部 using 不因函数体解析而丢失。
 
