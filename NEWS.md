@@ -1,5 +1,7 @@
 Red Panda C++ Version 4.0
 
+  - enhancement: Cut AST statement memory footprint by sinking fields into single-inheritance leaf classes tracked by familyMask, storing templatePattern as a nullable shared_ptr and removing dead fields and downcast helper wrappers.
+
   - enhancement: Speed up CppSyntaxer identifier and keyword lexing by probing an open-addressing keyword hash table directly on string slices instead of allocating a QString per identifier, and track the previous else keyword with a flag.
   - enhancement: Add Syntaxer::getTokenLen() and use it for callers that only need token length.
 

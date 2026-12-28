@@ -507,7 +507,7 @@ void TestCppTypeResolver::test_type_resolver_evaluates_static_const_member_defau
     PStatement hasStorage = findStatement(model.childrenStatements(), "HasStorage");
     QVERIFY(hasStorage);
     PStatement valueStatement = findStatement(
-                std::dynamic_pointer_cast<Statement>(hasStorage)->children, "value");
+                std::dynamic_pointer_cast<ScopeStatement>(hasStorage)->children, "value");
     QVERIFY(valueStatement);
     QVERIFY(statementIsStatic(valueStatement));
     QVERIFY(std::dynamic_pointer_cast<Statement>(valueStatement)->typeInfo.qualifiers.testFlag(
@@ -1004,7 +1004,7 @@ void TestCppTypeResolver::test_namespace_lookup_transparency_and_scope_boundarie
     PStatement function = resolver.findStatement("f");
     QVERIFY(function);
     QVERIFY(resolver.findStatement("local", function));
-    PStatement block = findStatement(std::dynamic_pointer_cast<Statement>(function)->children, "block");
+    PStatement block = findStatement(std::dynamic_pointer_cast<ScopeStatement>(function)->children, "block");
     QVERIFY(block);
     QVERIFY(resolver.findStatement("inner", block));
 }
@@ -1071,7 +1071,7 @@ void TestCppTypeResolver::test_qualified_lookup_respects_lexical_and_local_scope
     QVERIFY(local);
     QCOMPARE(local->parentScope.lock(), function);
     QVERIFY(!resolver.findStatement("f::value"));
-    PStatement block = findStatement(std::dynamic_pointer_cast<Statement>(function)->children, "block");
+    PStatement block = findStatement(std::dynamic_pointer_cast<ScopeStatement>(function)->children, "block");
     QVERIFY(block);
     QVERIFY(resolver.findStatement("inner", block));
     QVERIFY(!resolver.findStatement("inner", function));
@@ -1108,17 +1108,17 @@ void TestCppTypeResolver::test_inherited_member_enumeration_and_access()
     PStatement publicDerived = resolver.findStatement("PublicDerived");
     PStatement protectedDerived = resolver.findStatement("ProtectedDerived");
     QVERIFY(base && derived && publicDerived && protectedDerived);
-    QCOMPARE(std::dynamic_pointer_cast<Statement>(base)->classKey, ClassKey::Struct);
-    QCOMPARE(std::dynamic_pointer_cast<Statement>(derived)->classKey, ClassKey::Class);
-    PStatement basePublicValue = findStatement(std::dynamic_pointer_cast<Statement>(base)->children, "publicValue");
-    PStatement baseProtectedValue = findStatement(std::dynamic_pointer_cast<Statement>(base)->children, "protectedValue");
-    PStatement basePrivateValue = findStatement(std::dynamic_pointer_cast<Statement>(base)->children, "privateValue");
-    PStatement baseConstructor = findStatement(std::dynamic_pointer_cast<Statement>(base)->children, "Base");
+    QCOMPARE(std::dynamic_pointer_cast<ClassStatement>(base)->classKey, ClassKey::Struct);
+    QCOMPARE(std::dynamic_pointer_cast<ClassStatement>(derived)->classKey, ClassKey::Class);
+    PStatement basePublicValue = findStatement(std::dynamic_pointer_cast<ScopeStatement>(base)->children, "publicValue");
+    PStatement baseProtectedValue = findStatement(std::dynamic_pointer_cast<ScopeStatement>(base)->children, "protectedValue");
+    PStatement basePrivateValue = findStatement(std::dynamic_pointer_cast<ScopeStatement>(base)->children, "privateValue");
+    PStatement baseConstructor = findStatement(std::dynamic_pointer_cast<ScopeStatement>(base)->children, "Base");
     PStatement baseAction;
     PStatement baseIntOverload;
-    for (const std::weak_ptr<AbstractStatement> &weak : std::dynamic_pointer_cast<Statement>(base)->children.values("action")) {
+    for (const std::weak_ptr<AbstractStatement> &weak : std::dynamic_pointer_cast<ScopeStatement>(base)->children.values("action")) {
         PStatement action = weak.lock();
-        if (action && std::dynamic_pointer_cast<Statement>(action)->parameters.isEmpty())
+        if (action && std::dynamic_pointer_cast<FunctionStatement>(action)->parameters.isEmpty())
             baseAction = action;
         else
             baseIntOverload = action;
@@ -1134,7 +1134,7 @@ void TestCppTypeResolver::test_inherited_member_enumeration_and_access()
     QVERIFY(members.contains(baseIntOverload));
     PStatement override;
     for (const PStatement &member : members) {
-        if (member->command == "action" && std::dynamic_pointer_cast<Statement>(member)->parameters.isEmpty()) {
+        if (member->command == "action" && std::dynamic_pointer_cast<FunctionStatement>(member)->parameters.isEmpty()) {
             override = member;
             break;
         }
@@ -3087,3 +3087,150 @@ void TestCppTypeResolver::test_type_resolver_matches_alias_patterns_structurally
              CppTypeResolver::SpecializationMatch::Unknown);
 }
 
+
+void TestCppTypeResolver::test_family_statement_template_pattern_pointer_and_specializations()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "template<typename T> struct Box { using Kind = T; };\n"
+                "template<typename T> struct Box<T*> { using Kind = T*; int partialTag; };\n"
+                "template<> struct Box<int> { using Kind = int; int explicitTag; };\n",
+                declarations));
+    StatementModel model;
+    CppStatementBuilder builder(model, mTokenizer);
+    StatementBuildContext context;
+    context.fileName = "/tmp/family_specializations.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+
+    PStatement primary = findStatement(model.childrenStatements(), "Box");
+    PStatement partial = findStatement(model.childrenStatements(), "Box<T*>");
+    PStatement explicitSpec = findStatement(model.childrenStatements(), "Box<int>");
+    QVERIFY(primary && partial && explicitSpec);
+    auto *primarySt = static_cast<Statement *>(primary.get());
+    auto *partialSt = static_cast<Statement *>(partial.get());
+    auto *explicitSt = static_cast<Statement *>(explicitSpec.get());
+    QVERIFY(!primarySt->templatePattern); // non-specialization -> nullptr PTypeInfo
+    QVERIFY(partialSt->templatePattern);
+    QVERIFY(explicitSt->templatePattern);
+    QCOMPARE(partialSt->templatePattern->qualifiedName, QStringLiteral("Box"));
+    QVERIFY(!explicitSt->templatePattern->templateArguments.isEmpty()
+            || explicitSt->templatePattern->qualifiedName == QStringLiteral("Box"));
+
+    CppTypeResolver resolver(model);
+    auto selectedDeclaration = [&](const QString &declText) {
+        DeclarationInfo variable;
+        if (!parseDeclarationText(declText, variable))
+            return PStatement();
+        return resolver.resolve(variable.specifiers.type).declaration.lock();
+    };
+    // partial/explicit specialization matching goes through PTypeInfo templatePattern
+    QCOMPARE(selectedDeclaration("Box<int*> v;"), partial);
+    QCOMPARE(selectedDeclaration("Box<int> v;"), explicitSpec);
+    QCOMPARE(selectedDeclaration("Box<double> v;"), primary);
+}
+
+void TestCppTypeResolver::test_family_statement_class_and_function_template_constraints()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "template<bool B> requires (B) struct FlagCls { int value; };\n"
+                "template<bool B> requires (B) int tmplFn(B);\n"
+                "template<bool B> int trailFn(bool b) requires (B);\n",
+                declarations, CppVersion::Cpp20));
+    StatementModel model;
+    CppStatementBuilder builder(model, mTokenizer, {CppCompilerType::GCC, CppVersion::Cpp20});
+    StatementBuildContext context;
+    context.fileName = "/tmp/family_constraints.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+    CppTypeResolver resolver(model, nullptr, {CppCompilerType::GCC, CppVersion::Cpp20});
+    CppTypeResolver::EvaluationContext evaluation;
+
+    auto bindingsFor = [](const QString &val) {
+        auto frame = std::make_shared<TemplateBindingFrame>();
+        frame->values.insert("B", TemplateArgument::fromConstant(val));
+        return frame;
+    };
+
+    PStatement flagCls = resolver.findStatement("FlagCls");
+    PStatement tmplFn = resolver.findStatement("tmplFn");
+    PStatement trailFn = resolver.findStatement("trailFn");
+    QVERIFY(flagCls && tmplFn && trailFn);
+
+    // class template templateRequiresClause lives on Statement layer
+    QCOMPARE(resolver.constraintsSatisfied(flagCls, bindingsFor("true"), {}, evaluation),
+             ConstraintSatisfaction::Satisfied);
+    QCOMPARE(resolver.constraintsSatisfied(flagCls, bindingsFor("false"), {}, evaluation),
+             ConstraintSatisfaction::Unsatisfied);
+    // function template templateRequiresClause
+    QCOMPARE(resolver.constraintsSatisfied(tmplFn, bindingsFor("true"), {}, evaluation),
+             ConstraintSatisfaction::Satisfied);
+    QCOMPARE(resolver.constraintsSatisfied(tmplFn, bindingsFor("false"), {}, evaluation),
+             ConstraintSatisfaction::Unsatisfied);
+    // callable trailing requiresClause on FunctionStatement
+    QVERIFY(isFunctionStatement(trailFn));
+    QCOMPARE(resolver.constraintsSatisfied(trailFn, bindingsFor("true"), {}, evaluation),
+             ConstraintSatisfaction::Satisfied);
+    QCOMPARE(resolver.constraintsSatisfied(trailFn, bindingsFor("false"), {}, evaluation),
+             ConstraintSatisfaction::Unsatisfied);
+}
+
+void TestCppTypeResolver::test_family_statement_inherited_default_template_arguments()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "template<typename T, typename U = int> struct Fwd;\n"
+                "template<typename T, typename U> struct Fwd { using Second = U; U value; };\n",
+                declarations));
+    StatementModel model;
+    CppStatementBuilder builder(model, mTokenizer);
+    StatementBuildContext context;
+    context.fileName = "/tmp/family_default_args.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+    CppTypeResolver resolver(model);
+
+    DeclarationInfo variable;
+    QVERIFY(parseDeclarationText("Fwd<char> v;", variable));
+    // class template default template argument inherited from forward declaration
+    QCOMPARE(resolver.memberType(variable.specifiers.type, "Second").toString(), QStringLiteral("int"));
+}
+
+void TestCppTypeResolver::test_family_statement_function_typedef_and_pointer_resolution()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "typedef void FnSig(int a, double b);\n"
+                "typedef int (*FnPtr)(char c);\n"
+                "FnSig *fpVar;\n"
+                "FnPtr namedFp;\n",
+                declarations));
+    StatementModel model;
+    CppStatementBuilder builder(model, mTokenizer);
+    StatementBuildContext context;
+    context.fileName = "/tmp/family_fn_typedef.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+
+    // typeInfo derivations and Statement-layer suffix fields are preserved on Typedef/Variable leaves
+    PStatement fpVar = findStatement(model.childrenStatements(), "fpVar");
+    PStatement fnSig = findStatement(model.childrenStatements(), "FnSig");
+    PStatement namedFp = findStatement(model.childrenStatements(), "namedFp");
+    PStatement fnPtr = findStatement(model.childrenStatements(), "FnPtr");
+    QVERIFY(fpVar && fnSig && namedFp && fnPtr);
+
+    auto *fpVarSt = static_cast<Statement *>(fpVar.get());
+    QCOMPARE(fpVar->kind, StatementKind::Variable);
+    QCOMPARE(fpVarSt->typeInfo.toString(), QStringLiteral("FnSig *"));
+    QCOMPARE(fpVarSt->typeInfo.derivations.size(), 1);
+    QCOMPARE(fpVarSt->typeInfo.derivations.first().kind, TypeDerivationKind::Pointer);
+
+    auto *fnPtrSt = static_cast<Statement *>(fnPtr.get());
+    QCOMPARE(fnPtr->kind, StatementKind::Typedef);
+    QVERIFY(fnPtr->properties.testFlag(StatementProperty::FunctionPointer));
+    QCOMPARE(fnPtrSt->normalizedArgs, QStringLiteral("(char)"));
+    QVERIFY(!fnPtrSt->args.isEmpty());
+    QVERIFY(model.childrenStatements(fnPtr).isEmpty());
+    QVERIFY(!isFunctionStatement(fnPtr) && !isFunctionStatement(fpVar));
+}

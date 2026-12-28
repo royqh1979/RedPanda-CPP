@@ -534,12 +534,11 @@ PStatement matchElaboratedDeclaration(
     if (!statement)
         return {};
     if (kind == ElaboratedTypeKind::Enum) {
-        return statement->kind == StatementKind::EnumType
-                || statement->kind == StatementKind::EnumClassType ? statement : PStatement();
+        return isEnumDeclarationKind(statement->kind) ? statement : PStatement();
     }
     if (statement->kind != StatementKind::Class)
         return {};
-    ClassKey classKey = std::dynamic_pointer_cast<Statement>(statement)->classKey;
+    ClassKey classKey = static_cast<const ClassStatement *>(statement.get())->classKey;
     if (kind == ElaboratedTypeKind::Union)
         return classKey == ClassKey::Union ? statement : PStatement();
     return classKey != ClassKey::Union ? statement : PStatement();
@@ -620,9 +619,9 @@ bool dependsOnTemplateParameters(const TypeInfo &type, const QSet<QString> &para
 
 TypeInfo invocableReturnType(const PStatement &statement)
 {
-    auto normal = std::dynamic_pointer_cast<Statement>(statement);
-    if (!normal)
+    if (!isFunctionStatement(statement))
         return {};
+    const auto *normal = static_cast<const FunctionStatement *>(statement.get());
     if (statement->kind == StatementKind::Constructor) {
         PStatement parent = statement->parentScope.lock();
         if (!parent)
@@ -643,9 +642,9 @@ TypeInfo invocableReturnType(const PStatement &statement)
 
 PStatement invocableReturnContext(const PStatement &statement)
 {
-    auto normal = std::dynamic_pointer_cast<Statement>(statement);
-    return normal && !normal->trailingReturnType.isEmpty()
-            ? statement : statement->parentScope.lock();
+    return isFunctionStatement(statement)
+            && !static_cast<const FunctionStatement *>(statement.get())->trailingReturnType.isEmpty()
+            ? statement : (statement ? statement->parentScope.lock() : PStatement());
 }
 
 template <typename T>
@@ -903,7 +902,7 @@ TypeInfo CppTypeResolver::resolveConditionalResultForDisplay(
             || declaration->accessibility != StatementAccessibility::Private) {
         return {};
     }
-    TypeInfo target = std::dynamic_pointer_cast<Statement>(declaration)->typeInfo;
+    TypeInfo target = static_cast<const Statement *>(declaration.get())->typeInfo;
     if (target.templateArguments.isEmpty() && !target.qualifiedNameText.isEmpty())
         target = parseTypeText(target.qualifiedNameText, evaluation);
     PStatement targetDeclaration = target.declaration.lock();
@@ -976,7 +975,7 @@ TypeInfo CppTypeResolver::memberType(const TypeInfo &receiver, const QString &me
     MemberResolution member = findMember(instance, memberName, evaluation);
     if (!member.statement)
         return {};
-    return resolveType(std::dynamic_pointer_cast<Statement>(member.statement)->typeInfo, member.owner.bindings,
+    return resolveType(static_cast<const Statement *>(member.statement.get())->typeInfo, member.owner.bindings,
                        member.statement->parentScope.lock(), evaluation);
 }
 
@@ -1003,7 +1002,7 @@ MemberEvalResult CppTypeResolver::invokeResult(const ClassInstance &receiver,
     MemberResolution member = findMemberForInvocation(receiver, memberName, evaluation);
     if (!isInvocable(member.statement))
         return {};
-    ClassInstance result = resolveTypeInstance(std::dynamic_pointer_cast<Statement>(member.statement)->typeInfo, member.owner.bindings,
+    ClassInstance result = resolveTypeInstance(static_cast<const Statement *>(member.statement.get())->typeInfo, member.owner.bindings,
                                                member.statement->parentScope.lock(), evaluation);
     return {member.statement, result.type, result, {member.statement, member.owner.bindings}};
 }
@@ -1108,8 +1107,10 @@ MemberEvalResult CppTypeResolver::resolveMember(const ClassInstance &receiver,
                 return true;
             if (left.statement->command != right.statement->command)
                 return false;
-            auto leftNormal = std::dynamic_pointer_cast<Statement>(left.statement);
-            auto rightNormal = std::dynamic_pointer_cast<Statement>(right.statement);
+            if (!isFunctionStatement(left.statement) || !isFunctionStatement(right.statement))
+                return false;
+            const auto *leftNormal = static_cast<const FunctionStatement *>(left.statement.get());
+            const auto *rightNormal = static_cast<const FunctionStatement *>(right.statement.get());
             const StatementProperties qualifiers = StatementProperty::Const | StatementProperty::Volatile
                     | StatementProperty::LvalueReference | StatementProperty::RvalueReference;
             if ((left.statement->properties & qualifiers) != (right.statement->properties & qualifiers)
@@ -1194,7 +1195,7 @@ MemberEvalResult CppTypeResolver::resolveMember(const ClassInstance &receiver,
         return makeResult(trait);
     if (!member.statement)
         return {};
-    ClassInstance result = resolveTypeInstance(std::dynamic_pointer_cast<Statement>(member.statement)->typeInfo, member.owner.bindings,
+    ClassInstance result = resolveTypeInstance(static_cast<const Statement *>(member.statement.get())->typeInfo, member.owner.bindings,
                                                member.statement->parentScope.lock(), evaluation);
     return {member.statement, result.type, result};
 }
@@ -1416,7 +1417,7 @@ ConstraintSatisfaction CppTypeResolver::evaluateConstructible(
 
     QVector<PStatement> constructors;
     for (const PStatement &candidate
-         : std::dynamic_pointer_cast<Statement>(declaration)->children) {
+         : static_cast<const ClassStatement *>(declaration.get())->children) {
         if (candidate && candidate->kind == StatementKind::Constructor)
             constructors.append(candidate);
     }
@@ -1437,9 +1438,11 @@ ConstraintSatisfaction CppTypeResolver::evaluateConstructible(
 
     bool hasUserCopyCtor = false;
     bool hasUserMoveCtor = false;
-    for (const PStatement &c : std::dynamic_pointer_cast<Statement>(declaration)->children) {
-        auto cn = std::dynamic_pointer_cast<Statement>(c);
-        if (!cn || c->kind != StatementKind::Constructor || !cn->templateParameters.isEmpty()
+    for (const PStatement &c : static_cast<const ClassStatement *>(declaration.get())->children) {
+        if (!isFunctionStatement(c))
+            continue;
+        auto *cn = static_cast<FunctionStatement *>(c.get());
+        if (c->kind != StatementKind::Constructor || !cn->templateParameters.isEmpty()
                 || cn->parameters.isEmpty() || !cn->parameters.first().type)
             continue;
         TypeInfo pt = resolveType(*cn->parameters.first().type, bindings,
@@ -1487,7 +1490,9 @@ ConstraintSatisfaction CppTypeResolver::evaluateNoexceptCall(
     if (!evaluated.isValid())
         return ConstraintSatisfaction::Unknown;
     if (evaluated.invocation.statement) {
-        const auto function = std::dynamic_pointer_cast<Statement>(evaluated.invocation.statement);
+        if (!isFunctionStatement(evaluated.invocation.statement))
+            return ConstraintSatisfaction::Unknown;
+        const auto *function = static_cast<const FunctionStatement *>(evaluated.invocation.statement.get());
         switch (function->noexceptKind) {
         case NoexceptKind::None:
             return ConstraintSatisfaction::Unsatisfied;
@@ -1650,9 +1655,9 @@ MemberEvalResult CppTypeResolver::invokeNonMember(
 static bool functionAcceptsArgumentCount(
         const PStatement &function, int argumentCount, bool allowPartialArguments)
 {
-    auto normal = std::dynamic_pointer_cast<Statement>(function);
-    if (!normal)
+    if (!isFunctionStatement(function))
         return false;
+    const auto *normal = static_cast<const FunctionStatement *>(function.get());
     const int parameterCount = normal->parameters.count();
     bool parameterPack = false;
     for (const TemplateParameterInfo &parameter : normal->templateParameters)
@@ -1722,7 +1727,7 @@ QList<PStatement> CppTypeResolver::functionCandidates(const PStatement &function
     PStatement parent = function->parentScope.lock();
     appendFunctionCandidates(parent, function->command, seen, result);
     if (function->kind == StatementKind::Alias) {
-        const Statement &alias = *std::dynamic_pointer_cast<Statement>(function);
+        const Statement &alias = *static_cast<const Statement *>(function.get());
         if (!alias.value.isEmpty()) {
             PStatement target = findStatement(alias.value, parent);
             if (target) {
@@ -1743,7 +1748,7 @@ void CppTypeResolver::appendFunctionCandidates(
     for (auto it = range.first; it != range.second; ++it) {
         PStatement target = it.value();
         if (target && target->kind == StatementKind::InlineAlias) {
-            auto alias = std::dynamic_pointer_cast<InlineAliasStatement>(target);
+            auto *alias = static_cast<InlineAliasStatement *>(target.get());
             target = alias->target.lock();
         }
         if (isInvocable(target) && !seen.contains(target.get())) {
@@ -1761,8 +1766,10 @@ PTemplateBindingFrame CppTypeResolver::matchFunctionCandidate(
 {
     if (!function)
         return {};
-    const auto normal = std::dynamic_pointer_cast<Statement>(function);
-    if (!normal || normal->definitionKind == DeclaratorDefinitionKind::Deleted) {
+    if (!isFunctionStatement(function))
+        return {};
+    const auto *normal = static_cast<const FunctionStatement *>(function.get());
+    if (normal->definitionKind == DeclaratorDefinitionKind::Deleted) {
         return {};
     }
     traceEvent(resolverProfile.functionTrace, function->fullName + normal->normalizedArgs);
@@ -1854,7 +1861,7 @@ PTemplateBindingFrame CppTypeResolver::matchFunctionCandidate(
             continue;
         QString defaultText = parameter.defaultArgumentText;
         if (defaultText.isEmpty() && i < normal->inheritedDefaultArgumentTexts.count())
-            defaultText = std::dynamic_pointer_cast<Statement>(function)->inheritedDefaultArgumentTexts[i];
+            defaultText = normal->inheritedDefaultArgumentTexts[i];
         if (defaultText.isEmpty())
             continue;
         TemplateArgument argument = resolveArgument(defaultText, parameter.kind,
@@ -2041,7 +2048,9 @@ CppTypeResolver::ArgumentConversion CppTypeResolver::classifyArgumentConversion(
                 if (current == formalInstance.declaration && current != argumentDeclaration)
                     return ArgumentConversion::Conversion;
                 visited.insert(current.get());
-                for (const QString &baseSpecifier : std::dynamic_pointer_cast<Statement>(current)->baseClasses) {
+                if (current->kind != StatementKind::Class)
+                    continue;
+                for (const QString &baseSpecifier : static_cast<const ClassStatement *>(current.get())->baseClasses) {
                     StatementAccessibility inheritance;
                     if (PStatement base = baseClass(current, baseSpecifier, inheritance))
                         pending.push(base);
@@ -2073,12 +2082,12 @@ CppTypeResolver::ArgumentConversion CppTypeResolver::classifyArgumentConversion(
     if (!formalPointer && formalInstance.declaration
             && formalInstance.declaration->kind == StatementKind::Class) {
         const StatementMap &children =
-                std::dynamic_pointer_cast<Statement>(formalInstance.declaration)->children;
+                static_cast<const ClassStatement *>(formalInstance.declaration.get())->children;
         const auto range = children.equal_range(formalInstance.declaration->command);
         for (auto it = range.first; it != range.second; ++it) {
             const PStatement &constructor = it.value();
             if (!constructor || constructor->kind != StatementKind::Constructor
-                    || std::dynamic_pointer_cast<Statement>(constructor)->declSpecifierProperties.testFlag(
+                    || static_cast<const Statement *>(constructor.get())->declSpecifierProperties.testFlag(
                         DeclSpecifierProperty::Explicit)) {
                 continue;
             }
@@ -2093,9 +2102,10 @@ CppTypeResolver::ArgumentConversion CppTypeResolver::classifyArgumentConversion(
 
     if (argumentDeclaration && argumentDeclaration->kind == StatementKind::Class) {
         for (const PStatement &member : membersOf(argumentDeclaration)) {
-            auto conversion = std::dynamic_pointer_cast<Statement>(member);
-            if (!conversion || member->kind != StatementKind::OverloadedOperator
-                    || !member->command.startsWith("operator ")
+            if (!member || member->kind != StatementKind::OverloadedOperator)
+                continue;
+            const auto *conversion = static_cast<const Statement *>(member.get());
+            if (!member->command.startsWith("operator ")
                     || conversion->declSpecifierProperties.testFlag(DeclSpecifierProperty::Explicit)) {
                 continue;
             }
@@ -2125,7 +2135,7 @@ QList<PStatement> CppTypeResolver::membersOf(const PStatement &scope) const
         return result;
     }
     if (scope->kind == StatementKind::InlineAlias) {
-        PStatement target = std::dynamic_pointer_cast<InlineAliasStatement>(scope)->target.lock();
+        PStatement target = static_cast<InlineAliasStatement *>(scope.get())->target.lock();
         return target ? membersOf(target) : result;
     }
     QSet<const AbstractStatement *> visited;
@@ -2168,7 +2178,9 @@ QList<PStatement> CppTypeResolver::resolveMembersOfClass(
                 if (!current || basesVisited.contains(current.get()))
                     continue;
                 basesVisited.insert(current.get());
-                for (const QString &baseSpecifier : std::dynamic_pointer_cast<Statement>(current)->baseClasses) {
+                if (current->kind != StatementKind::Class)
+                    continue;
+                for (const QString &baseSpecifier : static_cast<const ClassStatement *>(current.get())->baseClasses) {
                     StatementAccessibility inheritance;
                     PStatement base = baseClass(current, baseSpecifier, inheritance);
                     if (base == classStatement) {
@@ -2217,7 +2229,8 @@ QString stripBaseAccessModifiers(QString baseName, StatementAccessibility *inher
 PStatement CppTypeResolver::baseClass(const PStatement &scope, const QString &baseSpecifier,
                                       StatementAccessibility &inheritance) const
 {
-    inheritance = std::dynamic_pointer_cast<Statement>(scope)->classKey == ClassKey::Struct
+    inheritance = scope && scope->kind == StatementKind::Class
+            && static_cast<const ClassStatement *>(scope.get())->classKey == ClassKey::Struct
             ? StatementAccessibility::Public : StatementAccessibility::Private;
     QString baseName = stripBaseAccessModifiers(baseSpecifier, &inheritance);
     int templateStart = baseName.indexOf('<');
@@ -2226,17 +2239,18 @@ PStatement CppTypeResolver::baseClass(const PStatement &scope, const QString &ba
     PStatement declaration = findDeclaration(baseName, scope->parentScope.lock(), true);
     for (int depth = 0; declaration && depth < 8; ++depth) {
         if (declaration->kind == StatementKind::InlineAlias) {
-            PStatement target = std::dynamic_pointer_cast<InlineAliasStatement>(declaration)->target.lock();
+            PStatement target = static_cast<InlineAliasStatement *>(declaration.get())->target.lock();
             if (target) {
                 declaration = target;
                 continue;
             }
         }
-        if (declaration->kind != StatementKind::Alias
-                && declaration->kind != StatementKind::Typedef) {
+        if (!isAliasOrTypedefKind(declaration->kind)) {
             break;
         }
-        auto normal = std::dynamic_pointer_cast<Statement>(declaration);
+        if (declaration->kind == StatementKind::Namespace || declaration->kind == StatementKind::InlineAlias)
+            break;
+        const auto *normal = static_cast<const Statement *>(declaration.get());
         QString targetName = normal->typeInfo.qualifiedName.isEmpty()
                 ? normal->value : normal->typeInfo.qualifiedName;
         if (targetName.isEmpty())
@@ -2267,8 +2281,8 @@ void CppTypeResolver::appendMembers(const PStatement &scope, bool inherited,
     visited.insert(scope.get());
     auto signature = [](const PStatement &statement) {
         QString result = statement->command;
-        if (statement->kind != StatementKind::Namespace)
-            result += std::dynamic_pointer_cast<Statement>(statement)->normalizedArgs;
+        if (isFunctionStatement(statement))
+            result += static_cast<const FunctionStatement *>(statement.get())->normalizedArgs;
         return result;
     };
     QSet<QString> signatures;
@@ -2278,9 +2292,8 @@ void CppTypeResolver::appendMembers(const PStatement &scope, bool inherited,
     for (const PStatement &candidate : mModel.childrenStatements(scope)) {
         PStatement statement = candidate;
         if (statement && statement->kind == StatementKind::InlineAlias)
-            statement = std::dynamic_pointer_cast<InlineAliasStatement>(statement)->target.lock();
-        if (!statement || (inherited && (statement->kind == StatementKind::Constructor
-                                        || statement->kind == StatementKind::Destructor))) {
+            statement = static_cast<InlineAliasStatement *>(statement.get())->target.lock();
+        if (!statement || (inherited && (isConstructorOrDestructorKind(statement->kind)))) {
             continue;
         }
         if (signatures.contains(signature(statement)))
@@ -2289,9 +2302,9 @@ void CppTypeResolver::appendMembers(const PStatement &scope, bool inherited,
         result.append({statement, statement->accessibility});
     }
 
-    if (scope->kind == StatementKind::Namespace)
+    if (scope->kind != StatementKind::Class)
         return;
-    for (const QString &baseSpecifier : std::dynamic_pointer_cast<Statement>(scope)->baseClasses) {
+    for (const QString &baseSpecifier : static_cast<const ClassStatement *>(scope.get())->baseClasses) {
         StatementAccessibility inheritance;
         QList<PStatement> bases;
         if (PStatement base = baseClass(scope, baseSpecifier, inheritance))
@@ -2306,7 +2319,7 @@ void CppTypeResolver::appendMembers(const PStatement &scope, bool inherited,
              it != siblings.end() && it.key().startsWith(templatePrefix); ++it) {
             PStatement candidate = it.value();
             if (candidate && candidate->kind == StatementKind::InlineAlias)
-                candidate = std::dynamic_pointer_cast<InlineAliasStatement>(candidate)->target.lock();
+                candidate = static_cast<InlineAliasStatement *>(candidate.get())->target.lock();
             if (candidate && candidate->kind == StatementKind::Class
                     && !bases.contains(candidate)) {
                 bases.append(candidate);
@@ -2330,7 +2343,7 @@ void CppTypeResolver::appendMembers(const PStatement &scope, bool inherited,
              it != siblings.end() && it.key().startsWith(scope->command + "<"); ++it) {
             PStatement candidate = it.value();
             if (candidate && candidate->kind == StatementKind::InlineAlias)
-                candidate = std::dynamic_pointer_cast<InlineAliasStatement>(candidate)->target.lock();
+                candidate = static_cast<InlineAliasStatement *>(candidate.get())->target.lock();
             if (candidate && candidate->kind == StatementKind::Class && candidate != scope)
                 appendMembers(candidate, inherited, visited, result);
         }
@@ -2878,11 +2891,15 @@ CppTypeResolver::ClassInstance CppTypeResolver::resolveSegments(
             expandedArguments.append(argument);
         }
         instance.templateArguments = expandedArguments;
-        const auto normalDeclaration = std::dynamic_pointer_cast<Statement>(declaration);
+        const bool hasTemplateParamFields = declaration
+                && declaration->kind != StatementKind::Namespace
+                && declaration->kind != StatementKind::InlineAlias;
+        const auto *normalDeclaration = hasTemplateParamFields
+                ? static_cast<const Statement *>(declaration.get()) : nullptr;
         for (int argumentIndex = 0; argumentIndex < instance.templateArguments.count();
              ++argumentIndex) {
             TemplateArgument &argument = instance.templateArguments[argumentIndex];
-            if (argumentIndex < normalDeclaration->templateParameters.count()
+            if (normalDeclaration && argumentIndex < normalDeclaration->templateParameters.count()
                     && normalDeclaration->templateParameters[argumentIndex].kind
                     == TemplateParameterKind::NonType) {
                 if (argument.constantExpression.isEmpty() && argument.type) {
@@ -2899,7 +2916,7 @@ CppTypeResolver::ClassInstance CppTypeResolver::resolveSegments(
                     argument.constantExpression = value;
                 continue;
             }
-            if (argumentIndex < normalDeclaration->templateParameters.count()
+            if (normalDeclaration && argumentIndex < normalDeclaration->templateParameters.count()
                     && normalDeclaration->templateParameters[argumentIndex].kind
                     == TemplateParameterKind::TemplateTemplate) {
                 continue;
@@ -2938,11 +2955,11 @@ CppTypeResolver::ClassInstance CppTypeResolver::resolveSegments(
                 evaluation.aliases.remove(aliasKey);
                 return {};
             }
-            TypeInfo targetType = std::dynamic_pointer_cast<Statement>(declaration)->typeInfo;
+            TypeInfo targetType = static_cast<const Statement *>(declaration.get())->typeInfo;
             PStatement targetDeclaration = targetType.declaration.lock();
             if (!instance.templateArguments.isEmpty() && targetType.templateArguments.isEmpty()
                     && targetDeclaration && targetDeclaration->kind == StatementKind::Class
-                    && !std::dynamic_pointer_cast<Statement>(targetDeclaration)->templateParameters.isEmpty()) {
+                    && !static_cast<const Statement *>(targetDeclaration.get())->templateParameters.isEmpty()) {
                 targetType.templateArguments = instance.templateArguments;
             }
             ClassInstance target = resolveTypeInstance(targetType, localBindings,
@@ -2977,7 +2994,7 @@ CppTypeResolver::ClassInstance CppTypeResolver::resolveSegments(
                     if (scope->kind != StatementKind::Class)
                         continue;
                     PStatement primary = scope;
-                    if (std::dynamic_pointer_cast<Statement>(scope)->templateKind
+                    if (static_cast<const Statement *>(scope.get())->templateKind
                             != TemplateDeclarationKind::Primary) {
                         primary = findDeclaration(scope->command.section('<', 0, 0),
                                                   scope->parentScope.lock(), true);
@@ -2990,7 +3007,7 @@ CppTypeResolver::ClassInstance CppTypeResolver::resolveSegments(
                     }
                 }
             }
-            if (!segment.hasTemplateArguments && !std::dynamic_pointer_cast<Statement>(declaration)->templateParameters.isEmpty()) {
+            if (!segment.hasTemplateArguments && !static_cast<const Statement *>(declaration.get())->templateParameters.isEmpty()) {
                 PStatement scope = context;
                 while (scope && scope != declaration)
                     scope = scope->parentScope.lock();
@@ -3000,7 +3017,9 @@ CppTypeResolver::ClassInstance CppTypeResolver::resolveSegments(
                         current = current->parent;
                     if (current) {
                         QVector<TemplateArgument> arguments;
-                        const TypeInfo &pattern = std::dynamic_pointer_cast<Statement>(declaration)->templatePattern;
+                        static const TypeInfo emptyPattern;
+                        const PTypeInfo &patternPtr = static_cast<const Statement *>(declaration.get())->templatePattern;
+                        const TypeInfo &pattern = patternPtr ? *patternPtr : emptyPattern;
                         if (!pattern.templateArguments.isEmpty()) {
                             for (const TemplateArgument &argument : pattern.templateArguments) {
                                 TemplateArgument resolved = argument;
@@ -3016,13 +3035,13 @@ CppTypeResolver::ClassInstance CppTypeResolver::resolveSegments(
                                 arguments.append(resolved);
                             }
                         } else {
-                            for (const TemplateParameterInfo &parameter : std::dynamic_pointer_cast<Statement>(declaration)->templateParameters) {
+                            for (const TemplateParameterInfo &parameter : static_cast<const Statement *>(declaration.get())->templateParameters) {
                                 auto argument = current->values.constFind(parameter.name);
                                 if (argument == current->values.constEnd())
                                     break;
                                 arguments.append(argument.value());
                             }
-                            if (arguments.count() != std::dynamic_pointer_cast<Statement>(declaration)->templateParameters.count())
+                            if (arguments.count() != static_cast<const Statement *>(declaration.get())->templateParameters.count())
                                 arguments.clear();
                         }
                         instance.templateArguments = arguments;
@@ -3030,7 +3049,7 @@ CppTypeResolver::ClassInstance CppTypeResolver::resolveSegments(
                 }
             }
             TemplateDeclarationKind declarationTemplateKind =
-                    std::dynamic_pointer_cast<Statement>(declaration)->templateKind;
+                    static_cast<const Statement *>(declaration.get())->templateKind;
             if (declarationTemplateKind == TemplateDeclarationKind::PartialSpecialization
                     || declarationTemplateKind == TemplateDeclarationKind::ExplicitSpecialization) {
                 PStatement primary = findDeclaration(
@@ -3084,8 +3103,7 @@ CppTypeResolver::ClassInstance CppTypeResolver::resolveSegments(
                 qualifiedParts.append(segments[i].name);
             member.statement = findDeclaration(qualifiedParts.join("::"), context, true);
             member.owner = {instance, declaration, environment};
-        } else if (declaration->kind == StatementKind::EnumType
-                   || declaration->kind == StatementKind::EnumClassType) {
+        } else if (isEnumDeclarationKind(declaration->kind)) {
             member.statement = findMemberDeclaration(declaration, segments[index + 1].name);
             member.owner = {instance, declaration, environment};
         }
@@ -3462,7 +3480,7 @@ CppTypeResolver::ClassInstance CppTypeResolver::classInstanceFromResolvedType(
         return {};
     }
     TemplateDeclarationKind resultTemplateKind = result.declaration->kind == StatementKind::Class
-            ? std::dynamic_pointer_cast<Statement>(result.declaration)->templateKind
+            ? static_cast<const Statement *>(result.declaration.get())->templateKind
             : TemplateDeclarationKind::None;
     if (resultTemplateKind == TemplateDeclarationKind::PartialSpecialization
             || resultTemplateKind == TemplateDeclarationKind::ExplicitSpecialization) {
@@ -3491,7 +3509,7 @@ CppTypeResolver::ClassInstance CppTypeResolver::selectSpecialization(
     if (!primary.bindings || !primary.bindings->complete)
         return {};
     if (!primary.declaration || primary.declaration->kind != StatementKind::Class
-            || std::dynamic_pointer_cast<Statement>(primary.declaration)->templateKind != TemplateDeclarationKind::Primary) {
+            || static_cast<const Statement *>(primary.declaration.get())->templateKind != TemplateDeclarationKind::Primary) {
         return primary;
     }
     QString cacheKey = QString::number(reinterpret_cast<quintptr>(primary.declaration.get()), 16) + "|"
@@ -3516,7 +3534,7 @@ CppTypeResolver::ClassInstance CppTypeResolver::selectSpecialization(
     }
     ClassInstance result = primary;
     const auto &primaryParameters =
-            std::dynamic_pointer_cast<Statement>(primary.declaration)->templateParameters;
+            static_cast<const Statement *>(primary.declaration.get())->templateParameters;
     result.type.templateArguments.clear();
     int positionalIndex = 0;
     for (const TemplateParameterInfo &parameter : primaryParameters) {
@@ -3541,10 +3559,8 @@ CppTypeResolver::ClassInstance CppTypeResolver::selectSpecialization(
             } else {
                 QString defaultText = parameter.defaultArgumentText;
                 if (defaultText.isEmpty()
-                        && positionalIndex < std::dynamic_pointer_cast<Statement>(primary.declaration)
-                                ->inheritedDefaultArgumentTexts.count())
-                    defaultText = std::dynamic_pointer_cast<Statement>(primary.declaration)
-                            ->inheritedDefaultArgumentTexts.at(positionalIndex);
+                        && positionalIndex < static_cast<const Statement *>(primary.declaration.get())->inheritedDefaultArgumentTexts.count())
+                    defaultText = static_cast<const Statement *>(primary.declaration.get())->inheritedDefaultArgumentTexts.at(positionalIndex);
                 if (defaultText.isEmpty())
                     return {};
                 result.type.templateArguments.append(resolveArgument(
@@ -3574,12 +3590,12 @@ CppTypeResolver::ClassInstance CppTypeResolver::selectSpecialization(
              it != children.end() && it.key().startsWith(prefix); ++it) {
             PStatement candidate = it.value();
             if (candidate && candidate->kind == StatementKind::InlineAlias) {
-                auto alias = std::dynamic_pointer_cast<InlineAliasStatement>(candidate);
+                auto *alias = static_cast<InlineAliasStatement *>(candidate.get());
                 candidate = alias->target.lock();
             }
             if (!candidate || candidate->kind != StatementKind::Class
-                    || (std::dynamic_pointer_cast<Statement>(candidate)->templateKind != TemplateDeclarationKind::ExplicitSpecialization
-                        && std::dynamic_pointer_cast<Statement>(candidate)->templateKind != TemplateDeclarationKind::PartialSpecialization)) {
+                    || (static_cast<const Statement *>(candidate.get())->templateKind != TemplateDeclarationKind::ExplicitSpecialization
+                        && static_cast<const Statement *>(candidate.get())->templateKind != TemplateDeclarationKind::PartialSpecialization)) {
                 continue;
             }
             TemplateBindings bindings;
@@ -3597,7 +3613,7 @@ CppTypeResolver::ClassInstance CppTypeResolver::selectSpecialization(
             }
             if (match != SpecializationMatch::Match)
                 continue;
-            if (std::dynamic_pointer_cast<Statement>(candidate)->templateKind == TemplateDeclarationKind::ExplicitSpecialization) {
+            if (static_cast<const Statement *>(candidate.get())->templateKind == TemplateDeclarationKind::ExplicitSpecialization) {
                 auto selectedBindings = std::make_shared<TemplateBindingFrame>();
                 selectedBindings->owner = candidate.get();
                 selectedBindings->parent = primary.bindings->parent;
@@ -3635,8 +3651,11 @@ CppTypeResolver::SpecializationMatch CppTypeResolver::matchSpecialization(
         QHash<QString, QVector<TemplateArgument>> &packs, EvaluationContext &evaluation) const
 {
     traceEvent(resolverProfile.specializationAttemptTrace, specialization->command);
-    auto normalSpec = std::dynamic_pointer_cast<Statement>(specialization);
-    TypeInfo pattern = normalSpec->templatePattern;
+    if (!specialization || specialization->kind == StatementKind::Namespace
+            || specialization->kind == StatementKind::InlineAlias)
+        return SpecializationMatch::Unknown;
+    const auto *normalSpec = static_cast<const Statement *>(specialization.get());
+    TypeInfo pattern = normalSpec->templatePattern ? *normalSpec->templatePattern : TypeInfo();
     Q_ASSERT(!pattern.qualifiedName.isEmpty());
     if (pattern.qualifiedName.isEmpty())
         return SpecializationMatch::Unknown;
@@ -3954,7 +3973,7 @@ TypeInfo CppTypeResolver::expandTypePattern(
     if (!isAlias(declaration)) {
         if (declaration->kind != StatementKind::Class)
             return instance;
-        const auto &parameters = std::dynamic_pointer_cast<Statement>(declaration)->templateParameters;
+        const auto &parameters = static_cast<const Statement *>(declaration.get())->templateParameters;
         if (instance.templateArguments.count() >= parameters.count())
             return instance;
         TemplateBindings localBindings;
@@ -3974,9 +3993,8 @@ TypeInfo CppTypeResolver::expandTypePattern(
             }
             QString defaultText = parameter.defaultArgumentText;
             if (defaultText.isEmpty()
-                    && argumentIndex < std::dynamic_pointer_cast<Statement>(declaration)->inheritedDefaultArgumentTexts.count()) {
-                defaultText = std::dynamic_pointer_cast<Statement>(declaration)
-                        ->inheritedDefaultArgumentTexts[argumentIndex];
+                    && argumentIndex < static_cast<const Statement *>(declaration.get())->inheritedDefaultArgumentTexts.count()) {
+                defaultText = static_cast<const Statement *>(declaration.get())->inheritedDefaultArgumentTexts[argumentIndex];
             }
             if (defaultText.isEmpty())
                 return instance;
@@ -4014,7 +4032,7 @@ TypeInfo CppTypeResolver::expandTypePattern(
     TemplateBindings localBindings;
     QHash<QString, QVector<TemplateArgument>> packs;
     int argumentIndex = 0;
-    const auto &parameters = std::dynamic_pointer_cast<Statement>(declaration)->templateParameters;
+    const auto &parameters = static_cast<const Statement *>(declaration.get())->templateParameters;
     for (const TemplateParameterInfo &parameter : parameters) {
         if (parameter.parameterPack) {
             QVector<TemplateArgument> pack;
@@ -4043,7 +4061,7 @@ TypeInfo CppTypeResolver::expandTypePattern(
     if (argumentIndex != instance.templateArguments.count())
         return {};
 
-    TypeInfo target = std::dynamic_pointer_cast<Statement>(declaration)->typeInfo;
+    TypeInfo target = static_cast<const Statement *>(declaration.get())->typeInfo;
     materializeTemplateArgumentPatterns(target, evaluation);
     TypeInfo substituted = substituteTypePattern(target, localBindings, packs, evaluation);
     if (substituted.qualifiedName.isEmpty())
@@ -4215,7 +4233,7 @@ CppTypeResolver::SpecializationMatch CppTypeResolver::matchType(
                     ? SpecializationMatch::Match : SpecializationMatch::NoMatch;
         }
         if (realDeclaration && realDeclaration->kind == StatementKind::Class) {
-            TemplateDeclarationKind kind = std::dynamic_pointer_cast<Statement>(realDeclaration)->templateKind;
+            TemplateDeclarationKind kind = static_cast<const Statement *>(realDeclaration.get())->templateKind;
             if (kind == TemplateDeclarationKind::PartialSpecialization
                     || kind == TemplateDeclarationKind::ExplicitSpecialization) {
                 realDeclaration = findDeclaration(realDeclaration->command.section('<', 0, 0),
@@ -4287,7 +4305,7 @@ QList<CppTypeResolver::MemberResolution> CppTypeResolver::memberCandidates(
     if (visited.contains(instanceKey))
         return result;
     visited.insert(instanceKey);
-    const StatementMap &children = std::dynamic_pointer_cast<Statement>(instance.declaration)->children;
+    const StatementMap &children = mModel.childrenStatements(instance.declaration);
     const auto candidatesRange = children.equal_range(name);
     auto isNonConstMember = [](const PStatement &statement) {
         if ((statement->kind != StatementKind::Function
@@ -4296,7 +4314,7 @@ QList<CppTypeResolver::MemberResolution> CppTypeResolver::memberCandidates(
                 || statement->properties.testFlag(StatementProperty::Const)) {
             return false;
         }
-        return !std::dynamic_pointer_cast<Statement>(statement)->declSpecifierProperties.testFlag(
+        return !statement->declSpecifierProperties.testFlag(
                 DeclSpecifierProperty::Friend);
     };
     QList<MemberResolution> constFallback;
@@ -4306,7 +4324,7 @@ QList<CppTypeResolver::MemberResolution> CppTypeResolver::memberCandidates(
         if (!candidate)
             continue;
         if (forInvocation && candidate->kind == StatementKind::Alias) {
-            const QString &target = std::dynamic_pointer_cast<Statement>(candidate)->value;
+            const QString &target = static_cast<const Statement *>(candidate.get())->value;
             int separator = target.lastIndexOf("::");
             if (separator > 0) {
                 TypeInfo ownerType = parseTypeText(target.left(separator), evaluation);
@@ -4351,9 +4369,10 @@ QList<CppTypeResolver::MemberResolution> CppTypeResolver::memberCandidates(
 
     QSet<QString> signatures;
     for (const MemberResolution &member : result)
-        signatures.insert(member.statement->command + std::dynamic_pointer_cast<Statement>(member.statement)->normalizedArgs);
-    for (QString baseText : std::dynamic_pointer_cast<Statement>(instance.declaration)->baseClasses) {
-        StatementAccessibility inheritance = std::dynamic_pointer_cast<Statement>(instance.declaration)->classKey == ClassKey::Struct
+        signatures.insert(member.statement->command + (isFunctionStatement(member.statement) ? static_cast<const FunctionStatement *>(member.statement.get())->normalizedArgs : QString()));
+    for (QString baseText : (instance.declaration->kind == StatementKind::Class ? static_cast<const ClassStatement *>(instance.declaration.get())->baseClasses : QStringList())) {
+        StatementAccessibility inheritance = (instance.declaration->kind == StatementKind::Class
+                && static_cast<const ClassStatement *>(instance.declaration.get())->classKey == ClassKey::Struct)
                 ? StatementAccessibility::Public : StatementAccessibility::Private;
         baseText = stripBaseAccessModifiers(baseText, &inheritance);
         TypeInfo baseType = parseTypeText(baseText, evaluation);
@@ -4364,7 +4383,7 @@ QList<CppTypeResolver::MemberResolution> CppTypeResolver::memberCandidates(
         const QList<MemberResolution> baseMembers = memberCandidates(
                     base, name, visited, evaluation, forInvocation);
         for (MemberResolution member : baseMembers) {
-            QString signature = member.statement->command + std::dynamic_pointer_cast<Statement>(member.statement)->normalizedArgs;
+            QString signature = member.statement->command + (isFunctionStatement(member.statement) ? static_cast<const FunctionStatement *>(member.statement.get())->normalizedArgs : QString());
             if (signatures.contains(signature))
                 continue;
             signatures.insert(signature);
@@ -4469,9 +4488,10 @@ PStatement CppTypeResolver::findDeclarationImpl(
                               elaboratedKind));
         }
         if (includeUsingDirectives && elaboratedKind == ElaboratedTypeKind::None) {
-            const QSet<QString> &usingList = searchScope->kind == StatementKind::Namespace
-                    ? std::dynamic_pointer_cast<NamespaceStatement>(searchScope)->usingList
-                    : std::dynamic_pointer_cast<Statement>(searchScope)->usingList;
+            static const QSet<QString> emptyUsingList;
+            const QSet<QString> &usingList = isScopeStatement(searchScope)
+                    ? static_cast<const ScopeStatement *>(searchScope.get())->usingList
+                    : emptyUsingList;
             if (PStatement result = findInUsingDirectives(
                         usingList, searchScope, parts, typesOnly)) {
                 return finish(result);
@@ -4525,7 +4545,7 @@ PStatement CppTypeResolver::findInNamespaceScope(
         if (!candidate || (typesOnly && !isTypeDeclaration(candidate)))
             continue;
         if (candidate->kind == StatementKind::InlineAlias) {
-            auto alias = std::dynamic_pointer_cast<InlineAliasStatement>(candidate);
+            auto *alias = static_cast<InlineAliasStatement *>(candidate.get());
             candidate = alias->target.lock();
             if (!candidate)
                 continue;
@@ -4533,8 +4553,7 @@ PStatement CppTypeResolver::findInNamespaceScope(
         if (mOptions.isC() && elaboratedKind == ElaboratedTypeKind::None
                 && parts.count() == 1
                 && (candidate->kind == StatementKind::Class
-                    || candidate->kind == StatementKind::EnumType
-                    || candidate->kind == StatementKind::EnumClassType)) {
+                    || isEnumDeclarationKind(candidate->kind))) {
             continue;
         }
         firstPartFound = true;
@@ -4558,7 +4577,7 @@ PStatement CppTypeResolver::findDeclarationRemainder(const PStatement &statement
                                       resolverProfile.declarationRemainderCalls,
                                       "findDeclarationRemainder");
     if (statement && statement->kind == StatementKind::InlineAlias) {
-        auto alias = std::dynamic_pointer_cast<InlineAliasStatement>(statement);
+        auto *alias = static_cast<InlineAliasStatement *>(statement.get());
         return findDeclarationRemainder(alias->target.lock(), parts, typesOnly);
     }
     if (typesOnly && !isTypeDeclaration(statement))
@@ -4582,7 +4601,7 @@ PStatement CppTypeResolver::findDeclarationRemainder(const PStatement &statement
             for (auto it = range.first; it != range.second; ++it) {
                 PStatement candidate = it.value();
                 if (candidate && candidate->kind == StatementKind::InlineAlias)
-                    candidate = std::dynamic_pointer_cast<InlineAliasStatement>(candidate)->target.lock();
+                    candidate = static_cast<InlineAliasStatement *>(candidate.get())->target.lock();
                 if (!candidate || seen.contains(candidate.get())
                         || (typesOnly && !isTypeDeclaration(candidate)))
                     continue;
@@ -4647,7 +4666,7 @@ PStatement CppTypeResolver::findMemberDeclaration(const PStatement &scope, const
             --it;
             PStatement candidate = it.value();
             if (candidate && candidate->kind == StatementKind::InlineAlias) {
-                auto alias = std::dynamic_pointer_cast<InlineAliasStatement>(candidate);
+                auto *alias = static_cast<InlineAliasStatement *>(candidate.get());
                 candidate = alias->target.lock();
             }
             if (!candidate || (typesOnly && !isTypeDeclaration(candidate)))
@@ -4655,8 +4674,8 @@ PStatement CppTypeResolver::findMemberDeclaration(const PStatement &scope, const
             return finish(candidate);
         }
         QList<PStatement> bases;
-        if (current->kind != StatementKind::Namespace) {
-            for (QString baseName : std::dynamic_pointer_cast<Statement>(current)->baseClasses) {
+        if (current->kind == StatementKind::Class) {
+            for (QString baseName : static_cast<const ClassStatement *>(current.get())->baseClasses) {
                 baseName = stripBaseAccessModifiers(baseName, nullptr);
                 int templateStart = baseName.indexOf('<');
                 if (templateStart >= 0)
@@ -4703,16 +4722,19 @@ ConstraintSatisfaction CppTypeResolver::constraintsSatisfied(
             || statement->kind == StatementKind::InlineAlias) {
         return ConstraintSatisfaction::Satisfied;
     }
-    auto normal = std::dynamic_pointer_cast<Statement>(statement);
+    const auto *normal = static_cast<const Statement *>(statement.get());
     ConstraintSatisfaction result = ConstraintSatisfaction::Satisfied;
     if (!normal->templateRequiresClause.isEmpty()) {
         result = evaluateConstraint(normal->templateRequiresClause, bindings, context, evaluation);
         if (result == ConstraintSatisfaction::Unsatisfied)
             return result;
     }
-    if (!normal->requiresClause.isEmpty())
-        result = constraintAnd(result, evaluateConstraint(normal->requiresClause, bindings,
-                                                          context, evaluation));
+    if (isFunctionStatement(statement)) {
+        const QString &requiresClause = static_cast<const FunctionStatement *>(statement.get())->requiresClause;
+        if (!requiresClause.isEmpty())
+            result = constraintAnd(result, evaluateConstraint(requiresClause, bindings,
+                                                              context, evaluation));
+    }
     return result;
 }
 
@@ -4852,8 +4874,8 @@ QString cleanBaseSpecifierText(const QString &text, bool &isVirtualBase)
 int classifySpecialCtor(const PStatement &ctor, const TypeInfo &paramType, bool isSelfClass)
 {
     if (!ctor || ctor->kind != StatementKind::Constructor
-            || !std::dynamic_pointer_cast<Statement>(ctor)->templateParameters.isEmpty()
-            || std::dynamic_pointer_cast<Statement>(ctor)->parameters.isEmpty())
+            || !static_cast<const Statement *>(ctor.get())->templateParameters.isEmpty()
+            || static_cast<const FunctionStatement *>(ctor.get())->parameters.isEmpty())
         return 0;
     if (!isSelfClass)
         return 0;
@@ -4886,8 +4908,7 @@ bool CppTypeResolver::isTrivialityScalarType(const TypeInfo &type, const PStatem
     PStatement decl = type.declaration.lock();
     if (!decl)
         decl = findDeclaration(type.qualifiedName, context, true);
-    return decl && (decl->kind == StatementKind::EnumType
-                    || decl->kind == StatementKind::EnumClassType);
+    return decl && (isEnumDeclarationKind(decl->kind));
 }
 
 bool CppTypeResolver::isTrivialitySelfType(const TypeInfo &paramType,
@@ -4896,9 +4917,8 @@ bool CppTypeResolver::isTrivialitySelfType(const TypeInfo &paramType,
     if (!clsDecl || paramType.qualifiedName.isEmpty())
         return false;
     auto primaryOf = [this](PStatement d) -> PStatement {
-        auto normal = std::dynamic_pointer_cast<Statement>(d);
-        if (normal && d->kind == StatementKind::Class
-                && normal->templateKind != TemplateDeclarationKind::Primary) {
+        if (d && d->kind == StatementKind::Class
+                && static_cast<const Statement *>(d.get())->templateKind != TemplateDeclarationKind::Primary) {
             PStatement primary = findDeclaration(d->command.section('<', 0, 0),
                                                  d->parentScope.lock(), true);
             if (primary)
@@ -4958,9 +4978,9 @@ bool CppTypeResolver::fillTrivialityClassParts(
         const PStatement &context, EvaluationContext &evaluation,
         TrivialityClassParts &parts, QSet<const AbstractStatement *> &baseVisited) const
 {
-    auto cls = std::dynamic_pointer_cast<Statement>(clsDecl);
-    if (!cls)
+    if (!clsDecl || clsDecl->kind != StatementKind::Class)
         return false;
+    const auto *cls = static_cast<const ClassStatement *>(clsDecl.get());
     PStatement scopeContext = cls->parentScope.lock();
     const TemplateBindings values = classBindings ? classBindings->values : TemplateBindings();
     const QHash<QString, QVector<TemplateArgument>> packs =
@@ -4972,9 +4992,10 @@ bool CppTypeResolver::fillTrivialityClassParts(
     parts.hasVirtualBase = false;
 
     for (const PStatement &child : cls->children) {
-        auto member = std::dynamic_pointer_cast<Statement>(child);
-        if (!member)
+        if (!child || child->kind == StatementKind::Namespace
+                || child->kind == StatementKind::InlineAlias)
             continue;
+        const auto *member = static_cast<const Statement *>(child.get());
         if (child->kind == StatementKind::Variable) {
             if (statementIsStatic(child)
                     || member->declSpecifierProperties.testFlag(DeclSpecifierProperty::Static)
@@ -4991,8 +5012,7 @@ bool CppTypeResolver::fillTrivialityClassParts(
                                   child->properties.testFlag(StatementProperty::HasDefaultInitializer)});
         } else if (child->kind == StatementKind::Function
                    || child->kind == StatementKind::OverloadedOperator
-                   || child->kind == StatementKind::Destructor
-                   || child->kind == StatementKind::Constructor) {
+                   || isConstructorOrDestructorKind(child->kind)) {
             if (child->properties.testFlag(StatementProperty::Virtual)
                     || child->properties.testFlag(StatementProperty::Override))
                 parts.hasVirtualFunctions = true;
@@ -5024,7 +5044,8 @@ bool CppTypeResolver::fillTrivialityClassParts(
             if (!d || localVisited.contains(d.get()))
                 return false;
             localVisited.insert(d.get());
-            auto ds = std::dynamic_pointer_cast<Statement>(d);
+            const auto *ds = d->kind == StatementKind::Class
+                    ? static_cast<const ClassStatement *>(d.get()) : nullptr;
             if (ds) {
                 for (const PStatement &c : ds->children) {
                     if (c && (c->kind == StatementKind::Function
@@ -5079,7 +5100,8 @@ bool CppTypeResolver::isAbstractTrivialityClass(
         if (!decl || visited.contains(decl.get()))
             return result;
         visited.insert(decl.get());
-        auto normal = std::dynamic_pointer_cast<Statement>(decl);
+        const auto *normal = decl && decl->kind == StatementKind::Class
+                ? static_cast<const ClassStatement *>(decl.get()) : nullptr;
         QSet<QString> overriddenHere;
         if (normal) {
             for (const PStatement &c : normal->children) {
@@ -5139,10 +5161,12 @@ bool CppTypeResolver::hasTrivialDestructorProperty(
     if (visited.contains(clsDecl.get()))
         return true;
     TrivialityVisitGuard guard(visited, clsDecl.get());
-    auto cls = std::dynamic_pointer_cast<Statement>(clsDecl);
+    const auto *cls = static_cast<const ClassStatement *>(clsDecl.get());
     for (const PStatement &c : cls->children) {
-        auto cn = std::dynamic_pointer_cast<Statement>(c);
-        if (!cn || c->kind != StatementKind::Destructor || !cn->templateParameters.isEmpty())
+        if (!isFunctionStatement(c))
+            continue;
+        auto *cn = static_cast<FunctionStatement *>(c.get());
+        if (c->kind != StatementKind::Destructor || !cn->templateParameters.isEmpty())
             continue;
         if (cn->definitionKind != DeclaratorDefinitionKind::Defaulted
                 && cn->definitionKind != DeclaratorDefinitionKind::Deleted)
@@ -5193,10 +5217,12 @@ bool CppTypeResolver::hasNonDeletedTrivialDestructor(
         if (seen.contains(clsDecl.get()))
             return true;
         TrivialityVisitGuard guard(seen, clsDecl.get());
-        auto cls = std::dynamic_pointer_cast<Statement>(clsDecl);
+        const auto *cls = static_cast<const ClassStatement *>(clsDecl.get());
         for (const PStatement &c : cls->children) {
-            auto cn = std::dynamic_pointer_cast<Statement>(c);
-            if (cn && c->kind == StatementKind::Destructor && cn->templateParameters.isEmpty()
+            if (!isFunctionStatement(c))
+                continue;
+            auto *cn = static_cast<FunctionStatement *>(c.get());
+            if (c->kind == StatementKind::Destructor && cn->templateParameters.isEmpty()
                     && cn->definitionKind == DeclaratorDefinitionKind::Deleted)
                 return false;
         }
@@ -5255,12 +5281,14 @@ bool CppTypeResolver::hasTrivialCopyMoveCtorProperty(
     }
     if (parts.hasVirtualFunctions || parts.hasVirtualBase)
         return false;
-    auto cls = std::dynamic_pointer_cast<Statement>(clsDecl);
+    const auto *cls = static_cast<const ClassStatement *>(clsDecl.get());
     bool hasNonTemplateMoveCtor = false;
     bool suppressImplicitMove = false;
     for (const PStatement &c : cls->children) {
-        auto cn = std::dynamic_pointer_cast<Statement>(c);
-        if (!cn || !cn->templateParameters.isEmpty())
+        if (!isFunctionStatement(c))
+            continue;
+        auto *cn = static_cast<FunctionStatement *>(c.get());
+        if (!cn->templateParameters.isEmpty())
             continue;
         if (c->kind == StatementKind::Destructor)
             suppressImplicitMove = true;
@@ -5353,14 +5381,16 @@ bool CppTypeResolver::hasTrivialCopyMoveAssignProperty(
     }
     if (parts.hasVirtualFunctions || parts.hasVirtualBase)
         return false;
-    auto cls = std::dynamic_pointer_cast<Statement>(clsDecl);
+    const auto *cls = static_cast<const ClassStatement *>(clsDecl.get());
     bool hasNonTemplateMoveAssign = false;
     bool suppressImplicitMoveAssign = false;
     for (const PStatement &c : cls->children) {
-        auto cn = std::dynamic_pointer_cast<Statement>(c);
-        if (!cn || !cn->templateParameters.isEmpty())
+        if (!isFunctionStatement(c))
             continue;
-        if (c->kind == StatementKind::Destructor || c->kind == StatementKind::Constructor) {
+        auto *cn = static_cast<FunctionStatement *>(c.get());
+        if (!cn->templateParameters.isEmpty())
+            continue;
+        if (isConstructorOrDestructorKind(c->kind)) {
             suppressImplicitMoveAssign = true;
             continue;
         }
@@ -5459,13 +5489,15 @@ bool CppTypeResolver::hasNonDeletedTrivialDefaultCtor(
                                              visited, evaluation))
             return false;
     }
-    auto cls = std::dynamic_pointer_cast<Statement>(clsDecl);
+    const auto *cls = static_cast<const ClassStatement *>(clsDecl.get());
     bool hasUserDeclaredCtor = false;
     bool hasDefaultCtorCandidate = false;
     bool hasDefaultedDefaultCtor = false;
     for (const PStatement &c : cls->children) {
-        auto cn = std::dynamic_pointer_cast<Statement>(c);
-        if (!cn || c->kind != StatementKind::Constructor)
+        if (!isFunctionStatement(c))
+            continue;
+        auto *cn = static_cast<FunctionStatement *>(c.get());
+        if (c->kind != StatementKind::Constructor)
             continue;
         hasUserDeclaredCtor = true;
         if (!cn->templateParameters.isEmpty())
@@ -5513,12 +5545,14 @@ bool CppTypeResolver::implicitAssignmentDeleted(
     if (visited.contains(clsDecl.get()))
         return false;
     TrivialityVisitGuard guard(visited, clsDecl.get());
-    auto cls = std::dynamic_pointer_cast<Statement>(clsDecl);
+    const auto *cls = static_cast<const ClassStatement *>(clsDecl.get());
     bool hasExplicitCopyOrMove = false;
     bool allMatchingDeleted = true;
     for (const PStatement &c : cls->children) {
-        auto cn = std::dynamic_pointer_cast<Statement>(c);
-        if (!cn || c->kind != StatementKind::OverloadedOperator
+        if (!isFunctionStatement(c))
+            continue;
+        auto *cn = static_cast<FunctionStatement *>(c.get());
+        if (c->kind != StatementKind::OverloadedOperator
                 || c->command != QLatin1String("operator=")
                 || !cn->templateParameters.isEmpty() || cn->parameters.isEmpty()
                 || !cn->parameters.first().type)
@@ -5547,8 +5581,10 @@ bool CppTypeResolver::implicitAssignmentDeleted(
     if (moveOperation) {
         bool implicitMoveDeclared = true;
         for (const PStatement &c : cls->children) {
-            auto cn = std::dynamic_pointer_cast<Statement>(c);
-            if (!cn || !cn->templateParameters.isEmpty())
+            if (!isFunctionStatement(c))
+                continue;
+            auto *cn = static_cast<FunctionStatement *>(c.get());
+            if (!cn->templateParameters.isEmpty())
                 continue;
             if (c->kind == StatementKind::Destructor) {
                 implicitMoveDeclared = false;
@@ -5575,8 +5611,10 @@ bool CppTypeResolver::implicitAssignmentDeleted(
     }
     if (!moveOperation) {
         for (const PStatement &c : cls->children) {
-            auto cn = std::dynamic_pointer_cast<Statement>(c);
-            if (!cn || !cn->templateParameters.isEmpty())
+            if (!isFunctionStatement(c))
+                continue;
+            auto *cn = static_cast<FunctionStatement *>(c.get());
+            if (!cn->templateParameters.isEmpty())
                 continue;
             if (c->kind == StatementKind::Constructor && !cn->parameters.isEmpty()
                     && cn->parameters.first().type) {
@@ -5664,7 +5702,7 @@ bool CppTypeResolver::typeNeedsUserConversionCall(
     PStatement srcCls = trivialityClassDeclaration(src, context, bindings, srcBindings, evaluation);
     if (!srcCls)
         return false;
-    auto srcNormal = std::dynamic_pointer_cast<Statement>(srcCls);
+    const auto *srcNormal = static_cast<const ClassStatement *>(srcCls.get());
     for (const PStatement &c : srcNormal->children) {
         if (c && c->kind == StatementKind::OverloadedOperator
                 && c->command.startsWith(QLatin1String("operator "))
@@ -5795,7 +5833,7 @@ bool CppTypeResolver::isTriviallyConstructibleType(
     }
     if (isAbstractTrivialityClass(clsDecl, context, classBindings, evaluation))
         return false;
-    auto cls = std::dynamic_pointer_cast<Statement>(clsDecl);
+    const auto *cls = static_cast<const ClassStatement *>(clsDecl.get());
 
     if (arguments.isEmpty()) {
         QSet<const AbstractStatement *> visited;
@@ -5826,9 +5864,9 @@ bool CppTypeResolver::isTriviallyConstructibleType(
     bool hasUserDtor = false;
 
     for (const PStatement &c : cls->children) {
-        auto cn = std::dynamic_pointer_cast<Statement>(c);
-        if (!cn)
+        if (!isFunctionStatement(c))
             continue;
+        auto *cn = static_cast<FunctionStatement *>(c.get());
         if (c->kind == StatementKind::Destructor) {
             hasUserDtor = true;
             continue;
@@ -5989,7 +6027,7 @@ bool CppTypeResolver::isTriviallyAssignableType(
     }
     if (isAbstractTrivialityClass(clsDecl, context, classBindings, evaluation))
         return false;
-    auto cls = std::dynamic_pointer_cast<Statement>(clsDecl);
+    const auto *cls = static_cast<const ClassStatement *>(clsDecl.get());
 
     struct AssignCandidate {
         TypeInfo param;
@@ -6008,8 +6046,10 @@ bool CppTypeResolver::isTriviallyAssignableType(
     bool hasUserDtor = false;
 
     for (const PStatement &c : cls->children) {
-        auto cn = std::dynamic_pointer_cast<Statement>(c);
-        if (!cn || !cn->templateParameters.isEmpty())
+        if (!isFunctionStatement(c))
+            continue;
+        auto *cn = static_cast<FunctionStatement *>(c.get());
+        if (!cn->templateParameters.isEmpty())
             continue;
         if (c->kind == StatementKind::Destructor) {
             hasUserDtor = true;
@@ -6074,8 +6114,10 @@ bool CppTypeResolver::isTriviallyAssignableType(
                 bool deletedByMove = userDeclaredMoveCtor;
         if (!deletedByMove) {
             for (const PStatement &mc : cls->children) {
-                auto mcn = std::dynamic_pointer_cast<Statement>(mc);
-                if (!mcn || !mcn->templateParameters.isEmpty() || mcn->parameters.isEmpty()
+                if (!isFunctionStatement(mc))
+                    continue;
+                auto *mcn = static_cast<FunctionStatement *>(mc.get());
+                if (!mcn->templateParameters.isEmpty() || mcn->parameters.isEmpty()
                         || !mcn->parameters.first().type)
                     continue;
                 if (mc->kind != StatementKind::OverloadedOperator || mc->command != QLatin1String("operator="))
@@ -6191,7 +6233,7 @@ bool CppTypeResolver::isAssignableType(
     }
     if (isAbstractTrivialityClass(clsDecl, context, classBindings, evaluation))
         return false;
-    auto cls = std::dynamic_pointer_cast<Statement>(clsDecl);
+    const auto *cls = static_cast<const ClassStatement *>(clsDecl.get());
 
     struct AssignCandidate {
         TypeInfo param;
@@ -6209,8 +6251,10 @@ bool CppTypeResolver::isAssignableType(
     bool hasUserDtor = false;
 
     for (const PStatement &c : cls->children) {
-        auto cn = std::dynamic_pointer_cast<Statement>(c);
-        if (!cn || !cn->templateParameters.isEmpty())
+        if (!isFunctionStatement(c))
+            continue;
+        auto *cn = static_cast<FunctionStatement *>(c.get());
+        if (!cn->templateParameters.isEmpty())
             continue;
         if (c->kind == StatementKind::Destructor) {
             hasUserDtor = true;
@@ -6274,8 +6318,10 @@ bool CppTypeResolver::isAssignableType(
                 bool deletedByMove = userDeclaredMoveCtor;
         if (!deletedByMove) {
             for (const PStatement &mc : cls->children) {
-                auto mcn = std::dynamic_pointer_cast<Statement>(mc);
-                if (!mcn || !mcn->templateParameters.isEmpty() || mcn->parameters.isEmpty()
+                if (!isFunctionStatement(mc))
+                    continue;
+                auto *mcn = static_cast<FunctionStatement *>(mc.get());
+                if (!mcn->templateParameters.isEmpty() || mcn->parameters.isEmpty()
                         || !mcn->parameters.first().type)
                     continue;
                 if (mc->kind != StatementKind::OverloadedOperator || mc->command != QLatin1String("operator="))
@@ -6930,10 +6976,10 @@ QString CppTypeResolver::evaluateConstantValue(
             declaration = findDeclaration(firstArgument.qualifiedName, context, true);
         if (declaration && declaration->kind == StatementKind::Class) {
             for (const PStatement &member
-                 : std::dynamic_pointer_cast<Statement>(declaration)->children) {
+                 : static_cast<const ClassStatement *>(declaration.get())->children) {
                 if (!member || member->kind != StatementKind::Destructor)
                     continue;
-                if (std::dynamic_pointer_cast<Statement>(member)->definitionKind
+                if (static_cast<const FunctionStatement *>(member.get())->definitionKind
                             == DeclaratorDefinitionKind::Defaulted
                         && builtin == "__is_trivially_destructible(") {
                     return "true";
@@ -7035,7 +7081,10 @@ QString CppTypeResolver::evaluateConstantValue(
             return "false";
         return {};
     }
-    const auto normalVariable = std::dynamic_pointer_cast<Statement>(variable);
+    if (!variable || variable->kind == StatementKind::Namespace
+            || variable->kind == StatementKind::InlineAlias)
+        return QString();
+    const auto *normalVariable = static_cast<const Statement *>(variable.get());
     bool variableTemplate = normalVariable->templateKind != TemplateDeclarationKind::None;
     bool staticConstMember = statementIsStatic(variable)
             && (normalVariable->typeInfo.qualifiers.testFlag(TypeQualifier::Const)
@@ -7055,7 +7104,7 @@ QString CppTypeResolver::evaluateConstantValue(
         if (!isVariable(candidate) || candidate == variable)
             continue;
         TemplateDeclarationKind candidateKind =
-                std::dynamic_pointer_cast<Statement>(candidate)->templateKind;
+                static_cast<const Statement *>(candidate.get())->templateKind;
         if (candidateKind != TemplateDeclarationKind::ExplicitSpecialization
                 && candidateKind != TemplateDeclarationKind::PartialSpecialization) {
             continue;
@@ -7086,7 +7135,10 @@ QString CppTypeResolver::evaluateConstantValue(
     if (partialMatch)
         selected = partialMatch;
 
-    auto normal = std::dynamic_pointer_cast<Statement>(selected);
+    if (!selected || selected->kind == StatementKind::Namespace
+            || selected->kind == StatementKind::InlineAlias)
+        return QString();
+    const auto *normal = static_cast<const Statement *>(selected.get());
     if (normal->value.isEmpty())
         return QString();
     QString key = QString::number(reinterpret_cast<quintptr>(selected.get()), 16) + "|"
@@ -7141,7 +7193,7 @@ QString CppTypeResolver::resolveConstantExpression(
     PStatement logicalDeclaration = findDeclaration(traitType.qualifiedName, context, true);
     while (isAlias(logicalDeclaration) && !visitedAliases.contains(logicalDeclaration.get())) {
         visitedAliases.insert(logicalDeclaration.get());
-        const auto alias = std::dynamic_pointer_cast<Statement>(logicalDeclaration);
+        const auto *alias = static_cast<const Statement *>(logicalDeclaration.get());
         QString target = alias->value.isEmpty() ? alias->typeInfo.qualifiedName : alias->value;
         if (target.isEmpty())
             break;
@@ -7220,7 +7272,7 @@ QString CppTypeResolver::resolveConstantExpression(
         if (value.statement && (value.statement->kind == StatementKind::Variable
                                 || value.statement->kind == StatementKind::GlobalVariable
                                 || value.statement->kind == StatementKind::LocalVariable)) {
-            const auto normal = std::dynamic_pointer_cast<Statement>(value.statement);
+            const auto *normal = static_cast<const Statement *>(value.statement.get());
             if (!normal->value.isEmpty())
                 return evaluateConstantValue(normal->value, value.owner.bindings,
                                              value.statement->parentScope.lock(), evaluation);
@@ -7472,8 +7524,12 @@ CppTypeResolver::PTemplateBindingFrame CppTypeResolver::declarationBindings(
 
     TypeInfo materialized = instance;
     materializeTemplateArguments(materialized, evaluation);
-    const auto normalDeclaration = std::dynamic_pointer_cast<Statement>(declaration);
-    int parameterCount = normalDeclaration->templateParameters.count();
+    const bool hasTemplateParamFields = declaration
+            && declaration->kind != StatementKind::Namespace
+            && declaration->kind != StatementKind::InlineAlias;
+    const auto *normalDeclaration = hasTemplateParamFields
+            ? static_cast<const Statement *>(declaration.get()) : nullptr;
+    const int parameterCount = normalDeclaration ? normalDeclaration->templateParameters.count() : 0;
     for (int i = 0; i < parameterCount; ++i) {
         const TemplateParameterInfo &parameter = normalDeclaration->templateParameters[i];
         if (parameter.parameterPack) {

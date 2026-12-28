@@ -1096,7 +1096,7 @@ void TestCppRefactor::test_rename_overrides_both_directions()
     CppRefactor refactor;
     QVector<PStatement> selected;
     for (const PStatement &overload : refactor.overloadsOf(editor.get(), {26, 0})) {
-        auto normal = std::dynamic_pointer_cast<Statement>(overload);
+        auto normal = std::dynamic_pointer_cast<FunctionStatement>(overload);
         if (normal->parameters.size() == 1 && normal->parameters.first().type
                 && normal->parameters.first().type->qualifiedName == "int")
             selected.append(overload);
@@ -1118,7 +1118,7 @@ void TestCppRefactor::test_rename_overrides_both_directions()
     editor = makeEditor(mMainFile);
     selected.clear();
     for (const PStatement &overload : refactor.overloadsOf(editor.get(), {26, 1})) {
-        auto normal = std::dynamic_pointer_cast<Statement>(overload);
+        auto normal = std::dynamic_pointer_cast<FunctionStatement>(overload);
         if (normal->parameters.size() == 1 && normal->parameters.first().type
                 && normal->parameters.first().type->qualifiedName == "int")
             selected.append(overload);

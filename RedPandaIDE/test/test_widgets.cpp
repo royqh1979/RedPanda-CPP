@@ -1390,7 +1390,7 @@ void TestWidgets::test_goto_constructor_declaration_and_definition()
     PStatement classStatement = mParser->findStatementOf(mMainFile, QStringList{"Foo"}, 0);
     QVERIFY(classStatement);
     PStatement constructorStatement;
-    for (const std::weak_ptr<AbstractStatement> &weak : std::dynamic_pointer_cast<Statement>(classStatement)->children.values("Foo")) {
+    for (const std::weak_ptr<AbstractStatement> &weak : std::dynamic_pointer_cast<ScopeStatement>(classStatement)->children.values("Foo")) {
         PStatement candidate = weak.lock();
         if (candidate && candidate->kind == StatementKind::Constructor) {
             constructorStatement = candidate;
@@ -1831,7 +1831,7 @@ void TestWidgets::test_rename_from_constructor()
     editor.setCppParser(mParser);
     PStatement classStatement = mParser->findStatementOf(mMainFile, QStringList{"Foo"}, 0);
     QVERIFY(classStatement);
-    PStatement constructorStatement = std::dynamic_pointer_cast<Statement>(classStatement)->children.value("Foo");
+    PStatement constructorStatement = std::dynamic_pointer_cast<ScopeStatement>(classStatement)->children.value("Foo");
     QVERIFY(constructorStatement);
     QSynedit::CharPos constructorPos{2, statementDeclarationForNavigation(constructorStatement, mMainFile).range.start.line};
     QStringList expectedContent = mMainContent;

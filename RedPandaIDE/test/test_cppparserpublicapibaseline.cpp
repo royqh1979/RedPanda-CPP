@@ -127,7 +127,7 @@ bool statementExists(const PCppParser &parser, const QString &name)
         return false;
     }
     const QString memberName = name.mid(scopeEnd + 2);
-    if (std::dynamic_pointer_cast<Statement>(scope)->children.value(memberName))
+    if (std::dynamic_pointer_cast<ScopeStatement>(scope)->children.value(memberName))
         return true;
     const QList<PStatement> members = parser->resolveMembersOfClass(scope, {});
     for (const PStatement &member : members) {

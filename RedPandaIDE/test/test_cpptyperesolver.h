@@ -65,6 +65,10 @@ private slots:
     void test_c_and_cpp_elaborated_type_lookup();
     void test_type_resolver_internal_constant_interfaces();
     void test_type_resolver_matches_alias_patterns_structurally();
+    void test_family_statement_template_pattern_pointer_and_specializations();
+    void test_family_statement_class_and_function_template_constraints();
+    void test_family_statement_inherited_default_template_arguments();
+    void test_family_statement_function_typedef_and_pointer_resolution();
 };
 
 #endif // TEST_CPPTYPERESOLVER_H

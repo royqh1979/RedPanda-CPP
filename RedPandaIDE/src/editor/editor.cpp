@@ -3716,11 +3716,10 @@ void Editor::completionInsert(bool appendFunc)
         }
         if ( (statement->kind == StatementKind::Function
                && !IOManipulators.contains(statement->fullName))
-                || statement->kind == StatementKind::Constructor
-                || statement->kind == StatementKind::Destructor
+                || isConstructorOrDestructorKind(statement->kind)
                 ||
                 (statement->kind == StatementKind::Preprocessor
-                  && !std::dynamic_pointer_cast<Statement>(statement)->args.isEmpty())) {
+                  && !static_cast<Statement *>(statement.get())->args.isEmpty())) {
             hasParameters = statementHasParameters(statement);
             CharPos pos = nextNonSpaceChar(pEnd);
             QChar nextCh;
@@ -3741,7 +3740,7 @@ void Editor::completionInsert(bool appendFunc)
     if (statement->kind == StatementKind::UserCodeSnippet) { // it's a user code template
         // insertUserCodeIn(Statement->value);
         //first move caret to the begin of the word to be replaced
-        insertCodeSnippet(std::dynamic_pointer_cast<Statement>(statement)->value);
+        insertCodeSnippet(static_cast<Statement *>(statement.get())->value);
     } else {
         if (statement->kind == StatementKind::Keyword
                 && !statement->command.isEmpty()
@@ -4015,8 +4014,7 @@ QString Editor::getParserHint(const QStringList& expression, const CharPos& p)
             PStatement callStatement = resolveClassOrConstructorAt(
                         callResult.invocation.statement, p);
             if (callStatement && (callStatement->kind == StatementKind::Function
-                                  || callStatement->kind == StatementKind::Constructor
-                                  || callStatement->kind == StatementKind::Destructor)) {
+                                  || isConstructorOrDestructorKind(callStatement->kind))) {
                 result = getHintForFunction(callResult, mFilename, p.line);
                 if (!result.isEmpty())
                     return result;
@@ -4030,8 +4028,7 @@ QString Editor::getParserHint(const QStringList& expression, const CharPos& p)
     if (!statement)
         return result;
     if (statement->kind == StatementKind::Function
-            || statement->kind == StatementKind::Constructor
-            || statement->kind == StatementKind::Destructor) {
+            || isConstructorOrDestructorKind(statement->kind)) {
           result = getHintForFunction(statement,mFilename,p.line);
     } else {
         StatementOccurrence declaration = statementDeclarationForNavigation(statement, mFilename);

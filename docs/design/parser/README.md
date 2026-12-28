@@ -75,6 +75,7 @@
 
 ## 方案与历史材料
 
+- `history/statement-hierarchy-2026-12-28.md`：第一批 Statement 单继承叶子类系、`familyMask`、字段下沉、`templatePattern` 指针化与去 downcast helper 的已实施归档（含内存与 Parse A/B 实测摘要；后续批次计划未实施）。
 - `history/nonmember-operator-evaluation-2026-12-09.md`：非成员二元运算符查找、统一候选评分和模板推导一致性的已实施方案。
 - `proposals/cpp17-support-plan.md`：按能力分层扩展 C++17 的后续计划，不代表所有列举能力已经实现。
 - `history/gcc-triviality-builtins-2026-12-27.md`：GCC triviality 内建与 `std::is_trivially_*` 标准 trait 短路求值的实施方案、GCC 15.3 实测基准及 533 项差分对拍结论（结论为保留 GCC 侧这 3 个内建的 `__has_builtin` 为 0）。
