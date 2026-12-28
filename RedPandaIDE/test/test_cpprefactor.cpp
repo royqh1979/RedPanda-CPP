@@ -8,6 +8,7 @@
 #include "src/iconsmanager.h"
 #include <qsynedit/formatter/cppformatter.h>
 #include <qsynedit/syntaxer/cpp.h>
+#include <qt_utils/charsetinfo.h>
 
 void TestCppRefactor::initTestCase()
 {
@@ -1657,13 +1658,22 @@ void TestCppRefactor::test_rename_unopened_files_preserves_encoding_and_newlines
     QString u16File = QDir::current().absoluteFilePath("tmp/enc_u16.cpp");
     QString provFile = QDir::current().absoluteFilePath("tmp/enc_prov.cpp");
 
+    TextEncoder gbkEnc("GBK");
+    const bool hasGbk = gbkEnc.isValid();
+
     mFiles[mMainFile] = QStringList{"int sharedVal;", "int mainUse() { return sharedVal; }"};
     mFiles[bomFile] = QStringList{QString::fromUtf8("// 中文BOM"), "int bUse() { return sharedVal; }"};
     mFiles[lfFile] = QStringList{QString::fromUtf8("// 中文LF"), "int lUse() { return sharedVal; }"};
-    mFiles[gbkFile] = QStringList{QString::fromUtf8("// 中文GBK"), "int gUse() { return sharedVal; }"};
     mFiles[u16File] = QStringList{QString::fromUtf8("// 中文U16"), "int uUse() { return sharedVal; }"};
     mFiles[provFile] = QStringList{"int pUse() { return sharedVal; }"};
-    setProjectFiles({mMainFile, bomFile, lfFile, gbkFile, u16File, provFile});
+    QStringList projectFiles{mMainFile, bomFile, lfFile, u16File, provFile};
+    if (hasGbk) {
+        mFiles[gbkFile] = QStringList{QString::fromUtf8("// 中文GBK"), "int gUse() { return sharedVal; }"};
+        projectFiles.append(gbkFile);
+    } else {
+        qWarning() << "skip GBK rename check: GBK text converter is unavailable";
+    }
+    setProjectFiles(projectFiles);
 
     auto writeBytes = [](const QString &p, const QByteArray &b) {
         QFile f(p);
@@ -1673,11 +1683,15 @@ void TestCppRefactor::test_rename_unopened_files_preserves_encoding_and_newlines
     const QByteArray utf8Bom("\xEF\xBB\xBF", 3);
     writeBytes(bomFile, utf8Bom + mFiles[bomFile].join("\r\n").toUtf8());
     writeBytes(lfFile, mFiles[lfFile].join("\n").toUtf8());
-    TextEncoder gbkEnc("GBK");
-    QVERIFY(gbkEnc.isValid());
-    const auto gbkEncoded = gbkEnc.encode(mFiles[gbkFile].join("\n"));
-    QVERIFY(gbkEncoded.first);
-    writeBytes(gbkFile, gbkEncoded.second);
+    if (hasGbk) {
+        const auto gbkEncoded = gbkEnc.encode(mFiles[gbkFile].join("\n"));
+        QVERIFY(gbkEncoded.first);
+        writeBytes(gbkFile, gbkEncoded.second);
+        for (const PProjectUnit &unit : mProject->unitList()) {
+            if (unit->fileName() == gbkFile)
+                unit->setEncoding("GBK");
+        }
+    }
     const QByteArray u16Bom("\xFF\xFE", 2);
     TextEncoder u16Enc = TextEncoder::encoderForUtf16LE();
     writeBytes(u16File, u16Bom + u16Enc.encodeUnchecked(mFiles[u16File].join("\r\n")));
@@ -1699,14 +1713,17 @@ void TestCppRefactor::test_rename_unopened_files_preserves_encoding_and_newlines
     QMap<QString, const SymbolReferenceFile *> refByFile;
     for (const SymbolReferenceFile &f : prepResults.files)
         refByFile.insert(f.fileName, &f);
-    QVERIFY(refByFile.value(bomFile) && refByFile.value(lfFile) && refByFile.value(gbkFile)
+    QVERIFY(refByFile.value(bomFile) && refByFile.value(lfFile)
             && refByFile.value(u16File) && refByFile.value(provFile));
     QCOMPARE(refByFile.value(bomFile)->encoding, QByteArray(ENCODING_UTF8_BOM));
     QCOMPARE(refByFile.value(bomFile)->newlineType, NewlineType::Windows);
     QCOMPARE(refByFile.value(lfFile)->encoding, QByteArray(ENCODING_UTF8));
     QCOMPARE(refByFile.value(lfFile)->newlineType, NewlineType::Unix);
-    QCOMPARE(refByFile.value(gbkFile)->newlineType, NewlineType::Unix);
-    QVERIFY(refByFile.value(gbkFile)->encoding != QByteArray(ENCODING_UTF8));
+    if (hasGbk) {
+        QVERIFY(refByFile.value(gbkFile));
+        QCOMPARE(refByFile.value(gbkFile)->encoding, QByteArray("GBK"));
+        QCOMPARE(refByFile.value(gbkFile)->newlineType, NewlineType::Unix);
+    }
     QCOMPARE(refByFile.value(u16File)->encoding, QByteArray(ENCODING_UTF16_BOM));
     QCOMPARE(refByFile.value(u16File)->newlineType, NewlineType::Windows);
     QCOMPARE(refByFile.value(provFile)->newlineType, NewlineType::Unix);
@@ -1735,16 +1752,18 @@ void TestCppRefactor::test_rename_unopened_files_preserves_encoding_and_newlines
     QVERIFY(lfText.contains(newName));
     QVERIFY(lfText.contains(QString::fromUtf8("中文LF")));
 
-    const QByteArray gbkRaw = readRaw(gbkFile);
-    TextDecoder gbkDec("GBK");
-    const auto gbkDecoded = gbkDec.decode(gbkRaw);
-    QVERIFY(gbkDecoded.first);
-    QVERIFY(gbkDecoded.second.contains(newName));
-    QVERIFY(gbkDecoded.second.contains(QString::fromUtf8("中文GBK")));
-    QVERIFY(!gbkDecoded.second.contains(QStringLiteral("sharedVal")));
-    QVERIFY(!gbkRaw.contains('\r'));
-    QVERIFY(gbkRaw.count('\n') >= 1);
-    QVERIFY(gbkRaw != gbkDecoded.second.toUtf8());
+    if (hasGbk) {
+        const QByteArray gbkRaw = readRaw(gbkFile);
+        TextDecoder gbkDec("GBK");
+        const auto gbkDecoded = gbkDec.decode(gbkRaw);
+        QVERIFY(gbkDecoded.first);
+        QVERIFY(gbkDecoded.second.contains(newName));
+        QVERIFY(gbkDecoded.second.contains(QString::fromUtf8("中文GBK")));
+        QVERIFY(!gbkDecoded.second.contains(QStringLiteral("sharedVal")));
+        QVERIFY(!gbkRaw.contains('\r'));
+        QVERIFY(gbkRaw.count('\n') >= 1);
+        QVERIFY(gbkRaw != gbkDecoded.second.toUtf8());
+    }
 
     const QByteArray u16Raw = readRaw(u16File);
     QVERIFY(u16Raw.startsWith(u16Bom));
@@ -1761,4 +1780,152 @@ void TestCppRefactor::test_rename_unopened_files_preserves_encoding_and_newlines
     QVERIFY(!provRaw.contains('\r'));
     QVERIFY(provRaw.count('\n') >= 1);
     QVERIFY(QString::fromUtf8(provRaw).contains(newName));
+
+    for (const SymbolReferenceFile &f : prepResults.files) {
+        QVERIFY(!f.encoding.isEmpty());
+        QVERIFY(f.encoding != QByteArray(ENCODING_AUTO_DETECT));
+    }
+}
+
+void TestCppRefactor::test_rename_unopened_legacy_encoding_and_project_default()
+{
+    const QByteArray sysEnc = pCharsetInfoManager->getDefaultSystemEncoding();
+    QByteArray legacyName = sysEnc.compare("GBK", Qt::CaseInsensitive) == 0
+                ? QByteArray("Big5") : QByteArray("GBK");
+    TextEncoder legacyEncoder(legacyName);
+    if (!legacyEncoder.isValid() || sysEnc.compare(legacyName, Qt::CaseInsensitive) == 0) {
+        legacyName = sysEnc.compare("Big5", Qt::CaseInsensitive) == 0
+                    ? QByteArray("GBK") : QByteArray("Big5");
+        legacyEncoder = TextEncoder(legacyName);
+    }
+    if (!legacyEncoder.isValid() || sysEnc.compare(legacyName, Qt::CaseInsensitive) == 0) {
+        qWarning() << "skip non-default legacy codec check: suitable codec unavailable";
+        return;
+    }
+
+    QString legacyFile = QDir::current().absoluteFilePath("tmp/enc_proj_default.cpp");
+    QString bomFile = QDir::current().absoluteFilePath("tmp/enc_bom_hint.cpp");
+    const QString commentLine = QString::fromUtf8("// 中文");
+    mFiles[mMainFile] = QStringList{"int sharedVal;", "int mainUse() { return sharedVal; }"};
+    mFiles[legacyFile] = QStringList{commentLine, "int lUse() { return sharedVal; }"};
+    mFiles[bomFile] = QStringList{QString::fromUtf8("// 中文BOM"), "int bUse() { return sharedVal; }"};
+    setProjectFiles({mMainFile, legacyFile, bomFile});
+
+    const auto legacyEncoded = legacyEncoder.encode(mFiles[legacyFile].join("\n"));
+    QVERIFY(legacyEncoded.first);
+    QVERIFY(!TextDecoder(ENCODING_UTF8).decode(legacyEncoded.second).first);
+    const QByteArray commentBytes = legacyEncoder.encodeUnchecked(commentLine);
+
+    QFile f(legacyFile);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QCOMPARE(f.write(legacyEncoded.second), qint64(legacyEncoded.second.size()));
+    f.close();
+
+    const QByteArray utf8Bom("\xEF\xBB\xBF", 3);
+    QFile fb(bomFile);
+    QVERIFY(fb.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    const QByteArray bomRaw = utf8Bom + mFiles[bomFile].join("\r\n").toUtf8();
+    QCOMPARE(fb.write(bomRaw), qint64(bomRaw.size()));
+    fb.close();
+
+    mProject->options().encoding = legacyName;
+    bool sawLegacyUnit = false;
+    bool sawBomUnit = false;
+    for (const PProjectUnit &unit : mProject->unitList()) {
+        if (unit->fileName() == legacyFile) {
+            unit->setEncoding(ENCODING_PROJECT);
+            sawLegacyUnit = true;
+        } else if (unit->fileName() == bomFile) {
+            // BOM must win even when unit encoding hint differs from BOM
+            unit->setEncoding(legacyName);
+            sawBomUnit = true;
+        }
+    }
+    QVERIFY(sawLegacyUnit && sawBomUnit);
+
+    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    auto editor = makeEditor(mMainFile);
+    CppRefactor refactor(mProject);
+    const QString newName = QStringLiteral("renamedVal");
+    SymbolReferenceResults prepResults;
+    QCOMPARE(refactor.prepareRename(editor.get(), {4, 0}, newName, std::nullopt, prepResults),
+             RenameResult::Success);
+
+    QMap<QString, const SymbolReferenceFile *> refByFile;
+    for (const SymbolReferenceFile &file : prepResults.files) {
+        QVERIFY(!file.encoding.isEmpty());
+        QVERIFY(file.encoding != QByteArray(ENCODING_AUTO_DETECT));
+        refByFile.insert(file.fileName, &file);
+    }
+    QVERIFY(refByFile.value(legacyFile) && refByFile.value(bomFile));
+    QCOMPARE(refByFile.value(legacyFile)->encoding, legacyName);
+    QCOMPARE(refByFile.value(legacyFile)->newlineType, NewlineType::Unix);
+    QCOMPARE(refByFile.value(bomFile)->encoding, QByteArray(ENCODING_UTF8_BOM));
+    QCOMPARE(refByFile.value(bomFile)->newlineType, NewlineType::Windows);
+
+    QCOMPARE(refactor.applyRename(editor.get(), prepResults, newName), RenameResult::Success);
+
+    QFile outL(legacyFile);
+    QVERIFY(outL.open(QIODevice::ReadOnly));
+    const QByteArray gotL = outL.readAll();
+    TextDecoder legacyDec(legacyName);
+    const auto decL = legacyDec.decode(gotL);
+    QVERIFY(decL.first);
+    QVERIFY(decL.second.contains(newName));
+    QVERIFY(decL.second.contains(commentLine));
+    QVERIFY(gotL.contains(commentBytes));
+    QVERIFY(!gotL.contains('\r'));
+
+    QFile outB(bomFile);
+    QVERIFY(outB.open(QIODevice::ReadOnly));
+    const QByteArray gotB = outB.readAll();
+    QVERIFY(gotB.startsWith(utf8Bom));
+    QCOMPARE(gotB.count('\n'), gotB.count("\r\n"));
+    QVERIFY(QString::fromUtf8(gotB.mid(3)).contains(newName));
+    QVERIFY(QString::fromUtf8(gotB.mid(3)).contains(QString::fromUtf8("中文BOM")));
+}
+
+void TestCppRefactor::test_rename_fails_on_undetermined_file_encoding()
+{
+    QString badFile = QDir::current().absoluteFilePath("tmp/enc_bad.cpp");
+    mFiles[mMainFile] = QStringList{"int sharedVal;", "int mainUse() { return sharedVal; }"};
+    mFiles[badFile] = QStringList{"// placeholder", "int badUse() { return sharedVal; }"};
+    setProjectFiles({mMainFile, badFile});
+
+    const QByteArray badRaw = QByteArrayLiteral("// \xFF\xFF\xFF\nint badUse() { return sharedVal; }\n");
+    QFile f(badFile);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QCOMPARE(f.write(badRaw), qint64(badRaw.size()));
+    f.close();
+
+    mProject->options().encoding = ENCODING_AUTO_DETECT;
+    bool configured = false;
+    for (const PProjectUnit &unit : mProject->unitList()) {
+        if (unit->fileName() == badFile) {
+            unit->setEncoding(ENCODING_PROJECT);
+            configured = true;
+        }
+    }
+    QVERIFY(configured);
+
+    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    auto editor = makeEditor(mMainFile);
+    CppRefactor refactor(mProject);
+
+    SymbolReferenceResults findResults;
+    QVERIFY(!refactor.findOccurrences(editor.get(), "sharedVal", "",
+                                      SymbolReferenceScope::WholeProject, findResults));
+
+    const QString newName = QStringLiteral("renamedVal");
+    SymbolReferenceResults prepResults;
+    QCOMPARE(refactor.prepareRename(editor.get(), {4, 0}, newName, std::nullopt, prepResults),
+             RenameResult::EncodingError);
+    QCOMPARE(refactor.applyRename(editor.get(), prepResults, newName), RenameResult::SymbolNotFound);
+
+    QFile in(badFile);
+    QVERIFY(in.open(QIODevice::ReadOnly));
+    QCOMPARE(in.readAll(), badRaw);
+    QFile inMain(mMainFile);
+    QVERIFY(inMain.open(QIODevice::ReadOnly));
+    QVERIFY(QString::fromUtf8(inMain.readAll()).contains(QStringLiteral("sharedVal")));
 }

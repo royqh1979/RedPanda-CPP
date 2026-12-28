@@ -16,9 +16,13 @@
  */
 #ifndef UTILS_FILE_H
 #define UTILS_FILE_H
+#include <QFile>
+#include <QObject>
 #include <QTemporaryFile>
 #include <memory>
 #include <QString>
+#include <qt_utils/utils.h>
+#include <qsynedit/document.h>
 
 
 enum class FileType{
@@ -80,5 +84,54 @@ constexpr bool isC_CPP_ASMSourceFile(FileType fileType) {
 
 
 int getNewFileNumber();
+
+inline void loadDocumentWithEncodingHint(QSynedit::Document &document, const QString &fileName,
+                                         const QByteArray &encodingHint, QByteArray &realEncoding)
+{
+    QByteArray loadEncoding = encodingHint;
+    if (loadEncoding.isEmpty() || loadEncoding == ENCODING_AUTO_DETECT
+            || loadEncoding == ENCODING_PROJECT) {
+        loadEncoding = ENCODING_AUTO_DETECT;
+    } else {
+        QFile file(fileName);
+        if (file.open(QFile::ReadOnly)) {
+            const QByteArray head = file.peek(4);
+            const bool hasBom = head.startsWith("\xEF\xBB\xBF") || head.startsWith("\xFF\xFE");
+            file.close();
+            if (hasBom || loadEncoding.endsWith(" BOM")
+                    || loadEncoding == ENCODING_UTF16 || loadEncoding == ENCODING_UTF32
+                    || (loadEncoding != ENCODING_SYSTEM_DEFAULT && !TextDecoder(loadEncoding).isValid())) {
+                loadEncoding = ENCODING_AUTO_DETECT;
+            }
+        }
+    }
+    document.loadFromFile(fileName, loadEncoding, realEncoding);
+    const bool bomEncoding = realEncoding == ENCODING_UTF8_BOM
+            || realEncoding == ENCODING_UTF16_BOM || realEncoding == ENCODING_UTF32_BOM;
+    if (!bomEncoding) {
+        QFile rawFile(fileName);
+        if (rawFile.open(QFile::ReadOnly)) {
+            const QByteArray raw = rawFile.readAll();
+            rawFile.close();
+            bool ok = true;
+            if (realEncoding == ENCODING_ASCII) {
+                for (char ch : raw) {
+                    if (static_cast<unsigned char>(ch) > 0x7F) {
+                        ok = false;
+                        break;
+                    }
+                }
+            } else {
+                TextDecoder decoder = realEncoding == ENCODING_SYSTEM_DEFAULT
+                            ? TextDecoder::decoderForSystem() : TextDecoder(realEncoding);
+                ok = decoder.isValid() && decoder.decode(raw).first;
+            }
+            if (!ok) {
+                throw QSynedit::BinaryFileError(
+                            QObject::tr("Can't determine encoding of file '%1'!").arg(fileName));
+            }
+        }
+    }
+}
 
 #endif // UTILS_FILE_H

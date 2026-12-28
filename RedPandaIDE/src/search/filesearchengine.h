@@ -19,6 +19,7 @@
 
 #include <QFileInfo>
 #include <functional>
+#include <qt_utils/utils.h>
 #include <qsynedit/searcher/documentsearchsession.h>
 
 struct FileSearchMatch {
@@ -71,7 +72,9 @@ public:
             const QString &fileName,
             const QSynedit::SearchQuery &query,
             const FileSearchCallbacks &callbacks,
-            const QByteArray &encoding = ENCODING_AUTO_DETECT);
+            const QByteArray &encoding = ENCODING_AUTO_DETECT,
+            QByteArray *realEncodingOut = nullptr,
+            NewlineType *newlineTypeOut = nullptr);
     QList<QFileInfo> collectFiles(
             const FileSearchRequest &request,
             const ProgressCallback &progress = {},

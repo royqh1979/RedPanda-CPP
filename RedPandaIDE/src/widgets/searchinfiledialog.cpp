@@ -378,6 +378,15 @@ std::shared_ptr<SearchResultTreeItem> SearchInFileDialog::batchFindInEditor(
     PSearchResultTreeItem parentItem = std::make_shared<SearchResultTreeItem>();
     parentItem->filename = filename;
     parentItem->parent = nullptr;
+    QByteArray editorEncoding = editor->editorEncoding();
+    if (editorEncoding.isEmpty() || editorEncoding == ENCODING_AUTO_DETECT
+            || editorEncoding == ENCODING_PROJECT)
+        editorEncoding = editor->fileEncoding();
+    if (editorEncoding.isEmpty() || editorEncoding == ENCODING_AUTO_DETECT
+            || editorEncoding == ENCODING_PROJECT)
+        editorEncoding = ENCODING_UTF8;
+    parentItem->encoding = editorEncoding;
+    parentItem->newlineType = editor->getNewlineType();
     QSynedit::SearchQuery query{
         keyword, useRegex,
         searchOptions.testFlag(QSynedit::ssoMatchCase),
@@ -406,7 +415,14 @@ std::shared_ptr<SearchResultTreeItem> SearchInFileDialog::batchFindInFile(
     callbacks.onBatch = [parentItem](const QVector<FileSearchMatch> &matches) {
         appendSearchMatches(parentItem, matches);
     };
-    mFileSearchEngine.searchFile(filename, query, callbacks, encoding);
+    QByteArray realEncoding;
+    NewlineType newlineType = NewlineType::Windows;
+    mFileSearchEngine.searchFile(filename, query, callbacks, encoding, &realEncoding, &newlineType);
+    if (realEncoding.isEmpty() || realEncoding == ENCODING_AUTO_DETECT
+            || realEncoding == ENCODING_PROJECT)
+        realEncoding = ENCODING_UTF8;
+    parentItem->encoding = realEncoding;
+    parentItem->newlineType = newlineType;
     return parentItem;
 }
 

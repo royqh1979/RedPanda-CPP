@@ -44,6 +44,8 @@ struct SearchResultTreeItem {
     SearchResultTreeItem* parent;
     SearchResultTreeItemList results;
     bool selected;
+    QByteArray encoding = QByteArray(ENCODING_UTF8);
+    NewlineType newlineType = NewlineType::Windows;
 };
 
 

@@ -15,6 +15,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "searchresultreplacer.h"
+#include "../utils/file.h"
 #include <algorithm>
 #include <QFile>
 
@@ -74,19 +75,18 @@ SearchResultReplaceError SearchResultReplacer::replaceInUnopenedFile(
         const SearchResultTreeItem &file, const QString &replacement)
 {
     QSynedit::QSynEdit editor;
-    QByteArray encoding;
-    editor.loadFromFile(fileName, ENCODING_AUTO_DETECT, encoding);
-    const NewlineType newlineType = editor.getNewlineType();
+    QByteArray realEncoding;
+    loadDocumentWithEncodingHint(*editor.document(), fileName, file.encoding, realEncoding);
     SearchResultReplaceError err = replaceSelected(editor, results, file, replacement);
     if (err != SearchResultReplaceError::None)
         return err;
-    editor.setNewlineType(newlineType);
-    QByteArray saveEncoding = encoding;
+    if (!file.encoding.isEmpty())
+        editor.setNewlineType(file.newlineType);
+    QByteArray saveEncoding = realEncoding.isEmpty() ? file.encoding : realEncoding;
     if (saveEncoding.isEmpty() || saveEncoding == ENCODING_AUTO_DETECT
             || saveEncoding == ENCODING_PROJECT || saveEncoding == ENCODING_ASCII)
         saveEncoding = ENCODING_UTF8;
     QFile output(fileName);
-    QByteArray realEncoding;
     editor.saveToFile(output, saveEncoding, realEncoding);
     output.close();
     return SearchResultReplaceError::None;

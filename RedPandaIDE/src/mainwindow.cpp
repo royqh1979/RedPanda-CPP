@@ -3080,6 +3080,9 @@ void MainWindow::showRenameError(RenameResult result)
     case RenameResult::FileAccess:
         message = tr("Can't open or save a file for rename.");
         break;
+    case RenameResult::EncodingError:
+        message = tr("Can't determine encoding of a file for rename.");
+        break;
     case RenameResult::Success:
     case RenameResult::NoSelection:
         return;
