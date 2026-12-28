@@ -1894,42 +1894,49 @@ void TestCppRefactor::test_rename_fails_on_undetermined_file_encoding()
     mFiles[badFile] = QStringList{"// placeholder", "int badUse() { return sharedVal; }"};
     setProjectFiles({mMainFile, badFile});
 
-    const QByteArray badRaw = QByteArrayLiteral("// \xFF\xFF\xFF\nint badUse() { return sharedVal; }\n");
-    QFile f(badFile);
-    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
-    QCOMPARE(f.write(badRaw), qint64(badRaw.size()));
-    f.close();
+    auto verifyFailure = [&](const QByteArray &raw, const QByteArray &unitEncoding) {
+        QFile f(badFile);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(f.write(raw), qint64(raw.size()));
+        f.close();
 
-    mProject->options().encoding = ENCODING_AUTO_DETECT;
-    bool configured = false;
-    for (const PProjectUnit &unit : mProject->unitList()) {
-        if (unit->fileName() == badFile) {
-            unit->setEncoding(ENCODING_PROJECT);
-            configured = true;
+        mProject->options().encoding = ENCODING_AUTO_DETECT;
+        bool configured = false;
+        for (const PProjectUnit &unit : mProject->unitList()) {
+            if (unit->fileName() == badFile) {
+                unit->setEncoding(unitEncoding);
+                configured = true;
+            }
         }
-    }
-    QVERIFY(configured);
+        QVERIFY(configured);
 
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
-    auto editor = makeEditor(mMainFile);
-    CppRefactor refactor(mProject);
+        CppParser::parseFileBlocking(mParser, mMainFile, "");
+        auto editor = makeEditor(mMainFile);
+        CppRefactor refactor(mProject);
 
-    SymbolReferenceResults findResults;
-    QVERIFY(!refactor.findOccurrences(editor.get(), "sharedVal", "",
-                                      SymbolReferenceScope::WholeProject, findResults));
+        SymbolReferenceResults findResults;
+        QVERIFY(!refactor.findOccurrences(editor.get(), "sharedVal", "",
+                                          SymbolReferenceScope::WholeProject, findResults));
 
-    const QString newName = QStringLiteral("renamedVal");
-    SymbolReferenceResults prepResults;
-    QCOMPARE(refactor.prepareRename(editor.get(), {4, 0}, newName, std::nullopt, prepResults),
-             RenameResult::EncodingError);
-    QCOMPARE(refactor.applyRename(editor.get(), prepResults, newName), RenameResult::SymbolNotFound);
+        const QString newName = QStringLiteral("renamedVal");
+        SymbolReferenceResults prepResults;
+        QCOMPARE(refactor.prepareRename(editor.get(), {4, 0}, newName, std::nullopt, prepResults),
+                 RenameResult::EncodingError);
+        QCOMPARE(refactor.applyRename(editor.get(), prepResults, newName), RenameResult::SymbolNotFound);
 
-    QFile in(badFile);
-    QVERIFY(in.open(QIODevice::ReadOnly));
-    QCOMPARE(in.readAll(), badRaw);
-    QFile inMain(mMainFile);
-    QVERIFY(inMain.open(QIODevice::ReadOnly));
-    QVERIFY(QString::fromUtf8(inMain.readAll()).contains(QStringLiteral("sharedVal")));
+        QFile in(badFile);
+        QVERIFY(in.open(QIODevice::ReadOnly));
+        QCOMPARE(in.readAll(), raw);
+        QFile inMain(mMainFile);
+        QVERIFY(inMain.open(QIODevice::ReadOnly));
+        QVERIFY(QString::fromUtf8(inMain.readAll()).contains(QStringLiteral("sharedVal")));
+    };
+
+    QByteArray binaryBytes = QByteArrayLiteral("// ");
+    binaryBytes.append('\0');
+    binaryBytes.append(QByteArrayLiteral("\xFF\xFF\nint badUse() { return sharedVal; }\n"));
+    verifyFailure(binaryBytes, ENCODING_PROJECT);
+    verifyFailure(QByteArrayLiteral("// \xFF\xFF\xFF\nint badUse() { return sharedVal; }\n"), ENCODING_UTF8);
 }
 
 static QStringList replaceSpans(QStringList lines, QVector<QVector<int>> spans,
@@ -1967,8 +1974,8 @@ static QVector<QVector<int>> occurrenceSpans(const SymbolReferenceResults &resul
 
 void TestCppRefactor::test_rename_c_parameter_device_demo()
 {
-    const QString srcPath = QFileInfo(QString::fromUtf8(__FILE__))
-            .absoluteDir().filePath("resources/DeviceManagerDemo.c");
+    const QString srcPath = QDir(QStringLiteral(QT_TESTCASE_SOURCEDIR))
+            .absoluteFilePath("resources/DeviceManagerDemo.c");
     QFile rf(srcPath);
     QVERIFY(rf.open(QIODevice::ReadOnly));
     QStringList original = QString::fromUtf8(rf.readAll()).split('\n');
@@ -1995,9 +2002,12 @@ void TestCppRefactor::test_rename_c_parameter_device_demo()
 
     const int paramLine = 98;
     QVector<int> bodyLines{100, 101, 102, 103, 104, 105};
-    QVector<QVector<int>> expectedSpans{{paramLine, original[paramLine].indexOf("dev"), 3}};
-    for (int l : bodyLines)
-        expectedSpans.append({l, original[l].lastIndexOf("dev"), 3});
+    const int paramDevCh = original[paramLine].indexOf("dev");
+    QVector<QVector<int>> expectedSpans{{paramLine, paramDevCh, 3}};
+    for (int l : bodyLines) {
+        const int bodyDevCh = original[l].lastIndexOf("dev");
+        expectedSpans.append({l, bodyDevCh, 3});
+    }
     const QStringList expected = replaceSpans(original, expectedSpans, "dev1");
 
     auto reload = [&](const QStringList &lines) {
@@ -2026,7 +2036,8 @@ void TestCppRefactor::test_rename_c_parameter_device_demo()
         positions.append({paramCh + d, paramLine});
     for (int d = 0; d < 3; ++d)
         positions.append({bodyCh + d, 101});
-    positions.append({original[105].lastIndexOf("dev") + 1, 105});
+    const int line105Ch = original[105].lastIndexOf("dev") + 1;
+    positions.append({line105Ch, 105});
 
     for (const QSynedit::CharPos &pos : positions) {
         reload(original);
@@ -2405,10 +2416,13 @@ void TestCppRefactor::test_rename_cursor_column_boundaries()
     CppRefactor refactor;
 
     const int ch0 = original[0].indexOf("alpha");
+    const int ch1 = original[2].indexOf("alpha");
+    const int ch2 = original[2].lastIndexOf("alpha");
+    const int ch3 = original[3].indexOf("alpha");
     const QVector<QVector<int>> spans{
-        {0, ch0, 5}, {2, original[2].indexOf("alpha"), 5},
-        {2, original[2].lastIndexOf("alpha"), 5},
-        {3, original[3].indexOf("alpha"), 5}};
+        {0, ch0, 5}, {2, ch1, 5},
+        {2, ch2, 5},
+        {3, ch3, 5}};
     const QStringList expected = replaceSpans(original, spans, "beta");
 
     QVector<QSynedit::CharPos> goodPositions;
@@ -2482,9 +2496,12 @@ void TestCppRefactor::test_rename_overloads_and_ctor_dtor_positions()
             const int ch = ovOrig[l].indexOf("work");
             spans.append({l, ch, 4});
         }
-        if (selectedLines.contains(0)) spans.append({4, ovOrig[4].indexOf("work"), 4});
-        if (selectedLines.contains(1)) spans.append({5, ovOrig[5].indexOf("work"), 4});
-        if (selectedLines.contains(2)) spans.append({6, ovOrig[6].indexOf("work"), 4});
+        for (int l : {4, 5, 6}) {
+            if (selectedLines.contains(l - 4)) {
+                const int workCh = ovOrig[l].indexOf("work");
+                spans.append({l, workCh, 4});
+            }
+        }
         const QStringList expected = replaceSpans(ovOrig, spans, "task");
 
         mFiles[mMainFile] = ovOrig;
@@ -2620,14 +2637,14 @@ void TestCppRefactor::test_rename_operator_parameters_and_rejections()
         "    if (count > 0) { return 1; }",
         "    return 0;",
         "}"};
-    for (const QSynedit::CharPos &pos : QVector<QSynedit::CharPos>{
-             {miscFile[0].indexOf("int"), 0},
-             {miscFile[1].indexOf("int"), 1},
-             {miscFile[1].indexOf("42"), 1},
-             {miscFile[2].indexOf("text"), 2},
-             {miscFile[3].indexOf("if"), 3},
-             {miscFile[3].indexOf('{'), 3},
-         }) {
+    const QVector<QPair<int, QString>> miscTokens{
+        {0, "int"}, {1, "int"}, {1, "42"}, {2, "text"}, {3, "if"}, {3, "{"}};
+    QVector<QSynedit::CharPos> miscPositions;
+    for (const auto &entry : miscTokens) {
+        const int ch = miscFile[entry.first].indexOf(entry.second);
+        miscPositions.append({ch, entry.first});
+    }
+    for (const QSynedit::CharPos &pos : miscPositions) {
         const int ch = pos.ch;
         const QSynedit::CharPos realPos{ch, pos.line};
         mFiles[mMainFile] = miscFile;
@@ -2671,11 +2688,10 @@ void TestCppRefactor::test_rename_destructor_rejected_and_ctor_class_family()
     CppRefactor refactor;
 
     // Initiating rename on a destructor declaration or definition is rejected with NotRenameable.
+    const int w3 = original[3].indexOf("Widget");
+    const int w7 = original[7].lastIndexOf("Widget");
     const QVector<QSynedit::CharPos> dtorPositions{
-        {original[3].indexOf("Widget"), 3},
-        {original[3].indexOf("Widget") + 2, 3},
-        {original[7].lastIndexOf("Widget"), 7},
-        {original[7].lastIndexOf("Widget") + 4, 7}};
+        {w3, 3}, {w3 + 2, 3}, {w7, 7}, {w7 + 4, 7}};
     for (const QSynedit::CharPos &pos : dtorPositions) {
         mFiles[mMainFile] = original;
         editor->loadContent(original);
@@ -2697,13 +2713,18 @@ void TestCppRefactor::test_rename_destructor_rejected_and_ctor_class_family()
         }
     }
     const QStringList expected = replaceSpans(original, cleanSpans, "Gadget");
+    const int fw0 = original[0].indexOf("Widget");
+    const int fw2 = original[2].indexOf("Widget");
+    const int fw6Ctor = original[6].indexOf("Widget", 6);
+    const int fw6Qual = original[6].indexOf("Widget");
+    const int fw9 = original[9].indexOf("Widget");
     const QVector<QSynedit::CharPos> familyFrom{
-        {original[0].indexOf("Widget"), 0},
-        {original[2].indexOf("Widget"), 2},
-        {original[2].indexOf("Widget") + 2, 2},
-        {original[6].indexOf("Widget", 6), 6},     // ctor name after `::`
-        {original[6].indexOf("Widget"), 6},       // qualifier before `::`
-        {original[9].indexOf("Widget"), 9}};      // local object type use
+        {fw0, 0},
+        {fw2, 2},
+        {fw2 + 2, 2},
+        {fw6Ctor, 6},     // ctor name after `::`
+        {fw6Qual, 6},     // qualifier before `::`
+        {fw9, 9}};        // local object type use
     for (const QSynedit::CharPos &pos : familyFrom) {
         mFiles[mMainFile] = original;
         editor->loadContent(original);
@@ -2824,8 +2845,9 @@ void TestCppRefactor::test_rename_complex_realistic_scenario()
         editor->loadContent(current);
         CppParser::parseFileBlocking(mParser, mMainFile, "");
         CppRefactor refactor;
+        const int computeCh = current[23].indexOf("compute");
         QVector<PStatement> overloads = refactor.overloadsOf(
-                    editor.get(), {current[23].indexOf("compute"), 23});
+                    editor.get(), {computeCh, 23});
         QVector<PStatement> selected;
         for (const PStatement &s : overloads)
             if (s->definition.range.start.line == 23)

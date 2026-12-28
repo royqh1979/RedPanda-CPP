@@ -787,6 +787,7 @@ void TestEditorGeneral::test_completion_after_type_is_suppressed()
             popup.setShowEditorCaretFunc([] {});
             mEditor->setCompletionPopup(&popup);
 
+            QVERIFY(parser->freeze());
             if (useIme) {
                 QInputMethodEvent event;
                 event.setCommitString("v");
@@ -795,6 +796,7 @@ void TestEditorGeneral::test_completion_after_type_is_suppressed()
                 QKeyEvent event(QEvent::KeyPress, Qt::Key_V, Qt::NoModifier, "v");
                 mEditor->keyPressEvent(&event);
             }
+            parser->unFreeze();
 
             QCOMPARE(mEditor->lineText(test.line), editorLines[test.line] + "v");
             QVERIFY2(!popup.isVisible(), qPrintable(test.parsedLines[test.line]));
