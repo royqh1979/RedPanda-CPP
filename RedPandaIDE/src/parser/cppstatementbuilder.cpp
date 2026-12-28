@@ -670,7 +670,7 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::build(
                 && declaration.rangeExpressionTokens.start < declaration.rangeExpressionTokens.end) {
             for (const DeclaratorInfo &declarator : declaration.declarators) {
                 PStatement variable = createStatement(declaration, declarator, childContext,
-                                                      StatementKind::LocalVariable);
+                                                      StatementKind::Variable);
                 mModel.add(variable);
                 if (context.fileInfo)
                     context.fileInfo->addStatement(variable);
