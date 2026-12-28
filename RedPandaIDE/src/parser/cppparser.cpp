@@ -140,6 +140,7 @@ void CppParser::internalParse(const QString &fileName)
     QHash<QString, int> occurrences;
     QString currentFile;
     QString currentAncestor;
+    QStringViewHashMap<QString> namePool;
     while (!cursor.atEnd()) {
         if (shouldStopParsing())
             return;
@@ -160,7 +161,7 @@ void CppParser::internalParse(const QString &fileName)
         DeclarationInfo declaration;
         CppSyntaxParser parser(cursor, doParsingOptions(), [this] {
             return QString("__RED_PANDA_IDE__%1").arg(++mUniqId);
-        });
+        }, &namePool);
         stepTimer.start();
         if (parser.parseDeclaration(declaration)) {
             parseDeclarationsNs += stepTimer.nsecsElapsed();

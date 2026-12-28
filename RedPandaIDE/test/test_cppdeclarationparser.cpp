@@ -1112,3 +1112,43 @@ void TestCppDeclarationParser::test_noexcept_specifications_are_preserved()
              NoexceptKind::Expression);
     QCOMPARE(declarations[3].declarators.first().lambdas.first()->noexceptExpression, "true");
 }
+
+void TestCppDeclarationParser::test_token_view_string_pool()
+{
+    QStringViewHashMap<QString> pool;
+    auto parseWithPool = [](const QString &text, QStringViewHashMap<QString> *p, DeclarationInfo &out) {
+        CppTokenizer tokenizer;
+        tokenizer.tokenize(QStringList{text});
+        const QVector<PreprocessedToken> tokens = toTokenList(tokenizer.tokens());
+        TokenCursor cursor(tokens);
+        CppDeclarationParser parser(cursor, {CppCompilerType::GCC, CppVersion::Cpp17}, {}, p);
+        return parser.parseDeclaration(out);
+    };
+
+    DeclarationInfo d1, d2, d3, q1;
+    QVERIFY(parseWithPool(QStringLiteral("int sharedItem;"), &pool, d1));
+    QVERIFY(parseWithPool(QStringLiteral("long sharedItem;"), &pool, d2));
+    QVERIFY(parseWithPool(QStringLiteral("int otherItem;"), &pool, d3));
+    QVERIFY(parseWithPool(QStringLiteral("int ns::Scoped;"), &pool, q1));
+
+    QCOMPARE(d1.declarators.first().name, QStringLiteral("sharedItem"));
+    QCOMPARE(d2.declarators.first().name, QStringLiteral("sharedItem"));
+    QCOMPARE(d3.declarators.first().name, QStringLiteral("otherItem"));
+    QCOMPARE(q1.declarators.first().name, QStringLiteral("Scoped"));
+    QVERIFY(d1.declarators.first().name.constData() == d2.declarators.first().name.constData());
+    QVERIFY(d1.declarators.first().name.constData() != d3.declarators.first().name.constData());
+
+    DeclarationInfo t1, t2;
+    QVERIFY(parseWithPool(QStringLiteral("template<typename T> struct Foo;"), &pool, t1));
+    QVERIFY(parseWithPool(QStringLiteral("template<class T> struct Bar;"), &pool, t2));
+    QCOMPARE(t1.templateParameters.first().name, QStringLiteral("T"));
+    QCOMPARE(t2.templateParameters.first().name, QStringLiteral("T"));
+    QVERIFY(t1.templateParameters.first().name.constData() == t2.templateParameters.first().name.constData());
+
+    // Without a pool, names are materialized independently as before.
+    DeclarationInfo noPool1, noPool2;
+    QVERIFY(parseWithPool(QStringLiteral("int sharedItem;"), nullptr, noPool1));
+    QVERIFY(parseWithPool(QStringLiteral("int sharedItem;"), nullptr, noPool2));
+    QCOMPARE(noPool1.declarators.first().name, QStringLiteral("sharedItem"));
+    QVERIFY(noPool1.declarators.first().name.constData() != noPool2.declarators.first().name.constData());
+}

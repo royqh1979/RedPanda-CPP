@@ -19,6 +19,8 @@
 
 #include "cppdeclarationparser.h"
 
+template <typename T> class QStringViewHashMap;
+
 class CppSyntaxParser
 {
 public:
@@ -26,7 +28,8 @@ public:
 
     explicit CppSyntaxParser(TokenCursor &cursor,
                              const CppParsingOptions &options = {},
-                             AnonymousTypeNameGenerator anonymousTypeNameGenerator = {});
+                             AnonymousTypeNameGenerator anonymousTypeNameGenerator = {},
+                             QStringViewHashMap<QString> *stringPool = nullptr);
     bool parseDeclaration(DeclarationInfo &result);
     bool parseBlock(DeclarationInfo &result);
 
