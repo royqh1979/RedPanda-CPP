@@ -15,6 +15,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "cppdeclarationparser.h"
+#include <qt_utils/stringviewhashmap.h>
 
 #include <algorithm>
 #include <cstring>
@@ -303,8 +304,10 @@ bool isNonDeclarationStartCppKeyword(CppKeyword kw)
 
 CppDeclarationParser::CppDeclarationParser(
         TokenCursor &cursor, const CppParsingOptions &options,
-        SyntheticNameGenerator syntheticNameGenerator)
-    : mCursor(cursor), mSyntheticNameGenerator(std::move(syntheticNameGenerator)), mOptions(options)
+        SyntheticNameGenerator syntheticNameGenerator,
+        QStringViewHashMap<QString> *stringPool)
+    : mCursor(cursor), mSyntheticNameGenerator(std::move(syntheticNameGenerator)), mOptions(options),
+      mStringPool(stringPool)
 {
     if (!mSyntheticNameGenerator) {
         mSyntheticNameGenerator = [this] {
@@ -523,7 +526,7 @@ bool CppDeclarationParser::parseStructuredBinding(DeclarationInfo &result)
             return false;
         }
         DeclaratorInfo declarator;
-        declarator.name = mCursor.currentText().toString();
+        declarator.name = internText(mCursor.currentText());
         declarator.position = mCursor.current().position;
         declarator.structuredBindingIndex = result.declarators.count();
         result.declarators.append(declarator);
@@ -599,7 +602,7 @@ bool CppDeclarationParser::parseTemplatePrefix(DeclarationInfo &result)
                     parameter.parameterPack = true;
                 if (parameter.name.isEmpty() && !mCursor.atEnd()
                         && mCursor.current().kind == CppTokenizer::TokenKind::Identifier) {
-                    parameter.name = mCursor.currentText().toString();
+                    parameter.name = internText(mCursor.currentText());
                     mCursor.advance();
                 }
                 if (mCursor.consume("=")) {
@@ -922,11 +925,11 @@ bool CppDeclarationParser::parseDeclarator(DeclaratorInfo &result)
             int last = -1;
             int templateDepth = 0;
             for (int i = qualified.length() - 1; i > 0; --i) {
-                if (qualified[i] == '>') {
+                if (qualified.at(i) == '>') {
                     ++templateDepth;
-                } else if (qualified[i] == '<') {
+                } else if (qualified.at(i) == '<') {
                     templateDepth = qMax(0, templateDepth - 1);
-                } else if (qualified[i] == ':' && qualified[i - 1] == ':'
+                } else if (qualified.at(i) == ':' && qualified.at(i - 1) == ':'
                            && templateDepth == 0) {
                     last = i - 1;
                     break;
@@ -934,7 +937,7 @@ bool CppDeclarationParser::parseDeclarator(DeclaratorInfo &result)
             }
             if (last >= 0) {
                 result.qualifier = qualified.left(last);
-                result.name = qualified.mid(last + 2);
+                result.name = internText(QStringView(qualified).mid(last + 2));
             } else {
                 result.name = qualified;
             }
@@ -1306,8 +1309,33 @@ bool CppDeclarationParser::parseTemplatePattern(
     return success;
 }
 
+QString CppDeclarationParser::internText(QStringView text) const
+{
+    if (!mStringPool || text.isEmpty())
+        return text.toString();
+    const quint32 h = QStringViewHashMap<QString>::hashKey(text);
+    if (const QString *found = mStringPool->valuePtr(text, h))
+        return *found;
+    const QString key = text.toString();
+    mStringPool->insert(key, key);
+    return key;
+}
+
 QString CppDeclarationParser::parseQualifiedNameText()
 {
+    // Only bare single-token names are direct view-to-string conversions;
+    // composite names with "::" or "<...>" still build their text directly.
+    if (mStringPool && !mCursor.atEnd()) {
+        const QStringView headText = mCursor.currentText();
+        if (mCursor.current().kind == CppTokenizer::TokenKind::Identifier || isBuiltinType(headText)) {
+            const PreprocessedToken &next = mCursor.peek(1);
+            if (!tokenTextEquals(next.text, QLatin1String("<"))
+                    && !tokenTextEquals(next.text, QLatin1String("::"))) {
+                mCursor.advance();
+                return internText(headText);
+            }
+        }
+    }
     QString result;
     if (mCursor.consume("::"))
         result = "::";

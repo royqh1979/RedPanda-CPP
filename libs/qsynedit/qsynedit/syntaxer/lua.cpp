@@ -321,7 +321,7 @@ void LuaSyntaxer::identProc()
     while (wordEnd<mLineSize && isIdentChar(mLine[wordEnd])) {
         wordEnd+=1;
     }
-    QString word = mLine.mid(mRun,wordEnd-mRun);
+    const QString word(mLine + mRun, wordEnd - mRun);
     mRun=wordEnd;
     if (isKeyword(word)) {
         mTokenId = TokenId::Key;
@@ -1046,7 +1046,7 @@ bool LuaSyntaxer::eol() const
 
 QString LuaSyntaxer::getToken() const
 {
-    return mLine.mid(mTokenPos,mRun-mTokenPos);
+    return QString(mLine + mTokenPos, mRun - mTokenPos);
 }
 
 const PTokenAttribute &LuaSyntaxer::getTokenAttribute() const
@@ -1162,8 +1162,9 @@ void LuaSyntaxer::next()
 
 void LuaSyntaxer::setLine(int lineNumber, const QString &newLine, size_t lineSeq)
 {
-    mLine = newLine;
-    mLineSize = mLine.size();
+    mLineString = newLine;
+    mLine = getNullTerminatedStringData(mLineString);
+    mLineSize = mLineString.size();
     mLineNumber = lineNumber;
     mLineSeq = lineSeq;
     mRun = 0;

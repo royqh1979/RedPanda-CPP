@@ -116,7 +116,8 @@ private:
     bool mAsmStart;
     SyntaxState mRange;
 //    SynRangeState mSpaceRange;
-    QString mLine;
+    QString mLineString;
+    const QChar *mLine = nullptr;
     int mLineSize;
     size_t mLineSeq;
     int mRun;

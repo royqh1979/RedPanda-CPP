@@ -104,8 +104,9 @@ private:
 
 CppSyntaxParser::CppSyntaxParser(
         TokenCursor &cursor, const CppParsingOptions &options,
-        AnonymousTypeNameGenerator anonymousTypeNameGenerator)
-    : mCursor(cursor), mDeclarationParser(cursor, options, anonymousTypeNameGenerator),
+        AnonymousTypeNameGenerator anonymousTypeNameGenerator,
+        QStringViewHashMap<QString> *stringPool)
+    : mCursor(cursor), mDeclarationParser(cursor, options, anonymousTypeNameGenerator, stringPool),
       mRootFileName(cursor.current().fileName),
       mAnonymousTypeNameGenerator(std::move(anonymousTypeNameGenerator)), mAnonymousTypeId(0)
 {
