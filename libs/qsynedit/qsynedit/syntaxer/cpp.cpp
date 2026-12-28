@@ -263,7 +263,7 @@ static bool isEscapingSeqChar(const QChar& ch) {
     return false;
 }
 
-CppSyntaxer::CppSyntaxer(): Syntaxer(), mCustomKeywordIndex(16)
+CppSyntaxer::CppSyntaxer(): Syntaxer()
 {
     mCharAttribute = std::make_shared<TokenAttribute>(SYNS_AttrCharacter);
     addAttribute(mCharAttribute);
@@ -1643,12 +1643,7 @@ const QSet<QString> &CppSyntaxer::customTypeKeywords() const
 void CppSyntaxer::setCustomTypeKeywords(const QSet<QString> &newCustomTypeKeywords)
 {
     mCustomTypeKeywords = newCustomTypeKeywords;
-    rebuildCustomKeywordIndex();
-}
-
-void CppSyntaxer::rebuildCustomKeywordIndex()
-{
-    mCustomKeywordIndex = QStringViewHashMap<char>(mCustomTypeKeywords.size() * 2 + 8);
+    mCustomKeywordIndex.clear();
     for (const QString &key : mCustomTypeKeywords)
         mCustomKeywordIndex.insert(key, 0);
 }

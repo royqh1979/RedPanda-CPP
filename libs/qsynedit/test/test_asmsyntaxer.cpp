@@ -184,3 +184,81 @@ void TestASMSyntaxer::test_get_token_len_contract()
         QStringLiteral("    db 'x', 0"), QStringLiteral("; comment")
     });
 }
+
+void TestASMSyntaxer::test_keyword_hash_lookup_boundaries()
+{
+    auto attrOf = [](const TokenInfoList &tokens, const QString &text) -> QSynedit::PTokenAttribute {
+        for (const auto &t : tokens) {
+            if (t->token == text)
+                return t->attribute;
+        }
+        return QSynedit::PTokenAttribute();
+    };
+
+    QSynedit::GASSyntaxer gas;
+    QList<TokenInfoList> gasLines = parseLines(&gas, {
+        QStringLiteral("MOV EAX, %EBX"),
+        QStringLiteral("mov rax, %rax"),
+        QStringLiteral("movx mov9 %eaxx section_ my_label:"),
+        QStringLiteral(".intel_syntax2 .att_syntaxx"),
+        QStringLiteral(".intel_syntax noprefix"),
+        QStringLiteral("eax %eax"),
+        QStringLiteral(".att_syntax prefix"),
+        QStringLiteral("jmp: mov")
+    });
+    QCOMPARE(gasLines[0][0]->token, QStringLiteral("MOV"));
+    QVERIFY(attrOf(gasLines[0], QStringLiteral("MOV")) == gas.keywordAttribute());
+    QVERIFY(attrOf(gasLines[0], QStringLiteral("%EBX")) == gas.registerAttribute());
+    QVERIFY(attrOf(gasLines[0], QStringLiteral("EAX")) == gas.identifierAttribute());
+
+    QVERIFY(attrOf(gasLines[1], QStringLiteral("mov")) == gas.keywordAttribute());
+    QVERIFY(attrOf(gasLines[1], QStringLiteral("rax")) == gas.identifierAttribute());
+    QVERIFY(attrOf(gasLines[1], QStringLiteral("%rax")) == gas.registerAttribute());
+
+    QVERIFY(attrOf(gasLines[2], QStringLiteral("movx")) == gas.identifierAttribute());
+    QVERIFY(attrOf(gasLines[2], QStringLiteral("mov9")) == gas.identifierAttribute());
+    QVERIFY(attrOf(gasLines[2], QStringLiteral("%eaxx")) == gas.identifierAttribute());
+    QVERIFY(attrOf(gasLines[2], QStringLiteral("section_")) == gas.identifierAttribute());
+    QVERIFY(attrOf(gasLines[2], QStringLiteral("my_label")) == gas.labelAttribute());
+
+    QVERIFY(attrOf(gasLines[3], QStringLiteral(".intel_syntax2")) == gas.identifierAttribute());
+    QVERIFY(attrOf(gasLines[3], QStringLiteral(".att_syntaxx")) == gas.identifierAttribute());
+
+    QVERIFY(attrOf(gasLines[4], QStringLiteral(".intel_syntax")) == gas.directiveAttribute());
+    QVERIFY(attrOf(gasLines[4], QStringLiteral("noprefix")) == gas.identifierAttribute());
+    QVERIFY(attrOf(gasLines[5], QStringLiteral("eax")) == gas.registerAttribute());
+    QVERIFY(attrOf(gasLines[5], QStringLiteral("%eax")) == gas.identifierAttribute());
+    QVERIFY(attrOf(gasLines[6], QStringLiteral(".att_syntax")) == gas.directiveAttribute());
+    QVERIFY(attrOf(gasLines[6], QStringLiteral("prefix")) == gas.identifierAttribute());
+
+    QVERIFY(attrOf(gasLines[7], QStringLiteral("jmp")) == gas.labelAttribute());
+    QVERIFY(attrOf(gasLines[7], QStringLiteral("mov")) == gas.keywordAttribute());
+    QVERIFY(gas.keywords().contains(QStringLiteral("mov")));
+    QVERIFY(gas.keywords().contains(QStringLiteral(".att_syntax")));
+    QVERIFY(gas.keywords().contains(QStringLiteral("%rax")));
+    QVERIFY(!gas.keywords().contains(QStringLiteral("movx")));
+
+    QSynedit::NASMSyntaxer nasm;
+    QList<TokenInfoList> nasmLines = parseLines(&nasm, {
+        QStringLiteral("%DEFINE VALUE"),
+        QStringLiteral("%defineX section_ DB"),
+        QStringLiteral("section db equ db_ sectionx"),
+        QStringLiteral("DB: eax:"),
+        QStringLiteral("%eaxx xmm0 mov")
+    });
+    QVERIFY(attrOf(nasmLines[0], QStringLiteral("%DEFINE")) == nasm.preprocessDirectiveAttribute());
+    QVERIFY(attrOf(nasmLines[0], QStringLiteral("VALUE")) == nasm.identifierAttribute());
+    QVERIFY(attrOf(nasmLines[1], QStringLiteral("%defineX")) == nasm.identifierAttribute());
+    QVERIFY(attrOf(nasmLines[1], QStringLiteral("section_")) == nasm.identifierAttribute());
+    QVERIFY(attrOf(nasmLines[1], QStringLiteral("DB")) == nasm.directiveAttribute());
+    QVERIFY(attrOf(nasmLines[2], QStringLiteral("section")) == nasm.directiveAttribute());
+    QVERIFY(attrOf(nasmLines[2], QStringLiteral("db")) == nasm.directiveAttribute());
+    QVERIFY(attrOf(nasmLines[2], QStringLiteral("equ")) == nasm.directiveAttribute());
+    QVERIFY(attrOf(nasmLines[2], QStringLiteral("db_")) == nasm.identifierAttribute());
+    QVERIFY(attrOf(nasmLines[2], QStringLiteral("sectionx")) == nasm.identifierAttribute());
+    QVERIFY(attrOf(nasmLines[3], QStringLiteral("DB")) == nasm.labelAttribute());
+    QVERIFY(attrOf(nasmLines[3], QStringLiteral("eax")) == nasm.labelAttribute());
+    QVERIFY(attrOf(nasmLines[4], QStringLiteral("%eaxx")) == nasm.identifierAttribute());
+    QVERIFY(attrOf(nasmLines[4], QStringLiteral("xmm0")) == nasm.registerAttribute());
+    QVERIFY(attrOf(nasmLines[4], QStringLiteral("mov")) == nasm.keywordAttribute());
+}

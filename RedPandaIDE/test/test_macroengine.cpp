@@ -637,7 +637,7 @@ void TestMacroEngine::test_lookup_counts_and_define_lifetime()
 
 void TestMacroEngine::test_precomputed_hash_index_lookup()
 {
-    QStringViewHashMap<PDefine> index(1024);
+    FixedQStringViewHashMap<PDefine> index(1024);
     PDefine obj = makeDef(QStringLiteral("BASE"), QString(), QStringLiteral("7"));
     PDefine fn = makeDef(QStringLiteral("TWICE"), QStringLiteral("(x)"), QStringLiteral("(x) + (x)"));
     index.insert(obj->name, obj);

@@ -225,8 +225,6 @@ private:
     QSet<QString> mCustomTypeKeywords;
     QStringViewHashMap<char> mCustomKeywordIndex;
 
-    void rebuildCustomKeywordIndex();
-
     PTokenAttribute mPreprocessorAttribute;
     PTokenAttribute mInvalidAttribute;
     PTokenAttribute mNumberAttribute;

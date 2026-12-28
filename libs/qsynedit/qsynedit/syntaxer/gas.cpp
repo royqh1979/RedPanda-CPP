@@ -127,13 +127,19 @@ bool GASSyntaxer::prefixRegisterNames() const
 
 bool GASSyntaxer::isRegister(const QString &ident) const
 {
-    return mPrefixRegisterNames ? PrefixedRegisters.contains(ident)
-                                : Registers.contains(ident);
+    return mPrefixRegisterNames ? prefixedRegisterKeywords().contains(ident)
+                                : plainRegisterKeywords().contains(ident);
 }
 
 bool GASSyntaxer::isDirective(const QString &ident)
 {
-    return Directives.contains(ident);
+    static const QStringViewHashMap<char> index = [] {
+        QStringViewHashMap<char> m;
+        for (const QString &key : Directives)
+            m.insert(key, 0);
+        return m;
+    }();
+    return index.contains(ident);
 }
 
 void GASSyntaxer::handleDirective(int line, const QString &directive)
