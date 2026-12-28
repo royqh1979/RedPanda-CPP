@@ -66,6 +66,8 @@ reconfigureCppParser
   → 连接所需信号
 ```
 
+`addIncludePath` 等 Configuration 配置接口只在该 reset 后配置流程或对象首次解析前调用；已有缓存结果的活动 Parser 不得在 `parseFileBlocking` 前脱离 reset 增量调用（`parseFileBlocking` 的未变化快路径只按文件版本/mtime 去重，不为临时配置变更兜底）。
+
 `Project::reconfigureParser()` 随后应用 project files，并把项目 include 目录并入 Parser 的统一有序 include paths，保持项目目录先于编译器目录。通用配置入口不了解 Project；项目文件配置不放入 Registry。
 
 `reparseActiveProject()` 固定执行 Project 配置重建并重解析当前 Editor，不遍历所有项目 TU。`resetParserProjectFiles()` 和独立的 include 清理接口不属于该流程。
