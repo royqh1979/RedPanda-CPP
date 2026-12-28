@@ -132,13 +132,6 @@ private:
             Editor *editor,
             const QVector<PStatement> &targets,
             SymbolReferenceResults &results);
-    SymbolReferenceFile findOccurrencesInFile(
-            const QString &fileName,
-            const QByteArray &fileEncoding,
-            const QVector<PStatement> &targets,
-            const PCppParser &parser,
-            const QStringList &openContent = {},
-            const QString &contextFile = {});
     QVector<PStatement> overloadsOf(
             const PCppParser &parser,
             const PStatement &statement) const;

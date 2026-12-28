@@ -114,13 +114,27 @@ QSynedit::Syntaxer *scanSyntaxerFor(const QSynedit::PConstSyntaxer &syntaxer)
     return scanner.get();
 }
 
-QVector<Token> readLine(const QSynedit::QSynEdit *editor,
+struct QStringListLineSource {
+    const QStringList *lines = nullptr;
+    const QVector<QSynedit::PSyntaxState> *lineEndStates = nullptr;
+
+    void startParseLine(QSynedit::Syntaxer *syntaxer, int lineIndex) const {
+        if (lineIndex == 0)
+            syntaxer->resetState();
+        else
+            syntaxer->setState(lineEndStates->at(lineIndex - 1));
+        syntaxer->setLine(lineIndex, lines->at(lineIndex), size_t(lineIndex));
+    }
+};
+
+template <typename Source>
+QVector<Token> readLine(const Source *source,
                         QSynedit::Syntaxer *syntaxer, int line,
                         const QSynedit::CharPos &target, bool &targetRejected,
                         int &targetIndex)
 {
     QVector<Token> result;
-    editor->startParseLine(syntaxer, line);
+    source->startParseLine(syntaxer, line);
     while (!syntaxer->eol()) {
         Token token{
             syntaxer->getToken(),
@@ -146,10 +160,11 @@ QVector<Token> readLine(const QSynedit::QSynEdit *editor,
     return result;
 }
 
+template <typename Source>
 class BackwardTokenStream
 {
 public:
-    BackwardTokenStream(const QSynedit::QSynEdit *editor,
+    BackwardTokenStream(const Source *editor,
                         QSynedit::Syntaxer *syntaxer,
                         const QVector<Token> &tokens, int index, int previousLine)
         : mEditor(editor), mSyntaxer(syntaxer), mBaseTokens(&tokens),
@@ -199,7 +214,7 @@ private:
         return mIndex < mBaseCount + mExtraTokens.size();
     }
 
-    const QSynedit::QSynEdit *mEditor;
+    const Source *mEditor;
     QSynedit::Syntaxer *mSyntaxer;
     const QVector<Token> *mBaseTokens;
     int mBaseCount;
@@ -261,7 +276,8 @@ struct ExtractionResult {
     int nextIndex = -1;
 };
 
-ExtractionResult extractTokens(const QSynedit::QSynEdit *editor,
+template <typename Source>
+ExtractionResult extractTokens(const Source *editor,
                                QSynedit::Syntaxer *scanSyntaxer,
                                const QVector<Token> &tokens, int targetIndex, int previousLine)
 {
@@ -277,7 +293,7 @@ ExtractionResult extractTokens(const QSynedit::QSynEdit *editor,
     bool targetIsMemberOperator = isMemberOperator(tokens[targetIndex].text);
     bool targetIsGlobalScope = targetIsMemberOperator && tokens[targetIndex].text == "::";
 
-    BackwardTokenStream stream(editor, scanSyntaxer, tokens, targetIndex + 1, previousLine);
+    BackwardTokenStream<Source> stream(editor, scanSyntaxer, tokens, targetIndex + 1, previousLine);
     int round = 0;
     int square = 0;
     int curly = 0;
@@ -422,6 +438,36 @@ QStringList CppExpressionExtractor::extract(
     std::reverse(line.begin(), line.end());
     ExtractionResult extracted = extractTokens(
                 editor, scanSyntaxer, line, targetIndex, pos.line - 1);
+    QStringList result;
+    result.reserve(extracted.expression.size());
+    for (const Token &token : extracted.expression)
+        result.append(token.text);
+    return result;
+}
+
+QStringList CppExpressionExtractor::extract(
+        const QStringList &lines,
+        const QVector<QSynedit::PSyntaxState> &lineEndStates,
+        const QSynedit::PConstSyntaxer &syntaxer,
+        const QSynedit::CharPos &pos)
+{
+    QSynedit::Syntaxer *scanSyntaxer = scanSyntaxerFor(syntaxer);
+    if (!scanSyntaxer || pos.ch < 0 || pos.line < 0 || pos.line >= lines.size())
+        return {};
+    QStringListLineSource source{&lines, &lineEndStates};
+    bool targetRejected = false;
+    int targetIndex = -1;
+    QVector<Token> line = readLine(&source, scanSyntaxer, pos.line, pos,
+                                  targetRejected, targetIndex);
+    if (targetRejected || targetIndex < 0)
+        return {};
+    if (line[targetIndex].type != QSynedit::TokenType::Identifier
+            && !isMemberOperator(line[targetIndex].text))
+        return {};
+    targetIndex = line.size() - 1 - targetIndex;
+    std::reverse(line.begin(), line.end());
+    ExtractionResult extracted = extractTokens(
+                &source, scanSyntaxer, line, targetIndex, pos.line - 1);
     QStringList result;
     result.reserve(extracted.expression.size());
     for (const Token &token : extracted.expression)

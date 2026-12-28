@@ -46,6 +46,10 @@ public:
     static QStringList extract(const QSynedit::QSynEdit *editor,
                                const QSynedit::PConstSyntaxer &syntaxer,
                                const QSynedit::CharPos &pos);
+    static QStringList extract(const QStringList &lines,
+                               const QVector<QSynedit::PSyntaxState> &lineEndStates,
+                               const QSynedit::PConstSyntaxer &syntaxer,
+                               const QSynedit::CharPos &pos);
     static QVector<CppExpressionUnit> extractLine(const QSynedit::QSynEdit *editor,
             const QSynedit::PConstSyntaxer &syntaxer, int line,
             const QVector<CppExpressionInputToken> &tokens);

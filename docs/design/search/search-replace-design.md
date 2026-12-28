@@ -313,6 +313,8 @@ public:
 
 `findOccurrences()` 只查找并返回核心结果，不修改文档，也不创建查找面板节点。独立的 Find References 命令把这些结果显示在现有查找面板中，但不打开文本替换面板。打开文件的未保存内容和编辑器实例分别通过显式 content provider、editor provider 获取，项目通过构造参数提供，不再从 MainWindow 隐式读取。
 
+查找引用的候选扫描不创建临时 `Editor` 控件：行文本直接保存为 `QStringList`（当前编辑器传 `openContent`，有 provider 用 provider；否则用 `redpanda_qt_utils` 的 `readFileLinesWithBacking` 按与预处理器一致的 UTF-8/系统默认/本地字符集解码读盘，backing 字符串随扫描缓存持有），`CppSyntaxer` 以顺序 `prevState` 链逐行扫描一遍，记录代码 `Identifier` 候选位置与逐行末尾语法状态（`lineEndStates`）。跨行注释/字符串仍由 Syntaxer 排除。候选匹配按 TU 上下文执行：`CppExpressionExtractor::extract` 的 `QStringList`/状态数组重载仅按需对名字匹配候选提取表达式，随后在各 TU 上下文调用 `findStatementOf` 与 `matchesTarget`（`isLineInActiveBranch` 仍按各 TU 判断）。`findOccurrencesInProject` 在同一搜索内按文件缓存词法扫描结果，跨 TU 合并用文件下标哈希表和 `(line, ch, length)` 位置 `QSet` 去重（保持首次出现顺序），`equivalentTargetsInCurrentParse` 先比对 `kind`/`fullName` 再构造 `SymbolIdentity`。等价目标是各 TU 找到的引用集合与旧逐 TU 全扫方式一致，而各 TU 重复的词法扫描只执行一次。
+
 重命名复用相同的语义查找结果，不另维护一套可能产生不同命中集合的搜索算法，按以下顺序执行：
 
 1. 在发起文件中确定目标及调用方选定的重载子集；若项目查找从头文件发起，先把该头文件作为主文件单独解析一次；

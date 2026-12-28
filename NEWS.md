@@ -1,5 +1,6 @@
 Red Panda C++ Version 4.0
 
+  - enhancement: Speed up project-wide Find References and Rename by scanning each file lexically once per search without creating temporary Editor widgets, then resolving candidates per translation unit and deduplicating with hash indexes.
   - fix: Parse if constexpr conditions and create init-statement variables scoped to the if body.
   - enhancement: Support basic C++17 CTAD for class templates using implicit constructor guides and explicit deduction guides (without creating guide statements), storing explicit guides on ClassStatement and falling back to the bare class name when deduction is not fully concrete.
   - enhancement: Support C++17 structured bindings with auto&, const auto&, auto&& and range-for declarations, create binding variables in their enclosing scopes (including switch init-statements), and deduce binding types for arrays, aggregate members and std::tuple/std::pair/std::array.

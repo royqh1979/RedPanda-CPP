@@ -19,6 +19,7 @@
 #include <QFile>
 #include <qsynedit/document.h>
 #include <qsynedit/cppidentifier.h>
+#include <qt_utils/utils.h>
 #include "../editor/editor.h"
 #include "../settings.h"
 #include "../syntaxermanager.h"
@@ -241,6 +242,161 @@ static bool matchesTarget(
 static SymbolReferenceRole referenceRole(
         const PStatement &statement,
         const QString &fileName,
+        const SourcePosition &pos);
+
+struct RefPosKey {
+    int line = 0;
+    int ch = 0;
+    int length = 0;
+
+    bool operator==(const RefPosKey &other) const
+    {
+        return line == other.line && ch == other.ch && length == other.length;
+    }
+};
+
+static uint qHash(const RefPosKey &key, uint seed = 0)
+{
+    return ::qHash(quint64(quint32(key.line))
+                  ^ (quint64(quint32(key.ch)) << 21)
+                  ^ (quint64(quint32(key.length)) << 42), seed);
+}
+
+struct FileIdentifierToken {
+    int line = 0;
+    int ch = 0;
+    int length = 0;
+    QString text;
+};
+
+struct RefactorFileScan {
+    QString fileName;
+    QByteArray resultEncoding;
+    QVector<QString> lineBackings;
+    QStringList lines;
+    QSynedit::PSyntaxer syntaxer;
+    QVector<QSynedit::PSyntaxState> lineEndStates;
+    QVector<FileIdentifierToken> identifiers;
+};
+
+static std::shared_ptr<RefactorFileScan> scanRefactorFile(
+        const QString &fileName, const QByteArray &resultEncoding,
+        const QStringList &openContent,
+        const CppRefactor::ContentProvider &contentProvider)
+{
+    auto scan = std::make_shared<RefactorFileScan>();
+    scan->fileName = fileName;
+    scan->resultEncoding = resultEncoding;
+    QStringList buffer;
+    if (!openContent.isEmpty()) {
+        scan->lines = openContent;
+    } else if (contentProvider && contentProvider(fileName, buffer)) {
+        scan->lines = std::move(buffer);
+    } else if (!fileExists(fileName)) {
+        return nullptr;
+    } else {
+        readFileLinesWithBacking(fileName, scan->lineBackings, scan->lines);
+    }
+
+    scan->syntaxer = SyntaxerManager::getSyntaxer(QSynedit::ProgrammingLanguage::CPP);
+    const int lineCount = scan->lines.size();
+    scan->lineEndStates.resize(lineCount);
+    QSynedit::PSyntaxState prevState;
+    for (int line = 0; line < lineCount; ++line) {
+        if (line == 0)
+            scan->syntaxer->resetState();
+        else
+            scan->syntaxer->setState(prevState);
+        scan->syntaxer->setLine(line, scan->lines.at(line), size_t(line));
+        while (!scan->syntaxer->eol()) {
+            int tokenPos = scan->syntaxer->getTokenPos();
+            QString token = scan->syntaxer->getToken();
+            QSynedit::PTokenAttribute attr = scan->syntaxer->getTokenAttribute();
+            if (attr && scan->syntaxer->getTokenType() == QSynedit::TokenType::Identifier) {
+                scan->identifiers.append({line, tokenPos, (int)token.length(), token});
+            }
+            scan->syntaxer->next();
+        }
+        prevState = scan->syntaxer->getState();
+        scan->lineEndStates[line] = prevState;
+    }
+    return scan;
+}
+
+static QStringList completeCallTokens(const QString &lineText, int openParenIndex,
+                               QStringList expression)
+{
+    CppTokenizer tokenizer;
+    tokenizer.tokenize({lineText.mid(openParenIndex)});
+    int depth = 0;
+    for (const CppTokenizer::Token &token : tokenizer.tokens()) {
+        expression.append(token.text);
+        if (token.text == "(") {
+            ++depth;
+        } else if (token.text == ")" && --depth == 0) {
+            return expression;
+        }
+    }
+    return {};
+}
+
+static SymbolReferenceFile matchFileIdentifiers(
+        const RefactorFileScan &scan, const QVector<PStatement> &targets,
+        const PCppParser &parser, const QString &contextFile)
+{
+    SymbolReferenceFile result;
+    result.fileName = scan.fileName;
+    result.encoding = scan.resultEncoding;
+    QSet<QString> targetBaseNames;
+    for (const PStatement &target : targets)
+        targetBaseNames.insert(baseCommand(target->command));
+
+    int currentLine = -1;
+    bool lineActive = false;
+    for (const FileIdentifierToken &id : scan.identifiers) {
+        if (id.line != currentLine) {
+            currentLine = id.line;
+            lineActive = parser->isLineInActiveBranch(scan.fileName, currentLine);
+        }
+        if (!lineActive || !targetBaseNames.contains(id.text))
+            continue;
+
+        CharPos pos{id.ch, id.line};
+        QStringList expression = CppExpressionExtractor::extract(
+                    scan.lines, scan.lineEndStates, scan.syntaxer, pos);
+        const QString lineText = scan.lines.at(id.line);
+        int next = id.ch + id.length;
+        while (next < lineText.size() && lineText.at(next).isSpace())
+            ++next;
+        if (next < lineText.size() && lineText.at(next) == QLatin1Char('('))
+            expression = completeCallTokens(lineText, next, expression);
+        PStatement tokenStatement;
+        if (contextFile.isEmpty() || contextFile == scan.fileName) {
+            tokenStatement = parser->findStatementOf(scan.fileName, expression, id.line);
+        } else {
+            PStatement scope = parser->findScopeStatement(scan.fileName, id.line);
+            tokenStatement = parser->findStatementOf(contextFile, expression, scope);
+        }
+        if (!tokenStatement && expression.size() == 1
+                && (next == lineText.size() || lineText.at(next) != QLatin1Char('('))) {
+            tokenStatement = parser->findStatement(expression.constFirst());
+        }
+        for (const PStatement &target : targets) {
+            if (!matchesTarget(tokenStatement, target, scan.fileName,
+                               {id.line, id.ch}, id.text, parser->language()))
+                continue;
+            result.references.append(
+                        {scan.fileName, id.line, id.ch, id.length, lineText,
+                         referenceRole(target, scan.fileName, {id.line, id.ch})});
+            break;
+        }
+    }
+    return result;
+}
+
+static SymbolReferenceRole referenceRole(
+        const PStatement &statement,
+        const QString &fileName,
         const SourcePosition &pos)
 {
     for (const StatementOccurrence &declaration : statement->declarations) {
@@ -277,109 +433,22 @@ bool CppRefactor::doFindOccurrences(
         auto unfreeze = finally([&editor] {
             editor->parser()->unFreeze();
         });
-        SymbolReferenceFile file = findOccurrencesInFile(
+        std::shared_ptr<RefactorFileScan> scan = scanRefactorFile(
                     editor->filename(), editor->editorEncoding(),
-                    targets, editor->parser(), editor->content());
-        file.documentVersion = editor->document()->contentVersion();
-        if (!file.references.isEmpty())
-            results.files.append(file);
+                    editor->content(), mContentProvider);
+        if (scan) {
+            SymbolReferenceFile file = matchFileIdentifiers(*scan, targets, editor->parser(), QString());
+            file.documentVersion = editor->document()->contentVersion();
+            if (!file.references.isEmpty())
+                results.files.append(file);
+        }
     } else if (mProject) {
         findOccurrencesInProject(editor, targets, results);
     }
     return true;
 }
 
-SymbolReferenceFile CppRefactor::findOccurrencesInFile(
-        const QString &fileName,
-        const QByteArray &fileEncoding,
-        const QVector<PStatement> &targets,
-        const PCppParser &parser,
-        const QStringList &openContent,
-        const QString &contextFile)
-{
-    SymbolReferenceFile result;
-    result.fileName = fileName;
-    QStringList buffer;
-    Editor editor(nullptr);
-    editor.setEditorSettings(&pSettings->editor());
-    FileType fileType = getFileType(fileName);
-    if (!isC_CPPSourceFile(fileType))
-        fileType = FileType::CCppHeader;
-    editor.setFileType(fileType);
-    editor.setFilename(fileName);
-    if (!openContent.isEmpty()) {
-        editor.loadContent(openContent);
-    } else if (mContentProvider && mContentProvider(fileName, buffer)) {
-        editor.loadContent(buffer);
-    } else if (!fileExists(fileName)) {
-        return result;
-    } else {
-        QByteArray encoding;
-        try {
-            editor.loadFromFile(fileName, fileEncoding, encoding);
-        } catch (const FileError &) {
-            return result;
-        }
-    }
-    result.encoding = editor.editorEncoding();
-    QSynedit::PSyntaxer syntaxer = SyntaxerManager::getSyntaxer(
-                QSynedit::ProgrammingLanguage::CPP);
-    editor.setSyntaxer(syntaxer);
 
-    for (int line = 0; line < editor.lineCount(); ++line) {
-        if (!parser->isLineInActiveBranch(fileName, line))
-            continue;
-        QString lineText = editor.lineText(line);
-        if (lineText.isEmpty())
-            continue;
-        editor.startParseLine(syntaxer.get(), line);
-        while (!syntaxer->eol()) {
-            int start = syntaxer->getTokenPos();
-            QString token = syntaxer->getToken();
-            QSynedit::PTokenAttribute attr = syntaxer->getTokenAttribute();
-            bool candidateName = false;
-            for (const PStatement &target : targets) {
-                if (baseCommand(target->command) == token) {
-                    candidateName = true;
-                    break;
-                }
-            }
-            if (attr && syntaxer->getTokenType() == QSynedit::TokenType::Identifier
-                    && candidateName) {
-                CharPos pos{start, line};
-                QStringList expression = CppExpressionExtractor::extract(
-                            &editor, editor.syntaxer(), pos);
-                int next = start + token.length();
-                while (next < lineText.size() && lineText.at(next).isSpace())
-                    ++next;
-                if (next < lineText.size() && lineText.at(next) == '(')
-                    expression = completeCallExpression(&editor, expression, pos);
-                PStatement tokenStatement;
-                if (contextFile.isEmpty() || contextFile == fileName) {
-                    tokenStatement = parser->findStatementOf(fileName, expression, line);
-                } else {
-                    PStatement scope = parser->findScopeStatement(fileName, line);
-                    tokenStatement = parser->findStatementOf(
-                                contextFile, expression, scope);
-                }
-                if (!tokenStatement && expression.size() == 1
-                        && (next == lineText.size() || lineText.at(next) != '('))
-                    tokenStatement = parser->findStatement(expression.constFirst());
-                for (const PStatement &target : targets) {
-                    if (!matchesTarget(tokenStatement, target, fileName,
-                                       {line, start}, token, parser->language()))
-                        continue;
-                    result.references.append(
-                                {fileName, line, start, (int)token.length(), lineText,
-                                 referenceRole(target, fileName, {line, start})});
-                    break;
-                }
-            }
-            syntaxer->next();
-        }
-    }
-    return result;
-}
 
 QVector<PStatement> CppRefactor::overloadsOf(
         Editor *editor, const CharPos &pos)
@@ -531,6 +600,9 @@ static bool matchesSymbolIdentity(
 {
     if (!statement || statement->kind != identity.kind)
         return false;
+    if (!statement->command.startsWith("__RED_PANDA_IDE__")
+            && statement->fullName != identity.fullName)
+        return false;
     SymbolIdentity candidate = symbolIdentity(statement, language);
     if (hasCallableSignature(statement)
             && (candidate.normalizedArgs != identity.normalizedArgs
@@ -605,10 +677,23 @@ void CppRefactor::findOccurrencesInProject(
     if (translationUnits.isEmpty())
         translationUnits.append(editor->filename());
 
+    QHash<QString, int> resultFileIndex;
+    QVector<QSet<RefPosKey>> resultPosSets;
+    for (int i = 0; i < results.files.size(); ++i) {
+        const SymbolReferenceFile &existing = results.files.at(i);
+        if (!resultFileIndex.contains(existing.fileName))
+            resultFileIndex.insert(existing.fileName, i);
+        QSet<RefPosKey> posSet;
+        for (const SymbolReference &r : existing.references)
+            posSet.insert({r.line, r.ch, r.length});
+        resultPosSets.append(std::move(posSet));
+    }
+
     auto restoreCurrentParse = finally([&parser, &editor] {
         CppParser::parseFileBlocking(parser, editor->filename(),
                                      editor->contextFile(), false);
     });
+    QHash<QString, std::shared_ptr<RefactorFileScan>> scanCache;
     for (const QString &translationUnit : translationUnits) {
         CppParser::parseFileBlocking(parser, translationUnit, "", false);
         if (!parser->freeze())
@@ -625,18 +710,17 @@ void CppRefactor::findOccurrencesInProject(
         std::sort(includedFiles.begin(), includedFiles.end());
         files.append(includedFiles);
         for (const QString &fileName : files) {
-            QByteArray encoding = ENCODING_AUTO_DETECT;
-            for (const PProjectUnit &unit : mProject->unitList()) {
-                if (unit->fileName() == fileName) {
-                    encoding = unit->encoding() == ENCODING_PROJECT
-                            ? mProject->options().encoding : unit->encoding();
-                    break;
-                }
+            std::shared_ptr<RefactorFileScan> &scanSlot = scanCache[fileName];
+            if (!scanSlot) {
+                const QStringList openContent = fileName == editor->filename()
+                        ? editor->content() : QStringList();
+                scanSlot = scanRefactorFile(fileName, ENCODING_UTF8,
+                                            openContent, mContentProvider);
             }
-            SymbolReferenceFile file = findOccurrencesInFile(
-                        fileName, encoding, currentTargets, parser,
-                        fileName == editor->filename()
-                        ? editor->content() : QStringList(), translationUnit);
+            if (!scanSlot)
+                continue;
+            SymbolReferenceFile file = matchFileIdentifiers(
+                        *scanSlot, currentTargets, parser, translationUnit);
             if (file.references.isEmpty())
                 continue;
             if (mEditorProvider) {
@@ -646,26 +730,26 @@ void CppRefactor::findOccurrencesInProject(
             }
             if (fileName == editor->filename())
                 file.documentVersion = editor->document()->contentVersion();
-            auto fileIt = std::find_if(
-                        results.files.begin(), results.files.end(),
-                        [&fileName](const SymbolReferenceFile &existing) {
-                return existing.fileName == fileName;
-            });
-            if (fileIt == results.files.end()) {
-                results.files.append(file);
+            auto indexIt = resultFileIndex.constFind(fileName);
+            if (indexIt == resultFileIndex.constEnd()) {
+                const int newIndex = results.files.size();
+                resultFileIndex.insert(fileName, newIndex);
+                QSet<RefPosKey> posSet;
+                for (const SymbolReference &r : file.references)
+                    posSet.insert({r.line, r.ch, r.length});
+                resultPosSets.append(std::move(posSet));
+                results.files.append(std::move(file));
                 continue;
             }
+            const int idx = indexIt.value();
+            QSet<RefPosKey> &posSet = resultPosSets[idx];
+            QVector<SymbolReference> &dst = results.files[idx].references;
             for (const SymbolReference &reference : file.references) {
-                bool duplicate = false;
-                for (const SymbolReference &existing : fileIt->references) {
-                    if (existing.line == reference.line && existing.ch == reference.ch
-                            && existing.length == reference.length) {
-                        duplicate = true;
-                        break;
-                    }
-                }
-                if (!duplicate)
-                    fileIt->references.append(reference);
+                const RefPosKey key{reference.line, reference.ch, reference.length};
+                if (posSet.contains(key))
+                    continue;
+                posSet.insert(key);
+                dst.append(reference);
             }
         }
     }

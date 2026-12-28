@@ -22,6 +22,7 @@
 #include <QString>
 #include <QRect>
 #include <QStringList>
+#include <QVector>
 #include <memory>
 #include <QThread>
 #include <QProcessEnvironment>
@@ -314,5 +315,10 @@ inline bool isLexicalSpace(QChar c)
 {
     return c.unicode() >= 1 && c.unicode() <= 32;
 }
+
+// Decodes a text file as UTF-8, system default or locale charsets and splits lines as
+// QString::fromRawData views into backingStore, which must outlive outLines.
+void readFileLinesWithBacking(const QString &fileName, QVector<QString> &backingStore,
+                              QStringList &outLines);
 
 #endif // UTILS_H

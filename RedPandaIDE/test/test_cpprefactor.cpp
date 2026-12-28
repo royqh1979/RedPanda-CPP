@@ -1404,3 +1404,246 @@ void TestCppRefactor::test_rename_undo_redo()
     editor->redo();
     QCOMPARE(editor->content(), QStringList({"int other;", "int use(){return other;}"}));
 }
+
+void TestCppRefactor::test_find_occurrences_comments_strings_and_adjacent_tokens()
+{
+    mFiles[mMainFile] = QStringList{
+        "int target;",                                   // 0
+        "/* start",                                      // 1
+        "   target inside multiline comment",            // 2
+        "*/",                                            // 3
+        "const char *s = \"target\";",                   // 4
+        "const char *raw = R\"(target)\";",              // 5
+        "int target2 = 1; int mytarget = 2;",            // 6
+        "void use() { target = target2; /* target */ target++; }", // 7
+    };
+    mParser->addProjectFile(mMainFile);
+    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    auto editor = makeEditor(mMainFile);
+    CppRefactor refactor;
+    SymbolReferenceResults results;
+    QVERIFY(refactor.findOccurrences(editor.get(), {4, 0}, results));
+
+    QCOMPARE(results.files.size(), 1);
+    const QVector<SymbolReference> &refs = results.files.at(0).references;
+    const QVector<QPair<int, int>> expectedPositions{
+        {0, mFiles[mMainFile].at(0).indexOf("target")},
+        {7, mFiles[mMainFile].at(7).indexOf("target")},
+        {7, mFiles[mMainFile].at(7).lastIndexOf("target")},
+    };
+    QCOMPARE(refs.size(), expectedPositions.size());
+    for (int i = 0; i < expectedPositions.size(); ++i) {
+        QCOMPARE(refs.at(i).line, expectedPositions.at(i).first);
+        QCOMPARE(refs.at(i).ch, expectedPositions.at(i).second);
+        QCOMPARE(refs.at(i).length, 6);
+        QCOMPARE(refs.at(i).fileName, mMainFile);
+        QCOMPARE(refs.at(i).lineText, mFiles[mMainFile].at(refs.at(i).line));
+    }
+}
+
+void TestCppRefactor::test_find_occurrences_project_macro_branch_and_shared_header()
+{
+    QString header = QDir::current().absoluteFilePath("tmp/refactor_branch.h");
+    QString a = QDir::current().absoluteFilePath("tmp/branch_a.cpp");
+    QString b = QDir::current().absoluteFilePath("tmp/branch_b.cpp");
+    mFiles[header] = QStringList{
+        "int sharedTarget(int);",                                           // 0
+        "#ifdef ENABLE_X",                                                  // 1
+        "inline int headerWrapX() { return sharedTarget(1); }",             // 2
+        "#else",                                                            // 3
+        "inline int headerWrapY() { return sharedTarget(2); }",             // 4
+        "#endif",                                                           // 5
+        "class Holder { public: int sharedTarget; };",                      // 6
+        "inline int headerField(Holder &h) { return h.sharedTarget + sharedTarget(3); }", // 7
+    };
+    mFiles[a] = QStringList{
+        "#define ENABLE_X 1",                                              // 0
+        "#include \"refactor_branch.h\"",                                   // 1
+        "int callA() { return sharedTarget(10) + headerWrapX(); }",         // 2
+    };
+    mFiles[b] = QStringList{
+        "#include \"refactor_branch.h\"",                                   // 0
+        "int callB() { return sharedTarget(20) + headerWrapY(); }",         // 1
+    };
+    mMainFile = a;
+    setProjectFiles({header, a, b});
+    CppParser::parseFileBlocking(mParser, a, "");
+    auto editor = makeEditor(a);
+    CppRefactor refactor(mProject, [this](const QString &fileName, QStringList &buffer) {
+        if (!mFiles.contains(fileName))
+            return false;
+        buffer = mFiles.value(fileName);
+        return true;
+    });
+
+    SymbolReferenceResults results;
+    QVERIFY(refactor.findOccurrences(editor.get(),
+                                     {mFiles[a].at(2).indexOf("sharedTarget") + 2, 2}, results));
+
+    QCOMPARE(results.files.size(), 3);
+    QMap<QString, const SymbolReferenceFile *> byFile;
+    for (const SymbolReferenceFile &f : results.files) {
+        QVERIFY(!byFile.contains(f.fileName));
+        byFile.insert(f.fileName, &f);
+    }
+    QVERIFY(byFile.contains(a) && byFile.contains(header) && byFile.contains(b));
+
+    const auto refPair = [](const SymbolReference &r) { return qMakePair(r.line, r.ch); };
+    const QVector<SymbolReference> &aRefs = byFile.value(a)->references;
+    QCOMPARE(aRefs.size(), 1);
+    QCOMPARE(refPair(aRefs.at(0)), qMakePair(2, mFiles[a].at(2).indexOf("sharedTarget")));
+
+    const QVector<SymbolReference> &hRefs = byFile.value(header)->references;
+    const QSet<QPair<int, int>> expectedHeaderPositions{
+        {0, mFiles[header].at(0).indexOf("sharedTarget")},
+        {2, mFiles[header].at(2).indexOf("sharedTarget")},
+        {7, mFiles[header].at(7).lastIndexOf("sharedTarget")},
+        {4, mFiles[header].at(4).indexOf("sharedTarget")},
+    };
+    QSet<QPair<int, int>> actualHeaderPositions;
+    for (const SymbolReference &r : hRefs) {
+        actualHeaderPositions.insert(refPair(r));
+        QCOMPARE(r.length, QStringLiteral("sharedTarget").size());
+        QCOMPARE(r.lineText, mFiles[header].at(r.line));
+    }
+    QCOMPARE(actualHeaderPositions.size(), hRefs.size());
+    QCOMPARE(actualHeaderPositions, expectedHeaderPositions);
+
+    const QVector<SymbolReference> &bRefs = byFile.value(b)->references;
+    QCOMPARE(bRefs.size(), 1);
+    QCOMPARE(refPair(bRefs.at(0)), qMakePair(1, mFiles[b].at(1).indexOf("sharedTarget")));
+    QCOMPARE(results.count(), 6);
+}
+
+void TestCppRefactor::test_find_occurrences_project_dense_references_dedup_order()
+{
+    QString header = QDir::current().absoluteFilePath("tmp/dense_counter.h");
+    QString a = QDir::current().absoluteFilePath("tmp/dense_a.cpp");
+    QString b = QDir::current().absoluteFilePath("tmp/dense_b.cpp");
+    QStringList headerLines{
+        "int globalCounter;",
+        "inline int bumpCounter() {",
+    };
+    for (int i = 0; i < 60; ++i)
+        headerLines << QStringLiteral("  globalCounter = globalCounter + 1;");
+    headerLines << "  return globalCounter;" << "}";
+
+    mFiles[header] = headerLines;
+    mFiles[a] = QStringList{
+        "#include \"dense_counter.h\"",
+        "int aUse() { globalCounter = 1; return globalCounter; }",
+    };
+    mFiles[b] = QStringList{
+        "#include \"dense_counter.h\"",
+        "int bUse() { globalCounter = 2; return globalCounter; }",
+    };
+    mMainFile = a;
+    setProjectFiles({header, a, b});
+    CppParser::parseFileBlocking(mParser, a, "");
+    auto editor = makeEditor(a);
+    CppRefactor refactor(mProject, [this](const QString &fileName, QStringList &buffer) {
+        if (!mFiles.contains(fileName))
+            return false;
+        buffer = mFiles.value(fileName);
+        return true;
+    });
+
+    SymbolReferenceResults byKeyword;
+    QVERIFY(refactor.findOccurrences(editor.get(), QStringLiteral("globalCounter"), QString(),
+                                     SymbolReferenceScope::WholeProject, byKeyword));
+
+    QCOMPARE(byKeyword.files.size(), 3);
+    QSet<QString> filesFound;
+    for (const SymbolReferenceFile &f : byKeyword.files)
+        filesFound.insert(f.fileName);
+    QCOMPARE(filesFound, QSet<QString>({header, a, b}));
+
+    for (const SymbolReferenceFile &f : byKeyword.files) {
+        QSet<QString> uniquePos;
+        for (const SymbolReference &r : f.references) {
+            uniquePos.insert(QString::number(r.line) + ":" + QString::number(r.ch)
+                             + ":" + QString::number(r.length));
+            QCOMPARE(r.length, QStringLiteral("globalCounter").size());
+            QCOMPARE(r.lineText.mid(r.ch, r.length), QStringLiteral("globalCounter"));
+        }
+        // no duplicate positions within each merged file
+        QCOMPARE(uniquePos.size(), f.references.size());
+    }
+
+    const SymbolReferenceFile &headerFile = [&]() -> const SymbolReferenceFile & {
+        for (const SymbolReferenceFile &f : byKeyword.files)
+            if (f.fileName == header)
+                return f;
+        return byKeyword.files.first();
+    }();
+    // 1 declaration + 60*2 assignments + 1 return = 122, all strictly ascending in discovery order from TU a
+    QCOMPARE(headerFile.references.size(), 122);
+    for (int i = 1; i < headerFile.references.size(); ++i) {
+        const SymbolReference &prev = headerFile.references.at(i - 1);
+        const SymbolReference &cur = headerFile.references.at(i);
+        QVERIFY(prev.line < cur.line || (prev.line == cur.line && prev.ch < cur.ch));
+    }
+}
+
+void TestCppRefactor::test_find_occurrences_project_disk_without_provider()
+{
+    QString header = QDir::current().absoluteFilePath("tmp/disk_shared.h");
+    QString a = QDir::current().absoluteFilePath("tmp/disk_a.cpp");
+    QString b = QDir::current().absoluteFilePath("tmp/disk_b.cpp");
+    mFiles[header] = QStringList{
+        "// 中文注释 diskCounter",                  // 0
+        "int diskCounter;",                         // 1
+        "inline int diskBump() { return diskCounter; }", // 2
+    };
+    mFiles[a] = QStringList{
+        "#include \"disk_shared.h\"",
+        "int da() { return diskCounter + 1; }",
+    };
+    mFiles[b] = QStringList{
+        "#include \"disk_shared.h\"",
+        "int db() { return diskCounter + 2; }",
+    };
+    mMainFile = a;
+    setProjectFiles({header, a, b});
+    // rewrite files on disk with CRLF endings to verify \r stripping and UTF-8 decoding
+    for (const QString &fileName : QStringList{header, a, b}) {
+        QFile out(fileName);
+        QVERIFY(out.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        out.write(mFiles.value(fileName).join("\r\n").toUtf8());
+        out.close();
+    }
+    CppParser::parseFileBlocking(mParser, a, "");
+    auto editor = makeEditor(a);
+    editor->loadContent(mFiles.value(a));
+
+    // No contentProvider: unopened header and b.cpp must be decoded from disk.
+    CppRefactor refactor(mProject);
+    SymbolReferenceResults results;
+    QVERIFY(refactor.findOccurrences(editor.get(), QStringLiteral("diskCounter"), QString(),
+                                     SymbolReferenceScope::WholeProject, results));
+
+    QCOMPARE(results.files.size(), 3);
+    QMap<QString, const SymbolReferenceFile *> byFile;
+    for (const SymbolReferenceFile &f : results.files) {
+        QVERIFY(!byFile.contains(f.fileName));
+        byFile.insert(f.fileName, &f);
+    }
+    QVERIFY(byFile.contains(a) && byFile.contains(header) && byFile.contains(b));
+
+    const SymbolReferenceFile *hf = byFile.value(header);
+    // line 0 comment excluded, lines 1 and 2 matched
+    QCOMPARE(hf->references.size(), 2);
+    const SymbolReference &hDecl = hf->references.at(0);
+    const SymbolReference &hUse = hf->references.at(1);
+    QCOMPARE(hDecl.line, 1);
+    QCOMPARE(hUse.line, 2);
+    QCOMPARE(hDecl.ch, 4);
+    QCOMPARE(hUse.ch, mFiles[header].at(2).indexOf("diskCounter"));
+    QVERIFY(!hDecl.lineText.contains(QLatin1Char('\r')));
+    QVERIFY(hDecl.lineText == mFiles[header].at(1));
+
+    QCOMPARE(byFile.value(a)->references.size(), 1);
+    QCOMPARE(byFile.value(b)->references.size(), 1);
+    QCOMPARE(byFile.value(a)->references.at(0).line, 1);
+    QCOMPARE(byFile.value(b)->references.at(0).line, 1);
+}
