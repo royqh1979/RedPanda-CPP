@@ -1426,15 +1426,14 @@ void TestCppRefactor::test_find_occurrences_comments_strings_and_adjacent_tokens
 
     QCOMPARE(results.files.size(), 1);
     const QVector<SymbolReference> &refs = results.files.at(0).references;
-    const QVector<QPair<int, int>> expectedPositions{
+    const QVector<QPair<qsizetype, qsizetype>> expectedPositions{
         {0, mFiles[mMainFile].at(0).indexOf("target")},
         {7, mFiles[mMainFile].at(7).indexOf("target")},
         {7, mFiles[mMainFile].at(7).lastIndexOf("target")},
     };
     QCOMPARE(refs.size(), expectedPositions.size());
     for (int i = 0; i < expectedPositions.size(); ++i) {
-        QCOMPARE(refs.at(i).line, expectedPositions.at(i).first);
-        QCOMPARE(refs.at(i).ch, expectedPositions.at(i).second);
+        QCOMPARE((QPair<qsizetype, qsizetype>(refs.at(i).line, refs.at(i).ch)), expectedPositions.at(i));
         QCOMPARE(refs.at(i).length, 6);
         QCOMPARE(refs.at(i).fileName, mMainFile);
         QCOMPARE(refs.at(i).lineText, mFiles[mMainFile].at(refs.at(i).line));
@@ -1477,8 +1476,8 @@ void TestCppRefactor::test_find_occurrences_project_macro_branch_and_shared_head
     });
 
     SymbolReferenceResults results;
-    QVERIFY(refactor.findOccurrences(editor.get(),
-                                     {mFiles[a].at(2).indexOf("sharedTarget") + 2, 2}, results));
+    const int targetCol = mFiles[a].at(2).indexOf("sharedTarget") + 2;
+    QVERIFY(refactor.findOccurrences(editor.get(), {targetCol, 2}, results));
 
     QCOMPARE(results.files.size(), 3);
     QMap<QString, const SymbolReferenceFile *> byFile;
@@ -1488,22 +1487,24 @@ void TestCppRefactor::test_find_occurrences_project_macro_branch_and_shared_head
     }
     QVERIFY(byFile.contains(a) && byFile.contains(header) && byFile.contains(b));
 
-    const auto refPair = [](const SymbolReference &r) { return qMakePair(r.line, r.ch); };
+    const auto refPair = [](const SymbolReference &r) {
+        return QPair<qsizetype, qsizetype>(r.line, r.ch);
+    };
     const QVector<SymbolReference> &aRefs = byFile.value(a)->references;
     QCOMPARE(aRefs.size(), 1);
-    QCOMPARE(refPair(aRefs.at(0)), qMakePair(2, mFiles[a].at(2).indexOf("sharedTarget")));
+    QCOMPARE(refPair(aRefs.at(0)), (QPair<qsizetype, qsizetype>{2, mFiles[a].at(2).indexOf("sharedTarget")}));
 
     const QVector<SymbolReference> &hRefs = byFile.value(header)->references;
-    const QSet<QPair<int, int>> expectedHeaderPositions{
+    const QSet<QPair<qsizetype, qsizetype>> expectedHeaderPositions{
         {0, mFiles[header].at(0).indexOf("sharedTarget")},
         {2, mFiles[header].at(2).indexOf("sharedTarget")},
         {7, mFiles[header].at(7).lastIndexOf("sharedTarget")},
         {4, mFiles[header].at(4).indexOf("sharedTarget")},
     };
-    QSet<QPair<int, int>> actualHeaderPositions;
+    QSet<QPair<qsizetype, qsizetype>> actualHeaderPositions;
     for (const SymbolReference &r : hRefs) {
         actualHeaderPositions.insert(refPair(r));
-        QCOMPARE(r.length, QStringLiteral("sharedTarget").size());
+        QCOMPARE(r.lineText.mid(r.ch, r.length), QStringLiteral("sharedTarget"));
         QCOMPARE(r.lineText, mFiles[header].at(r.line));
     }
     QCOMPARE(actualHeaderPositions.size(), hRefs.size());
@@ -1511,7 +1512,7 @@ void TestCppRefactor::test_find_occurrences_project_macro_branch_and_shared_head
 
     const QVector<SymbolReference> &bRefs = byFile.value(b)->references;
     QCOMPARE(bRefs.size(), 1);
-    QCOMPARE(refPair(bRefs.at(0)), qMakePair(1, mFiles[b].at(1).indexOf("sharedTarget")));
+    QCOMPARE(refPair(bRefs.at(0)), (QPair<qsizetype, qsizetype>{1, mFiles[b].at(1).indexOf("sharedTarget")}));
     QCOMPARE(results.count(), 6);
 }
 
