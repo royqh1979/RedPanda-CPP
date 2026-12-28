@@ -258,7 +258,7 @@ private:
             return result;
         }
         if (token.kind == CppTokenizer::TokenKind::CharacterLiteral) {
-            QString text = token.text;
+            const QString &text = token.text;
             int quote = text.indexOf('\'');
             if (quote >= 0 && quote + 1 < text.count()) {
                 QChar ch = text[quote + 1];

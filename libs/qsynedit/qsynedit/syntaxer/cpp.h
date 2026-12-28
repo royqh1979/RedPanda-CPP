@@ -199,7 +199,8 @@ private:
 
 private:
     CppSyntaxState mRange;
-    QString mLine;
+    QString mLineString;
+    const QChar *mLine = nullptr;
     int mLineSize;
     size_t mLineSeq;
 
