@@ -23,6 +23,11 @@
 #include "../parser/cppparser.h"
 #include "codecompletionlistview.h"
 
+struct MatchRange {
+    uint16_t start;
+    uint16_t end;
+};
+
 class SymbolUsageManager;
 class ColorSchemeItem;
 class IconsManager;
@@ -74,6 +79,8 @@ public:
     const QFont &font() const;
     void setFont(const QFont &newFont);
 
+    void setMatchRangeData(const QVector<MatchRange> *ranges, const QVector<int> *rowOffsets);
+
     float lineHeightFactor() const;
     void setLineHeightFactor(float newLineHeightFactor);
 
@@ -87,6 +94,8 @@ private:
     QColor mCurrentSelectionColor;
     QFont mFont;
     float mLineHeightFactor;
+    const QVector<MatchRange> *mMatchRanges = nullptr;
+    const QVector<int> *mMatchRowOffsets = nullptr;
 };
 
 class ColorManager;
@@ -196,6 +205,9 @@ private:
     //QList<PStatement> mCodeInsStatements; //temporary (user code template) statements created when show code suggestion
     StatementList mFullCompletionStatementList;
     StatementList mCompletionStatementList;
+    QVector<MatchRange> mMatchRanges;
+    QVector<int> mMatchRowOffsets;
+    QVector<MatchRange> mScratchMatchRanges;
     QSet<QString> mIncludedFiles;
     QSet<QString> mUsings;
     QSet<QString> mAddedStatements;
@@ -216,7 +228,7 @@ private:
     bool mHideSymbolsStartWithUnderline;
     bool mHideSymbolsStartWithTwoUnderline;
 
-    SymbolUsageManager *mSymbolUsageManager;
+    SymbolUsageManager *mSymbolUsageManager = nullptr;
     ColorManager *mColorManager;
     // QWidget interface
 protected:

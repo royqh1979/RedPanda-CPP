@@ -108,6 +108,12 @@ PSymbolUsage SymbolUsageManager::findUsage(const QString &fullName) const
     return mUsages.value(fullName,PSymbolUsage());
 }
 
+int SymbolUsageManager::usageCount(const QString &fullName) const
+{
+    auto it = mUsages.constFind(fullName);
+    return it != mUsages.constEnd() ? (*it)->count : 0;
+}
+
 void SymbolUsageManager::updateUsage(const QString &symbol, int count)
 {
     PSymbolUsage usage = mUsages.value(symbol,PSymbolUsage());

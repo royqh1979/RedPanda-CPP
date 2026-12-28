@@ -179,6 +179,7 @@ Editor* EditorManager::newEditor(const QString& filename, const QByteArray& enco
     connect(e, &Editor::hideOccured, pMainWindow, &MainWindow::removeInfosForEditor);
     connect(e, &QWidget::customContextMenuRequested, pMainWindow, &MainWindow::onEditorContextMenu);
     connect(e, &Editor::openFileRequested, pMainWindow, &MainWindow::openFileWithContext);
+    e->setSymbolUsageManager(pMainWindow->symbolUsageManager());
     connect(e, &Editor::symbolChoosed, pMainWindow->symbolUsageManager(), &SymbolUsageManager::updateUsage);
 
     if (!pMainWindow->openingFiles()

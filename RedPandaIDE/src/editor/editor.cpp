@@ -14,6 +14,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+#include "src/symbolusagemanager.h"
 #include "editor.h"
 #include "cppexpressionextractor.h"
 #include "../parser/cppdeclarationparser.h"
@@ -3666,6 +3667,11 @@ bool Editor::testInFunc(const CharPos& pos)
 
 }
 
+void Editor::setSymbolUsageManager(SymbolUsageManager *manager)
+{
+    mSymbolUsageManager = manager;
+}
+
 void Editor::completionInsert(bool appendFunc)
 {
     Q_ASSERT(mCompletionPopup!=nullptr);
@@ -3675,8 +3681,9 @@ void Editor::completionInsert(bool appendFunc)
 
     if (mCodeCompletionSettings->recordUsage()
             && statement->kind != StatementKind::UserCodeSnippet) {
-        statement->usageCount+=1;
-        emit symbolChoosed(statement->fullName, statement->usageCount);
+        const int currentCount = mSymbolUsageManager
+                ? mSymbolUsageManager->usageCount(statement->fullName) : 0;
+        emit symbolChoosed(statement->fullName, currentCount + 1);
     }
 
     QString funcAddOn = "";

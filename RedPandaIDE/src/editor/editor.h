@@ -32,6 +32,9 @@
 #define USER_CODE_IN_REPL_POS_BEGIN "%REPL_BEGIN%"
 #define USER_CODE_IN_REPL_POS_END "%REPL_END%"
 
+#include <QPointer>
+#include "src/symbolusagemanager.h"
+
 class Project;
 class CppParser;
 using PCppParser = std::shared_ptr<CppParser>;
@@ -290,6 +293,7 @@ public:
 
     CodeCompletionPopup *completionPopup() const;
     void setCompletionPopup(CodeCompletionPopup *newCompletionPopup);
+    void setSymbolUsageManager(SymbolUsageManager *manager);
 
     const GetSharedParserrFunc &getSharedParserFunc() const;
     void setGetSharedParserFunc(const GetSharedParserrFunc &newSharedParserProviderCallBack);
@@ -515,6 +519,7 @@ private:
     int mActiveBreakpointLine;
     PCppParser mParser;
     CodeCompletionPopup *mCompletionPopup;
+    QPointer<SymbolUsageManager> mSymbolUsageManager = nullptr;
     HeaderCompletionPopup *mHeaderCompletionPopup;
     FunctionTooltipWidget *mFunctionTooltip;
     QString mCurrentWord;
