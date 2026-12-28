@@ -113,10 +113,10 @@ inline int compareTokenText(const Left &lhs, const Right &rhs) noexcept
 
 inline CppKeyword lookupCppKeyword(quint32 identifierHash, QStringView text)
 {
-    static const CppKeywordTable table = makeCppKeywordTable();
+    static const CppKeywordTable CppKeywords = makeCppKeywordTable();
     int pos = static_cast<int>(identifierHash & 511);
-    while (table.entries[pos].keyword != CppKeyword::None) {
-        const CppKeywordSlot &slot = table.entries[pos];
+    while (CppKeywords.entries[pos].keyword != CppKeyword::None) {
+        const CppKeywordSlot &slot = CppKeywords.entries[pos];
         if (slot.hash == identifierHash
                 && tokenTextEquals(text, QLatin1String(slot.name, slot.length)))
             return slot.keyword;

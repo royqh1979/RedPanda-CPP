@@ -466,7 +466,10 @@ bool CppSyntaxParser::parseUsing(DeclarationInfo &result)
 void CppSyntaxParser::finishRanges(DeclarationInfo &result, const SourcePosition &start)
 {
     result.range.start = start;
-    if (mCursor.currentText() == QLatin1String("{")) {
+    const bool isFunctionDef = !result.declarators.isEmpty()
+            && !result.declarators.first().derivations.isEmpty()
+            && result.declarators.first().derivations.first().kind == TypeDerivationKind::Function;
+    if (isFunctionDef && mCursor.currentText() == QLatin1String("{")) {
         parseBlock(result);
         mCursor.consume(";");
     }
@@ -784,7 +787,20 @@ bool CppSyntaxParser::parseControlBlock(DeclarationInfo &result)
             mCursor.consume(")");
         }
     }
-    return parseStatementBody(result);
+    if (!parseStatementBody(result))
+        return false;
+    if (isIf && mCursor.currentText() == QLatin1String("else")
+            && mCursor.peek(1).text == QLatin1String("{")) {
+        mCursor.advance();
+        DeclarationInfo elseBlock;
+        elseBlock.kind = DeclarationKind::Block;
+        elseBlock.range.start = mCursor.current().position;
+        if (!parseStatementBody(elseBlock))
+            return false;
+        result.range.end = elseBlock.range.end;
+        result.children.append(std::move(elseBlock));
+    }
+    return true;
 }
 
 bool CppSyntaxParser::parseStatementBody(DeclarationInfo &result)

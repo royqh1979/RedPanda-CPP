@@ -135,7 +135,7 @@ void TestCppParserInvalidation::test_removed_boundary_include_invalidates_prefix
     mParser->addProjectFile(main);
     mParser->addProjectFile(other);
     CppParser::parseFileBlocking(mParser, main, "");
-    QVERIFY(mParser->findStatementOf(main, "cached_b", 0));
+    QVERIFY(mParser->findStatementOf(main, "cached_b", 0, 0));
 
     QVERIFY(writeLines(a, {"int a_v2;"}));
     QVERIFY(writeLines(main, {"#include \"a.h\""}));
@@ -146,12 +146,12 @@ void TestCppParserInvalidation::test_removed_boundary_include_invalidates_prefix
     QVERIFY(!mParser->findStatement("cached_b"));
 
     CppParser::parseFileBlocking(mParser, main, "");
-    QVERIFY(mParser->findStatementOf(main, "a_v2", 0));
-    QVERIFY(!mParser->findStatementOf(main, "cached_b", 0));
+    QVERIFY(mParser->findStatementOf(main, "a_v2", 0, 0));
+    QVERIFY(!mParser->findStatementOf(main, "cached_b", 0, 0));
     QCOMPARE(mParser->preprocessorEventCountsForTest(b).invalidate, 1);
 
     CppParser::parseFileBlocking(mParser, other, "");
-    QVERIFY(mParser->findStatementOf(other, "cached_b", 0));
+    QVERIFY(mParser->findStatementOf(other, "cached_b", 0, 0));
     QCOMPARE(mParser->preprocessorEventCountsForTest(a).scan, 2);
     QVERIFY(mParser->preprocessorEventCountsForTest(a).replay > 0);
     QCOMPARE(mParser->preprocessorEventCountsForTest(b).scan, 2);
@@ -452,8 +452,8 @@ void TestCppParserInvalidation::test_file_info_for_boundary_children()
     QVERIFY(innerInfo->statements().contains("Inner"));
     QVERIFY(innerInfo->statements().contains("Inner::innerFunction"));
     QVERIFY(!innerInfo->statements().contains("Root"));
-    QVERIFY(rootInfo->findScopeAtLine(0));
-    QVERIFY(innerInfo->findScopeAtLine(0));
+    QVERIFY(rootInfo->findScopeAt(SourcePosition{0, 17}));
+    QVERIFY(innerInfo->findScopeAt(SourcePosition{0, 17}));
     QVERIFY(rootInfo->usings().contains("Root"));
     QVERIFY(rootInfo->isLineInActiveBranch(3));
     QVERIFY(!rootInfo->isLineInActiveBranch(5));
@@ -464,8 +464,8 @@ void TestCppParserInvalidation::test_file_info_for_boundary_children()
     rootInfo = mParser->findFileInfo(root);
     innerInfo = mParser->findFileInfo(inner);
     QVERIFY(rootInfo && innerInfo);
-    QVERIFY(rootInfo->findScopeAtLine(0));
-    QVERIFY(innerInfo->findScopeAtLine(0));
+    QVERIFY(rootInfo->findScopeAt(SourcePosition{0, 17}));
+    QVERIFY(innerInfo->findScopeAt(SourcePosition{0, 17}));
     QVERIFY(rootInfo->isLineInActiveBranch(3));
     QVERIFY(!rootInfo->isLineInActiveBranch(5));
     QVERIFY(rootInfo->statements().contains("Root::rootFunction"));
@@ -680,13 +680,13 @@ void TestCppParserInvalidation::test_root_switch_with_macro_change_removes_stale
     QVERIFY(mParser->findStatement("mode_enabled"));
 
     CppParser::parseFileBlocking(mParser, b, "");
-    QVERIFY(mParser->findStatementOf(b, "mode_disabled", 0));
-    QVERIFY(!mParser->findStatementOf(b, "mode_enabled", 0));
+    QVERIFY(mParser->findStatementOf(b, "mode_disabled", 0, 0));
+    QVERIFY(!mParser->findStatementOf(b, "mode_enabled", 0, 0));
     QVERIFY(!mParser->findStatement("mode_enabled"));
 
     CppParser::parseFileBlocking(mParser, a, "");
-    QVERIFY(mParser->findStatementOf(a, "mode_enabled", 0));
-    QVERIFY(!mParser->findStatementOf(a, "mode_disabled", 0));
+    QVERIFY(mParser->findStatementOf(a, "mode_enabled", 0, 0));
+    QVERIFY(!mParser->findStatementOf(a, "mode_disabled", 0, 0));
     QVERIFY(!mParser->findStatement("mode_disabled"));
 }
 
@@ -711,13 +711,13 @@ void TestCppParserInvalidation::test_root_switch_with_include_order_change_remov
     QVERIFY(mParser->findStatement("second_after_first"));
 
     CppParser::parseFileBlocking(mParser, ba, "");
-    QVERIFY(mParser->findStatementOf(ba, "second_alone", 0));
-    QVERIFY(!mParser->findStatementOf(ba, "second_after_first", 0));
+    QVERIFY(mParser->findStatementOf(ba, "second_alone", 0, 0));
+    QVERIFY(!mParser->findStatementOf(ba, "second_after_first", 0, 0));
     QVERIFY(!mParser->findStatement("second_after_first"));
 
     CppParser::parseFileBlocking(mParser, ab, "");
-    QVERIFY(mParser->findStatementOf(ab, "second_after_first", 0));
-    QVERIFY(!mParser->findStatementOf(ab, "second_alone", 0));
+    QVERIFY(mParser->findStatementOf(ab, "second_after_first", 0, 0));
+    QVERIFY(!mParser->findStatementOf(ab, "second_alone", 0, 0));
     QVERIFY(!mParser->findStatement("second_alone"));
 }
 
@@ -937,8 +937,8 @@ void TestCppParserInvalidation::test_parse_switches_unchanged_translation_units(
 
     QCOMPARE(mParser->preprocessorEventCountsForTest(a).scan, 2);
     QCOMPARE(mParser->preprocessorEventCountsForTest(b).scan, 1);
-    QVERIFY(mParser->findStatementOf(a, "a_value", 0));
-    QVERIFY(!mParser->findStatementOf(a, "b_value", 0));
+    QVERIFY(mParser->findStatementOf(a, "a_value", 0, 0));
+    QVERIFY(!mParser->findStatementOf(a, "b_value", 0, 0));
 }
 
 void TestCppParserInvalidation::test_parse_restores_project_header_macro_context()
@@ -961,11 +961,11 @@ void TestCppParserInvalidation::test_parse_restores_project_header_macro_context
 
     mParser->invalidateFileAndDependents(a);
     CppParser::parseFileBlocking(mParser, b, "");
-    QVERIFY(mParser->findStatementOf(b, "mode_disabled", 0));
+    QVERIFY(mParser->findStatementOf(b, "mode_disabled", 0, 0));
     QVERIFY(!mParser->findStatement("mode_enabled"));
 
     CppParser::parseFileBlocking(mParser, a, "");
-    QVERIFY(mParser->findStatementOf(a, "mode_enabled", 1));
+    QVERIFY(mParser->findStatementOf(a, "mode_enabled", 1, 0));
     QVERIFY(!mParser->findStatement("mode_disabled"));
 }
 

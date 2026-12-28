@@ -210,9 +210,9 @@ void TestCppParserStandardLibrary::test_standard_library_list_remove_return_type
     QStringList expression{"list", "<", "_Tp", ",", "_Alloc", ">", "::",
                            "__remove_return_type"};
     EvalResult result = mParser->evalExpression(
-                listTcc, expression, mParser->findScopeStatement(listTcc, 324));
+                listTcc, expression, mParser->findScopeStatement(listTcc, 324, 0));
     QCOMPARE(result.statement, expected);
-    QCOMPARE(mParser->findStatementOf(listTcc, expression, 324), expected);
+    QCOMPARE(mParser->findStatementOf(listTcc, expression, 324, 0), expected);
 }
 
 void TestCppParserStandardLibrary::test_standard_library_function_eval_data()
@@ -270,7 +270,7 @@ void TestCppParserStandardLibrary::test_standard_library_function_eval()
     QString bitsStdcpp;
     QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
     CppParser::parseFileBlocking(mParser, main, "");
-    PStatement scope = mParser->findScopeStatement(main, 10);
+    PStatement scope = mParser->findScopeStatement(main, 10, 0);
     QVERIFY(scope);
 
     CppTokenizer tokenizer;
@@ -345,13 +345,13 @@ void TestCppParserStandardLibrary::test_standard_library_string()
     QVERIFY(statementHasDefinition(basicString));
     QVERIFY(basicString->definition.fileName.endsWith("bits/basic_string.h", Qt::CaseInsensitive));
     QCOMPARE(mParser->findStatementOf(
-                 main, {"std", "::", "__cxx11", "::", "basic_string"}, 0), basicString);
+                 main, {"std", "::", "__cxx11", "::", "basic_string"}, 0, 0), basicString);
     QVERIFY(mParser->findStatement("std::string"));
-    PStatement stringAlias = mParser->findStatementOf(main, {"std", "::", "string"}, 0);
+    PStatement stringAlias = mParser->findStatementOf(main, {"std", "::", "string"}, 0, 0);
     QVERIFY(stringAlias);
     QVERIFY(statementHasDefinition(stringAlias));
     QVERIFY(mParser->findStatement("std::basic_string"));
-    QCOMPARE(mParser->findStatementOf(main, {"std", "::", "basic_string"}, 0), basicString);
+    QCOMPARE(mParser->findStatementOf(main, {"std", "::", "basic_string"}, 0, 0), basicString);
     PStatement append = mParser->findStatement("std::basic_string::_M_append");
     QVERIFY(append);
     PStatement appendParent = append->parentScope.lock();
@@ -404,7 +404,7 @@ void TestCppParserStandardLibrary::test_standard_library_string()
     PStatement size = mParser->findStatement("std::basic_string::size");
     QVERIFY(size);
     QCOMPARE(mParser->findStatementOf(
-                 main, {"std", "::", "basic_string", "::", "size"}, 0), size);
+                 main, {"std", "::", "basic_string", "::", "size"}, 0, 0), size);
 }
 
 void TestCppParserStandardLibrary::test_standard_library_header_context()
@@ -426,7 +426,7 @@ void TestCppParserStandardLibrary::test_standard_library_header_context()
     QVERIFY(mParser->hasReplayRecord(stringFile));
     QVERIFY(!mParser->hasReplayRecord(basicStringTcc));
     QVERIFY(mParser->isFileParsedInContext(basicStringTcc, stringFile));
-    QVERIFY(mParser->findStatementOf(basicStringTcc, QStringList{"std"}, 50));
+    QVERIFY(mParser->findStatementOf(basicStringTcc, QStringList{"std"}, 50, 0));
 }
 
 void TestCppParserStandardLibrary::test_standard_library_nested_include_guard_visibility()
@@ -604,17 +604,17 @@ void TestCppParserStandardLibrary::test_standard_library_front_append()
     QVERIFY(append);
     QElapsedTimer timer;
     timer.start();
-    PStatement variable = mParser->findStatementOf(main, "lst", 5);
+    PStatement variable = mParser->findStatementOf(main, "lst", 5, 0);
     qWarning() << "STDLIB_TEST_TIMING listLookupNs" << timer.nsecsElapsed();
     QVERIFY(variable);
     QCOMPARE(variable->command, "lst");
     timer.restart();
-    PStatement front = mParser->findStatementOf(main, "lst.front()", 5);
+    PStatement front = mParser->findStatementOf(main, "lst.front()", 5, 0);
     qWarning() << "STDLIB_TEST_TIMING frontLookupNs" << timer.nsecsElapsed();
     QVERIFY(front);
     QCOMPARE(front->command, "front");
     timer.restart();
-    PStatement appendReference = mParser->findStatementOf(main, "lst.front().append", 5);
+    PStatement appendReference = mParser->findStatementOf(main, "lst.front().append", 5, 0);
     qWarning() << "STDLIB_TEST_TIMING appendReferenceLookupNs" << timer.nsecsElapsed();
     QVERIFY(appendReference);
     QCOMPARE(appendReference->command, "append");
@@ -648,7 +648,7 @@ void TestCppParserStandardLibrary::test_standard_library_ctad()
 
     for (int line = 5; line <= 6; ++line) {
         const QString name = line == 5 ? QStringLiteral("p1") : QStringLiteral("p2");
-        PStatement s = mParser->findStatementOf(main, name, line);
+        PStatement s = mParser->findStatementOf(main, name, line, 0);
         QVERIFY(s);
         const TypeInfo &ti = static_cast<const Statement *>(s.get())->typeInfo;
         QCOMPARE(ti.qualifiedName, QStringLiteral("std::pair"));
@@ -667,7 +667,7 @@ void TestCppParserStandardLibrary::test_standard_library_ctad()
                                        QStringLiteral("std::vector"), QStringLiteral("std::vector"),
                                        QStringLiteral("std::array")};
     for (int i = 0; i < fallbackNames.size(); ++i) {
-        PStatement s = mParser->findStatementOf(main, fallbackNames[i], 7 + i);
+        PStatement s = mParser->findStatementOf(main, fallbackNames[i], 7 + i, 0);
         QVERIFY(s);
         const TypeInfo &ti = static_cast<const Statement *>(s.get())->typeInfo;
         QCOMPARE(ti.qualifiedName, fallbackBases[i]);
@@ -693,7 +693,7 @@ void TestCppParserStandardLibrary::test_standard_library_vector_subscript()
     QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
 
     CppParser::parseFileBlocking(mParser, main, "");
-    PStatement scope = mParser->findScopeStatement(main, 5);
+    PStatement scope = mParser->findScopeStatement(main, 5, 0);
     QVERIFY(scope);
     QCOMPARE(scope->fullName, "main");
     QStringList expression{"lst", "[", "0", "]"};
@@ -705,7 +705,7 @@ void TestCppParserStandardLibrary::test_standard_library_vector_subscript()
     QCOMPARE(result.instance.type.declaration.lock(), basicString);
     QVERIFY(!result.type.derivations.isEmpty());
     QCOMPARE(result.type.derivations.first().kind, TypeDerivationKind::LvalueReference);
-    QCOMPARE(mParser->findStatementOf(main, {"lst", "[", "0", "]", ".", "size"}, 5),
+    QCOMPARE(mParser->findStatementOf(main, {"lst", "[", "0", "]", ".", "size"}, 5, 0),
              mParser->findStatement("std::basic_string::size"));
 }
 
@@ -743,7 +743,7 @@ void TestCppParserStandardLibrary::test_standard_library_make_shared_default()
         QCOMPARE(mParser->findTypeDefinitionOf(main, "std::_NonArray<std::string>", {}), basicString);
         QVERIFY(!mParser->findTypeDefinitionOf(main, "std::_BoundedArray<std::string>", {}));
     }
-    PStatement scope = mParser->findScopeStatement(main, 5);
+    PStatement scope = mParser->findScopeStatement(main, 5, 0);
     QVERIFY(scope);
     QStringList factoryExpression{
         "std", "::", "make_shared", "<", "std", "::", "string", ">", "(", ")"};
@@ -755,7 +755,7 @@ void TestCppParserStandardLibrary::test_standard_library_make_shared_default()
     QStringList arrowExpression{"p", "->"};
     EvalResult arrow = mParser->evalExpression(main, arrowExpression, scope);
     QCOMPARE(arrow.type.declaration.lock(), basicString);
-    QCOMPARE(mParser->findStatementOf(main, {"p", "->", "size"}, 5),
+    QCOMPARE(mParser->findStatementOf(main, {"p", "->", "size"}, 5, 0),
              mParser->findStatement("std::basic_string::size"));
 }
 
@@ -818,7 +818,7 @@ void TestCppParserStandardLibrary::test_standard_library_expression_chains()
 
     PStatement stringSize = mParser->findStatement("std::basic_string::size");
     QVERIFY(stringSize);
-    PStatement iteratorScope = mParser->findScopeStatement(main, 20);
+    PStatement iteratorScope = mParser->findScopeStatement(main, 20, 0);
     QVERIFY(iteratorScope);
     QStringList beginExpression{"lst", ".", "begin", "(", ")"};
     QStringList iteratorExpression{"it"};
@@ -827,19 +827,19 @@ void TestCppParserStandardLibrary::test_standard_library_expression_chains()
     QVERIFY(beginResult.isValid());
     QVERIFY(beginResult.instance.declaration);
     QCOMPARE(iteratorResult.type.toString(), beginResult.type.toString());
-    PStatement foundScope = mParser->findScopeStatement(main, 33);
+    PStatement foundScope = mParser->findScopeStatement(main, 33, 0);
     QVERIFY(foundScope);
     QStringList foundExpression{"found"};
     EvalResult foundResult = mParser->evalExpression(main, foundExpression, foundScope);
     QCOMPARE(foundResult.type.toString(), beginResult.type.toString());
-    QList<PStatement> findIfOverloads = mParser->getListOfFunctions(main, "std::find_if", 32);
+    QList<PStatement> findIfOverloads = mParser->getListOfFunctions(main, "std::find_if", 32, 0);
     bool hasClassicFindIf = false;
     for (const PStatement &overload : findIfOverloads)
         hasClassicFindIf |= std::dynamic_pointer_cast<Statement>(overload)->normalizedArgs == "(@T0,@T0,@T1)";
     QVERIFY(hasClassicFindIf);
     QStringList listFrontExpression{"linked", ".", "front", "(", ")"};
     EvalResult listFrontResult = mParser->evalExpression(
-                main, listFrontExpression, mParser->findScopeStatement(main, 12));
+                main, listFrontExpression, mParser->findScopeStatement(main, 12, 0));
     PStatement basicString = mParser->findStatement("std::basic_string");
     QCOMPARE(listFrontResult.type.declaration.lock(), basicString);
     QCOMPARE(listFrontResult.instance.declaration, basicString);
@@ -847,18 +847,18 @@ void TestCppParserStandardLibrary::test_standard_library_expression_chains()
     QCOMPARE(listFrontResult.type.derivations.first().kind, TypeDerivationKind::LvalueReference);
     QStringList sharedDereference{"(", "*", "shared", ")"};
     EvalResult sharedResult = mParser->evalExpression(
-                main, sharedDereference, mParser->findScopeStatement(main, 17));
+                main, sharedDereference, mParser->findScopeStatement(main, 17, 0));
     QCOMPARE(sharedResult.type.declaration.lock(), basicString);
     QCOMPARE(sharedResult.instance.declaration, basicString);
     QStringList iteratorDereference{"(", "*", "it", ")"};
     EvalResult dereferencedIterator = mParser->evalExpression(
-                main, iteratorDereference, mParser->findScopeStatement(main, 22));
+                main, iteratorDereference, mParser->findScopeStatement(main, 22, 0));
     QCOMPARE(dereferencedIterator.type.declaration.lock(), basicString);
     QCOMPARE(dereferencedIterator.instance.declaration, basicString);
     auto expectStringSize = [&](int line, const QStringList &expression) {
-        PStatement scope = mParser->findScopeStatement(main, line);
+        PStatement scope = mParser->findScopeStatement(main, line, 0);
         QVERIFY2(scope, expression.join("").toUtf8().constData());
-        PStatement statement = mParser->findStatementOf(main, expression, line);
+        PStatement statement = mParser->findStatementOf(main, expression, line, 0);
         QVERIFY2(statement, expression.join("").toUtf8().constData());
         QCOMPARE(statement, stringSize);
     };
@@ -880,7 +880,7 @@ void TestCppParserStandardLibrary::test_standard_library_expression_chains()
     expectStringSize(33, {"found", "->", "size"});
     expectStringSize(35, {"output", "->", "size"});
     expectStringSize(39, {"s", ".", "size"});
-    PStatement entryScope = mParser->findScopeStatement(main, 42);
+    PStatement entryScope = mParser->findScopeStatement(main, 42, 0);
     QVERIFY(entryScope);
     QStringList entryExpression{"entry"};
     EvalResult entryResult = mParser->evalExpression(main, entryExpression, entryScope);
@@ -892,9 +892,9 @@ void TestCppParserStandardLibrary::test_standard_library_expression_chains()
     expectStringSize(43, {"entry", ".", "second", ".", "size"});
     QStringList flagElementExpression{"flags", "[", "0", "]"};
     EvalResult flagElement = mParser->evalExpression(
-                main, flagElementExpression, mParser->findScopeStatement(main, 37));
+                main, flagElementExpression, mParser->findScopeStatement(main, 37, 0));
     PStatement flip = mParser->findStatementOf(
-                main, {"flags", "[", "0", "]", ".", "flip"}, 37);
+                main, {"flags", "[", "0", "]", ".", "flip"}, 37, 0);
     QVERIFY2(flip, flagElement.type.toString().toUtf8().constData());
     QVERIFY(flagElement.instance.declaration);
     QCOMPARE(flip->parentScope.lock(), flagElement.instance.declaration);
@@ -929,14 +929,14 @@ void TestCppParserStandardLibrary::test_standard_library_trace_edge_cases()
     CppParser::parseFileBlocking(mParser, main, "");
 
     auto check = [&](int line, QStringList expression, const QVector<int> &identifierIndexes) {
-        PStatement scope = mParser->findScopeStatement(main, line);
+        PStatement scope = mParser->findScopeStatement(main, line, 66);
         QVERIFY(scope);
         ExpressionEvalTrace trace;
         mParser->evalExpression(main, expression, scope, &trace);
         QCOMPARE(trace.size(), identifierIndexes.size());
         for (int i = 0; i < trace.size(); ++i) {
             QCOMPARE(trace[i].tokenIndex, identifierIndexes[i]);
-            PStatement expected = mParser->findStatementOf(main, expression, line);
+            PStatement expected = mParser->findStatementOf(main, expression, line, 66);
             QVERIFY(trace[i].statement);
             if (i + 1 == trace.size())
                 QCOMPARE(trace[i].statement, expected);
@@ -946,7 +946,7 @@ void TestCppParserStandardLibrary::test_standard_library_trace_edge_cases()
     check(7, {"row", ".", "end"}, {0, 2});
     check(9, {"record", ".", "value"}, {0, 2});
     check(10, {"record", "->", "value"}, {0, 2});
-    PStatement withLocal = mParser->findStatementOf(main, QStringList{"withLocal"}, 12);
+    PStatement withLocal = mParser->findStatementOf(main, QStringList{"withLocal"}, 12, 0);
     QVERIFY(withLocal);
     PStatement lambda = std::dynamic_pointer_cast<Statement>(withLocal)->typeInfo.declaration.lock();
     QVERIFY(lambda);
@@ -963,10 +963,10 @@ void TestCppParserStandardLibrary::test_standard_library_trace_edge_cases()
     check(13, {"record", ".", "value"}, {0, 2});
     check(14, {"result"}, {0});
     check(14, {"outer"}, {0});
-    PStatement genericScope = mParser->findScopeStatement(main, 8);
+    PStatement genericScope = mParser->findScopeStatement(main, 8, 66);
     QVERIFY(genericScope);
     QCOMPARE(genericScope->kind, StatementKind::OverloadedOperator);
-    PStatement left = mParser->findStatementOf(main, QStringList{"left"}, 8);
+    PStatement left = mParser->findStatementOf(main, QStringList{"left"}, 8, 66);
     QVERIFY(left);
     QCOMPARE(left->kind, StatementKind::Parameter);
 }
@@ -1077,7 +1077,7 @@ void TestCppParserStandardLibrary::test_standard_library_container_eval_profile(
     for (const Case &test : cases) {
         if (!caseFilter.isEmpty() && caseFilter != test.name)
             continue;
-        PStatement scope = mParser->findScopeStatement(main, test.line);
+        PStatement scope = mParser->findScopeStatement(main, test.line, 8);
         QVERIFY2(scope, test.name);
         qint64 started = timer.nsecsElapsed();
         QStringList expression = test.expression;
@@ -1128,7 +1128,7 @@ void TestCppParserStandardLibrary::test_standard_library_string_operator_plus_ev
 
     PStatement basicString = mParser->findStatement("std::basic_string");
     QVERIFY(basicString);
-    PStatement scope = mParser->findScopeStatement(main, 5);
+    PStatement scope = mParser->findScopeStatement(main, 5, 0);
     QVERIFY(scope);
     QStringList sizeExpression{"s2", ".", "size", "(", ")"};
     EvalResult size = mParser->evalExpression(main, sizeExpression, scope);
@@ -1168,7 +1168,7 @@ void TestCppParserStandardLibrary::test_standard_library_string_operator_plus_ev
     }
     QCOMPARE(failures, 0);
     for (const QString &name : {QString("s2"), QString("s3")}) {
-        PStatement variable = mParser->findStatementOf(main, name, 5);
+        PStatement variable = mParser->findStatementOf(main, name, 5, 0);
         QVERIFY(variable);
         const TypeInfo &type = std::dynamic_pointer_cast<Statement>(variable)->typeInfo;
         QCOMPARE(type.declaration.lock(), basicString);
@@ -1206,7 +1206,7 @@ void TestCppParserStandardLibrary::test_standard_library_operator_order_eval_pro
     PStatement basicString = mParser->findStatement("std::basic_string");
     PStatement normalIterator = mParser->findStatement("__gnu_cxx::__normal_iterator");
     QVERIFY(basicString && normalIterator);
-    PStatement scope = mParser->findScopeStatement(main, 8);
+    PStatement scope = mParser->findScopeStatement(main, 8, 0);
     QVERIFY(scope);
     struct Case {
         const char *name;
@@ -1247,7 +1247,7 @@ void TestCppParserStandardLibrary::test_standard_library_operator_order_eval_pro
     }
     QCOMPARE(failures, 0);
     for (const QString &name : {QString("i1"), QString("i2")}) {
-        PStatement variable = mParser->findStatementOf(main, name, 8);
+        PStatement variable = mParser->findStatementOf(main, name, 8, 0);
         QVERIFY(variable);
         QCOMPARE(std::dynamic_pointer_cast<Statement>(variable)->typeInfo.declaration.lock(),
                  normalIterator);
@@ -1255,7 +1255,7 @@ void TestCppParserStandardLibrary::test_standard_library_operator_order_eval_pro
     for (const auto &test : {QPair<QString, QString>{"integer", "int"},
                             QPair<QString, QString>{"floating", "double"},
                             QPair<QString, QString>{"mixed", "double"}}) {
-        PStatement variable = mParser->findStatementOf(main, test.first, 10);
+        PStatement variable = mParser->findStatementOf(main, test.first, 10, 0);
         QVERIFY(variable);
         QCOMPARE(std::dynamic_pointer_cast<Statement>(variable)->typeInfo.qualifiedName,
                  test.second);
@@ -1285,7 +1285,7 @@ void TestCppParserStandardLibrary::test_standard_library_call_display_profile()
     QString bitsStdcpp;
     QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
     CppParser::parseFileBlocking(mParser, main, "");
-    PStatement scope = mParser->findScopeStatement(main, 4);
+    PStatement scope = mParser->findScopeStatement(main, 4, 0);
     QVERIFY(scope);
     auto evaluate = [&](QStringList expression) {
         return mParser->evalExpression(main, expression, scope);
@@ -1309,7 +1309,7 @@ void TestCppParserStandardLibrary::test_standard_library_call_display_profile()
              QString("basic_string &"));
     EvalResult textReceiver = evaluate({"text"});
     const QList<RankedFunctionCandidate> emptyAppendMatches = mParser->matchFunctionOverloads(
-                mParser->getListOfFunctions(main, "text.append", 9), {}, 0,
+                mParser->getListOfFunctions(main, "text.append", 9, 0), {}, 0,
                 textReceiver.instance.bindings);
     int conditionalAppendCount = 0;
     for (const RankedFunctionCandidate &match : emptyAppendMatches) {
@@ -1333,19 +1333,19 @@ void TestCppParserStandardLibrary::test_standard_library_call_display_profile()
     QVERIFY(mParser->evalArgumentList(main, "(\"x\")", scope, removeArguments));
     EvalResult stringsReceiver = evaluate({"strings"});
     QList<PStatement> removeStatements = mParser->getListOfFunctions(
-                main, "strings.remove", 4);
+                main, "strings.remove", 4, 0);
     QList<RankedFunctionCandidate> removeMatches = mParser->matchFunctionOverloads(
                 removeStatements, removeArguments, 1, stringsReceiver.instance.bindings);
     QList<RankedFunctionCandidate> emptyRemoveMatches = mParser->matchFunctionOverloads(
                 removeStatements, {}, 0, stringsReceiver.instance.bindings);
     QList<RankedFunctionCandidate> beginMatches = mParser->matchFunctionOverloads(
-                mParser->getListOfFunctions(main, "strings.begin", 5), {}, 0,
+                mParser->getListOfFunctions(main, "strings.begin", 5, 0), {}, 0,
                 stringsReceiver.instance.bindings);
     QVector<TypeInfo> atArguments;
     QVERIFY(mParser->evalArgumentList(main, "(0)", scope, atArguments));
     EvalResult mappingReceiver = evaluate({"mapping"});
     QList<RankedFunctionCandidate> atMatches = mParser->matchFunctionOverloads(
-                mParser->getListOfFunctions(main, "mapping.at", 6), atArguments, 1,
+                mParser->getListOfFunctions(main, "mapping.at", 6, 0), atArguments, 1,
                 mappingReceiver.instance.bindings);
     QVERIFY(!removeMatches.isEmpty() && !emptyRemoveMatches.isEmpty()
             && !beginMatches.isEmpty() && !atMatches.isEmpty());
@@ -1530,7 +1530,7 @@ void TestCppParserStandardLibrary::test_standard_library_algorithm_eval_profile(
     QString bitsStdcpp;
     QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
     CppParser::parseFileBlocking(mParser, main, "");
-    PStatement scope = mParser->findScopeStatement(main, 3);
+    PStatement scope = mParser->findScopeStatement(main, 3, 0);
     QVERIFY(scope);
 
     struct Case {
@@ -1787,11 +1787,11 @@ void TestCppParserStandardLibrary::test_standard_library_c_function_candidates()
     QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
     CppParser::parseFileBlocking(mParser, main, "");
 
-    PStatement function = mParser->findStatementOf(main, "printf", 2);
+    PStatement function = mParser->findStatementOf(main, "printf", 2, 0);
     QVERIFY(function);
     QCOMPARE(function->kind, StatementKind::Function);
     QVERIFY(!std::dynamic_pointer_cast<Statement>(function)->args.isEmpty());
-    QList<PStatement> candidates = mParser->getListOfFunctions(main, "printf", 2);
+    QList<PStatement> candidates = mParser->getListOfFunctions(main, "printf", 2, 0);
     QVERIFY(!candidates.isEmpty());
     for (const PStatement &candidate : candidates)
         QCOMPARE(candidate->kind, StatementKind::Function);
@@ -2122,7 +2122,7 @@ void TestCppParserStandardLibrary::test_standard_library_parse_baseline()
     qWarning() << "STDLIB_TEST_STATEMENTS" << mParser->statementList().count();
     QVERIFY(mParser->findStatement("std::vector"));
     QVERIFY(mParser->findStatement("std::basic_string::append"));
-    PStatement variable = mParser->findStatementOf(main, "lst", 4);
+    PStatement variable = mParser->findStatementOf(main, "lst", 4, 0);
     QVERIFY(variable);
     QCOMPARE(variable->command, "lst");
 }
@@ -2156,7 +2156,7 @@ void TestCppParserStandardLibrary::test_standard_library_bits_invalidation_rebui
 
     QCOMPARE(mParser->statementList().count(), statementCount);
     QVERIFY(mParser->findStatement("std::vector"));
-    PStatement variable = mParser->findStatementOf(main, "lst", 4);
+    PStatement variable = mParser->findStatementOf(main, "lst", 4, 0);
     QVERIFY(variable);
     QCOMPARE(variable->command, "lst");
 }
@@ -2195,7 +2195,7 @@ void TestCppParserStandardLibrary::test_standard_library_windows_invalidation_re
     qWarning() << "STDLIB_TEST_TIMING reparseAfterWindowsInvalidationMs" << timer.elapsed();
 
     QCOMPARE(mParser->statementList().count(), statementCount);
-    PStatement variable = mParser->findStatementOf(main, "window", 3);
+    PStatement variable = mParser->findStatementOf(main, "window", 3, 0);
     QVERIFY(variable);
     QCOMPARE(variable->command, "window");
 }
@@ -2251,10 +2251,10 @@ void TestCppParserStandardLibrary::test_aino_replay_and_lambda_navigation()
     QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
     CppParser::parseFileBlocking(mParser, main, "");
     int statementCount = mParser->statementList().count();
-    PStatement ui = mParser->findStatementOf(main, "ui", 13);
+    PStatement ui = mParser->findStatementOf(main, "ui", 13, 0);
     QVERIFY(ui);
     QCOMPARE(ui->kind, StatementKind::Parameter);
-    PStatement col = mParser->findStatementOf(main, "col", 16);
+    PStatement col = mParser->findStatementOf(main, "col", 16, 0);
     QVERIFY(col);
     QCOMPARE(col->kind, StatementKind::Variable);
     QCOMPARE(col->scope, StatementScope::Local);
@@ -2262,8 +2262,8 @@ void TestCppParserStandardLibrary::test_aino_replay_and_lambda_navigation()
     CppParser::parseFileBlocking(mParser, other, "");
     CppParser::parseFileBlocking(mParser, main, "");
     QCOMPARE(mParser->statementList().count(), statementCount);
-    QCOMPARE(mParser->findStatementOf(main, "ui", 13)->kind, StatementKind::Parameter);
-    QCOMPARE(mParser->findStatementOf(main, "col", 16)->kind, StatementKind::Variable);
+    QCOMPARE(mParser->findStatementOf(main, "ui", 13, 0)->kind, StatementKind::Parameter);
+    QCOMPARE(mParser->findStatementOf(main, "col", 16, 0)->kind, StatementKind::Variable);
     QString windowsHeader = mParser->getHeaderFileName(main, "<windows.h>");
     QVERIFY(!windowsHeader.isEmpty());
     QCOMPARE(mParser->preprocessorEventCountsForTest(windowsHeader).scan, 1);
@@ -2292,7 +2292,7 @@ void TestCppParserStandardLibrary::test_standard_library_gcc_type_builtin_traits
     QString bitsStdcpp;
     QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
     CppParser::parseFileBlocking(mParser, main, "");
-    PStatement scope = mParser->findScopeStatement(main, 1);
+    PStatement scope = mParser->findScopeStatement(main, 1, 12);
     QVERIFY(scope);
 
     const QHash<QString, QString> expected{
@@ -2318,7 +2318,7 @@ void TestCppParserStandardLibrary::test_standard_library_triviality_traits()
     const QString headerOnly = tmp.filePath(QStringLiteral("main.cpp"));
     QVERIFY(writeLines(headerOnly, {"#include <bits/stdc++.h>"}));
     CppParser::parseFileBlocking(mParser, headerOnly, "");
-    PStatement scope = mParser->findScopeStatement(headerOnly, 1);
+    PStatement scope = mParser->findScopeStatement(headerOnly, 1, 0);
     CppTypeResolver resolver(mParser->statementList(), nullptr,
                              {CppCompilerType::GCC, CppVersion::Cpp17});
 
@@ -2363,7 +2363,7 @@ void TestCppParserStandardLibrary::test_standard_library_decltype_pack_and_conju
     const QString main = tmp.filePath(QStringLiteral("main.cpp"));
     QVERIFY(writeLines(main, {"#include <bits/stdc++.h>"}));
     CppParser::parseFileBlocking(mParser, main, "");
-    PStatement scope = mParser->findScopeStatement(main, 1);
+    PStatement scope = mParser->findScopeStatement(main, 1, 0);
     CppTypeResolver resolver(mParser->statementList(), nullptr,
                              {CppCompilerType::GCC, CppVersion::Cpp17});
     PStatement stdScope = resolver.findDeclaration("std", {}, false);
@@ -2429,7 +2429,7 @@ void TestCppParserStandardLibrary::test_standard_library_triviality_specializati
         "struct UserAssign { UserAssign& operator=(const UserAssign&) { return *this; } UserAssign() = default; };"
     }));
     CppParser::parseFileBlocking(mParser, main, "");
-    PStatement scope = mParser->findScopeStatement(main, 1);
+    PStatement scope = mParser->findScopeStatement(main, 1, 0);
     CppTypeResolver resolver(mParser->statementList(), nullptr,
                              {CppCompilerType::GCC, CppVersion::Cpp17});
     PStatement stdScope = resolver.findDeclaration("std", {}, false);

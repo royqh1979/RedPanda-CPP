@@ -66,35 +66,6 @@ using PDefine = std::shared_ptr<Define>;
 using DefineMap = QHash<QString,PDefine>;
 using PDefineMap = std::shared_ptr<DefineMap>;
 
-enum class KeywordType {
-    SkipItself,  // skip itself
-    SkipNextSemicolon, // move to ; and skip it
-    SkipNextColon, // move to : and skip it
-    SkipNextParenthesis, // move to ) and skip it
-    MoveToLeftBrace,// move to {
-//    MoveToRightBrace, // move to }
-    For, //for
-    Catch, //catch
-    Public, // public
-    Private,
-    Protected,
-    Friend,
-    Struct, // struct/class/enum
-    Enum, //enum
-    Inline, // inline
-    Namespace, //namespace
-    Typedef, //typedef
-    Using, //using
-    DeclType, // decltype
-    Operator, //operator
-    Concept, //concept
-    If, //If
-    Requires, //requires
-    None, // It's a keyword but don't process here
-    Extern,
-    NotKeyword
-};
-
 enum class StatementKind  {
     Preprocessor,
     Unknown,
@@ -671,7 +642,6 @@ public:
     void addDirectInclude(const QString &fileName) { mDirectIncludes.append(fileName); }
     bool including(const QString &fileName) const { return mIncludes.contains(fileName); }
     PStatement findScopeAt(const SourcePosition &position) const { return mScopes.findScopeAt(position); }
-    PStatement findScopeAtLine(int line) const { return mScopes.findScopeAtLine(line); }
     void addStatement(const PStatement &statement) { mStatements.insert(statement->fullName,statement); }
     void removeStatement(const PStatement &statement) {
         for (auto it = mStatements.find(statement->fullName);
@@ -783,9 +753,8 @@ using PReplayRecord = std::shared_ptr<ReplayRecord>;
 
 extern QStringList cppDirectives;
 extern QStringList javadocTags;
-extern QMap<QString,KeywordType> CppKeywords;
 #ifdef ENABLE_SDCC
-extern QMap<QString,KeywordType> SDCCKeywords;
+extern QSet<QString> SDCCKeywords;
 extern QSet<QString> SDCCTypeKeywords;
 #endif
 extern QSet<QString> CppControlKeyWords;

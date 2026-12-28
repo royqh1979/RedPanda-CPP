@@ -76,6 +76,7 @@
 ## 方案与历史材料
 
 - `history/statement-hierarchy-2026-12-28.md`：Statement 单继承叶子类系、`familyMask`、字段下沉、`templatePattern` 指针化、去 downcast helper（第一批）与补全临时字段移出 AST、`usageCount` 持久计数修复（第二批）的已实施归档（含内存、Parse 与补全微基准 A/B 实测摘要；第三批 `StatementKind` 双轨收敛计划未实施）。
+- `history/refactor-scope-and-keyword-cleanup-2026-12-29.md`：参数重命名与作用域/光标边界覆盖矩阵、类/构造连带析构与不可改符号显式拒绝、旧 `CppKeywords`/`KeywordType` 表删除与 `lookupCppKeyword` 扶正、`findScopeAtLine` 删除并统一 `(line, ch)` 查询的已实施归档。
 - `history/nonmember-operator-evaluation-2026-12-09.md`：非成员二元运算符查找、统一候选评分和模板推导一致性的已实施方案。
 - `proposals/cpp17-support-plan.md`：按能力分层扩展 C++17 的后续计划，不代表所有列举能力已经实现。
 - `history/gcc-triviality-builtins-2026-12-27.md`：GCC triviality 内建与 `std::is_trivially_*` 标准 trait 短路求值的实施方案、GCC 15.3 实测基准及 533 项差分对拍结论（结论为保留 GCC 侧这 3 个内建的 `__has_builtin` 为 0）。

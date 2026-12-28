@@ -1,5 +1,9 @@
 Red Panda C++ Version 4.0
 
+  - fix: Rename parameters reliably from either the parameter declaration or body usages without touching same-named variables in sibling functions, and keep `if` init variables visible in `else` blocks.
+  - fix: Rename a class or constructor together with its destructors, and explicitly reject renaming destructors, operator symbols, keywords, or literals without modifying files.
+  - fix: Resolve `this->member` and unqualified inherited member names inside class member functions for navigation, highlight and rename, and look up scopes by line and column instead of line-only matching.
+  - fix: Check keywords against the self-contained parser keyword table instead of an uninitialized legacy map, and exclude compiler-internal extension names from C++ keyword completion.
   - enhancement: Avoid redundant QString handle copies and allocations in basic text search pattern lookup and refactor command matching.
   - fix: Record file encoding and newline type during Find in Files and Refactor scanning, and load and save unopened files with the recorded values so BOM, project encodings such as GBK, and CRLF/LF are preserved regardless of system locale; skip files with undetermined encoding in Find in Files and fail Refactor instead of writing mojibake.
   - enhancement: Speed up project-wide Find References and Rename by scanning each file lexically once per search without creating temporary Editor widgets, then resolving candidates per translation unit and deduplicating with hash indexes.

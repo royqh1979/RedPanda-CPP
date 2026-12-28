@@ -648,9 +648,12 @@ EvalResult CppExpressionEvaluator::evaluatePrimary(
         return result;
     }
     if (initial.text == "this") {
-        if (!context)
+        PStatement enclosingClass = context;
+        while (enclosingClass && enclosingClass->kind != StatementKind::Class)
+            enclosingClass = enclosingClass->parentScope.lock();
+        if (!enclosingClass)
             return {};
-        EvalResult result = createResult(context, evaluation);
+        EvalResult result = createResult(enclosingClass, evaluation);
         result.type.derivations.prepend(TypeDerivation::pointer());
         result.instance.type = result.type;
         result.kind = EvalStatementKind::Variable;
@@ -1142,13 +1145,29 @@ PStatement CppExpressionEvaluator::findVisibleFunction(const QString &name,
 PStatement CppExpressionEvaluator::findDirectStatement(const PStatement &scope,
                                                        const QString &name) const
 {
-    return findInMap(mModel.childrenStatements(scope), name);
+    if (PStatement direct = findInMap(mModel.childrenStatements(scope), name))
+        return direct;
+    if (scope && scope->kind == StatementKind::Class) {
+        for (const PStatement &member : mResolver.resolveMembersOfClass(scope, scope)) {
+            if (member && member->command == name)
+                return member;
+        }
+    }
+    return nullptr;
 }
 
 PStatement CppExpressionEvaluator::findDirectFunction(const PStatement &scope,
                                                       const QString &name) const
 {
-    return findFunctionInMap(mModel.childrenStatements(scope), name);
+    if (PStatement direct = findFunctionInMap(mModel.childrenStatements(scope), name))
+        return direct;
+    if (scope && scope->kind == StatementKind::Class) {
+        for (const PStatement &member : mResolver.resolveMembersOfClass(scope, scope)) {
+            if (member && member->command == name && isFunction(member))
+                return member;
+        }
+    }
+    return {};
 }
 
 ClassInstance CppExpressionEvaluator::memberReceiver(

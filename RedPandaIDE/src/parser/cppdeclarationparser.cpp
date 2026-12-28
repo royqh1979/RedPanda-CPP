@@ -1115,7 +1115,6 @@ bool CppDeclarationParser::parseParameter(ParameterInfo &result)
     DeclarationProfileScope profileScope(declarationProfile.parameterMs,
                                          declarationProfile.parameterSelfNs);
     TokenCursor::Checkpoint start = mCursor.checkpoint();
-    SourcePosition position = mCursor.current().position;
     DeclSpecifierInfo specifiers;
     if (!parseDeclSpecifierSeq(specifiers))
         return false;
@@ -1130,7 +1129,7 @@ bool CppDeclarationParser::parseParameter(ParameterInfo &result)
     appendTypeDerivation(*result.type, declarator);
     result.name = declarator.name;
     result.parameterPack = declarator.parameterPack;
-    result.position = position;
+    result.position = declarator.namePosition;
     return true;
 }
 

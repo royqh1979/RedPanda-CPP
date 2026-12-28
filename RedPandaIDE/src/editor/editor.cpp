@@ -1169,7 +1169,7 @@ void Editor::prepareHighlightTokens(
             input.append({token.text, token.tokenType});
         QVector<CppExpressionUnit> units = CppExpressionExtractor::extractLine(
                     this, highlightSyntaxer, line, input);
-        PStatement scope = mParser->findScopeStatement(mFilename, line);
+        PStatement scope = mParser->findScopeStatement(mFilename, line, lineText(line).size());
         for (CppExpressionUnit &unit : units) {
             bool needsEvaluation = false;
             for (int i = 0; i < unit.expression.size() && !needsEvaluation; ++i) {
@@ -1295,7 +1295,7 @@ void Editor::prepareHighlightToken(
                     statement = *resolvedStatement;
                 } else {
                     statement = parser()->findStatementOf(
-                                filename(), CppExpressionExtractor::extract(this, highlightSyntaxer, p), p.line);
+                                filename(), CppExpressionExtractor::extract(this, highlightSyntaxer, p), p.line, p.ch);
                 }
                 while (statement && statement->kind == StatementKind::Alias)
                     statement = mParser->findAliasedStatement(statement);
@@ -2911,7 +2911,7 @@ Editor::CompletionContext Editor::completionContextAt(const QSynedit::CharPos &p
                 break;
         }
         if (declarator) {
-            PStatement scope = mParser->findScopeStatement(mFilename, pos.line);
+            PStatement scope = mParser->findScopeStatement(mFilename, pos.line, pos.ch);
             while (scope && scope->kind == StatementKind::Block)
                 scope = scope->parentScope.lock();
             if (!scope || scope->kind == StatementKind::Namespace
@@ -3409,9 +3409,7 @@ void Editor::showCompletion(const QString& preWord,bool autoComplete, CodeComple
     } else {
         switch(calcParserLanguage()) {
         case ParserLanguage::CPlusPlus:
-            for(auto it = CppKeywords.begin();it!=CppKeywords.end();++it) {
-                keywords.insert(it.key());
-            }
+            keywords = QSynedit::CppSyntaxer::Keywords;
             break;
         case ParserLanguage::C:
             keywords = CKeywords;
@@ -3419,9 +3417,7 @@ void Editor::showCompletion(const QString& preWord,bool autoComplete, CodeComple
 #ifdef ENABLE_SDCC
         case ParserLanguage::SDCC:
             keywords = CKeywords;
-            for(auto it = SDCCKeywords.begin();it!=SDCCKeywords.end();++it) {
-                keywords.insert(it.key());
-            }
+            keywords.unite(SDCCKeywords);
             break;
 #endif
         case ParserLanguage::None:
@@ -3480,7 +3476,7 @@ void Editor::showCompletion(const QString& preWord,bool autoComplete, CodeComple
     mCompletionPopup->setParser(mParser);
     if (mParser) {
         mCompletionPopup->setCurrentScope(
-                    mParser->findScopeStatement(mFilename, caretLine())
+                    mParser->findScopeStatement(mFilename, caretLine(), caretPos().ch)
                     );
     }
     if (mFunctionTooltip) mFunctionTooltip->hide();
@@ -4015,7 +4011,7 @@ QString Editor::getParserHint(const QStringList& expression, const CharPos& p)
     // Exit early, don't bother creating a stream (which is slow)
     QStringList callExpression = hintCallExpression(expression, p);
     if (callExpression.size() != expression.size()) {
-        PStatement scope = mParser->findScopeStatement(mFilename, p.line);
+        PStatement scope = mParser->findScopeStatement(mFilename, p.line, p.ch);
         EvalResult callResult = mParser->evalExpression(mFilename, callExpression, scope);
         if (callResult.isValid() && callResult.invocation.statement) {
             PStatement callStatement = resolveClassOrConstructorAt(
@@ -4030,7 +4026,7 @@ QString Editor::getParserHint(const QStringList& expression, const CharPos& p)
     }
     PStatement statement = mParser->findStatementOf(
                 mFilename,expression,
-                p.line);
+                p.line, p.ch);
     statement = resolveClassOrConstructorAt(statement, p);
     if (!statement)
         return result;
@@ -4055,7 +4051,7 @@ void Editor::showDebugHint(const QString &s, int line)
 {
     if (!mParser || !QFileInfo::exists(mFilename))
         return;
-    PStatement statement = mParser->findStatementOf(mFilename,s,line);
+    PStatement statement = mParser->findStatementOf(mFilename,s,line, lineText(line).size());
     if (statement) {
         if (statement->kind != StatementKind::Variable
                 && statement->kind != StatementKind::GlobalVariable
@@ -4346,7 +4342,7 @@ void Editor::updateFunctionTip(bool showTip)
         PStatement statement = mParser->findStatementOf(
                     mFilename,
                     previousWord,
-                    prevWordPos.line);
+                    prevWordPos.line, prevWordPos.ch);
         if (statement) {
             PStatement typeStatement = mParser->findTypeDef(statement,mFilename);
             if (typeStatement && typeStatement->kind == StatementKind::Class) {
@@ -4373,7 +4369,7 @@ void Editor::updateFunctionTip(bool showTip)
     bool argumentsEvaluated = false;
     const QString argumentsText = textBetween(
                 {functionStartPos.ch + 1, functionStartPos.line}, caret);
-    PStatement currentScope = mParser->findScopeStatement(mFilename, functionNamePos.line);
+    PStatement currentScope = mParser->findScopeStatement(mFilename, functionNamePos.line, functionNamePos.ch);
     if (!argumentsText.trimmed().isEmpty()) {
         const bool nextArgument = ch == ',';
         const QString argumentList = "(" + argumentsText + (nextArgument ? "0)" : ")");
@@ -4404,7 +4400,7 @@ void Editor::updateFunctionTip(bool showTip)
     if (!mParser->parsing()) {
         mFunctionTooltip->clearTips();
         QList<PStatement> statements = mParser->getListOfFunctions(
-                    mFilename, s, functionNamePos.line);
+                    mFilename, s, functionNamePos.line, functionNamePos.ch);
         if (statements.isEmpty() && !functionExpression.isEmpty()) {
             QStringList fnTokens = functionExpression;
             EvalResult callee = mParser->evalExpression(mFilename, fnTokens, currentScope);
@@ -4995,7 +4991,7 @@ void Editor::gotoDeclaration(const CharPos &pos)
     PStatement statement = parser()->findStatementOf(
                 filename(),
                 expression,
-                pos.line);
+                pos.line, pos.ch);
     statement = resolveClassOrConstructorAt(statement, pos);
 
     if (!statement)
@@ -5024,7 +5020,7 @@ void Editor::gotoDefinition(const CharPos &pos)
     PStatement statement = parser()->findStatementOf(
                 filename(),
                 expression,
-                pos.line);
+                pos.line, pos.ch);
     statement = resolveClassOrConstructorAt(statement, pos);
     if (!statement)
         return;
@@ -5634,8 +5630,7 @@ void Editor::applySettings()
         }
 #ifdef ENABLE_SDCC
         if (mGetCompilerTypeForEditorFunc && mGetCompilerTypeForEditorFunc(this) == CompilerType::SDCC) {
-            for(auto it=SDCCKeywords.begin();it!=SDCCKeywords.end();++it)
-                set.insert(it.key());
+            set.unite(SDCCKeywords);
         }
 #endif
         ((QSynedit::CppSyntaxer*)(syntaxer().get()))->setCustomTypeKeywords(set);

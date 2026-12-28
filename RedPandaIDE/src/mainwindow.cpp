@@ -148,7 +148,7 @@ static QModelIndex classBrowserIndexForCurrentSymbol(
     PStatement statement = editor->parser()->findStatementOf(
                 editor->filename(),
                 CppExpressionExtractor::extract(editor, editor->syntaxer(), pos),
-                pos.line);
+                pos.line, pos.ch);
     if (!statement)
         return QModelIndex();
     StatementOccurrence declaration = statementDeclarationForNavigation(
@@ -3082,6 +3082,9 @@ void MainWindow::showRenameError(RenameResult result)
         break;
     case RenameResult::EncodingError:
         message = tr("Can't determine encoding of a file for rename.");
+        break;
+    case RenameResult::NotRenameable:
+        message = tr("This symbol cannot be renamed.");
         break;
     case RenameResult::Success:
     case RenameResult::NoSelection:
@@ -8630,7 +8633,13 @@ void MainWindow::on_actionRename_Symbol_triggered()
                                       false);
     }
     PStatement oldStatement = editor->parser()->findStatementOf(
-                editor->filename(), expression, oldCaret.line);
+                editor->filename(), expression, oldCaret.line, oldCaret.ch);
+    if (!oldStatement) {
+        if (PStatement functionScope = editor->parser()->findFunctionAt(
+                    editor->filename(), oldCaret.line))
+            oldStatement = editor->parser()->findStatementOf(
+                        editor->filename(), expression, functionScope);
+    }
     bool isUndefinedLocalVar = !oldStatement;
     if (isUndefinedLocalVar && expression.size() != 1)
         return;

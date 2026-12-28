@@ -669,7 +669,7 @@ void TestEditorDisplay::test_stl_paint_profile()
             evalTimer.start();
             for (int i = 0; i < positions.size(); ++i) {
                 PStatement statement = parser->findStatementOf(
-                            fileName, expressions[i], positions[i].line);
+                            fileName, expressions[i], positions[i].line, 0);
                 while (statement && statement->kind == StatementKind::Alias)
                     statement = parser->findAliasedStatement(statement);
                 if (statement)

@@ -164,7 +164,7 @@ QSet<QString> completionNames(CodeCompletionPopup &popup, const QString &typeNam
 {
     popup.setShowEditorCaretFunc([] {});
     popup.setKeypressedCallback([](QKeyEvent *) { return false; });
-    popup.setCurrentScope(popup.parser()->findScopeStatement(fileName, line));
+    popup.setCurrentScope(popup.parser()->findScopeStatement(fileName, line, 0));
     if (type == CodeCompletionType::Normal || type == CodeCompletionType::Namespaces) {
         if (typeName.isEmpty()) {
             popup.prepareSearch(preWord, {}, "", {searchText}, fileName, line, type, customKeywords);
@@ -503,7 +503,7 @@ void TestWidgets::test_code_completion_standard_library_vector_subscript()
     popup.setParser(mParser);
     popup.setShowEditorCaretFunc([] {});
     popup.setKeypressedCallback([](QKeyEvent *) { return false; });
-    popup.setCurrentScope(mParser->findScopeStatement(main, 5));
+    popup.setCurrentScope(mParser->findScopeStatement(main, 5, 0));
     popup.prepareSearch("", {"lst", "[", "0", "]"}, ".", {}, main, 5,
                         CodeCompletionType::Normal, {});
     popup.search("", false, "default");
@@ -596,7 +596,7 @@ void TestWidgets::test_goto_standard_library_string()
     QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
     mParser->addProjectFile(main);
     CppParser::parseFileBlocking(mParser, main, "");
-    PStatement stringAlias = mParser->findStatementOf(main, {"std", "::", "string"}, 1);
+    PStatement stringAlias = mParser->findStatementOf(main, {"std", "::", "string"}, 1, 0);
     QVERIFY(stringAlias);
     QVERIFY(statementHasDefinition(stringAlias));
 
@@ -821,7 +821,7 @@ void TestWidgets::test_standard_library_template_consumers()
     popup.setParser(mParser);
     popup.setShowEditorCaretFunc([] {});
     popup.setKeypressedCallback([](QKeyEvent *) { return false; });
-    popup.setCurrentScope(mParser->findScopeStatement(main, 6));
+    popup.setCurrentScope(mParser->findScopeStatement(main, 6, 0));
     popup.prepareSearch("", {"it"}, "->", {}, main, 6, CodeCompletionType::Normal, {});
     popup.search("", false, "default");
     QListView *view = popup.findChild<QListView *>();
@@ -888,11 +888,11 @@ void TestWidgets::test_standard_library_template_consumers()
     QVERIFY(label->text().contains("size"));
 
     int removeLine = content.indexOf("    strings.remove(\"x\");");
-    PStatement removeScope = mParser->findScopeStatement(main, removeLine);
+    PStatement removeScope = mParser->findScopeStatement(main, removeLine, 0);
     QVector<TypeInfo> removeArguments;
     QVERIFY(mParser->evalArgumentList(main, "(\"x\")", removeScope, removeArguments));
     QList<PStatement> removeCandidates = mParser->getListOfFunctions(
-                main, "strings.remove", removeLine);
+                main, "strings.remove", removeLine, 0);
     QStringList receiverExpression{"strings"};
     EvalResult receiver = mParser->evalExpression(main, receiverExpression, removeScope);
     QList<RankedFunctionCandidate> removeMatches = mParser->matchFunctionOverloads(
@@ -918,7 +918,7 @@ void TestWidgets::test_standard_library_template_consumers()
 
     int beginLine = content.indexOf("    strings.begin();");
     QList<RankedFunctionCandidate> beginMatches = mParser->matchFunctionOverloads(
-                mParser->getListOfFunctions(main, "strings.begin", beginLine), {}, 0,
+                mParser->getListOfFunctions(main, "strings.begin", beginLine, 0), {}, 0,
                 receiver.instance.bindings);
     QVERIFY(!beginMatches.isEmpty());
     QVector<EvalResult> beginCalls;
@@ -937,13 +937,13 @@ void TestWidgets::test_standard_library_template_consumers()
     QVERIFY((returnTypes == QSet<QString>{"iterator", "const_iterator"}));
 
     int atLine = content.indexOf("    mapping.at(0);");
-    PStatement atScope = mParser->findScopeStatement(main, atLine);
+    PStatement atScope = mParser->findScopeStatement(main, atLine, 0);
     QVector<TypeInfo> atArguments;
     QVERIFY(mParser->evalArgumentList(main, "(0)", atScope, atArguments));
     QStringList atReceiverExpression{"mapping"};
     EvalResult atReceiver = mParser->evalExpression(main, atReceiverExpression, atScope);
     QList<RankedFunctionCandidate> atMatches = mParser->matchFunctionOverloads(
-                mParser->getListOfFunctions(main, "mapping.at", atLine), atArguments, 1,
+                mParser->getListOfFunctions(main, "mapping.at", atLine, 0), atArguments, 1,
                 atReceiver.instance.bindings);
     QVERIFY(!atMatches.isEmpty());
     for (const RankedFunctionCandidate &match : atMatches) {
@@ -1200,7 +1200,7 @@ void TestWidgets::test_class_browser_model_index_for_current_file_statement()
     model.setCurrentFile(sourceFile);
     model.fillStatements();
 
-    PStatement currentClass = mParser->findStatementOf(sourceFile, "Current", 2);
+    PStatement currentClass = mParser->findStatementOf(sourceFile, "Current", 2, 0);
     QVERIFY(currentClass);
     QCOMPARE(statementDeclarationForNavigation(currentClass, sourceFile).fileName,
              sourceFile);
@@ -1228,7 +1228,7 @@ void TestWidgets::test_class_browser_model_index_for_current_file_statement()
     QVERIFY(view.isExpanded(memberIndex.parent()));
     QVERIFY(view.isExpanded(memberIndex.parent().parent()));
 
-    PStatement externalClass = mParser->findStatementOf(sourceFile, "External", 0);
+    PStatement externalClass = mParser->findStatementOf(sourceFile, "External", 0, 0);
     QVERIFY(externalClass);
     QCOMPARE(statementDeclarationForNavigation(externalClass, sourceFile).fileName,
              headerFile);
@@ -1357,7 +1357,7 @@ void TestWidgets::test_goto_class_declaration_and_definition()
     QCOMPARE(editor.document()->syntaxerLanguage(), QSynedit::ProgrammingLanguage::CPP);
     QCOMPARE(editor.syntaxer()->language(), QSynedit::ProgrammingLanguage::CPP);
     QCOMPARE(editor.document()->count(), mMainContent.count());
-    PStatement classStatement = mParser->findStatementOf(mMainFile, QStringList{"Foo"}, 0);
+    PStatement classStatement = mParser->findStatementOf(mMainFile, QStringList{"Foo"}, 0, 0);
     QVERIFY(classStatement);
     StatementOccurrence declaration = statementDeclarationForNavigation(classStatement, mMainFile);
     QSynedit::CharPos classPos{6, declaration.range.start.line};
@@ -1390,7 +1390,7 @@ void TestWidgets::test_goto_constructor_declaration_and_definition()
     editor.setFileType(FileType::CppSource);
     editor.loadContent(mMainContent);
     editor.setCppParser(mParser);
-    PStatement classStatement = mParser->findStatementOf(mMainFile, QStringList{"Foo"}, 0);
+    PStatement classStatement = mParser->findStatementOf(mMainFile, QStringList{"Foo"}, 0, 0);
     QVERIFY(classStatement);
     PStatement constructorStatement;
     for (const std::weak_ptr<AbstractStatement> &weak : std::dynamic_pointer_cast<ScopeStatement>(classStatement)->children.values("Foo")) {
@@ -1405,7 +1405,7 @@ void TestWidgets::test_goto_constructor_declaration_and_definition()
     QSynedit::CharPos constructorPos{2, declaration.range.start.line};
     QCOMPARE(CppExpressionExtractor::extract(&editor, editor.syntaxer(), constructorPos), QStringList{"Foo"});
     PStatement resolved = mParser->findStatementOf(
-                mMainFile, QStringList{"Foo"}, constructorPos.line);
+                mMainFile, QStringList{"Foo"}, constructorPos.line, 0);
     QVERIFY(resolved);
     QCOMPARE(resolved->kind, StatementKind::Constructor);
     QCOMPARE(editor.resolveClassOrConstructorAt(resolved, constructorPos), constructorStatement);
@@ -1480,7 +1480,7 @@ void TestWidgets::test_goto_statement_definitions()
     }
     for (int line : {13, 14, 18}) {
         QString name = line == 13 ? "param" : line == 14 ? "local" : "retry";
-        PStatement statement = mParser->findStatementOf(mMainFile, QStringList{name}, line);
+        PStatement statement = mParser->findStatementOf(mMainFile, QStringList{name}, line, 0);
         QVERIFY2(statement, name.toUtf8().constData());
         QVERIFY(statementHasDefinition(statement));
     }
@@ -1586,7 +1586,7 @@ void TestWidgets::test_goto_definition_prefers_current_file()
         mParser->addProjectFile(mMainFile);
         CppParser::parseFileBlocking(mParser, mMainFile, "");
 
-        PStatement value = mParser->findStatementOf(mMainFile, "value", 2);
+        PStatement value = mParser->findStatementOf(mMainFile, "value", 2, 0);
         QVERIFY(value);
         QVERIFY(statementHasDefinition(value));
         QString expectedFile = definitionInCurrentFile ? mMainFile : definitionFile;
@@ -1654,7 +1654,7 @@ void TestWidgets::test_function_tip_class()
     editor.setFileType(FileType::CppSource);
     editor.loadContent(mMainContent);
     editor.setCppParser(mParser);
-    PStatement classStatement = mParser->findStatementOf(mMainFile, QStringList{"Foo"}, 0);
+    PStatement classStatement = mParser->findStatementOf(mMainFile, QStringList{"Foo"}, 0, 0);
     QVERIFY(classStatement);
     QSynedit::CharPos classPos{6, statementDeclarationForNavigation(classStatement, mMainFile).range.start.line};
     QString hint = editor.getParserHint({"Foo"}, classPos);
@@ -1692,7 +1692,7 @@ void TestWidgets::test_function_tip_filters_and_ranks_overloads()
     parser->addProjectFile(fileName);
     CppParser::parseFileBlocking(parser, fileName, "");
 
-    PStatement scope = parser->findScopeStatement(fileName, 12);
+    PStatement scope = parser->findScopeStatement(fileName, 12, 0);
     QVector<TypeInfo> evaluatedArguments;
     QVERIFY(parser->evalArgumentList(fileName, "()", scope, evaluatedArguments));
     QVERIFY(evaluatedArguments.isEmpty());
@@ -1959,7 +1959,7 @@ void TestWidgets::test_rename_class_and_constructor()
     editor.setFileType(FileType::CppSource);
     editor.loadContent(mMainContent);
     editor.setCppParser(mParser);
-    PStatement classStatement = mParser->findStatementOf(mMainFile, QStringList{"Foo"}, 0);
+    PStatement classStatement = mParser->findStatementOf(mMainFile, QStringList{"Foo"}, 0, 0);
     QVERIFY(classStatement);
     QSynedit::CharPos classPos{6, statementDeclarationForNavigation(classStatement, mMainFile).range.start.line};
     QStringList expectedContent = mMainContent;
@@ -1983,7 +1983,7 @@ void TestWidgets::test_rename_from_constructor()
     editor.setFileType(FileType::CppSource);
     editor.loadContent(mMainContent);
     editor.setCppParser(mParser);
-    PStatement classStatement = mParser->findStatementOf(mMainFile, QStringList{"Foo"}, 0);
+    PStatement classStatement = mParser->findStatementOf(mMainFile, QStringList{"Foo"}, 0, 0);
     QVERIFY(classStatement);
     PStatement constructorStatement = std::dynamic_pointer_cast<ScopeStatement>(classStatement)->children.value("Foo");
     QVERIFY(constructorStatement);
@@ -2431,7 +2431,7 @@ void TestWidgets::test_anonymous_type_lookup_completion_and_eval()
     QVERIFY(completionNames(popup, "", fileName, CodeCompletionType::Normal,
                             "", "red", {}, 4).contains("red"));
 
-    PStatement scope = mParser->findScopeStatement(fileName, 4);
+    PStatement scope = mParser->findScopeStatement(fileName, 4, 14);
     QVERIFY(scope);
     QStringList aliasMemberExpression{"test", ".", "xxx"};
     QStringList variableMemberExpression{"value", ".", "yyy"};
@@ -2470,7 +2470,7 @@ void TestWidgets::test_elaborated_struct_member_completion()
     QVERIFY(node && node->kind == StatementKind::Class);
     QVERIFY(mParser->findStatement("Node::xxx"));
     QVERIFY(mParser->findStatement("Node::next"));
-    QVERIFY(mParser->findStatementOf(fileName, "zzz", 6));
+    QVERIFY(mParser->findStatementOf(fileName, "zzz", 6, 0));
 
     CodeCompletionPopup popup(mColorManager.get(), nullptr);
     popup.setParser(mParser);
@@ -2478,7 +2478,7 @@ void TestWidgets::test_elaborated_struct_member_completion()
                              {}, {}, {}, 6),
              QSet<QString>({"xxx", "next"}));
 
-    PStatement scope = mParser->findScopeStatement(fileName, 6);
+    PStatement scope = mParser->findScopeStatement(fileName, 6, 0);
     QStringList expression{"zzz", ".", "next"};
     EvalResult evaluated = mParser->evalExpression(fileName, expression, scope);
     QVERIFY(evaluated.isValid());
@@ -2571,7 +2571,7 @@ void TestWidgets::test_unscoped_enum_completion_and_class_browser()
     QVERIFY(color.isValid());
     QCOMPARE(model.rowCount(color), 3);
     QCOMPARE(childCommands(model, color), QSet<QString>({"red", "green", "blue"}));
-    PStatement redStatement = mParser->findStatementOf(fileName, "red", 0);
+    PStatement redStatement = mParser->findStatementOf(fileName, "red", 0, 0);
     QVERIFY(redStatement && redStatement->kind == StatementKind::Enum);
     QCOMPARE(model.modelIndexForStatement(redStatement), findNode(model, color, "red"));
     QModelIndex scoped = findNode(model, {}, "Scoped");
@@ -2579,14 +2579,14 @@ void TestWidgets::test_unscoped_enum_completion_and_class_browser()
     QCOMPARE(model.rowCount(scoped), 1);
     QCOMPARE(childCommands(model, scoped), QSet<QString>({"value"}));
     PStatement scopedValue = mParser->findStatementOf(
-                fileName, QStringList{"Scoped", "::", "value"}, 0);
+                fileName, QStringList{"Scoped", "::", "value"}, 0, 0);
     QVERIFY(scopedValue && scopedValue->kind == StatementKind::Enum);
     QCOMPARE(model.modelIndexForStatement(scopedValue), findNode(model, scoped, "value"));
 
     PStatement nestedType = mParser->findStatement("N::Nested");
     QVERIFY(nestedType);
     PStatement nestedValue = mParser->findStatementOf(
-                fileName, QStringList{"N", "::", "Nested", "::", "nestedValue"}, 0);
+                fileName, QStringList{"N", "::", "Nested", "::", "nestedValue"}, 0, 0);
     QVERIFY(nestedValue && nestedValue->kind == StatementKind::Enum);
     QCOMPARE(std::dynamic_pointer_cast<Statement>(nestedValue)->typeInfo.qualifiedName,
              nestedType->fullName);
