@@ -1173,8 +1173,11 @@ PStatement CppStatementBuilder::createParameter(const ParameterInfo &parameter,
     auto statement = StatementFactory::createParameter(
                 function, parameter.name, function->fullName + "::" + parameter.name);
     statement->scope = StatementScope::Local;
+    SourcePosition nameEnd = parameter.position;
+    if (parameter.position.isValid() && !parameter.name.isEmpty())
+        nameEnd.column += parameter.name.length() - 1;
     statement->definition = StatementOccurrence{
-        context.fileName, SourceRange{parameter.position, parameter.position},
+        context.fileName, SourceRange{parameter.position, nameEnd},
         context.boundaryAncestor, {}};
     setStatementHasDefinition(statement, true);
     if (parameter.type)

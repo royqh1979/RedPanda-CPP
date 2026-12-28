@@ -129,44 +129,44 @@ void TestCppParserSyntax::test_cppreference_lambda_syntax()
 {
     QString file = parseSyntaxResource(mParser, "lambdas.cpp");
     QVERIFY(mParser->findStatement("main"));
-    QCOMPARE(mParser->findStatementOf(file, "x", 5)->definition.range.start.line, 5);
+    QCOMPARE(mParser->findStatementOf(file, "x", 5, 0)->definition.range.start.line, 5);
     for (const char *name : {"x", "simple", "func1", "func2",
                              "nth_fibonacci", "generic", "y"}) {
-        QVERIFY2(mParser->findStatementOf(file, QString::fromLatin1(name), 5), name);
+        QVERIFY2(mParser->findStatementOf(file, QString::fromLatin1(name), 5, 0), name);
     }
-    QCOMPARE(mParser->findStatementOf(file, "func1", 5)->kind, StatementKind::Variable);
-    QCOMPARE(mParser->findStatementOf(file, "generic", 5)->kind, StatementKind::Variable);
+    QCOMPARE(mParser->findStatementOf(file, "func1", 5, 0)->kind, StatementKind::Variable);
+    QCOMPARE(mParser->findStatementOf(file, "generic", 5, 0)->kind, StatementKind::Variable);
 }
 
 void TestCppParserSyntax::test_cppreference_structured_binding_syntax()
 {
     QString file = parseSyntaxResource(mParser, "structured_bindings.cpp");
     QVERIFY(mParser->findStatement("main"));
-    QVERIFY(mParser->findStatementOf(file, "myset", 6));
-    QCOMPARE(mParser->findStatementOf(file, "myset", 6)->definition.range.start.line, 6);
-    QVERIFY(mParser->findStatementOf(file, "iter", 8));
-    QVERIFY(mParser->findStatementOf(file, "success", 8));
-    QVERIFY(mParser->findStatementOf(file, "BitFields", 12));
+    QVERIFY(mParser->findStatementOf(file, "myset", 6, 0));
+    QCOMPARE(mParser->findStatementOf(file, "myset", 6, 0)->definition.range.start.line, 6);
+    QVERIFY(mParser->findStatementOf(file, "iter", 8, 8));
+    QVERIFY(mParser->findStatementOf(file, "success", 8, 8));
+    QVERIFY(mParser->findStatementOf(file, "BitFields", 12, 0));
     for (const char *name : {"b", "d", "p", "q"}) {
-        QVERIFY2(mParser->findStatementOf(file, QString::fromLatin1(name), 18), name);
+        QVERIFY2(mParser->findStatementOf(file, QString::fromLatin1(name), 18, 0), name);
     }
-    QVERIFY(mParser->findStatementOf(file, "s", 26));
+    QVERIFY(mParser->findStatementOf(file, "s", 26, 0));
 }
 
 void TestCppParserSyntax::test_cppreference_range_for_syntax()
 {
     QString file = parseSyntaxResource(mParser, "range_for.cpp");
     QVERIFY(mParser->findStatement("main"));
-    QVERIFY(mParser->findStatementOf(file, "v", 5));
-    QVERIFY(mParser->findStatementOf(file, "cv", 11));
-    QVERIFY(mParser->findStatementOf(file, "a", 16));
-    QVERIFY(mParser->findStatementOf(file, "i", 7));
-    QVERIFY(mParser->findStatementOf(file, "n", 14));
-    QVERIFY(mParser->findStatementOf(file, "elem_t", 23));
-    QCOMPARE(std::dynamic_pointer_cast<Statement>(mParser->findStatementOf(file, "v", 5))->typeInfo.qualifiedNameText,
+    QVERIFY(mParser->findStatementOf(file, "v", 5, 0));
+    QVERIFY(mParser->findStatementOf(file, "cv", 11, 0));
+    QVERIFY(mParser->findStatementOf(file, "a", 16, 0));
+    QVERIFY(mParser->findStatementOf(file, "i", 7, 8));
+    QVERIFY(mParser->findStatementOf(file, "n", 14, 8));
+    QVERIFY(mParser->findStatementOf(file, "elem_t", 23, 8));
+    QCOMPARE(std::dynamic_pointer_cast<Statement>(mParser->findStatementOf(file, "v", 5, 0))->typeInfo.qualifiedNameText,
              "std::vector<int>");
-    QCOMPARE(statementType(mParser->findStatementOf(file, "v", 5)), "std::vector<int>");
-    QCOMPARE(std::dynamic_pointer_cast<Statement>(mParser->findStatementOf(file, "a", 16))->args, "[]");
+    QCOMPARE(statementType(mParser->findStatementOf(file, "v", 5, 0)), "std::vector<int>");
+    QCOMPARE(std::dynamic_pointer_cast<Statement>(mParser->findStatementOf(file, "a", 16, 0))->args, "[]");
 }
 
 void TestCppParserSyntax::test_gnu_attributes_before_function_declarations()
@@ -393,11 +393,11 @@ void TestCppParserSyntax::test_cppreference_ranges_syntax()
     QString file = parseSyntaxResource(mParser, "ranges.cpp");
     QVERIFY(mParser->findStatement("filter_example"));
     QVERIFY(mParser->findStatement("join_example"));
-    QVERIFY(mParser->findStatementOf(file, "even", 9));
-    QVERIFY(mParser->findStatementOf(file, "square", 9));
-    QVERIFY(mParser->findStatementOf(file, "i", 12));
-    QVERIFY(mParser->findStatementOf(file, "bits", 22));
-    QVERIFY(mParser->findStatementOf(file, "c", 23));
-    QVERIFY(mParser->findStatementOf(file, "vv", 25));
-    QVERIFY(mParser->findStatementOf(file, "value", 26));
+    QVERIFY(mParser->findStatementOf(file, "even", 9, 0));
+    QVERIFY(mParser->findStatementOf(file, "square", 9, 0));
+    QVERIFY(mParser->findStatementOf(file, "i", 12, 8));
+    QVERIFY(mParser->findStatementOf(file, "bits", 22, 0));
+    QVERIFY(mParser->findStatementOf(file, "c", 23, 8));
+    QVERIFY(mParser->findStatementOf(file, "vv", 25, 0));
+    QVERIFY(mParser->findStatementOf(file, "value", 26, 8));
 }

@@ -56,7 +56,7 @@ void TestEditorManagerReparse::showAndWait(Editor *editor, const PCppParser &par
     editor->show();
     mManager->reparseEditor(editor);
     QTRY_COMPARE(finished.count(), expectedCount);
-    QVERIFY(parser->findStatementOf(editor->filename(), symbol, 0));
+    QVERIFY(parser->findStatementOf(editor->filename(), symbol, 0, 0));
 }
 
 void TestEditorManagerReparse::test_shared_parser_switches_editors()
@@ -70,10 +70,10 @@ void TestEditorManagerReparse::test_shared_parser_switches_editors()
     showAndWait(a, parser, finished, 1, "a_value");
     a->hide();
     showAndWait(b, parser, finished, 2, "b_value");
-    QVERIFY(!parser->findStatementOf(b->filename(), "a_value", 0));
+    QVERIFY(!parser->findStatementOf(b->filename(), "a_value", 0, 0));
     b->hide();
     showAndWait(a, parser, finished, 3, "a_value");
-    QVERIFY(!parser->findStatementOf(a->filename(), "b_value", 0));
+    QVERIFY(!parser->findStatementOf(a->filename(), "b_value", 0, 0));
     a->hide();
 }
 
@@ -116,7 +116,7 @@ void TestEditorManagerReparse::test_batch_update_reparses_only_final_editor()
     mManager->reparseEditor(mManager->getEditor());
 
     QTRY_COMPARE(finished.count(), 1);
-    QVERIFY(parser->findStatementOf(last->filename(), "last_value", 0));
-    QVERIFY(!parser->findStatementOf(last->filename(), "first_value", 0));
+    QVERIFY(parser->findStatementOf(last->filename(), "last_value", 0, 0));
+    QVERIFY(!parser->findStatementOf(last->filename(), "first_value", 0, 0));
     last->hide();
 }

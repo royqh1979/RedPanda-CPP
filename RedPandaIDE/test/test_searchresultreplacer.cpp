@@ -345,7 +345,7 @@ void TestSearchResultReplacer::test_unopened_disk_file_preserves_encoding_and_ne
     writeBytes(badEncPath, badRaw);
     {
         SearchResultTreeItem file;
-        file.encoding = "GBK";
+        file.encoding = ENCODING_UTF8;
         file.newlineType = NewlineType::Unix;
         addMatch(file, 1, 4, 5, QStringLiteral("value"));
         bool threwFileError = false;

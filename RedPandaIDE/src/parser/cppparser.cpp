@@ -553,13 +553,13 @@ CppParser::PParseFileCommand CppParser::retrievePendingParseFileCommand()
 
 
 QList<PStatement> CppParser::getListOfFunctions(const QString &fileName,
-                                                const QString &phrase, int line) const
+                                                const QString &phrase, int line, int ch) const
 {
     QMutexLocker locker(&mMutex);
     QList<PStatement> result;
     if (mParsing || phrase.isEmpty())
         return result;
-    PStatement function = doFindStatementOf(fileName, phrase, line);
+    PStatement function = doFindStatementOf(fileName, phrase, line, ch);
     if (!function)
         return result;
 
@@ -604,13 +604,13 @@ QList<RankedFunctionCandidate> CppParser::matchFunctionOverloads(
                                            nullptr, outerBindings);
 }
 
-PStatement CppParser::findScopeStatement(const QString &filename, int line) const
+PStatement CppParser::findScopeStatement(const QString &filename, int line, int ch) const
 {
     QMutexLocker locker(&mMutex);
     if (mParsing)
         return nullptr;
     PParsedFileInfo info = mPreprocessor->findFileInfo(filename);
-    return info ? info->findScopeAtLine(line) : PStatement();
+    return info ? info->findScopeAt(SourcePosition{line, ch}) : PStatement();
 }
 
 PParsedFileInfo CppParser::findFileInfo(const QString &filename) const
@@ -687,18 +687,18 @@ PStatement CppParser::findStatement(const QString &fullname) const
     return resolver.findStatement(fullname);
 }
 
-PStatement CppParser::findStatementOf(const QString &fileName, const QString &phrase, int line) const
+PStatement CppParser::findStatementOf(const QString &fileName, const QString &phrase, int line, int ch) const
 {
     QMutexLocker locker(&mMutex);
     if (mParsing)
         return nullptr;
-    return doFindStatementOf(fileName, phrase, line);
+    return doFindStatementOf(fileName, phrase, line, ch);
 }
 
-PStatement CppParser::doFindStatementOf(const QString &fileName, const QString &phrase, int line) const
+PStatement CppParser::doFindStatementOf(const QString &fileName, const QString &phrase, int line, int ch) const
 {
     PParsedFileInfo info = mPreprocessor->findFileInfo(fileName);
-    PStatement scope = info ? info->findScopeAtLine(line) : PStatement();
+    PStatement scope = info ? info->findScopeAt(SourcePosition{line, ch}) : PStatement();
     QStringList parts;
     CppTokenizer tokenizer;
     tokenizer.tokenize({phrase});
@@ -781,19 +781,19 @@ PStatement CppParser::doFindStatementOf(const QString &fileName, const QStringLi
 }
 
 PStatement CppParser::findStatementOf(const QString &fileName, const QStringList &expression,
-                                      int line) const
+                                      int line, int ch) const
 {
     QMutexLocker locker(&mMutex);
     if (mParsing)
         return nullptr;
-    return doFindStatementOf(fileName, expression, line);
+    return doFindStatementOf(fileName, expression, line, ch);
 }
 
 PStatement CppParser::doFindStatementOf(const QString &fileName, const QStringList &expression,
-                                        int line) const
+                                        int line, int ch) const
 {
     PParsedFileInfo info = mPreprocessor->findFileInfo(fileName);
-    PStatement scope = info ? info->findScopeAtLine(line) : PStatement();
+    PStatement scope = info ? info->findScopeAt(SourcePosition{line, ch}) : PStatement();
     return doFindStatementOf(fileName, expression, scope);
 }
 

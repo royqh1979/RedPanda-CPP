@@ -24,6 +24,7 @@
 #include "../settings.h"
 #include "../syntaxermanager.h"
 #include "../utils/file.h"
+#include "../parser/parserutils.h"
 
 using QSynedit::CharPos;
 
@@ -47,9 +48,176 @@ CppRefactor::CppRefactor(
 {
 }
 
+static PStatement findDestructorStatement(const PStatement &scope, const QString &command)
+{
+    for (PStatement sc = scope; sc; sc = sc->parentScope.lock()) {
+        if (!isScopeStatement(sc))
+            continue;
+        const StatementMap &children = static_cast<const ScopeStatement *>(sc.get())->children;
+        for (const PStatement &child : children.values(command)) {
+            if (child && child->kind == StatementKind::Destructor)
+                return child;
+        }
+    }
+    return nullptr;
+}
+
+static PStatement findStatementAtTokenScope(
+        const PCppParser &parser, const QString &evalFileName,
+        const QString &scopeFileName, const QString &lineText,
+        const QStringList &expression, int line, int ch)
+{
+    PStatement scope;
+    if (PParsedFileInfo info = parser->findFileInfo(scopeFileName)) {
+        scope = info->findScopeAt({line, ch});
+        if (!scope || scope->kind == StatementKind::Class
+                || scope->kind == StatementKind::Namespace
+                || scope->kind == StatementKind::EnumType
+                || scope->kind == StatementKind::EnumClassType) {
+            const SourcePosition p{line, ch};
+            for (auto it = info->statements().constBegin(); it != info->statements().constEnd(); ++it) {
+                PStatement st = it.value().lock();
+                if (st && st->kind == StatementKind::Parameter
+                        && st->definition.fileName == scopeFileName
+                        && st->definition.range.contains(p))
+                    return st;
+            }
+        }
+    }
+
+    int anchor = qBound(0, ch, (int)lineText.size());
+    if ((anchor >= lineText.size() || cppIdPartCodePointLen(lineText, anchor) == 0) && anchor > 0)
+        --anchor;
+    int tokenStart = anchor;
+    while (tokenStart > 0 && cppIdPartCodePointLen(lineText, tokenStart - 1) > 0)
+        --tokenStart;
+    int tokenEnd = anchor;
+    while (tokenEnd < lineText.size() && cppIdPartCodePointLen(lineText, tokenEnd) > 0)
+        ++tokenEnd;
+    const QString tokenText = lineText.mid(tokenStart, tokenEnd - tokenStart);
+
+    int before = tokenStart - 1;
+    while (before >= 0 && lineText.at(before).isSpace())
+        --before;
+    const bool afterTilde = !tokenText.isEmpty() && before >= 0
+            && lineText.at(before) == QLatin1Char('~');
+    if (afterTilde) {
+        if (PStatement dtor = findDestructorStatement(scope, QLatin1Char('~') + tokenText))
+            return dtor;
+        PStatement fn = parser->findFunctionAt(scopeFileName, line);
+        if (fn && fn->kind == StatementKind::Destructor)
+            return fn;
+    }
+
+    PStatement statement = parser->findStatementOf(evalFileName, expression, scope);
+    if (!statement)
+        if (PStatement function = parser->findFunctionAt(scopeFileName, line))
+            statement = parser->findStatementOf(evalFileName, expression, function);
+    if (!statement && !tokenText.isEmpty())
+        statement = parser->findStatementOf(evalFileName, QStringList{tokenText}, scope);
+
+    if (statement && statement->kind == StatementKind::Function) {
+        const SourcePosition p{line, ch};
+        const auto hasPos = [&p](const PStatement &fn) {
+            return (statementHasDefinition(fn) && fn->definition.range.contains(p))
+                    || std::any_of(fn->declarations.constBegin(), fn->declarations.constEnd(),
+                                   [&p](const StatementOccurrence &o) { return o.range.contains(p); });
+        };
+        if (!hasPos(statement)) {
+            if (PParsedFileInfo info = parser->findFileInfo(scopeFileName)) {
+                for (auto it = info->statements().constBegin(); it != info->statements().constEnd(); ++it) {
+                    PStatement st = it.value().lock();
+                    if (!st || st->kind != StatementKind::Function || st == statement
+                            || st->command != tokenText)
+                        continue;
+                    if (hasPos(st))
+                        return st;
+                }
+            }
+        }
+    }
+    if (!statement && afterTilde) {
+        PParsedFileInfo info = parser->findFileInfo(scopeFileName);
+        if (info) {
+            QSet<PStatement> matches;
+            for (auto it = info->statements().constBegin(); it != info->statements().constEnd(); ++it) {
+                PStatement st = it.value().lock();
+                if (st && st->kind == StatementKind::Destructor
+                        && st->command == QLatin1Char('~') + tokenText)
+                    matches.insert(st);
+            }
+            if (matches.size() == 1)
+                statement = *matches.begin();
+        }
+    }
+    return statement;
+}
+
+static bool isKeywordOrExtensionToken(const QString &text)
+{
+    return lookupCppKeyword(hashIdentifierText(text), text) != CppKeyword::None;
+}
+
 static bool validNewIdentifier(Editor *editor, const QString &newWord)
 {
-    return editor && !isCppKeyword(newWord) && isValidCppIdentifier(newWord);
+    return editor && isValidCppIdentifier(newWord) && !isKeywordOrExtensionToken(newWord);
+}
+
+static bool nonRenameableKind(StatementKind kind)
+{
+    switch (kind) {
+    case StatementKind::Destructor:
+    case StatementKind::Operator:
+    case StatementKind::OverloadedOperator:
+    case StatementKind::LiteralOperator:
+    case StatementKind::Keyword:
+    case StatementKind::KeywordType:
+    case StatementKind::Preprocessor:
+    case StatementKind::Block:
+    case StatementKind::Unknown:
+    case StatementKind::UserCodeSnippet:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static bool identifierCursorPos(const QString &lineText, const CharPos &pos, CharPos &outPos)
+{
+    if (pos.ch < 0 || pos.ch > lineText.size())
+        return false;
+    CppTokenizer tokenizer;
+    tokenizer.tokenize({lineText});
+    const CppTokenizer::Token *atToken = nullptr;
+    const CppTokenizer::Token *beforeToken = nullptr;
+    const bool onIdChar = pos.ch < lineText.size()
+            && cppIdPartCodePointLen(lineText, pos.ch) > 0;
+    for (const CppTokenizer::Token &tok : tokenizer.tokens()) {
+        if (tok.kind == CppTokenizer::TokenKind::FileEnd
+                || tok.kind == CppTokenizer::TokenKind::FileBoundary)
+            continue;
+        const int start = tok.position.column;
+        const int end = start + (int)tok.text.size() - 1;
+        if (onIdChar && pos.ch >= start && pos.ch <= end) {
+            atToken = &tok;
+            break;
+        }
+        if (end < pos.ch)
+            beforeToken = &tok;
+    }
+    if (atToken) {
+        if (atToken->kind != CppTokenizer::TokenKind::Identifier || isKeywordOrExtensionToken(atToken->text))
+            return false;
+        outPos = pos;
+        return true;
+    }
+    if (!beforeToken || beforeToken->kind != CppTokenizer::TokenKind::Identifier
+            || isKeywordOrExtensionToken(beforeToken->text))
+        return false;
+    if (pos.ch != beforeToken->position.column + (int)beforeToken->text.size())
+        return false;
+    outPos = {beforeToken->position.column, pos.line};
+    return true;
 }
 
 static QString parentName(const PStatement &statement)
@@ -101,13 +269,18 @@ bool CppRefactor::findOccurrences(
         auto unfreeze = finally([&editor] {
             editor->parser()->unFreeze();
         });
+        CharPos expressionPos;
+        if (pos.line < 0 || pos.line >= editor->lineCount()
+                || !identifierCursorPos(editor->lineText(pos.line), pos, expressionPos))
+            return false;
         QStringList expression = CppExpressionExtractor::extract(
-                    editor, editor->syntaxer(), pos);
-        expression = completeCallExpression(editor, expression, pos);
+                    editor, editor->syntaxer(), expressionPos);
+        expression = completeCallExpression(editor, expression, expressionPos);
         if (expression.isEmpty())
             return false;
-        statement = editor->parser()->findStatementOf(
-                    editor->filename(), expression, pos.line);
+        statement = findStatementAtTokenScope(
+                    editor->parser(), editor->filename(), editor->filename(),
+                    editor->lineText(pos.line), expression, pos.line, expressionPos.ch);
         if (!statement)
             return false;
         scope = statement->scope == StatementScope::Local
@@ -401,13 +574,9 @@ static SymbolReferenceFile matchFileIdentifiers(
             ++next;
         if (next < lineText.size() && lineText.at(next) == QLatin1Char('('))
             expression = completeCallTokens(lineText, next, expression);
-        PStatement tokenStatement;
-        if (contextFile.isEmpty() || contextFile == scan.fileName) {
-            tokenStatement = parser->findStatementOf(scan.fileName, expression, id.line);
-        } else {
-            PStatement scope = parser->findScopeStatement(scan.fileName, id.line);
-            tokenStatement = parser->findStatementOf(contextFile, expression, scope);
-        }
+        const QString evalFile = contextFile.isEmpty() ? scan.fileName : contextFile;
+        PStatement tokenStatement = findStatementAtTokenScope(
+                    parser, evalFile, scan.fileName, lineText, expression, id.line, id.ch);
         if (!tokenStatement && expression.size() == 1
                 && (next == lineText.size() || lineText.at(next) != QLatin1Char('('))) {
             tokenStatement = parser->findStatement(expression.constFirst());
@@ -494,14 +663,20 @@ QVector<PStatement> CppRefactor::overloadsOf(
     auto unfreeze = finally([&editor] {
         editor->parser()->unFreeze();
     });
+    if (pos.line < 0 || pos.line >= editor->lineCount())
+        return {};
+    CharPos expressionPos;
+    if (!identifierCursorPos(editor->lineText(pos.line), pos, expressionPos))
+        return {};
     QStringList expression = CppExpressionExtractor::extract(
-                editor, editor->syntaxer(), pos);
-    expression = completeCallExpression(editor, expression, pos);
+                editor, editor->syntaxer(), expressionPos);
+    expression = completeCallExpression(editor, expression, expressionPos);
     if (expression.isEmpty())
         return {};
-    return overloadsOf(editor->parser(),
-                       editor->parser()->findStatementOf(
-                           editor->filename(), expression, pos.line));
+    PStatement statement = findStatementAtTokenScope(
+                editor->parser(), editor->filename(), editor->filename(),
+                editor->lineText(pos.line), expression, pos.line, expressionPos.ch);
+    return overloadsOf(editor->parser(), statement);
 }
 
 QVector<PStatement> CppRefactor::overloadsOf(
@@ -1023,20 +1198,22 @@ RenameResult CppRefactor::prepareRename(
         auto unfreeze = finally([&editor] {
             editor->parser()->unFreeze();
         });
-        CharPos expressionPos = pos;
-        if (cppIdStartCodePointLen(editor->lineText(pos.line), pos.ch) == 0)
-            expressionPos.ch--;
-        if (expressionPos.ch < 0)
+        CharPos expressionPos;
+        if (pos.line < 0 || pos.line >= editor->lineCount()
+                || !identifierCursorPos(editor->lineText(pos.line), pos, expressionPos))
             return RenameResult::InvalidInput;
         QStringList expression = CppExpressionExtractor::extract(
                     editor, editor->syntaxer(), expressionPos);
         expression = completeCallExpression(editor, expression, expressionPos);
         if (expression.isEmpty())
-            return RenameResult::InvalidInput;
-        oldStatement = editor->parser()->findStatementOf(
-                    editor->filename(), expression, pos.line);
+            return RenameResult::NotRenameable;
+        oldStatement = findStatementAtTokenScope(
+                    editor->parser(), editor->filename(), editor->filename(),
+                    editor->lineText(pos.line), expression, pos.line, expressionPos.ch);
         if (!oldStatement)
             return RenameResult::SymbolNotFound;
+        if (nonRenameableKind(oldStatement->kind))
+            return RenameResult::NotRenameable;
 
         targets = collectRenameTargets(
                     editor->parser(), oldStatement, selectedOverloads);
@@ -1230,7 +1407,7 @@ RenameResult CppRefactor::renameUndefinedLocalVariable(
         editor->parser()->unFreeze();
     });
     PStatement scope = editor->parser()->findScopeStatement(
-                editor->filename(), pos.line);
+                editor->filename(), pos.line, pos.ch);
     if (!scope || (scope->kind != StatementKind::Function
                    && scope->kind != StatementKind::Constructor
                    && scope->kind != StatementKind::Destructor
@@ -1251,10 +1428,10 @@ RenameResult CppRefactor::renameUndefinedLocalVariable(
         return RenameResult::InvalidInput;
     QString oldVarName = expression.front();
     if (editor->parser()->findStatementOf(
-                editor->filename(), expression, pos.line))
+                editor->filename(), expression, pos.line, expressionPos.ch))
         return RenameResult::SymbolNotFound;
     if (editor->parser()->findStatementOf(
-                editor->filename(), {newWord}, pos.line))
+                editor->filename(), {newWord}, pos.line, expressionPos.ch))
         return RenameResult::NameConflict;
 
     QSynedit::PSyntaxer syntaxer = SyntaxerManager::getSyntaxer(
@@ -1264,8 +1441,10 @@ RenameResult CppRefactor::renameUndefinedLocalVariable(
     for (int line = scopeDefinition.range.start.line;
          line < editor->lineCount(); ++line) {
         bool inScope = false;
+        const int startLineProbe = line == scopeDefinition.range.start.line
+                ? qMax(0, editor->lineText(line).indexOf('{') + 1) : 0;
         PStatement currentScope = editor->parser()->findScopeStatement(
-                    editor->filename(), line);
+                    editor->filename(), line, startLineProbe);
         while (currentScope) {
             if (currentScope == scope) {
                 inScope = true;
@@ -1286,7 +1465,7 @@ RenameResult CppRefactor::renameUndefinedLocalVariable(
                             editor, editor->syntaxer(), tokenPos);
                 if (tokenExpression.size() == 1
                         && !editor->parser()->findStatementOf(
-                            editor->filename(), tokenExpression, line))
+                            editor->filename(), tokenExpression, line, tokenPos.ch))
                     token = newWord;
             }
             newLine += token;

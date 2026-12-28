@@ -944,7 +944,7 @@ void CodeCompletionPopup::getCompletionListForLabels(const QString &fileName, in
         auto action = finally([this]{
             mParser->unFreeze();
         });
-        PStatement scopeStatement = mParser->findScopeStatement(fileName,line);
+        PStatement scopeStatement = mParser->findFunctionAt(fileName, line);
         if (scopeStatement && (scopeStatement->kind == StatementKind::Function
                 || isConstructorOrDestructorKind(scopeStatement->kind)
                 || scopeStatement->kind == StatementKind::Lambda)

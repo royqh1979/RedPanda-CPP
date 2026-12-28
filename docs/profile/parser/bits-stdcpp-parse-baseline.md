@@ -284,3 +284,17 @@ Statement 比第 2 节净增 15 项已逐项核对：`numeric_limits<unsigned __
 完整 Parse 中位数差 **0.5 ms（约 0.1%）**，处于波动范围内；两侧 Statement 数均为 **61,277**（CTAD 不为标准库产生额外 Statement）。为消除普通非模板初始化变量的无效 `findStatement` 查找，CTAD 入口先用首 token 为 `{`/`(` 做零分配预筛；预筛前初版 Build statements 曾达约 140 ms 中位数，预筛后回落到约 135 ms。
 
 测试覆盖 `test_cpp17_ctad`（自定义类模板隐式/显式 guide、`{}`/`()` 初始化、成员类型求值、guide 修改后文件失效重解析替换、未绑定模板形参拒绝回退）与 `test_standard_library_ctad`（真实 libstdc++ `std::pair` 推出 `<int,double>`，tuple/vector/array 的参数包/initializer_list/包大小常量形式回退裸类名且不泄漏未绑定形参）。
+
+## 16. 2026-12-29 作用域列级查询与重命名修复验收
+
+工具链：GCC 15.3.0（`E:/workspaces/contributes/mingw/mingw64-15.3`）+ libstdc++、C++17、Qt 5.15 Release，入口 `test_standard_library_parse_baseline`（Tokenize 已并入 Preprocess 故为 0），设置 `LC_ALL=C` 前台无并发单独运行 5 次取中位数。
+
+| 指标 | 5 次原始值 | 中位数 | 参考前次（第 15 节） |
+| --- | --- | ---: | ---: |
+| Preprocess (ms) | 195, 198, 201, 195, 200 | 198 | 216.50 |
+| Tokenize (ms) | 0, 0, 0, 0, 0 | 0 | 0 |
+| Parse declarations (ms) | 89.21, 91.24, 90.56, 96.87, 92.34 | 91.24 | 97.43 |
+| Build statements (ms) | 128.63, 130.65, 131.23, 140.32, 131.21 | 131.21 | 135.50 |
+| 完整 Parse completeParseMs (ms) | 428, 436, 440, 448, 440 | 440（区间 428–448） | 464.00（区间 456–477） |
+
+完整 Parse 与最近基线（第 15 节 464 ms、statement-hierarchy 记录 432–439 ms）相比处于既有波动区间，无回退。`STDLIB_TEST_STATEMENTS` 为 **62,441**（较 61,231/61,277 增加约 1.2k），来源是 `else {` 现在建立独立 `DeclarationKind::Block` 与作用域（此前 `else` 块未单独成 Block）以及独立 `{}` 块不再被前一条变量声明吞并而正常登记 Block，属于补齐原本缺失的作用域节点而非新增符号；测试内断言全部通过。

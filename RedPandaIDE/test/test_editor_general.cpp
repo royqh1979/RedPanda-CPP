@@ -104,7 +104,7 @@ void TestEditorGeneral::test_hard_define_statement_visibility_and_hint()
         return true;
     }, [](const QString &) { return 1; });
     CppParser::parseFileBlocking(parser, "main.cpp", "");
-    PStatement statement = parser->findStatementOf("main.cpp", QStringList{"__cplusplus"}, 0);
+    PStatement statement = parser->findStatementOf("main.cpp", QStringList{"__cplusplus"}, 0, 0);
     QVERIFY(statement);
     QCOMPARE(statement->kind, StatementKind::Preprocessor);
 
@@ -983,7 +983,7 @@ void TestEditorGeneral::test_parser_hint_standard_library_nested_return_type()
     QVERIFY2(hint.contains("__remove_return_type"), qPrintable(hint));
     QVERIFY2(hint.contains("stl_list.h("), qPrintable(hint));
 
-    PStatement statement = parser->findStatementOf(listTcc, expression, line);
+    PStatement statement = parser->findStatementOf(listTcc, expression, line, 0);
     QVERIFY(statement);
     StatementOccurrence declaration = statementDeclarationForNavigation(statement, listTcc);
     QVERIFY(declaration.range.start.isValid());
@@ -1033,7 +1033,7 @@ void TestEditorGeneral::test_completion_confirm_abort_from_standard_library()
         return mEditor->onCompletionKeyPressed(event);
     });
     popup.setParser(parser);
-    popup.setCurrentScope(parser->findScopeStatement(filename, 3));
+    popup.setCurrentScope(parser->findScopeStatement(filename, 3, 0));
     popup.prepareSearch("", {"std"}, "::", {}, filename, 3,
                         CodeCompletionType::Normal, {});
     popup.search("", false, mEditorSettings->colorScheme());
@@ -1124,7 +1124,7 @@ void TestEditorGeneral::test_completion_using_string_member()
     QString bitsStdcpp;
     QVERIFY(configureStandardLibraryParser(parser, bitsStdcpp));
     CppParser::parseFileBlocking(parser, filename, "");
-    PStatement variable = parser->findStatementOf(filename, "sss", 6);
+    PStatement variable = parser->findStatementOf(filename, "sss", 6, 0);
     PStatement imported = parser->findStatement("string");
     PStatement stringAlias = parser->findStatement("std::string");
     QVERIFY(variable && imported && stringAlias);
@@ -1133,7 +1133,7 @@ void TestEditorGeneral::test_completion_using_string_member()
              stringAlias);
     QStringList ownerExpression{"sss", "."};
     EvalResult owner = parser->evalExpression(
-                filename, ownerExpression, parser->findScopeStatement(filename, 6));
+                filename, ownerExpression, parser->findScopeStatement(filename, 6, 0));
     QVERIFY(owner.isValid());
     QCOMPARE(owner.type.declaration.lock(), parser->findStatement("std::basic_string"));
     mEditor->setFilename(filename);
@@ -1145,7 +1145,7 @@ void TestEditorGeneral::test_completion_using_string_member()
     CodeCompletionPopup popup(mColorManager.get(), nullptr);
     popup.setShowEditorCaretFunc([] {});
     popup.setParser(parser);
-    popup.setCurrentScope(parser->findScopeStatement(filename, 6));
+    popup.setCurrentScope(parser->findScopeStatement(filename, 6, 0));
     popup.prepareSearch("", {"sss"}, ".", {}, filename, 6,
                         CodeCompletionType::Normal, {});
     popup.search("", false, mEditorSettings->colorScheme());
@@ -1207,7 +1207,7 @@ void TestEditorGeneral::test_completion_confirm_const_noarg_function()
         return mEditor->onCompletionKeyPressed(event);
     });
     popup.setParser(parser);
-    popup.setCurrentScope(parser->findScopeStatement(filename, 5));
+    popup.setCurrentScope(parser->findScopeStatement(filename, 5, 0));
     popup.prepareSearch("", {"que"}, ".", {}, filename, 5,
                         CodeCompletionType::Normal, {});
     popup.search("ba", false, mEditorSettings->colorScheme());

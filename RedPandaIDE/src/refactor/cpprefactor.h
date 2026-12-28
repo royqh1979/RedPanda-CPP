@@ -78,6 +78,7 @@ enum class RenameResult {
     ContentChanged,
     FileAccess,
     EncodingError,
+    NotRenameable,
 };
 
 class CppRefactor : public QObject

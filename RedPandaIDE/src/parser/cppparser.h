@@ -59,11 +59,11 @@ public:
     void addProjectFile(const QString &fileName);
     void addIncludePath(const QString& value);
     void removeProjectFile(const QString& value);
-    QList<PStatement> getListOfFunctions(const QString& fileName, const QString& phrase, int line) const;
+    QList<PStatement> getListOfFunctions(const QString& fileName, const QString& phrase, int line, int ch) const;
     QList<RankedFunctionCandidate> matchFunctionOverloads(
             const QList<PStatement> &candidates, const QVector<TypeInfo> &arguments,
             int minimumArgumentCount, const PTemplateBindingFrame &outerBindings = {}) const;
-    PStatement findScopeStatement(const QString& filename, int line) const;
+    PStatement findScopeStatement(const QString& filename, int line, int ch) const;
     PParsedFileInfo findFileInfo(const QString &filename) const;
     PStatement findFunctionAt(const QString& fileName, int line) const;
     PStatementList findNamespace(const QString& name, bool includeInline = false) const;
@@ -71,12 +71,12 @@ public:
     QList<PStatement> membersOfStatement(const PStatement &scopeStatement) const;
     QList<PStatement> resolveMembersOfClass(const PStatement &classStatement,
                                             const PStatement &accessScope) const;
-    PStatement findStatementOf(const QString& fileName, const QString& phrase, int line) const;
+    PStatement findStatementOf(const QString& fileName, const QString& phrase, int line, int ch) const;
     PStatement findStatementOf(const QString& fileName, const QString& phrase,
                                const PStatement& currentScope, PStatement& parentScopeType) const;
     PStatement findStatementOf(const QString& fileName, const QStringList& expression,
                                const PStatement& currentScope) const;
-    PStatement findStatementOf(const QString& fileName, const QStringList& expression, int line) const;
+    PStatement findStatementOf(const QString& fileName, const QStringList& expression, int line, int ch) const;
     PStatement findAliasedStatement(const PStatement& statement) const;
     QStringList getFunctionParameterNames(const PStatement& statement) const;
     QList<PStatement> listTypeStatements(const QString& fileName, int line) const;
@@ -192,12 +192,12 @@ private:
     QSet<QString> outsideBoundaryFiles(const QString &fileName) const;
     void internalInvalidateFiles(const QSet<QString>& files);
 
-    PStatement doFindStatementOf(const QString& fileName, const QString& phrase, int line) const;
+    PStatement doFindStatementOf(const QString& fileName, const QString& phrase, int line, int ch) const;
     PStatement doFindStatementOf(const QString& fileName, const QString& phrase,
                                  const PStatement& currentScope, PStatement& parentScopeType) const;
     PStatement doFindStatementOf(const QString& fileName, const QStringList& expression,
                                  const PStatement& currentScope) const;
-    PStatement doFindStatementOf(const QString& fileName, const QStringList& expression, int line) const;
+    PStatement doFindStatementOf(const QString& fileName, const QStringList& expression, int line, int ch) const;
     EvalResult doEvalExpression(const QString& fileName, QStringList& expression,
                                 const PStatement& currentScope,
                                 ExpressionEvalTrace *trace = nullptr,
