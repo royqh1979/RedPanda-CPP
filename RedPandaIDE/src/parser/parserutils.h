@@ -330,11 +330,21 @@ struct NamespaceStatement : ScopeStatement {
     static constexpr uint32_t FamilyMask = ScopeStatement::FamilyMask | FamilyBit;
 };
 
+struct DeductionGuideInfo {
+    QVector<TemplateParameterInfo> templateParameters;
+    QVector<ParameterInfo> parameters;
+    QString trailingReturnType;
+    QString fileName;
+    QString boundaryAncestor;
+    SourcePosition position;
+};
+
 struct ClassStatement : ScopeStatement {
     static constexpr uint32_t FamilyBit = CM_Class;
     static constexpr uint32_t FamilyMask = ScopeStatement::FamilyMask | FamilyBit;
 
     QStringList baseClasses;
+    QVector<DeductionGuideInfo> deductionGuides;
     ClassKey classKey = ClassKey::Class;
 };
 

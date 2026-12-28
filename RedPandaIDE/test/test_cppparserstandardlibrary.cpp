@@ -621,6 +621,60 @@ void TestCppParserStandardLibrary::test_standard_library_front_append()
     QCOMPARE(appendReference->parentScope.lock(), append->parentScope.lock());
 }
 
+void TestCppParserStandardLibrary::test_standard_library_ctad()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QString main = tmp.filePath("main.cpp");
+    QVERIFY(writeLines(main, {
+        "#include <vector>",
+        "#include <utility>",
+        "#include <tuple>",
+        "#include <array>",
+        "int main() {",
+        "    std::pair p1{1, 2.5};",
+        "    std::pair p2(1, 2.5);",
+        "    std::tuple t{1, 2.5, 'a'};",
+        "    std::vector v1{1};",
+        "    std::vector v2(5);",
+        "    std::vector v3(1, 2);",
+        "    std::array a{1, 2, 3};",
+        "    return 0;",
+        "}"
+    }));
+    QString bitsStdcpp;
+    QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
+    CppParser::parseFileBlocking(mParser, main, "");
+
+    for (int line = 5; line <= 6; ++line) {
+        const QString name = line == 5 ? QStringLiteral("p1") : QStringLiteral("p2");
+        PStatement s = mParser->findStatementOf(main, name, line);
+        QVERIFY(s);
+        const TypeInfo &ti = static_cast<const Statement *>(s.get())->typeInfo;
+        QCOMPARE(ti.qualifiedName, QStringLiteral("std::pair"));
+        QCOMPARE(ti.templateArguments.count(), 2);
+        QVERIFY(ti.templateArguments[0].type && ti.templateArguments[1].type);
+        QCOMPARE(ti.templateArguments[0].type->qualifiedName, QStringLiteral("int"));
+        QCOMPARE(ti.templateArguments[1].type->qualifiedName, QStringLiteral("double"));
+    }
+
+    // Unsupported forms (parameter-pack tuple ctor, vector initializer_list/count overloads,
+    // array pack-size constant) fall back to bare class name without leaking unbound params.
+    const QStringList fallbackNames = {QStringLiteral("t"), QStringLiteral("v1"),
+                                       QStringLiteral("v2"), QStringLiteral("v3"),
+                                       QStringLiteral("a")};
+    const QStringList fallbackBases = {QStringLiteral("std::tuple"), QStringLiteral("std::vector"),
+                                       QStringLiteral("std::vector"), QStringLiteral("std::vector"),
+                                       QStringLiteral("std::array")};
+    for (int i = 0; i < fallbackNames.size(); ++i) {
+        PStatement s = mParser->findStatementOf(main, fallbackNames[i], 7 + i);
+        QVERIFY(s);
+        const TypeInfo &ti = static_cast<const Statement *>(s.get())->typeInfo;
+        QCOMPARE(ti.qualifiedName, fallbackBases[i]);
+        QVERIFY(ti.templateArguments.isEmpty());
+    }
+}
+
 void TestCppParserStandardLibrary::test_standard_library_vector_subscript()
 {
     QTemporaryDir tmp;

@@ -482,11 +482,16 @@ bool CppDeclarationParser::parseInitDeclaratorList(DeclarationInfo &result)
                                          || result.specifiers.properties.testFlag(DeclSpecifierProperty::Static))
                         && (result.specifiers.properties.testFlag(DeclSpecifierProperty::Constexpr)
                             || result.specifiers.type.qualifiers.testFlag(TypeQualifier::Const));
+                int initializerStartIndex = mCursor.index();
                 if (result.specifiers.type.qualifiedName == QLatin1String("auto") || constantVariable) {
                     result.declarators.last().initializerText = readUntilDelimiter(
                                 {",", ";"}, &result.declarators.last());
+                    result.declarators.last().initializerTokens = {
+                        initializerStartIndex, mCursor.index()};
                 } else {
                     skipExpression({",", ";"}, &result.declarators.last());
+                    result.declarators.last().initializerTokens = {
+                        initializerStartIndex, mCursor.index()};
                 }
             }
         }
@@ -495,11 +500,22 @@ bool CppDeclarationParser::parseInitDeclaratorList(DeclarationInfo &result)
                     && declarator.derivations.first().kind == TypeDerivationKind::Function;
             if (!function) {
                 result.declarators.last().initializerPosition = mCursor.current().position;
+                int initializerStartIndex = mCursor.index();
                 skipBalancedToken();
+                result.declarators.last().initializerTokens = {
+                    initializerStartIndex, mCursor.index()};
             }
         }
-        if (!mCursor.atEnd() && tokenTextEquals(mCursor.currentText(), QLatin1String("(")))
-            skipBalancedToken();
+        if (!mCursor.atEnd() && tokenTextEquals(mCursor.currentText(), QLatin1String("("))) {
+            bool function = !declarator.derivations.isEmpty()
+                    && declarator.derivations.first().kind == TypeDerivationKind::Function;
+            if (!function) {
+                int initializerStartIndex = mCursor.index();
+                skipBalancedToken();
+                result.declarators.last().initializerTokens = {
+                    initializerStartIndex, mCursor.index()};
+            }
+        }
         if (mCursor.consume(":")) {
             bool function = !declarator.derivations.isEmpty()
                     && declarator.derivations.first().kind == TypeDerivationKind::Function;

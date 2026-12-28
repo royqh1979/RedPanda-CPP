@@ -3087,3 +3087,99 @@ void TestCppParser::test_cpp17_structured_binding_types()
     QVERIFY(cryEval.isValid());
     QCOMPARE(cryEval.type.qualifiedName, QStringLiteral("double"));
 }
+
+void TestCppParser::test_cpp17_ctad()
+{
+    const QString fileName = QStringLiteral("cpp17_ctad.cpp");
+    QStringList content{
+        "namespace std {",                                                             // 0
+        "template<typename T> struct vector { using value_type = T; vector(T); vector(T, T); };", // 1
+        "template<typename T1, typename T2> struct pair { pair(T1, T2); };",           // 2
+        "}",                                                                           // 3
+        "template<typename T> struct Box { T v; Box(T); };",                           // 4
+        "Box<int> makeIntBox();",                                                      // 5
+        "template<typename A, typename B> struct Duo { Duo(A, B); };",                 // 6
+        "template<typename T, typename U> struct PairEx { PairEx(T, U); };",           // 7
+        "template<typename T> PairEx(T) -> PairEx<T, int>;",                           // 8
+        "void testCtad() {",                                                           // 9
+        "  Box b1{42};",                                                               // 10
+        "  Box b2(7);",                                                                // 11
+        "  Box b3 = Box<int>(9);",                                                     // 12
+        "  std::vector v{1};",                                                         // 13
+        "  std::pair p{1, 2.5};",                                                      // 14
+        "  Duo d{1, 2.5};",                                                            // 15
+        "  PairEx ex1{7};",                                                            // 16
+        "  PairEx ex2{1, 2.5};",                                                       // 17
+        "}",                                                                           // 18
+        "template<typename T, typename U> struct NoBind { NoBind(T); };",              // 19
+        "void testCtadNoBind() {",                                                     // 20
+        "  NoBind nb{1};",                                                             // 21
+        "}"                                                                            // 22
+    };
+    PCppParser parser = std::make_shared<CppParser>();
+    parser->setOnGetFileStream([&content](const QString &, QStringList &buffer, int &) {
+        buffer = content;
+        return true;
+    }, [](const QString &) { return 1; });
+    parser->addProjectFile(fileName);
+    CppParser::parseFileBlocking(parser, fileName, "");
+
+    auto typeOfAt = [&](const QString &name, int line, TypeInfo &out) {
+        PStatement s = parser->findStatementOf(fileName, name, line);
+        QVERIFY2(s != nullptr, qPrintable(QStringLiteral("missing CTAD variable ") + name));
+        QCOMPARE(s->kind, StatementKind::Variable);
+        out = static_cast<const Statement *>(s.get())->typeInfo;
+    };
+    auto checkCtad = [&](int line, const QString &name, const QString &expectedBase,
+                         const QStringList &expectedArgs) {
+        TypeInfo info;
+        typeOfAt(name, line, info);
+        QCOMPARE(info.qualifiedName, expectedBase);
+        QCOMPARE(info.templateArguments.count(), expectedArgs.size());
+        for (int i = 0; i < expectedArgs.size(); ++i) {
+            const TemplateArgument &arg = info.templateArguments[i];
+            QVERIFY2(arg.kind == TemplateArgumentKind::Type && arg.type,
+                     qPrintable(name + QStringLiteral(" arg not type")));
+            QCOMPARE(arg.type->qualifiedName, expectedArgs[i]);
+        }
+    };
+
+    checkCtad(10, QStringLiteral("b1"), QStringLiteral("Box"), QStringList{QStringLiteral("int")});
+    checkCtad(11, QStringLiteral("b2"), QStringLiteral("Box"), QStringList{QStringLiteral("int")});
+    TypeInfo b3Info;
+    typeOfAt(QStringLiteral("b3"), 12, b3Info);
+    QCOMPARE(b3Info.qualifiedName, QStringLiteral("Box"));
+    checkCtad(13, QStringLiteral("v"), QStringLiteral("std::vector"), QStringList{QStringLiteral("int")});
+    checkCtad(14, QStringLiteral("p"), QStringLiteral("std::pair"),
+              QStringList({QStringLiteral("int"), QStringLiteral("double")}));
+    checkCtad(15, QStringLiteral("d"), QStringLiteral("Duo"),
+              QStringList({QStringLiteral("int"), QStringLiteral("double")}));
+    // explicit guide with one parameter matches 1-arg init; ctor guide matches 2-arg init
+    checkCtad(16, QStringLiteral("ex1"), QStringLiteral("PairEx"),
+              QStringList({QStringLiteral("int"), QStringLiteral("int")}));
+    checkCtad(17, QStringLiteral("ex2"), QStringLiteral("PairEx"),
+              QStringList({QStringLiteral("int"), QStringLiteral("double")}));
+
+    // downstream member type of deduced CTAD variable resolves
+    CppTokenizer tk;
+    tk.tokenize({"b1.v"});
+    EvalResult memberEval = parser->evalExpression(
+                fileName, tk.tokens(), parser->findScopeStatement(fileName, 10));
+    QVERIFY(memberEval.isValid());
+    QCOMPARE(memberEval.type.qualifiedName, QStringLiteral("int"));
+
+    // reparsing with a modified guide replaces old guide instead of duplicating
+    content[8] = QStringLiteral("template<typename T> PairEx(T) -> PairEx<T, short>;");
+    parser->invalidateSingleFileForTest(fileName);
+    CppParser::parseFileBlocking(parser, fileName, "");
+    checkCtad(16, QStringLiteral("ex1"), QStringLiteral("PairEx"),
+              QStringList({QStringLiteral("int"), QStringLiteral("short")}));
+    checkCtad(17, QStringLiteral("ex2"), QStringLiteral("PairEx"),
+              QStringList({QStringLiteral("int"), QStringLiteral("double")}));
+
+    // U is never bound by the sole 1-arg ctor guide: must keep bare class name with no unbound args
+    TypeInfo nbInfo;
+    typeOfAt(QStringLiteral("nb"), 21, nbInfo);
+    QCOMPARE(nbInfo.qualifiedName, QStringLiteral("NoBind"));
+    QVERIFY(nbInfo.templateArguments.isEmpty());
+}

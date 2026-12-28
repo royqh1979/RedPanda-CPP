@@ -92,6 +92,7 @@ private slots:
     void test_function_pointer_call_display();
     void test_cpp17_switch_init_and_structured_binding_scope();
     void test_cpp17_structured_binding_types();
+    void test_cpp17_ctad();
 };
 
 

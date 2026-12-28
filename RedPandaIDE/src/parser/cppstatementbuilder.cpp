@@ -738,8 +738,10 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::build(
 
     for (int i = 0; i < declaration.declarators.count(); ++i) {
         const DeclaratorInfo &declarator = declaration.declarators[i];
-        if (isDeductionGuide(declaration, declarator))
+        if (isDeductionGuide(declaration, declarator)) {
+            collectDeductionGuide(declaration, declarator, context);
             continue;
+        }
         if (i >= firstVariable && firstVariable > 0 && mOptions.isCPlusPlus()
                 && (declaration.kind == DeclarationKind::Class
                     || declaration.kind == DeclarationKind::Enum)
@@ -1092,6 +1094,37 @@ PStatement CppStatementBuilder::createStatement(const DeclarationInfo &declarati
                                                            context.parentScope);
         if (!bindingType.qualifiedName.isEmpty())
             normalStatement->typeInfo = bindingType;
+    }
+
+    bool braceOrParenInit = false;
+    if (declarator.initializerTokens.isValid()
+            && declarator.initializerTokens.start < declarator.initializerTokens.end) {
+        const int startIndex = declarator.initializerTokens.start;
+        if (mSessionTokens && startIndex < mSessionTokens->size()) {
+            const QStringView firstText = mSessionTokens->at(startIndex).text;
+            braceOrParenInit = firstText == QLatin1String("{") || firstText == QLatin1String("(");
+        } else if (!mSessionTokens && mTokenizer
+                   && startIndex < mTokenizer->tokenCount()) {
+            const QString &firstText = mTokenizer->tokens().at(startIndex).text;
+            braceOrParenInit = firstText == QLatin1String("{") || firstText == QLatin1String("(");
+        }
+    }
+    if (!declaration.structuredBinding && braceOrParenInit
+            && (kind == StatementKind::Variable || kind == StatementKind::GlobalVariable
+                || kind == StatementKind::LocalVariable)
+            && declarator.derivations.isEmpty()
+            && declaration.specifiers.type.templateArguments.isEmpty()
+            && !declaration.specifiers.type.qualifiedName.isEmpty()
+            && declaration.specifiers.type.qualifiedName != QLatin1String("auto")) {
+        PStatement cls = mTypeResolver.findStatement(
+                    declaration.specifiers.type.qualifiedName, context.parentScope);
+        if (cls && cls->kind == StatementKind::Class
+                && !static_cast<const Statement *>(cls.get())->templateParameters.isEmpty()) {
+            TypeInfo deduced = deduceClassTemplateType(
+                        cls, declarator.initializerTokens, context.parentScope);
+            if (!deduced.qualifiedName.isEmpty())
+                normalStatement->typeInfo = deduced;
+        }
     }
 
     bool variable = kind == StatementKind::Variable || kind == StatementKind::GlobalVariable
@@ -1580,6 +1613,201 @@ TypeInfo CppStatementBuilder::deduceStructuredBindingType(
     for (int i = declarator.derivations.count() - 1; i >= 0; --i)
         elementType.derivations.prepend(declarator.derivations[i]);
     return elementType;
+}
+
+void CppStatementBuilder::collectDeductionGuide(
+        const DeclarationInfo &declaration, const DeclaratorInfo &declarator,
+        const StatementBuildContext &context)
+{
+    if (!isFunction(declarator) || declarator.derivations.first().trailingReturnType.isEmpty())
+        return;
+    const QString guideClassName = declarator.qualifier.isEmpty()
+            ? declarator.name : declarator.qualifier + "::" + declarator.name;
+    PStatement cls = mTypeResolver.findStatement(guideClassName, context.parentScope);
+    if (!cls || cls->kind != StatementKind::Class)
+        return;
+    auto *clsStmt = static_cast<ClassStatement *>(cls.get());
+    const SourcePosition pos = declaration.range.start.isValid()
+            ? declaration.range.start : declarator.position;
+    for (int i = clsStmt->deductionGuides.size() - 1; i >= 0; --i) {
+        const DeductionGuideInfo &old = clsStmt->deductionGuides.at(i);
+        if (old.fileName == context.fileName && old.position == pos)
+            clsStmt->deductionGuides.remove(i);
+    }
+    DeductionGuideInfo info;
+    info.templateParameters = declaration.templateParameters;
+    info.parameters = declarator.derivations.first().parameters;
+    info.trailingReturnType = declarator.derivations.first().trailingReturnType;
+    info.fileName = context.fileName;
+    info.boundaryAncestor = context.boundaryAncestor;
+    info.position = pos;
+    clsStmt->deductionGuides.append(std::move(info));
+}
+
+TypeInfo CppStatementBuilder::deduceClassTemplateType(
+        const PStatement &classStatement, const TokenRange &initializerTokens,
+        const PStatement &contextScope) const
+{
+    const auto *classStmt = static_cast<const Statement *>(classStatement.get());
+    CppTypeResolver::EvaluationContext evaluation;
+    QVector<TypeInfo> arguments = evaluateInitializerArgumentTypes(
+                initializerTokens, contextScope, evaluation);
+    if (arguments.isEmpty())
+        return {};
+
+    QList<PStatement> guideCandidates;
+    PStatement namespaceScope = classStatement->parentScope.lock();
+    const QString classBaseName = withoutTemplateArguments(classStatement->fullName);
+    TypeInfo implicitReturn;
+    implicitReturn.qualifiedName = classBaseName;
+    implicitReturn.qualifiedNameText = classBaseName;
+    implicitReturn.declaration = classStatement;
+    for (const TemplateParameterInfo &tp : classStmt->templateParameters) {
+        if (tp.kind == TemplateParameterKind::Type) {
+            TypeInfo paramType;
+            paramType.qualifiedName = tp.name;
+            paramType.qualifiedNameText = tp.name;
+            implicitReturn.templateArguments.append(TemplateArgument::fromType(paramType));
+        } else {
+            implicitReturn.templateArguments.append(TemplateArgument::fromConstant(tp.name));
+        }
+    }
+
+    const StatementMap &children = mModel.childrenStatements(classStatement);
+    for (auto it = children.constBegin(); it != children.constEnd(); ++it) {
+        const PStatement &child = it.value();
+        if (!child || child->kind != StatementKind::Constructor || !isFunctionStatement(child))
+            continue;
+        const auto *ctorFn = static_cast<const FunctionStatement *>(child.get());
+        const auto *ctorBase = static_cast<const Statement *>(child.get());
+        const int ctorOwnCount = qBound(0, ctorBase->functionTemplateParameterCount,
+                                        int(ctorBase->templateParameters.count()));
+        PStatement guide = StatementFactory::create(StatementKind::Function, namespaceScope,
+                                                    classStatement->command,
+                                                    classStatement->fullName);
+        auto *guideFn = static_cast<FunctionStatement *>(guide.get());
+        auto *guideBase = static_cast<Statement *>(guide.get());
+        guideBase->templateParameters = classStmt->templateParameters;
+        if (ctorOwnCount > 0) {
+            guideBase->templateParameters += ctorBase->templateParameters.mid(
+                        ctorBase->templateParameters.count() - ctorOwnCount);
+        }
+        guideBase->functionTemplateParameterCount = ctorOwnCount;
+        guideBase->inheritedDefaultArgumentTexts = classStmt->inheritedDefaultArgumentTexts;
+        guideBase->normalizedArgs = ctorBase->normalizedArgs;
+        guideBase->typeInfo = implicitReturn;
+        guideFn->parameters = ctorFn->parameters;
+        guideCandidates.append(guide);
+    }
+
+    const auto *cls = static_cast<const ClassStatement *>(classStatement.get());
+    for (const DeductionGuideInfo &g : cls->deductionGuides) {
+        PStatement guide = StatementFactory::create(StatementKind::Function, namespaceScope,
+                                                    classStatement->command,
+                                                    classStatement->fullName);
+        auto *guideFn = static_cast<FunctionStatement *>(guide.get());
+        auto *guideBase = static_cast<Statement *>(guide.get());
+        guideBase->templateParameters = g.templateParameters;
+        guideBase->functionTemplateParameterCount = int(g.templateParameters.count());
+        guideFn->parameters = g.parameters;
+        guideFn->trailingReturnType = g.trailingReturnType;
+        guideCandidates.append(guide);
+    }
+
+    return mTypeOperations.deducedClassTemplateType(guideCandidates, arguments,
+                                                    &evaluation);
+}
+
+QVector<TypeInfo> CppStatementBuilder::evaluateInitializerArgumentTypes(
+        const TokenRange &tokens, const PStatement &contextScope,
+        CppTypeResolver::EvaluationContext &evaluation) const
+{
+    QVector<TypeInfo> result;
+    CppTokenizer::TokenList slice;
+    const int begin = tokens.start;
+    const int end = mSessionTokens ? qMin(tokens.end, mSessionTokens->size())
+                                   : qMin(tokens.end, mTokenizer ? mTokenizer->tokenCount() : 0);
+    if (begin < 0 || end <= begin)
+        return result;
+    slice.reserve(end - begin);
+    if (mSessionTokens) {
+        for (int i = begin; i < end; ++i) {
+            const PreprocessedToken &u = mSessionTokens->at(i);
+            CppTokenizer::Token t;
+            t.kind = u.kind;
+            t.text = u.text.toString();
+            t.position = u.position;
+            t.fileName = u.fileName;
+            t.matchingBracketIndex = (u.matchingBracketIndex >= begin && u.matchingBracketIndex < end)
+                    ? (u.matchingBracketIndex - begin) : -1;
+            slice.append(std::move(t));
+        }
+    } else if (mTokenizer) {
+        const CppTokenizer::TokenList &all = mTokenizer->tokens();
+        for (int i = begin; i < end; ++i) {
+            CppTokenizer::Token t = all.at(i);
+            t.matchingBracketIndex = (t.matchingBracketIndex >= begin && t.matchingBracketIndex < end)
+                    ? (t.matchingBracketIndex - begin) : -1;
+            slice.append(std::move(t));
+        }
+    }
+    if (slice.isEmpty())
+        return result;
+
+    int innerStart = 0;
+    int innerEnd = slice.size();
+    if ((slice.first().text == QLatin1String("{") || slice.first().text == QLatin1String("("))
+            && slice.first().matchingBracketIndex == slice.size() - 1) {
+        innerStart = 1;
+        innerEnd = slice.size() - 1;
+    }
+    if (innerStart >= innerEnd)
+        return result;
+
+    bool ok = true;
+    int argStart = innerStart;
+    int angleDepth = 0;
+    for (int i = innerStart; i < innerEnd && ok; ++i) {
+        const QString &txt = slice[i].text;
+        if (txt == QLatin1String("(") || txt == QLatin1String("[") || txt == QLatin1String("{")) {
+            const int close = slice[i].matchingBracketIndex;
+            if (close >= i && close < innerEnd) {
+                i = close;
+                continue;
+            }
+        }
+        if (txt == QLatin1String("<")) {
+            ++angleDepth;
+        } else if (txt == QLatin1String(">")) {
+            angleDepth = qMax(0, angleDepth - 1);
+        } else if (txt == QLatin1String(",") && angleDepth == 0) {
+            if (argStart >= i) {
+                ok = false;
+                break;
+            }
+            EvalResult r = mExpressionEvaluator.evaluate(slice, {argStart, i},
+                                                         contextScope, &evaluation);
+            if (!r.isValid()) {
+                ok = false;
+                break;
+            }
+            result.append(r.type);
+            argStart = i + 1;
+        }
+    }
+    if (ok && argStart < innerEnd) {
+        EvalResult r = mExpressionEvaluator.evaluate(slice, {argStart, innerEnd},
+                                                     contextScope, &evaluation);
+        if (r.isValid())
+            result.append(r.type);
+        else
+            ok = false;
+    } else if (ok && argStart == innerEnd) {
+        ok = false;
+    }
+    if (!ok)
+        result.clear();
+    return result;
 }
 
 TypeInfo CppStatementBuilder::deduceAutoType(TypeInfo initializerType,

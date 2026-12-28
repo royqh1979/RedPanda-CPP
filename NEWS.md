@@ -1,5 +1,6 @@
 Red Panda C++ Version 4.0
 
+  - enhancement: Support basic C++17 CTAD for class templates using implicit constructor guides and explicit deduction guides (without creating guide statements), storing explicit guides on ClassStatement and falling back to the bare class name when deduction is not fully concrete.
   - enhancement: Support C++17 structured bindings with auto&, const auto&, auto&& and range-for declarations, create binding variables in their enclosing scopes (including switch init-statements), and deduce binding types for arrays, aggregate members and std::tuple/std::pair/std::array.
   - enhancement: Speed up code completion filtering and sorting (~69% faster in microbenchmarks) by storing match ranges and scores in popup-local value buffers instead of allocating per-match objects on shared AST statements.
   - fix: Use persistent symbol usage statistics for completion usage sorting and increment them on selection without overwriting stored counts after reparse or restart.

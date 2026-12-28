@@ -18,6 +18,52 @@
 #include <optional>
 #include <memory>
 
+namespace {
+
+bool containsUnboundIdentifier(const QString &expression, const QSet<QString> &unboundNames)
+{
+    for (const QString &name : unboundNames) {
+        if (name.isEmpty())
+            continue;
+        int pos = 0;
+        while ((pos = expression.indexOf(name, pos)) >= 0) {
+            auto isIdChar = [](QChar ch) { return ch.isLetterOrNumber() || ch == QLatin1Char('_'); };
+            const bool leftOk = pos == 0 || !isIdChar(expression.at(pos - 1));
+            const int after = pos + name.size();
+            const bool rightOk = after >= expression.size() || !isIdChar(expression.at(after));
+            if (leftOk && rightOk)
+                return true;
+            pos = after;
+        }
+    }
+    return false;
+}
+
+bool isConcreteCtadArgument(const TemplateArgument &arg,
+                            const QSet<QString> &unboundNames);
+
+bool isConcreteCtadType(const TypeInfo &type, const QSet<QString> &unboundNames)
+{
+    if (type.qualifiedName.isEmpty() || unboundNames.contains(type.qualifiedName))
+        return false;
+    for (const TemplateArgument &arg : type.templateArguments) {
+        if (!isConcreteCtadArgument(arg, unboundNames))
+            return false;
+    }
+    return true;
+}
+
+bool isConcreteCtadArgument(const TemplateArgument &arg,
+                            const QSet<QString> &unboundNames)
+{
+    if (arg.kind == TemplateArgumentKind::Type)
+        return arg.type && isConcreteCtadType(*arg.type, unboundNames);
+    return !arg.constantExpression.isEmpty()
+            && !containsUnboundIdentifier(arg.constantExpression, unboundNames);
+}
+
+} // namespace
+
 TypeOperationRegistry::TypeOperationRegistry(const CppTypeResolver &resolver)
     : mResolver(resolver)
 {
@@ -254,6 +300,45 @@ TypeInfo TypeOperationRegistry::tupleElement(
     const TemplateArgument &argument = resolved.templateArguments[index];
     return argument.kind == TemplateArgumentKind::Type && argument.type
             ? *argument.type : TypeInfo();
+}
+
+TypeInfo TypeOperationRegistry::deducedClassTemplateType(
+        const QList<PStatement> &guideCandidates, const QVector<TypeInfo> &arguments,
+        CppTypeResolver::EvaluationContext *evaluation) const
+{
+    if (guideCandidates.isEmpty() || arguments.isEmpty())
+        return {};
+    std::optional<CppTypeResolver::EvaluationContext> localEvaluation;
+    if (!evaluation)
+        localEvaluation.emplace();
+    CppTypeResolver::EvaluationContext &eval = evaluation ? *evaluation : *localEvaluation;
+    for (const PStatement &guide : guideCandidates) {
+        if (!isFunctionStatement(guide))
+            return {};
+        auto *fn = static_cast<FunctionStatement *>(guide.get());
+        if (fn->typeInfo.qualifiedName.isEmpty()) {
+            if (fn->trailingReturnType.isEmpty())
+                return {};
+            fn->typeInfo = mResolver.parseTypeText(fn->trailingReturnType, eval, true);
+            fn->trailingReturnType.clear();
+        }
+        if (fn->typeInfo.qualifiedName.isEmpty())
+            return {};
+    }
+    QSet<QString> unboundNames;
+    for (const PStatement &guide : guideCandidates) {
+        for (const TemplateParameterInfo &tp : static_cast<const Statement *>(guide.get())->templateParameters)
+            unboundNames.insert(tp.name);
+    }
+    ClassInstance instance;
+    TypeInfo type = mResolver.invokeFunctionCandidates(
+                guideCandidates, arguments, {}, &eval, &instance, {}, nullptr);
+    if (type.qualifiedName.isEmpty() || instance.type.qualifiedName.isEmpty())
+        return {};
+    if (instance.type.templateArguments.isEmpty()
+            || !isConcreteCtadType(instance.type, unboundNames))
+        return {};
+    return instance.type;
 }
 
 TypeInfo TypeOperationRegistry::valueFromReference(TypeInfo type) const
