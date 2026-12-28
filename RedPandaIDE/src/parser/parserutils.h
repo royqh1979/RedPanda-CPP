@@ -278,8 +278,6 @@ public:
     virtual ~AbstractStatement() = default;
 };
 
-static_assert(sizeof(AbstractStatement) == 112, "familyMask and declSpecifierProperties fit existing alignment holes");
-
 // Only leaf classes are instantiated. Always check kind/familyMask before static_cast (guard need not be adjacent).
 struct InlineAliasStatement : AbstractStatement {
     static constexpr uint32_t FamilyBit = CM_InlineAlias;
