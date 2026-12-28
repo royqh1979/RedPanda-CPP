@@ -2054,6 +2054,13 @@ void TestWidgets::test_editor_color_scheme_demo_parser_is_self_contained()
     QVERIFY(parser);
     QVERIFY(parser->includePaths().isEmpty());
 
+    // addIncludePath is configuration-only and must run after resetForReuse, never on a
+    // cached active parser. Seed a completed no-path parse to cover the race explicitly.
+    CppParser::parseFileBlocking(parser, demo->filename(), "");
+    QVERIFY(parser->includePaths().isEmpty());
+
+    parser->resetForReuse();
+    QVERIFY(parser->includePaths().isEmpty());
     parser->addIncludePath(tmp.path());
     CppParser::parseFileBlocking(parser, demo->filename(), "");
     QVERIFY(parser->findStatement("iostream_value"));
