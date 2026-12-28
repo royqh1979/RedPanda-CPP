@@ -1,6 +1,6 @@
 # Statement 类系与 `familyMask` 内存布局重构方案
 
-状态：第一批（10 类单继承叶子类系、`familyMask`、字段下沉、`templatePattern` 指针化、删除 downcast helper 与死字段、覆盖契约测试）已于 **2026-12-28** 实施并通过全部验收门禁后归档（实测尺寸、内存与 Parse 耗时结果见 §6 实测结果摘要）。后续第二批（补全临时字段移出与 `usageCount` 死分支修复）与第三批（`StatementKind` 双轨收敛）**尚未实施**，仅保留计划备查，实施前须重新核对当时代码现状。
+状态：第一批（10 类单继承叶子类系、`familyMask`、字段下沉、`templatePattern` 指针化、删除 downcast helper 与死字段）已于 **2026-12-28** 实施、验收并合入 master（合并提交 `fa4bdf00`）；第二批（补全临时字段移出 AST、`usageCount` 持久计数死分支修复、补全过滤排序局部值结构优化）已于 **2026-12-28** 实施并通过全部验收门禁（实测摘要见 §6 第二批实测结果摘要）。第三批（`StatementKind` 双轨收敛）尚未实施，仅保留计划备查。
 
 ## 1. 目标与硬约束
 
@@ -411,6 +411,17 @@ inline bool isFunctionStatement(const PStatement &statement)
 - **`templatePattern` 空指针与旧空值差异**：读点统一走 `ptr ? *ptr : 空常量 TypeInfo` 视图，非特化 `templateArguments.isEmpty()` 等判断结果一致。
 - **裸指针与 `AbstractStatement` 身份混淆**：`static_cast` 子类指针仅用于当前作用域成员访问，身份比较、哈希、树链接统一经 `PStatement`/`AbstractStatement*`。
 - **范围外既有问题**：发现新的解析行为 bug 先记录汇报，不在本批夹带语义修复（已获用户确认的两项除外；`childrenStatements` 非 Scope 空安全返回属于该接口重构后的定义行为，已在契约测试中显式锁定并说明）。
+
+### 第二批实测结果摘要（2026-12-28）
+
+- 实现要点：`AbstractStatement` 移除 `usageCount` 与 5 个 `match*` 字段及 `StatementMatchPosition`/`PStatementMathPosition`；`sizeof(AbstractStatement)` 由 136B 降为 **112B**，`Statement` 256B、`DeclaratorStatement` 256B、`NamespaceStatement`/`ScopeStatement`/`EnumScopeStatement`/`BodyScopeStatement` 272B、`ClassStatement` 288B、`FunctionStatement` 312B、`InlineAliasStatement` 128B（每个节点均减 24B）。补全弹窗用扁平 `MatchRange` 值区间数组（成员缓冲跨过滤复用容量）和局部 `SortCandidate`（`const &` 比较器，`std::move` 写回 `mCompletionStatementList`），不再 `make_shared` 区间对象，不再写共享 AST；Delegate 绘制只按行区间切片查可见行范围。`SymbolUsageManager` 新增直接返回 `int` 的 `usageCount(fullName)` 查询（避免 `shared_ptr` 按值拷贝原子计数），`completionInsert` 从 manager 查真实持久计数 +1 后经原 `symbolChoosed` 信号写回，`editormanager` 为唯一 `new Editor` 路径统一接线。
+- 自引入问题修正记录：补全弹窗原有裸指针 `mSymbolUsageManager` 此前未在构造函数初始化（旧代码 `-1` 死分支从不读它而未暴露），新 `usageCount` 查询路径首次解引用它导致未调用 `setSymbolUsageManager` 的弹窗实例在 `test-editor` 段错误；已在成员声明处默认初始化为 `nullptr` 并补“未挂 manager 且 `mRecordUsage=true` 安全排序”回归测试后通过双端全门禁。
+- 正确性门禁（最终代码）：Qt 5 Release 与 Debug 的 `all-test-targets` + `RedPandaIDE` 编译均通过，`ctest --output-on-failure` 均 **7/7 通过**。新增补全匹配/排序分数与区间切片、空过滤串安全区间、持久次数驱动排序、`completionInsert` 从持久次数 10→11→12 跨新 AST/重解析连续递增及 `symbolusage.json` JSON 重载为 12 等测试；`<bits>` 模型节点数 **61,231** 不变，全树语义 `coreHash` 与基线逐位一致。
+- 补全过滤+排序微基准 A/B（5000 候选合成语句，360 次过滤循环/场景，预热 60 次；ABBA 交替 8 组共 32 个独立全新进程，关闭窗口 offscreen 前台运行，测前 CPU 负载 2%）：
+  - 纯过滤+排序（`mRecordUsage=false`、`ignoreCase=true`、`sortByScope=false`）：中位数 **0.943 ms → 0.291 ms（−69.1%）**（区间 0.912–0.979 vs 0.273–0.335 ms，完全不重叠；排序结果顺序哈希与基线**完全一致**）。
+  - 开启用量排序（`mRecordUsage=true`，新代码额外执行持久次数查询）：中位数 **0.947 ms → 0.299 ms（−68.4%）**（顺序哈希因启用真实持久排序而不同，属已确认修正 B 的预期变化）。
+  - 按作用域排序（`sortByScope=true`、`ignoreCase=false`）：中位数 **0.911 ms → 0.269 ms（−70.5%）**（顺序哈希与基线完全一致）。
+- `<bits>` 内存与 Parse A/B（16 基线 + 16 新版全新进程 ABBA；`parseMs` 完整 Parse 计时另测 32 个新进程中位数 **439.5 → 437.0 ms**，区间重叠无回退）：解析峰值 PrivateUsage 中位数 **162.66 → 161.55 MiB（−1.10 MiB，区间不重叠）**，峰值工作集 **153.04 → 151.98 MiB（−1.06 MiB）**；释放 Session 后 PrivateUsage/工作集分别变化 −0.35/−0.91 MiB（区间重叠，属堆保留噪声/小幅下降）。第二批主要收益在补全运行时分配与排序开销的大幅下降以及 AST 常驻字段净减 24B。
 
 ## 7. 验收后的文档归档
 

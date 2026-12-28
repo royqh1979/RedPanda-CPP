@@ -11,6 +11,8 @@
 #include "src/parser/cppparser.h"
 #include "src/parser/parserutils.h"
 #include "src/settings/codecompletionsettings.h"
+#include "src/symbolusagemanager.h"
+#include "src/settings/dirsettings.h"
 #include "src/settings/editorsettings.h"
 #include "test_editor_general.h"
 #ifdef REDPANDA_PARSER_STDLIB_TEST
@@ -1225,6 +1227,91 @@ void TestEditorGeneral::test_completion_confirm_const_noarg_function()
     mEditor->setCodeCompletionSettings(nullptr);
 }
 #endif
+
+
+void TestEditorGeneral::test_completion_usage_count_increments_persistent_value()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString filename = tmp.filePath(QStringLiteral("usage_count_reparse.cpp"));
+    const QStringList lines{
+        "void targetSymbol(int v);",
+        "void testFunc() { targetSymbol(1); }"
+    };
+    PCppParser parser = std::make_shared<CppParser>();
+    parser->setOnGetFileStream([&lines](const QString &, QStringList &buffer, int &) {
+        buffer = lines;
+        return true;
+    }, [](const QString &) { return 1; });
+    parser->addProjectFile(filename);
+    CppParser::parseFileBlocking(parser, filename, "");
+
+    mEditor->setFilename(filename);
+    mEditor->setFileType(FileType::CppSource, false);
+    mEditor->loadContent(lines);
+    mEditor->setCaretPos({10, 1});
+    mEditor->setCppParser(parser);
+
+    CodeCompletionSettings completionSettings(mSettingsPersistor.get());
+    completionSettings.load();
+    completionSettings.setEnabled(true);
+    completionSettings.setRecordUsage(true);
+    mEditor->setCodeCompletionSettings(&completionSettings);
+    mEditor->mCodeCompletionEnabled = true;
+    CodeCompletionPopup popup(mColorManager.get(), nullptr);
+    popup.setShowEditorCaretFunc([] {});
+    popup.setParser(parser);
+    mEditor->setCompletionPopup(&popup);
+
+    const QString fullName = QStringLiteral("targetSymbol");
+    SettingsPersistor persistor(tmp.filePath(QStringLiteral("cfg.ini")));
+    DirSettings dirSettings(&persistor);
+    SymbolUsageManager usageManager(&dirSettings);
+    usageManager.updateUsage(fullName, 10);
+
+    mEditor->setSymbolUsageManager(&usageManager);
+    connect(mEditor.get(), &Editor::symbolChoosed, &usageManager, &SymbolUsageManager::updateUsage);
+
+    // Custom keywords are added as Keyword statements with fullName == command == keyword
+    QSet<QString> customKeywords{fullName};
+    popup.prepareSearch(fullName, {}, QString(), {}, filename, 0,
+                        CodeCompletionType::KeywordsOnly, customKeywords);
+    popup.search(fullName, false, mEditorSettings->colorScheme());
+    QVERIFY(popup.selectedStatement());
+    QCOMPARE(popup.selectedStatement()->fullName, fullName);
+
+    // First selection must read persistent count 10 and emit 11 (old code emitted 1 from AST usageCount=0)
+    mEditor->completionInsert(false);
+    QCOMPARE(usageManager.usageCount(fullName), 11);
+
+    // Simulate new AST state from reparse: fresh parser and fresh popup candidates with same fullName
+    PCppParser parser2 = std::make_shared<CppParser>();
+    parser2->setOnGetFileStream([&lines](const QString &, QStringList &buffer, int &) {
+        buffer = lines;
+        return true;
+    }, [](const QString &) { return 1; });
+    parser2->addProjectFile(filename);
+    CppParser::parseFileBlocking(parser2, filename, "");
+    mEditor->setCppParser(parser2);
+    popup.setParser(parser2);
+    popup.prepareSearch(fullName, {}, QString(), {}, filename, 0,
+                        CodeCompletionType::KeywordsOnly, customKeywords);
+    popup.search(fullName, false, mEditorSettings->colorScheme());
+    QVERIFY(popup.selectedStatement());
+
+    mEditor->completionInsert(false);
+    QCOMPARE(usageManager.usageCount(fullName), 12);
+
+    // Persist to JSON in QTemporaryDir and reload from a fresh manager
+    usageManager.save();
+    SymbolUsageManager reloaded(&dirSettings);
+    reloaded.load();
+    QCOMPARE(reloaded.usageCount(fullName), 12);
+
+    mEditor->setCompletionPopup(nullptr);
+    mEditor->setCodeCompletionSettings(nullptr);
+}
+
 
 void TestEditorGeneral::test_semantic_export_profile()
 {

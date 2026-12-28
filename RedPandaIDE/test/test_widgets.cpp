@@ -16,6 +16,9 @@
  */
 #include "test_widgets.h"
 #include "src/editor/cppexpressionextractor.h"
+#include "src/symbolusagemanager.h"
+#include "src/settings/dirsettings.h"
+#include "src/settings/basesettings.h"
 
 #include <QElapsedTimer>
 #include <QJsonObject>
@@ -1759,6 +1762,99 @@ void TestWidgets::test_function_tip_filters_and_ranks_overloads()
     editor.setCaretPos({(int)content[line].indexOf(',') + 1, line});
     QVERIFY(QMetaObject::invokeMethod(&editor, "onFunctionTipsTimer", Qt::DirectConnection));
     QCOMPARE(tooltip.tipCount(), 6);
+}
+
+void TestWidgets::test_completion_match_sort_and_ranges()
+{
+    CodeCompletionPopup popup(mColorManager.get(), nullptr);
+    popup.setIgnoreCase(true);
+    popup.setRecordUsage(false);
+    popup.setSortByScope(false);
+
+    auto addCmd = [&](const QString &cmd) {
+        popup.mFullCompletionStatementList.append(
+                    StatementFactory::create(StatementKind::Function, PStatement(), cmd, QStringLiteral("ns::") + cmd));
+    };
+    addCmd(QStringLiteral("acorn"));
+    addCmd(QStringLiteral("a_card"));
+    addCmd(QStringLiteral("xac"));
+    addCmd(QStringLiteral("zzzzzz"));
+
+    popup.filterList(QStringLiteral("ac"));
+    popup.mModel->notifyUpdated();
+
+    QCOMPARE(popup.mCompletionStatementList.size(), 3);
+    // Scores for filter "ac": acorn (span 2, firstLen 2, totalPos 1) first;
+    // xac (span 2, firstLen 2, totalPos 3) second; a_card (span 3) third
+    QCOMPARE(popup.mCompletionStatementList[0]->command, QStringLiteral("acorn"));
+    QCOMPARE(popup.mCompletionStatementList[1]->command, QStringLiteral("xac"));
+    QCOMPARE(popup.mCompletionStatementList[2]->command, QStringLiteral("a_card"));
+
+    QCOMPARE(popup.mMatchRowOffsets.size(), 4);
+    QCOMPARE(popup.mMatchRowOffsets.first(), 0);
+    QCOMPARE(popup.mMatchRowOffsets.last(), popup.mMatchRanges.size());
+
+    auto rowRanges = [&](int row) {
+        QVector<MatchRange> out;
+        for (int i = popup.mMatchRowOffsets.at(row); i < popup.mMatchRowOffsets.at(row + 1); ++i)
+            out.append(popup.mMatchRanges.at(i));
+        return out;
+    };
+    const QVector<MatchRange> r0 = rowRanges(0);
+    QCOMPARE(r0.size(), 1);
+    QCOMPARE(r0[0].start, quint16(0));
+    QCOMPARE(r0[0].end, quint16(2));
+    const QVector<MatchRange> r2 = rowRanges(2);
+    QCOMPARE(r2.size(), 2);
+    QCOMPARE(r2[0].start, quint16(0));
+    QCOMPARE(r2[0].end, quint16(1));
+    QCOMPARE(r2[1].start, quint16(2));
+    QCOMPARE(r2[1].end, quint16(3));
+
+    // empty filter phrase returns all candidates with empty highlight slices
+    popup.filterList(QString());
+    QCOMPARE(popup.mCompletionStatementList.size(), popup.mFullCompletionStatementList.size());
+    QCOMPARE(popup.mMatchRowOffsets.size(), popup.mCompletionStatementList.size() + 1);
+    QVERIFY(rowRanges(0).isEmpty());
+}
+
+void TestWidgets::test_completion_usage_sorting_uses_persistent_counts()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    SettingsPersistor persistor(tmp.filePath(QStringLiteral("cfg.ini")));
+    DirSettings dirSettings(&persistor);
+    SymbolUsageManager usageManager(&dirSettings);
+    usageManager.updateUsage(QStringLiteral("nsA::foo"), 2);
+    usageManager.updateUsage(QStringLiteral("nsB::foo"), 15);
+
+    CodeCompletionPopup popup(mColorManager.get(), nullptr);
+    popup.setSymbolUsageManager(&usageManager);
+    popup.setRecordUsage(true);
+    popup.setSortByScope(false);
+    popup.setIgnoreCase(true);
+
+    for (const QString &fn : {QStringLiteral("nsA::foo"), QStringLiteral("nsB::foo"), QStringLiteral("nsC::foo")}) {
+        popup.mFullCompletionStatementList.append(
+                    StatementFactory::create(StatementKind::Function, PStatement(), QStringLiteral("foo"), fn));
+    }
+
+    popup.filterList(QStringLiteral("foo"));
+    QCOMPARE(popup.mCompletionStatementList.size(), 3);
+    QCOMPARE(popup.mCompletionStatementList[0]->fullName, QStringLiteral("nsB::foo"));
+
+    // mRecordUsage=true with no SymbolUsageManager attached must still sort safely without crash
+    CodeCompletionPopup noManagerPopup(mColorManager.get(), nullptr);
+    noManagerPopup.setRecordUsage(true);
+    noManagerPopup.setIgnoreCase(true);
+    for (const QString &fn : {QStringLiteral("nsA::foo"), QStringLiteral("nsB::foo")}) {
+        noManagerPopup.mFullCompletionStatementList.append(
+                    StatementFactory::create(StatementKind::Function, PStatement(), QStringLiteral("foo"), fn));
+    }
+    noManagerPopup.filterList(QStringLiteral("foo"));
+    QCOMPARE(noManagerPopup.mCompletionStatementList.size(), 2);
+    QCOMPARE(popup.mCompletionStatementList[1]->fullName, QStringLiteral("nsA::foo"));
+    QCOMPARE(popup.mCompletionStatementList[2]->fullName, QStringLiteral("nsC::foo"));
 }
 
 void TestWidgets::test_function_tip_function_pointer_and_typedef()

@@ -36,6 +36,7 @@ private slots:
     void test_completion_confirm_abort_from_standard_library();
     void test_completion_confirm_const_noarg_function();
 #endif
+    void test_completion_usage_count_increments_persistent_value();
     void test_semantic_export_profile();
     void test_load_file_skips_duplicate_reparse();
     void test_blank_line_indent_guide_settings();

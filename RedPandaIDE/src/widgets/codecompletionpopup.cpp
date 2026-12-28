@@ -51,6 +51,7 @@ CodeCompletionPopup::CodeCompletionPopup(ColorManager *colorManager,IconsManager
     mListView = new CodeCompletionListView(this);
     mModel=new CodeCompletionListModel(&mCompletionStatementList,iconsManager);
     mDelegate = new CodeCompletionListItemDelegate(mModel,this);
+    mDelegate->setMatchRangeData(&mMatchRanges, &mMatchRowOffsets);
     QItemSelectionModel *m=mListView->selectionModel();
     mListView->setModel(mModel);
     delete m;
@@ -317,276 +318,257 @@ void CodeCompletionPopup::addStatement(const PStatement& statement, const QStrin
         mFullCompletionStatementList.append(statement);
 }
 
-static bool nameComparator(PStatement statement1,PStatement statement2) {
-    return statement1->command < statement2->command;
+struct SortCandidate {
+    PStatement statement;
+    quint32 rangeOffset;
+    quint16 rangeCount;
+    quint16 matchPosTotal;
+    quint16 matchPosSpan;
+    quint16 firstMatchLength;
+    quint16 caseMatched;
+    int usageCount;
+};
+
+static inline bool nameComparator(const SortCandidate &s1, const SortCandidate &s2)
+{
+    return s1.statement->command < s2.statement->command;
 }
 
-static bool defaultComparator(PStatement statement1,PStatement statement2) {
-    if (statement1->matchPosSpan!=statement2->matchPosSpan)
-        return statement1->matchPosSpan < statement2->matchPosSpan;
-    if (statement1->firstMatchLength != statement2->firstMatchLength)
-        return statement1->firstMatchLength > statement2->firstMatchLength;
-    if (statement1->matchPosTotal != statement2->matchPosTotal)
-        return statement1->matchPosTotal < statement2->matchPosTotal;
-    if (statement1->caseMatched != statement2->caseMatched)
-        return statement1->caseMatched > statement2->caseMatched;
-    // Show user template first
-    if (statement1->kind == StatementKind::UserCodeSnippet) {
-        if (statement2->kind != StatementKind::UserCodeSnippet)
+static inline int compareMatchScores(const SortCandidate &s1, const SortCandidate &s2)
+{
+    if (s1.matchPosSpan != s2.matchPosSpan)
+        return s1.matchPosSpan < s2.matchPosSpan ? -1 : 1;
+    if (s1.firstMatchLength != s2.firstMatchLength)
+        return s1.firstMatchLength > s2.firstMatchLength ? -1 : 1;
+    if (s1.matchPosTotal != s2.matchPosTotal)
+        return s1.matchPosTotal < s2.matchPosTotal ? -1 : 1;
+    if (s1.caseMatched != s2.caseMatched)
+        return s1.caseMatched > s2.caseMatched ? -1 : 1;
+    return 0;
+}
+
+static bool defaultComparator(const SortCandidate &s1, const SortCandidate &s2)
+{
+    const int scoreCmp = compareMatchScores(s1, s2);
+    if (scoreCmp != 0)
+        return scoreCmp < 0;
+    const StatementKind kind1 = s1.statement->kind;
+    const StatementKind kind2 = s2.statement->kind;
+    if (kind1 == StatementKind::UserCodeSnippet) {
+        if (kind2 != StatementKind::UserCodeSnippet)
             return true;
         else
-            return statement1->command < statement2->command;
-    } else if (statement2->kind == StatementKind::UserCodeSnippet) {
+            return s1.statement->command < s2.statement->command;
+    } else if (kind2 == StatementKind::UserCodeSnippet) {
         return false;
-        // show keywords first
-    } else if ((statement1->kind == StatementKind::Keyword)
-               && (statement2->kind != StatementKind::Keyword)) {
+    } else if (kind1 == StatementKind::Keyword && kind2 != StatementKind::Keyword) {
         return true;
-    } else if ((statement1->kind != StatementKind::Keyword)
-               && (statement2->kind == StatementKind::Keyword)) {
+    } else if (kind1 != StatementKind::Keyword && kind2 == StatementKind::Keyword) {
         return false;
     } else
-        return nameComparator(statement1,statement2);
+        return nameComparator(s1, s2);
 }
 
-static bool sortByScopeComparator(PStatement statement1,PStatement statement2){
-    if (statement1->matchPosSpan!=statement2->matchPosSpan)
-        return statement1->matchPosSpan < statement2->matchPosSpan;
-    if (statement1->firstMatchLength != statement2->firstMatchLength)
-        return statement1->firstMatchLength > statement2->firstMatchLength;
-    if (statement1->matchPosTotal != statement2->matchPosTotal)
-        return statement1->matchPosTotal < statement2->matchPosTotal;
-    if (statement1->caseMatched != statement2->caseMatched)
-        return statement1->caseMatched > statement2->caseMatched;
-    // Show user template first
-    if (statement1->kind == StatementKind::UserCodeSnippet) {
-        if (statement2->kind != StatementKind::UserCodeSnippet)
+static bool sortByScopeComparator(const SortCandidate &s1, const SortCandidate &s2)
+{
+    const int scoreCmp = compareMatchScores(s1, s2);
+    if (scoreCmp != 0)
+        return scoreCmp < 0;
+    const StatementKind kind1 = s1.statement->kind;
+    const StatementKind kind2 = s2.statement->kind;
+    if (kind1 == StatementKind::UserCodeSnippet) {
+        if (kind2 != StatementKind::UserCodeSnippet)
             return true;
         else
-            return statement1->command < statement2->command;
-    } else if (statement2->kind == StatementKind::UserCodeSnippet) {
+            return s1.statement->command < s2.statement->command;
+    } else if (kind2 == StatementKind::UserCodeSnippet) {
         return false;
-        // show non-system defines before keyword
-    } else if (statement1->kind == StatementKind::Keyword) {
-        if (statement2->kind != StatementKind::Keyword) {
-            //s1 keyword / s2 system defines, s1 < s2, should return true
-            //s1 keyword / s2 not system defines, s2 < s1, should return false;
-            return  statementInSystemHeader(statement2);
+    } else if (kind1 == StatementKind::Keyword) {
+        if (kind2 != StatementKind::Keyword) {
+            return statementInSystemHeader(s2.statement);
         } else
-            return statement1->command < statement2->command;
-    } else if (statement2->kind == StatementKind::Keyword) {
-        //s1 system defines / s2 keyword, s2 < s1, should return false;
-        //s1 not system defines / s2 keyword, s1 < s2, should return true;
-        return  (!statementInSystemHeader(statement1));
+            return s1.statement->command < s2.statement->command;
+    } else if (kind2 == StatementKind::Keyword) {
+        return (!statementInSystemHeader(s1.statement));
     }
-    // Show stuff from local headers first
-    if (statementInSystemHeader(statement1) != statementInSystemHeader(statement2))
-        return !(statementInSystemHeader(statement1));
-        // Show local statements first
-    if (statement1->scope != StatementScope::Global
-               && statement2->scope == StatementScope::Global ) {
+    const bool inSystem1 = statementInSystemHeader(s1.statement);
+    const bool inSystem2 = statementInSystemHeader(s2.statement);
+    if (inSystem1 != inSystem2)
+        return !inSystem1;
+    const StatementScope scope1 = s1.statement->scope;
+    const StatementScope scope2 = s2.statement->scope;
+    if (scope1 != StatementScope::Global && scope2 == StatementScope::Global) {
         return true;
-    } else if (statement1->scope == StatementScope::Global
-               && statement2->scope != StatementScope::Global ) {
+    } else if (scope1 == StatementScope::Global && scope2 != StatementScope::Global) {
         return false;
     } else
-        return nameComparator(statement1,statement2);
+        return nameComparator(s1, s2);
 }
 
-static bool sortWithUsageComparator(PStatement statement1,PStatement statement2) {
-    if (statement1->matchPosSpan!=statement2->matchPosSpan)
-        return statement1->matchPosSpan < statement2->matchPosSpan;
-    if (statement1->firstMatchLength != statement2->firstMatchLength)
-        return statement1->firstMatchLength > statement2->firstMatchLength;
-    if (statement1->matchPosTotal != statement2->matchPosTotal)
-        return statement1->matchPosTotal < statement2->matchPosTotal;
-    if (statement1->caseMatched != statement2->caseMatched)
-        return statement1->caseMatched > statement2->caseMatched;
-    // Show user template first
-    if (statement1->kind == StatementKind::UserCodeSnippet) {
-        if (statement2->kind != StatementKind::UserCodeSnippet)
+static bool sortWithUsageComparator(const SortCandidate &s1, const SortCandidate &s2)
+{
+    const int scoreCmp = compareMatchScores(s1, s2);
+    if (scoreCmp != 0)
+        return scoreCmp < 0;
+    const StatementKind kind1 = s1.statement->kind;
+    const StatementKind kind2 = s2.statement->kind;
+    if (kind1 == StatementKind::UserCodeSnippet) {
+        if (kind2 != StatementKind::UserCodeSnippet)
             return true;
         else
-            return statement1->command < statement2->command;
-    } else if (statement2->kind == StatementKind::UserCodeSnippet) {
+            return s1.statement->command < s2.statement->command;
+    } else if (kind2 == StatementKind::UserCodeSnippet) {
         return false;
-        //show most freq first
     }
-    if (statement1->usageCount != statement2->usageCount)
-        return statement1->usageCount > statement2->usageCount;
-
-    if ((statement1->kind != StatementKind::Keyword)
-               && (statement2->kind == StatementKind::Keyword)) {
+    if (s1.usageCount != s2.usageCount)
+        return s1.usageCount > s2.usageCount;
+    if (kind1 != StatementKind::Keyword && kind2 == StatementKind::Keyword) {
         return true;
-    } else if ((statement1->kind == StatementKind::Keyword)
-               && (statement2->kind != StatementKind::Keyword)) {
+    } else if (kind1 == StatementKind::Keyword && kind2 != StatementKind::Keyword) {
         return false;
     } else
-        return nameComparator(statement1,statement2);
+        return nameComparator(s1, s2);
 }
 
-static bool sortByScopeWithUsageComparator(PStatement statement1,PStatement statement2){
-    if (statement1->matchPosSpan!=statement2->matchPosSpan)
-        return statement1->matchPosSpan < statement2->matchPosSpan;
-    if (statement1->firstMatchLength != statement2->firstMatchLength)
-        return statement1->firstMatchLength > statement2->firstMatchLength;
-    if (statement1->matchPosTotal != statement2->matchPosTotal)
-        return statement1->matchPosTotal < statement2->matchPosTotal;
-    if (statement1->caseMatched != statement2->caseMatched)
-        return statement1->caseMatched > statement2->caseMatched;
-    // Show user template first
-    if (statement1->kind == StatementKind::UserCodeSnippet) {
-        if (statement2->kind != StatementKind::UserCodeSnippet)
+static bool sortByScopeWithUsageComparator(const SortCandidate &s1, const SortCandidate &s2)
+{
+    const int scoreCmp = compareMatchScores(s1, s2);
+    if (scoreCmp != 0)
+        return scoreCmp < 0;
+    const StatementKind kind1 = s1.statement->kind;
+    const StatementKind kind2 = s2.statement->kind;
+    if (kind1 == StatementKind::UserCodeSnippet) {
+        if (kind2 != StatementKind::UserCodeSnippet)
             return true;
         else
-            return statement1->command < statement2->command;
-    } else if (statement2->kind == StatementKind::UserCodeSnippet) {
+            return s1.statement->command < s2.statement->command;
+    } else if (kind2 == StatementKind::UserCodeSnippet) {
         return false;
-        //show most freq first
     }
-    if (statement1->usageCount != statement2->usageCount)
-        return statement1->usageCount > statement2->usageCount;
-
-        // show non-system defines before keyword
-    if (statement1->kind == StatementKind::Keyword) {
-        if (statement2->kind != StatementKind::Keyword) {
-            //s1 keyword / s2 system defines, s1 < s2, should return true
-            //s1 keyword / s2 not system defines, s2 < s1, should return false;
-            return  statementInSystemHeader(statement2);
+    if (s1.usageCount != s2.usageCount)
+        return s1.usageCount > s2.usageCount;
+    if (kind1 == StatementKind::Keyword) {
+        if (kind2 != StatementKind::Keyword) {
+            return statementInSystemHeader(s2.statement);
         } else
-            return statement1->command < statement2->command;
-    } else if (statement2->kind == StatementKind::Keyword) {
-        //s1 system defines / s2 keyword, s2 < s1, should return false;
-        //s1 not system defines / s2 keyword, s1 < s2, should return true;
-        return  (!statementInSystemHeader(statement1));
+            return s1.statement->command < s2.statement->command;
+    } else if (kind2 == StatementKind::Keyword) {
+        return (!statementInSystemHeader(s1.statement));
     }
-    // Show stuff from local headers first
-    if (statementInSystemHeader(statement1) != statementInSystemHeader(statement2))
-        return !(statementInSystemHeader(statement1));
-        // Show local statements first
-    if (statement1->scope != StatementScope::Global
-               && statement2->scope == StatementScope::Global ) {
+    const bool inSystem1 = statementInSystemHeader(s1.statement);
+    const bool inSystem2 = statementInSystemHeader(s2.statement);
+    if (inSystem1 != inSystem2)
+        return !inSystem1;
+    const StatementScope scope1 = s1.statement->scope;
+    const StatementScope scope2 = s2.statement->scope;
+    if (scope1 != StatementScope::Global && scope2 == StatementScope::Global) {
         return true;
-    } else if (statement1->scope == StatementScope::Global
-               && statement2->scope != StatementScope::Global ) {
+    } else if (scope1 == StatementScope::Global && scope2 != StatementScope::Global) {
         return false;
     } else
-        return nameComparator(statement1,statement2);
+        return nameComparator(s1, s2);
 }
 
 void CodeCompletionPopup::filterList(const QString &member)
 {
     QMutexLocker locker(&mMutex);
     mCompletionStatementList.clear();
-//    if (!mParser)
-//        return;
-//    if (!mParser->enabled())
-//        return;
-    //we don't need to freeze here since we use smart pointers
-    //  and data have been retrieved from the parser
+    mMatchRanges.clear();
+    mMatchRowOffsets.clear();
 
-    mCompletionStatementList.clear();
-    mCompletionStatementList.reserve(mFullCompletionStatementList.size());
-    bool hideSymbolsTwoUnderline = mHideSymbolsStartWithTwoUnderline && !member.startsWith("__") ;
-    bool hideSymbolsUnderline = mHideSymbolsStartWithUnderline && !member.startsWith("_") ;
-    int len = member.length();
-    foreach (const PStatement& statement, mFullCompletionStatementList) {
+    QVector<SortCandidate> candidates;
+    candidates.reserve(mFullCompletionStatementList.size());
+    mScratchMatchRanges.clear();
 
-        int matched = 0;
-        int caseMatched = 0;
-        QString command = statement->command;
+    const bool hideSymbolsTwoUnderline = mHideSymbolsStartWithTwoUnderline && !member.startsWith("__");
+    const bool hideSymbolsUnderline = mHideSymbolsStartWithUnderline && !member.startsWith("_");
+    const int len = member.length();
+    const QChar *memberChars = member.constData();
+
+    for (const PStatement &statement : mFullCompletionStatementList) {
+        const QString &command = statement->command;
+        if (hideSymbolsTwoUnderline && command.startsWith("__")) {
+            continue;
+        }
+        if (hideSymbolsUnderline && command.startsWith("_")) {
+            continue;
+        }
+
+        const quint32 rangeStart = static_cast<quint32>(mScratchMatchRanges.size());
+        int caseMatchedCount = 0;
+        int matchedCount = 0;
         int pos = 0;
         int lastPos = -10;
         int totalPos = 0;
-        statement->matchPositions.clear();
-        if (hideSymbolsTwoUnderline && statement->command.startsWith("__")) {
-            continue;
-        } else if (hideSymbolsUnderline && statement->command.startsWith("_")) {
-            continue;
-        } else {
-            foreach (const QChar& ch, member) {
-                if (mIgnoreCase)
-                    pos = command.indexOf(ch,pos,Qt::CaseInsensitive);
-                else
-                    pos = command.indexOf(ch,pos,Qt::CaseSensitive);
-                if (pos<0) {
-                    break;
-                }
-                if (pos == lastPos+1) {
-                    statement->matchPositions.last()->end++;
-                } else {
-                    PStatementMathPosition matchPosition=std::make_shared<StatementMatchPosition>();
-                    matchPosition->start = pos;
-                    matchPosition->end = pos+1;
-                    statement->matchPositions.append(matchPosition);
-                }
-                if (ch==command[pos])
-                    caseMatched++;
-                matched++;
-                totalPos += pos;
-                lastPos = pos;
-                pos+=1;
+
+        for (int m = 0; m < len; ++m) {
+            const QChar ch = memberChars[m];
+            pos = command.indexOf(ch, pos, mIgnoreCase ? Qt::CaseInsensitive : Qt::CaseSensitive);
+            if (pos < 0)
+                break;
+            if (pos == lastPos + 1) {
+                mScratchMatchRanges.last().end = static_cast<quint16>(pos + 1);
+            } else {
+                mScratchMatchRanges.append(MatchRange{static_cast<uint16_t>(pos),
+                                                      static_cast<uint16_t>(pos + 1)});
             }
+            if (ch == command[pos])
+                ++caseMatchedCount;
+            ++matchedCount;
+            totalPos += pos;
+            lastPos = pos;
+            ++pos;
         }
 
-        if (mIgnoreCase && matched== len) {
-            statement->caseMatched = caseMatched;
-            statement->matchPosTotal = totalPos;
-            if (member.length()>0) {
-                statement->firstMatchLength = statement->matchPositions.front()->end - statement->matchPositions.front()->start;
-                statement->matchPosSpan = statement->matchPositions.last()->end - statement->matchPositions.front()->start;
-            } else
-                statement->firstMatchLength = 0;
-            mCompletionStatementList.append(statement);
-        } else if (caseMatched == len) {
-            statement->caseMatched = caseMatched;
-            statement->matchPosTotal = totalPos;
-            if (member.length()>0) {
-                statement->firstMatchLength = statement->matchPositions.front()->end - statement->matchPositions.front()->start;
-                statement->matchPosSpan = statement->matchPositions.last()->end - statement->matchPositions.front()->start;
-            } else
-                statement->firstMatchLength = 0;
-            mCompletionStatementList.append(statement);
+        const quint16 rangeCount = static_cast<quint16>(mScratchMatchRanges.size() - rangeStart);
+        const bool accepted = mIgnoreCase ? (matchedCount == len) : (caseMatchedCount == len);
+        if (accepted) {
+            SortCandidate c{statement, rangeStart, rangeCount,
+                            static_cast<quint16>(totalPos), 0, 0,
+                            static_cast<quint16>(caseMatchedCount), 0};
+            if (rangeCount > 0) {
+                const MatchRange &firstRange = mScratchMatchRanges[rangeStart];
+                const MatchRange &lastRange = mScratchMatchRanges[rangeStart + rangeCount - 1];
+                c.firstMatchLength = static_cast<quint16>(firstRange.end - firstRange.start);
+                c.matchPosSpan = static_cast<quint16>(lastRange.end - firstRange.start);
+            } else {
+                c.firstMatchLength = 0;
+                c.matchPosSpan = 0;
+            }
+            candidates.append(c);
         } else {
-            statement->matchPositions.clear();
-            statement->caseMatched = 0;
-            statement->matchPosTotal = 0;
-            statement->firstMatchLength = 0;
-            statement->matchPosSpan = 0;
+            mScratchMatchRanges.resize(static_cast<int>(rangeStart));
         }
     }
+
     if (mRecordUsage) {
-        int usageCount;
-        foreach (const PStatement& statement,mCompletionStatementList) {
-            if (statement->usageCount == -1 && mSymbolUsageManager) {
-                PSymbolUsage usage = mSymbolUsageManager->findUsage(statement->fullName);
-                if (usage) {
-                    usageCount = usage->count;
-                } else {
-                    usageCount = 0;
-                }
-                statement->usageCount = usageCount;
-            }
+        if (mSymbolUsageManager) {
+            for (SortCandidate &c : candidates)
+                c.usageCount = mSymbolUsageManager->usageCount(c.statement->fullName);
         }
         if (mSortByScope) {
-            std::sort(mCompletionStatementList.begin(),
-                      mCompletionStatementList.end(),
-                      sortByScopeWithUsageComparator);
+            std::sort(candidates.begin(), candidates.end(), sortByScopeWithUsageComparator);
         } else {
-            std::sort(mCompletionStatementList.begin(),
-                      mCompletionStatementList.end(),
-                      sortWithUsageComparator);
+            std::sort(candidates.begin(), candidates.end(), sortWithUsageComparator);
         }
     } else if (mSortByScope) {
-        std::sort(mCompletionStatementList.begin(),
-                  mCompletionStatementList.end(),
-                  sortByScopeComparator);
+        std::sort(candidates.begin(), candidates.end(), sortByScopeComparator);
     } else {
-        std::sort(mCompletionStatementList.begin(),
-                  mCompletionStatementList.end(),
-                  defaultComparator);
+        std::sort(candidates.begin(), candidates.end(), defaultComparator);
     }
-    //    }
+
+    const int count = candidates.size();
+    mCompletionStatementList.reserve(count);
+    mMatchRowOffsets.reserve(count + 1);
+    mMatchRanges.reserve(mScratchMatchRanges.size());
+    for (int i = 0; i < count; ++i) {
+        const SortCandidate &c = candidates[i];
+        mMatchRowOffsets.append(mMatchRanges.size());
+        mCompletionStatementList.append(std::move(candidates[i].statement));
+        for (quint32 r = 0; r < c.rangeCount; ++r)
+            mMatchRanges.append(mScratchMatchRanges[c.rangeOffset + r]);
+    }
+    mMatchRowOffsets.append(mMatchRanges.size());
 }
 
 void CodeCompletionPopup::getKeywordCompletionFor(const QSet<QString> &customKeywords)
@@ -1287,9 +1269,6 @@ void CodeCompletionPopup::hideEvent(QHideEvent *event)
     QMutexLocker locker(&mMutex);
     mListView->setKeypressedCallback(nullptr);
     mCompletionStatementList.clear();
-//    foreach (PStatement statement, mFullCompletionStatementList) {
-//        statement->matchPositions.clear();
-//    }
     mFullCompletionStatementList.clear();
     mIncludedFiles.clear();
     mUsings.clear();
@@ -1394,20 +1373,25 @@ void CodeCompletionListItemDelegate::paint(QPainter *painter, const QStyleOption
         int pos=0;
         int padding = (option.rect.height()-painter->fontMetrics().height())/2;
         int y=option.rect.bottom()-painter->fontMetrics().descent()-padding;
-        foreach (const PStatementMathPosition& matchPosition, statement->matchPositions) {
-            if (pos<matchPosition->start) {
-                QString t = text.mid(pos,matchPosition->start-pos);
-                painter->setPen(normalColor);
-                painter->setFont(normalFont);
-                painter->drawText(x,y,t);
-                x+=painter->fontMetrics().horizontalAdvance(t);
+        const int row = index.row();
+        if (mMatchRanges && mMatchRowOffsets && row >= 0 && row + 1 < mMatchRowOffsets->size()) {
+            const int rangeEnd = mMatchRowOffsets->at(row + 1);
+            for (int ri = mMatchRowOffsets->at(row); ri < rangeEnd; ++ri) {
+                const MatchRange &matchPosition = mMatchRanges->at(ri);
+                if (pos < matchPosition.start) {
+                    QString t = text.mid(pos, matchPosition.start - pos);
+                    painter->setPen(normalColor);
+                    painter->setFont(normalFont);
+                    painter->drawText(x, y, t);
+                    x += painter->fontMetrics().horizontalAdvance(t);
+                }
+                QString t = text.mid(matchPosition.start, matchPosition.end - matchPosition.start);
+                painter->setPen(matchedColor);
+                painter->setFont(matchedFont);
+                painter->drawText(x, y, t);
+                x += painter->fontMetrics().horizontalAdvance(t);
+                pos = matchPosition.end;
             }
-            QString t = text.mid(matchPosition->start, matchPosition->end-matchPosition->start);
-            painter->setPen(matchedColor);
-            painter->setFont(matchedFont);
-            painter->drawText(x,y,t);
-            x+=painter->fontMetrics().horizontalAdvance(t);
-            pos=matchPosition->end;
         }
         if (pos<text.length()) {
             QString t = text.mid(pos,text.length()-pos);
@@ -1477,6 +1461,12 @@ QColor CodeCompletionListItemDelegate::currentSelectionColor() const
 void CodeCompletionListItemDelegate::setCurrentSelectionColor(const QColor &newCurrentSelectionColor)
 {
     mCurrentSelectionColor = newCurrentSelectionColor;
+}
+
+void CodeCompletionListItemDelegate::setMatchRangeData(const QVector<MatchRange> *ranges, const QVector<int> *rowOffsets)
+{
+    mMatchRanges = ranges;
+    mMatchRowOffsets = rowOffsets;
 }
 
 CodeCompletionListItemDelegate::CodeCompletionListItemDelegate(CodeCompletionListModel *model, QWidget *parent) : QStyledItemDelegate(parent),

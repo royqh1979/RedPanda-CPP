@@ -198,11 +198,6 @@ enum class EvalStatementKind {
     Preprocessor
 };
 
-struct StatementMatchPosition{
-    uint16_t start;
-    uint16_t end;
-};
-
 enum class StatementProperty {
     None =                0x0,
     Static =              0x0001,
@@ -230,7 +225,6 @@ Q_DECLARE_FLAGS(StatementProperties, StatementProperty)
 
 Q_DECLARE_OPERATORS_FOR_FLAGS(StatementProperties)
 
-using PStatementMathPosition = std::shared_ptr<StatementMatchPosition>;
 
 struct AbstractStatement;
 using PStatement = std::shared_ptr<AbstractStatement>;
@@ -281,18 +275,10 @@ public:
     DeclSpecifierProperties declSpecifierProperties;
     QMultiHash<QString, StatementOccurrence> declarations;
 
-    // fields for code completion
-    int usageCount; //Usage Count
-    uint16_t matchPosTotal; // total of matched positions
-    uint16_t matchPosSpan; // distance between the first match pos and the last match pos;
-    uint16_t firstMatchLength; // length of first match;
-    uint16_t caseMatched; // if match with case
-    QList<PStatementMathPosition> matchPositions;
-
     virtual ~AbstractStatement() = default;
 };
 
-static_assert(sizeof(AbstractStatement) == 136, "familyMask and declSpecifierProperties must fit existing alignment holes");
+static_assert(sizeof(AbstractStatement) == 112, "familyMask and declSpecifierProperties fit existing alignment holes");
 
 // Only leaf classes are instantiated. Always check kind/familyMask before static_cast (guard need not be adjacent).
 struct InlineAliasStatement : AbstractStatement {
@@ -514,11 +500,6 @@ private:
         statement->kind = kind;
         statement->scope = StatementScope::Global;
         statement->accessibility = StatementAccessibility::None;
-        statement->usageCount = 0;
-        statement->matchPosTotal = 0;
-        statement->matchPosSpan = 0;
-        statement->firstMatchLength = 0;
-        statement->caseMatched = 0;
         return statement;
     }
 };

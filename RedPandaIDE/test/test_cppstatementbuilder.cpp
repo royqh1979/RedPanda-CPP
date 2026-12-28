@@ -43,11 +43,6 @@ void TestCppStatementBuilder::test_statement_factory_initializes_statements()
         QCOMPARE(statement->fullName, "Parent::value");
         QCOMPARE(statement->scope, StatementScope::Global);
         QCOMPARE(statement->accessibility, StatementAccessibility::None);
-        QCOMPARE(statement->usageCount, 0);
-        QCOMPARE(statement->matchPosTotal, 0);
-        QCOMPARE(statement->matchPosSpan, 0);
-        QCOMPARE(statement->firstMatchLength, 0);
-        QCOMPARE(statement->caseMatched, 0);
         if (entry.first == StatementKind::Namespace)
             QVERIFY(std::dynamic_pointer_cast<NamespaceStatement>(statement));
         else
@@ -1604,16 +1599,16 @@ void TestCppStatementBuilder::test_statement_kind_and_family_contract()
     QCOMPARE(FunctionStatement::FamilyMask, ScopeStatement::FamilyMask | CM_Function);
     QCOMPARE(BodyScopeStatement::FamilyMask, ScopeStatement::FamilyMask | CM_BodyScope);
 
-    QCOMPARE(sizeof(AbstractStatement), size_t(136));
-    QCOMPARE(sizeof(InlineAliasStatement), size_t(152));
-    QCOMPARE(sizeof(Statement), size_t(280));
-    QCOMPARE(sizeof(DeclaratorStatement), size_t(280));
-    QCOMPARE(sizeof(ScopeStatement), size_t(296));
-    QCOMPARE(sizeof(NamespaceStatement), size_t(296));
-    QCOMPARE(sizeof(ClassStatement), size_t(312));
-    QCOMPARE(sizeof(EnumScopeStatement), size_t(296));
-    QCOMPARE(sizeof(FunctionStatement), size_t(336));
-    QCOMPARE(sizeof(BodyScopeStatement), size_t(296));
+    QCOMPARE(sizeof(AbstractStatement), size_t(112));
+    QCOMPARE(sizeof(InlineAliasStatement), size_t(128));
+    QCOMPARE(sizeof(Statement), size_t(256));
+    QCOMPARE(sizeof(DeclaratorStatement), size_t(256));
+    QCOMPARE(sizeof(ScopeStatement), size_t(272));
+    QCOMPARE(sizeof(NamespaceStatement), size_t(272));
+    QCOMPARE(sizeof(ClassStatement), size_t(288));
+    QCOMPARE(sizeof(EnumScopeStatement), size_t(272));
+    QCOMPARE(sizeof(FunctionStatement), size_t(312));
+    QCOMPARE(sizeof(BodyScopeStatement), size_t(272));
 
     QSet<int> scopeFamilyKinds = {int(StatementKind::Namespace), int(StatementKind::Class),
         int(StatementKind::EnumType), int(StatementKind::EnumClassType), int(StatementKind::Function),
