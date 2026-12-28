@@ -16,6 +16,7 @@
  */
 #include "searchresultreplacer.h"
 #include <algorithm>
+#include <QFile>
 
 SearchResultReplaceError SearchResultReplacer::replaceSelected(
         QSynedit::QSynEdit &editor,
@@ -65,5 +66,28 @@ SearchResultReplaceError SearchResultReplacer::replaceSelected(
         }
     }
     editor.endEditing();
+    return SearchResultReplaceError::None;
+}
+
+SearchResultReplaceError SearchResultReplacer::replaceInUnopenedFile(
+        const QString &fileName, const SearchResults &results,
+        const SearchResultTreeItem &file, const QString &replacement)
+{
+    QSynedit::QSynEdit editor;
+    QByteArray encoding;
+    editor.loadFromFile(fileName, ENCODING_AUTO_DETECT, encoding);
+    const NewlineType newlineType = editor.getNewlineType();
+    SearchResultReplaceError err = replaceSelected(editor, results, file, replacement);
+    if (err != SearchResultReplaceError::None)
+        return err;
+    editor.setNewlineType(newlineType);
+    QByteArray saveEncoding = encoding;
+    if (saveEncoding.isEmpty() || saveEncoding == ENCODING_AUTO_DETECT
+            || saveEncoding == ENCODING_PROJECT || saveEncoding == ENCODING_ASCII)
+        saveEncoding = ENCODING_UTF8;
+    QFile output(fileName);
+    QByteArray realEncoding;
+    editor.saveToFile(output, saveEncoding, realEncoding);
+    output.close();
     return SearchResultReplaceError::None;
 }

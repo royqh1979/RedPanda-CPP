@@ -32,6 +32,11 @@ public:
             const SearchResults &results,
             const SearchResultTreeItem &file,
             const QString &replacement);
+    static SearchResultReplaceError replaceInUnopenedFile(
+            const QString &fileName,
+            const SearchResults &results,
+            const SearchResultTreeItem &file,
+            const QString &replacement);
 };
 
 #endif // REDPANDA_SEARCHRESULTREPLACER_H

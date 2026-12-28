@@ -15,7 +15,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include <QApplication>
+#include <QLocale>
 #include <QTest>
+#include <qt_utils/charsetinfo.h>
 #include "test_cpprefactor.h"
 #include "src/mainwindow.h"
 
@@ -24,6 +26,8 @@ MainWindow *pMainWindow = nullptr;
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
+    CharsetInfoManager charsetInfoManager(QLocale::system().name());
+    pCharsetInfoManager = &charsetInfoManager;
     QString suite = "all";
     QVector<char *> qtArgs{argv[0]};
     for (int i = 1; i < argc; ++i) {
@@ -39,7 +43,9 @@ int main(int argc, char *argv[])
     argv = qtArgs.data();
 
     TestCppRefactor test;
+    int status = 0;
     if (suite == "all" || suite == "TestCppRefactor")
-        return QTest::qExec(&test, argc, argv);
-    return 0;
+        status = QTest::qExec(&test, argc, argv);
+    pCharsetInfoManager = nullptr;
+    return status;
 }
