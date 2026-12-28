@@ -86,7 +86,7 @@
 | trailing return 和有限返回类型推导 | 部分支持 | 显式返回优先；复杂控制流、多返回合并不完整支持 | Lambda/Eval 测试 |
 | 函数实参及普通表达式中的嵌套 lambda | 支持 | 建立形参、局部声明、bodyRange 和导航作用域 | `test_lambda_function_argument_scope`、`test_nested_lambda_function_argument_scope` |
 | 普通 Block、声明与表达式语句 | 支持 | 不建立表达式 AST；声明和表达式按上下文区分 | `TestCppParser` |
-| if/switch/for/while/do、跳转和标签 | 部分支持 | 代表性控制流和标签已覆盖；if/switch init-statement 变量在各自控制块内可见；其它所有声明语境组合不视为完整 | `test_cpp17_switch_init_and_structured_binding_scope`、Parser/Editor 测试 |
+| if/switch/for/while/do、跳转和标签 | 部分支持 | 代表性控制流和标签已覆盖；if（含 `if constexpr`）/switch init-statement 变量在各自控制块内可见；`if constexpr` 条件解析与普通语句块结构已覆盖；其它所有声明语境组合不视为完整 | `test_cpp17_switch_init_and_structured_binding_scope`、`test_cpp17_if_constexpr`、Parser/Editor 测试 |
 | range-for | 支持 | 容器、数组、引用、属性、init-statement、typedef/using、结构化绑定循环变量及类型 | `test_cppreference_range_for_syntax`、`test_cpp17_structured_binding_types` |
 | try/catch 和函数 try block | 支持 | catch 有独立局部 Block 和异常参数 | `functions.cpp`、作用域测试 |
 | 结构化绑定声明 | 部分支持 | `auto`/`auto&`/`const auto&`/`auto&&`、普通/if/switch/range-for 作用域及绑定名类型推导（C 数组元素、聚合非静态直接成员按源位置及模板实参替换、`std::tuple`/`std::pair`/`std::array`）；用户自定义 tuple_size/tuple_element 协议、仅含基类成员的聚合分解未支持，回退 auto | `test_structured_bindings`、`test_cpp17_switch_init_and_structured_binding_scope`、`test_cpp17_structured_binding_types` |
@@ -103,7 +103,23 @@
 | `views::elements<N>` 等其它 view | 部分支持 | 仅覆盖明确注册和测试的操作，不从名称推导任意 view |
 | modules、协程等其它 C++20 文法 | 未覆盖 | 不属于当前代表性语法验收范围，不作支持承诺 |
 
-## 8. 使用与更新规则
+## 8. 语义与推导层面的既有边界（对补全/重构的影响）
+
+以下各项的语法本身都能消费并建立对应 Statement/作用域，限制在类型推导或重载语义层面。理解其用户可见影响的两条机制：
+
+- **成员补全**（`codecompletionpopup.cpp`）：对 `obj.`/`obj->` 求值后取 `ownerStatement.type.declaration.lock()` 作为目标类 Statement，为空则直接不弹成员；非空调 `resolveMembersOfClass` 列出类成员。因此类型为 `auto` 时第一级成员列表直接消失，而裸类模板名但实参未绑定时成员名仍在、成员返回类型替换受影响。
+- **Rename / 查找引用**（`src/refactor/cpprefactor.cpp`）：对每个标识符提取表达式并调 `parser->findStatementOf`（内部走 `doEvalExpression`），`matchesTarget` 先比对 Statement 身份/共享 occurrence；当 `tokenStatement` 解析为空且名字相同时退化为 `declarationNamePosition`（名字 + 位置判定），不再按成员所属类精确过滤。
+
+| 语义/推导边界 | 代表场景 | 对补全的影响 | 对 Rename / 查找引用的影响 | 详细约定 |
+| --- | --- | --- | --- | --- |
+| 普通 `auto` 函数体返回类型不推导（含 `if constexpr` 多分支返回合并；trailing return 已支持） | `auto x = makeObj(); x.` 或 `makeObj().` | `x.`、`makeObj().` 的 `type.declaration` 为空，成员列表弹不出；参数提示 function tip 不受影响 | 对 `makeObj` 函数本身按名/参数定位基本正常；通过 `x.foo` 访问的成员解析不到成员 Statement，退化为名字+位置匹配 | `../cppparser-design.md`“auto 类型推导与结构化绑定的边界” |
+| CTAD 复杂形式回退裸类名（`initializer_list` 特有过载决议、参数包构造推导、包大小常量表达式、别名模板 CTAD） | 裸 `std::vector` 等回退变量 `v` | 第一级 `v.` 成员名列表基本仍在；模板成员返回类型未替换（保留形参名），`v.front().` 等下一级链式补全易断、类型提示含未替换形参名 | 精确成员 Statement 解析失败时退化为名字匹配，同名成员归属精度下降 | `../cppparser-design.md` CTAD 段、`test_standard_library_ctad` |
+| 结构化绑定剩余类型回退 `auto`（用户自定义 `tuple_size`/`tuple_element` 协议、仅基类成员聚合分解；C 数组、普通聚合直接成员、`std::tuple`/`pair`/`array` 已支持类型推导） | 自定义 tuple-like 绑定变量 `x` | 回退项 `x.` 弹不出成员；已支持三类推导的绑定名成员补全正常 | 绑定名 `x` 本身按局部作用域查找基本正常；`x.member` 成员解析退化为名字匹配 | `../cppparser-design.md` 结构化绑定段 |
+| 通用 SFINAE、完整重载决议与偏特化排序（候选并列 `tied` 时调用返回类型为空） | SFINAE 密集模板函数、`obj.overloadedCall().` | 直接 `obj.` 成员列表仍在；`overloadedCall()` 返回结果上的下一级链式补全易断；function tip 仍列候选重载供切换 | 重载函数本身的精确定位下降（候选并列或选错重载时按名字/kind 兜底，同名不同参重载可能串扰）；普通非重载符号影响小 | `../cpptype-evaluation-design.md` 范围边界 |
+
+另外，C++17 纯文法已经实测覆盖：`u8` 字符字面量、hexfloat、数字分隔符、`template<auto N>`、模板模板参数用 `typename`（含参数包形式）、折叠表达式、`[*this]` 捕获、`constexpr` lambda、`inline namespace A::B` 嵌套简写、`[[fallthrough]]`、declarator 名后属性及 `namespace` 后属性位置。C++20 文法（`concept` Statement、`requires` 完整语义、modules/协程等）见第 7 节，不在上述 C++17 边界内。
+
+## 9. 使用与更新规则
 
 1. 新增语法缺陷时，先加入最小资源和 Statement/作用域断言，再更新对应行。
 2. “支持”必须能指出实际测试；没有测试时标记“未覆盖”，不凭实现分支名称推测。
