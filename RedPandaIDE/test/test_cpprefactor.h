@@ -20,6 +20,7 @@ private slots:
     void test_find_occurrences_project_macro_branch_and_shared_header();
     void test_find_occurrences_project_dense_references_dedup_order();
     void test_find_occurrences_project_disk_without_provider();
+    void test_rename_unopened_files_preserves_encoding_and_newlines();
     void test_find_occurrences_project_unsaved_content();
     void test_find_occurrences_project_shared_occurrences();
     void test_find_occurrences_project_repeated_external_declarations();

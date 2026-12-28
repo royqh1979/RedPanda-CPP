@@ -22,6 +22,7 @@
 #include "../editor/cppexpressionextractor.h"
 #include "../parser/cppparser.h"
 #include "../project.h"
+#include <qt_utils/utils.h>
 
 namespace QSynedit {
 struct CharPos;
@@ -51,6 +52,7 @@ struct SymbolReferenceFile {
     QString fileName;
     int documentVersion = -1;
     QByteArray encoding;
+    NewlineType newlineType = NewlineType::Windows;
     QVector<SymbolReference> references;
 };
 

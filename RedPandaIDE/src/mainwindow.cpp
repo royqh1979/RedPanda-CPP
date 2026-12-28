@@ -8907,25 +8907,25 @@ void MainWindow::on_btnReplace_clicked()
         } else {
             editor = mEditorManager->getOpenedEditor(file->filename);
         }
-        bool needSave=false;
-        std::shared_ptr<Editor> pEditor;
-        if (editor) {
-            editor->clearSelection();
-        } else {
-            needSave=true;
-            pEditor = std::make_shared<Editor>(nullptr);
-            editor = pEditor.get();
-            QByteArray encoding;
-            editor->setSyntaxer(SyntaxerManager::getSyntaxer(QSynedit::ProgrammingLanguage::CPP));
+        if (!editor) {
             try {
-                editor->loadFromFile(file->filename,ENCODING_AUTO_DETECT,encoding);
+                if (SearchResultReplacer::replaceInUnopenedFile(
+                            file->filename, *results, *file, newWord)
+                        != SearchResultReplaceError::None) {
+                    QMessageBox::critical(this,
+                                          tr("Replace Error"),
+                                          tr("Contents has changed since last search!"));
+                    return;
+                }
             } catch(FileError e) {
                 QMessageBox::critical(this,
                                       tr("Replace Error"),
                                       e.reason());
                 return;
             }
+            continue;
         }
+        editor->clearSelection();
         if (SearchResultReplacer::replaceSelected(
                     *editor, *results, *file, newWord)
                 != SearchResultReplaceError::None) {
@@ -8933,18 +8933,6 @@ void MainWindow::on_btnReplace_clicked()
                                   tr("Replace Error"),
                                   tr("Contents has changed since last search!"));
             return;
-        }
-        if (needSave) {
-            QByteArray realEncoding;
-            QFile toFile(file->filename);
-            try {
-                editor->saveToFile(toFile,editor->editorEncoding(), realEncoding);
-            } catch(FileError e) {
-                QMessageBox::critical(this,
-                                      tr("Replace Error"),
-                                      e.reason());
-                return;
-            }
         }
     }
     showSearchReplacePanel(false);

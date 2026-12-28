@@ -15,6 +15,7 @@ private slots:
     void test_unicode_multiline_and_empty_replacements();
     void test_tab_match();
     void test_no_selection_does_not_create_undo();
+    void test_unopened_disk_file_preserves_encoding_and_newlines();
 };
 
 #endif // TEST_SEARCHRESULTREPLACER_H

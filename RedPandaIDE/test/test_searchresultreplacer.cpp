@@ -1,4 +1,6 @@
 #include <QTest>
+#include <QTemporaryDir>
+#include <qt_utils/utils.h>
 #include "test_searchresultreplacer.h"
 #include "src/search/searchresultreplacer.h"
 
@@ -148,4 +150,108 @@ void TestSearchResultReplacer::test_no_selection_does_not_create_undo()
              SearchResultReplaceError::None);
     QCOMPARE(editor.content(), QStringList({"a"}));
     QVERIFY(!editor.canUndo());
+}
+
+void TestSearchResultReplacer::test_unopened_disk_file_preserves_encoding_and_newlines()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    auto path = [&tmp](const char *name) { return tmp.filePath(QString::fromLatin1(name)); };
+    auto writeBytes = [](const QString &p, const QByteArray &b) {
+        QFile f(p);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(f.write(b), qint64(b.size()));
+    };
+    auto readBytes = [](const QString &p) {
+        QFile f(p);
+        f.open(QIODevice::ReadOnly);
+        return f.readAll();
+    };
+    const QString chineseComment = QString::fromUtf8("// 中文注释");
+    const QString codeLine = QStringLiteral("int value = 1;");
+    const QStringList lines{chineseComment, codeLine};
+
+    PSearchResults results = makeResults(QStringLiteral("value"));
+
+    // 1. UTF-8 BOM + CRLF
+    const QByteArray utf8Bom("\xEF\xBB\xBF", 3);
+    QString bomPath = path("bom.txt");
+    QByteArray bomOrig = utf8Bom + lines.join("\r\n").toUtf8();
+    writeBytes(bomPath, bomOrig);
+    {
+        SearchResultTreeItem file;
+        addMatch(file, 1, 4, 5, QStringLiteral("value"));
+        QCOMPARE(SearchResultReplacer::replaceInUnopenedFile(bomPath, *results, file, QStringLiteral("renamed")),
+                 SearchResultReplaceError::None);
+        QByteArray got = readBytes(bomPath);
+        QVERIFY(got.startsWith(utf8Bom));
+        QCOMPARE(got.count('\n'), got.count("\r\n"));
+        QString text = QString::fromUtf8(got.mid(3));
+        QVERIFY(text.contains(QStringLiteral("renamed = 1;")));
+        QVERIFY(text.contains(chineseComment));
+    }
+    // 2. UTF-8 BOM mismatch must not touch bytes
+    {
+        SearchResultTreeItem file;
+        addMatch(file, 1, 4, 5, QStringLiteral("wrong"));
+        QByteArray before = readBytes(bomPath);
+        QCOMPARE(SearchResultReplacer::replaceInUnopenedFile(bomPath, *results, file, QStringLiteral("x")),
+                 SearchResultReplaceError::ContentChanged);
+        QCOMPARE(readBytes(bomPath), before);
+    }
+
+    // 3. GBK + LF
+    QString gbkPath = path("gbk.txt");
+    TextEncoder gbkEnc("GBK");
+    QVERIFY(gbkEnc.isValid());
+    QByteArray gbkOrig = gbkEnc.encodeUnchecked(lines.join("\n"));
+    writeBytes(gbkPath, gbkOrig);
+    {
+        SearchResultTreeItem file;
+        addMatch(file, 1, 4, 5, QStringLiteral("value"));
+        QCOMPARE(SearchResultReplacer::replaceInUnopenedFile(gbkPath, *results, file, QStringLiteral("renamed")),
+                 SearchResultReplaceError::None);
+        QByteArray got = readBytes(gbkPath);
+        TextDecoder gbkDec("GBK");
+        auto dec = gbkDec.decode(got);
+        QVERIFY(dec.first);
+        QVERIFY(dec.second.contains(QStringLiteral("renamed = 1;")));
+        QVERIFY(dec.second.contains(chineseComment));
+        QVERIFY(!got.contains('\r'));
+        QVERIFY(got != dec.second.toUtf8());
+    }
+
+    // 4. UTF-16 LE BOM + CRLF
+    QString u16Path = path("u16.txt");
+    const QByteArray u16Bom("\xFF\xFE", 2);
+    TextEncoder u16Enc = TextEncoder::encoderForUtf16LE();
+    writeBytes(u16Path, u16Bom + u16Enc.encodeUnchecked(lines.join("\r\n")));
+    {
+        SearchResultTreeItem file;
+        addMatch(file, 1, 4, 5, QStringLiteral("value"));
+        QCOMPARE(SearchResultReplacer::replaceInUnopenedFile(u16Path, *results, file, QStringLiteral("renamed")),
+                 SearchResultReplaceError::None);
+        QByteArray got = readBytes(u16Path);
+        QVERIFY(got.startsWith(u16Bom));
+        QString text = QString::fromUtf16(
+                    reinterpret_cast<const char16_t *>(got.constData() + 2),
+                    (got.size() - 2) / 2);
+        QVERIFY(text.contains(QStringLiteral("renamed = 1;")));
+        QCOMPARE(text.count(QLatin1Char('\n')), text.count(QStringLiteral("\r\n")));
+        QVERIFY(text.count(QLatin1Char('\n')) >= 1);
+    }
+
+    // 5. Plain UTF-8 + LF
+    QString lfPath = path("lf.txt");
+    writeBytes(lfPath, lines.join("\n").toUtf8());
+    {
+        SearchResultTreeItem file;
+        addMatch(file, 1, 4, 5, QStringLiteral("value"));
+        QCOMPARE(SearchResultReplacer::replaceInUnopenedFile(lfPath, *results, file, QStringLiteral("renamed")),
+                 SearchResultReplaceError::None);
+        QByteArray got = readBytes(lfPath);
+        QVERIFY(!got.startsWith(utf8Bom));
+        QVERIFY(!got.contains('\r'));
+        QVERIFY(QString::fromUtf8(got).contains(QStringLiteral("renamed = 1;")));
+    }
 }

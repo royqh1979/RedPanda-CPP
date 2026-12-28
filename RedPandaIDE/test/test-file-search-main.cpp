@@ -15,7 +15,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include <QApplication>
+#include <QLocale>
 #include <QTest>
+#include <qt_utils/charsetinfo.h>
 #include "test_filesearchengine.h"
 #include "test_searchresultreplacer.h"
 #include "test_searchresultmodel.h"
@@ -23,6 +25,8 @@
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
+    CharsetInfoManager charsetInfoManager(QLocale::system().name());
+    pCharsetInfoManager = &charsetInfoManager;
     QString suite = "all";
     QVector<char *> qtArgs{argv[0]};
     for (int i = 1; i < argc; ++i) {
@@ -53,5 +57,6 @@ int main(int argc, char *argv[])
         if (suite == "all" || suite == "TestSearchResultModel")
             status |= QTest::qExec(&test, argc, argv);
     }
+    pCharsetInfoManager = nullptr;
     return status;
 }

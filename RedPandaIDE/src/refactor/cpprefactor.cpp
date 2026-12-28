@@ -271,8 +271,8 @@ struct FileIdentifierToken {
 
 struct RefactorFileScan {
     QString fileName;
-    QByteArray resultEncoding;
-    QVector<QString> lineBackings;
+    QByteArray encoding;
+    NewlineType newlineType = NewlineType::Windows;
     QStringList lines;
     QSynedit::PSyntaxer syntaxer;
     QVector<QSynedit::PSyntaxState> lineEndStates;
@@ -280,22 +280,42 @@ struct RefactorFileScan {
 };
 
 static std::shared_ptr<RefactorFileScan> scanRefactorFile(
-        const QString &fileName, const QByteArray &resultEncoding,
-        const QStringList &openContent,
-        const CppRefactor::ContentProvider &contentProvider)
+        const QString &fileName, const QStringList &openContent,
+        const CppRefactor::ContentProvider &contentProvider,
+        const QByteArray &defaultEncoding, NewlineType defaultNewlineType)
 {
     auto scan = std::make_shared<RefactorFileScan>();
     scan->fileName = fileName;
-    scan->resultEncoding = resultEncoding;
+    scan->encoding = defaultEncoding;
+    scan->newlineType = defaultNewlineType;
     QStringList buffer;
     if (!openContent.isEmpty()) {
         scan->lines = openContent;
     } else if (contentProvider && contentProvider(fileName, buffer)) {
         scan->lines = std::move(buffer);
+        if (fileExists(fileName)) {
+            QSynedit::Document diskDoc;
+            QByteArray diskEncoding;
+            try {
+                diskDoc.loadFromFile(fileName, ENCODING_AUTO_DETECT, diskEncoding);
+                scan->encoding = diskEncoding;
+                scan->newlineType = diskDoc.getNewlineType();
+            } catch (const FileError &) {
+            }
+        }
     } else if (!fileExists(fileName)) {
         return nullptr;
     } else {
-        readFileLinesWithBacking(fileName, scan->lineBackings, scan->lines);
+        QSynedit::Document doc;
+        QByteArray realEncoding;
+        try {
+            doc.loadFromFile(fileName, ENCODING_AUTO_DETECT, realEncoding);
+        } catch (const FileError &) {
+            return nullptr;
+        }
+        scan->lines = doc.content();
+        scan->encoding = realEncoding;
+        scan->newlineType = doc.getNewlineType();
     }
 
     scan->syntaxer = SyntaxerManager::getSyntaxer(QSynedit::ProgrammingLanguage::CPP);
@@ -346,7 +366,8 @@ static SymbolReferenceFile matchFileIdentifiers(
 {
     SymbolReferenceFile result;
     result.fileName = scan.fileName;
-    result.encoding = scan.resultEncoding;
+    result.encoding = scan.encoding;
+    result.newlineType = scan.newlineType;
     QSet<QString> targetBaseNames;
     for (const PStatement &target : targets)
         targetBaseNames.insert(baseCommand(target->command));
@@ -434,8 +455,8 @@ bool CppRefactor::doFindOccurrences(
             editor->parser()->unFreeze();
         });
         std::shared_ptr<RefactorFileScan> scan = scanRefactorFile(
-                    editor->filename(), editor->editorEncoding(),
-                    editor->content(), mContentProvider);
+                    editor->filename(), editor->content(), mContentProvider,
+                    editor->editorEncoding(), editor->getNewlineType());
         if (scan) {
             SymbolReferenceFile file = matchFileIdentifiers(*scan, targets, editor->parser(), QString());
             file.documentVersion = editor->document()->contentVersion();
@@ -714,8 +735,8 @@ void CppRefactor::findOccurrencesInProject(
             if (!scanSlot) {
                 const QStringList openContent = fileName == editor->filename()
                         ? editor->content() : QStringList();
-                scanSlot = scanRefactorFile(fileName, ENCODING_UTF8,
-                                            openContent, mContentProvider);
+                scanSlot = scanRefactorFile(fileName, openContent, mContentProvider,
+                                            ENCODING_UTF8, NewlineType::Windows);
             }
             if (!scanSlot)
                 continue;
@@ -1081,15 +1102,17 @@ RenameResult CppRefactor::applyRename(
             if (mContentProvider && mContentProvider(file.fileName, buffer)) {
                 item.editor->setEditorEncoding(file.encoding);
                 item.editor->loadContent(buffer);
+                item.editor->setNewlineType(file.newlineType);
             } else {
                 if (!item.existed)
                     return RenameResult::FileAccess;
                 QByteArray realEncoding;
                 try {
-                    item.editor->loadFromFile(file.fileName, file.encoding, realEncoding);
+                    item.editor->loadFromFile(file.fileName, ENCODING_AUTO_DETECT, realEncoding);
                 } catch (const FileError &) {
                     return RenameResult::FileAccess;
                 }
+                item.editor->setNewlineType(file.newlineType);
             }
             item.file.documentVersion = item.editor->document()->contentVersion();
             item.needsSave = true;
@@ -1129,9 +1152,13 @@ RenameResult CppRefactor::applyRename(
         if (item.needsSave) {
             saved.append(&item);
             QFile output(item.file.fileName);
+            QByteArray saveEncoding = item.file.encoding;
+            if (saveEncoding.isEmpty() || saveEncoding == ENCODING_AUTO_DETECT
+                    || saveEncoding == ENCODING_PROJECT || saveEncoding == ENCODING_ASCII)
+                saveEncoding = ENCODING_UTF8;
             QByteArray realEncoding;
             try {
-                item.editor->saveToFile(output, item.file.encoding, realEncoding);
+                item.editor->saveToFile(output, saveEncoding, realEncoding);
             } catch (const FileError &) {
                 rollback();
                 return RenameResult::FileAccess;
