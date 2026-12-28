@@ -1,6 +1,7 @@
 #include <QTest>
 #include <QTemporaryDir>
 #include <qt_utils/utils.h>
+#include <qt_utils/charsetinfo.h>
 #include "test_searchresultreplacer.h"
 #include "src/search/searchresultreplacer.h"
 
@@ -180,6 +181,8 @@ void TestSearchResultReplacer::test_unopened_disk_file_preserves_encoding_and_ne
     writeBytes(bomPath, bomOrig);
     {
         SearchResultTreeItem file;
+        file.encoding = ENCODING_UTF8_BOM;
+        file.newlineType = NewlineType::Windows;
         addMatch(file, 1, 4, 5, QStringLiteral("value"));
         QCOMPARE(SearchResultReplacer::replaceInUnopenedFile(bomPath, *results, file, QStringLiteral("renamed")),
                  SearchResultReplaceError::None);
@@ -193,6 +196,8 @@ void TestSearchResultReplacer::test_unopened_disk_file_preserves_encoding_and_ne
     // 2. UTF-8 BOM mismatch must not touch bytes
     {
         SearchResultTreeItem file;
+        file.encoding = ENCODING_UTF8_BOM;
+        file.newlineType = NewlineType::Windows;
         addMatch(file, 1, 4, 5, QStringLiteral("wrong"));
         QByteArray before = readBytes(bomPath);
         QCOMPARE(SearchResultReplacer::replaceInUnopenedFile(bomPath, *results, file, QStringLiteral("x")),
@@ -201,13 +206,14 @@ void TestSearchResultReplacer::test_unopened_disk_file_preserves_encoding_and_ne
     }
 
     // 3. GBK + LF
-    QString gbkPath = path("gbk.txt");
     TextEncoder gbkEnc("GBK");
-    QVERIFY(gbkEnc.isValid());
-    QByteArray gbkOrig = gbkEnc.encodeUnchecked(lines.join("\n"));
-    writeBytes(gbkPath, gbkOrig);
-    {
+    if (gbkEnc.isValid()) {
+        QString gbkPath = path("gbk.txt");
+        QByteArray gbkOrig = gbkEnc.encodeUnchecked(lines.join("\n"));
+        writeBytes(gbkPath, gbkOrig);
         SearchResultTreeItem file;
+        file.encoding = "GBK";
+        file.newlineType = NewlineType::Unix;
         addMatch(file, 1, 4, 5, QStringLiteral("value"));
         QCOMPARE(SearchResultReplacer::replaceInUnopenedFile(gbkPath, *results, file, QStringLiteral("renamed")),
                  SearchResultReplaceError::None);
@@ -219,6 +225,8 @@ void TestSearchResultReplacer::test_unopened_disk_file_preserves_encoding_and_ne
         QVERIFY(dec.second.contains(chineseComment));
         QVERIFY(!got.contains('\r'));
         QVERIFY(got != dec.second.toUtf8());
+    } else {
+        qWarning() << "skip GBK replace check: GBK text converter is unavailable";
     }
 
     // 4. UTF-16 LE BOM + CRLF
@@ -228,6 +236,8 @@ void TestSearchResultReplacer::test_unopened_disk_file_preserves_encoding_and_ne
     writeBytes(u16Path, u16Bom + u16Enc.encodeUnchecked(lines.join("\r\n")));
     {
         SearchResultTreeItem file;
+        file.encoding = ENCODING_UTF16_BOM;
+        file.newlineType = NewlineType::Windows;
         addMatch(file, 1, 4, 5, QStringLiteral("value"));
         QCOMPARE(SearchResultReplacer::replaceInUnopenedFile(u16Path, *results, file, QStringLiteral("renamed")),
                  SearchResultReplaceError::None);
@@ -246,6 +256,8 @@ void TestSearchResultReplacer::test_unopened_disk_file_preserves_encoding_and_ne
     writeBytes(lfPath, lines.join("\n").toUtf8());
     {
         SearchResultTreeItem file;
+        file.encoding = ENCODING_UTF8;
+        file.newlineType = NewlineType::Unix;
         addMatch(file, 1, 4, 5, QStringLiteral("value"));
         QCOMPARE(SearchResultReplacer::replaceInUnopenedFile(lfPath, *results, file, QStringLiteral("renamed")),
                  SearchResultReplaceError::None);
@@ -253,5 +265,96 @@ void TestSearchResultReplacer::test_unopened_disk_file_preserves_encoding_and_ne
         QVERIFY(!got.startsWith(utf8Bom));
         QVERIFY(!got.contains('\r'));
         QVERIFY(QString::fromUtf8(got).contains(QStringLiteral("renamed = 1;")));
+    }
+
+    // 6. Save uses recorded newlineType rather than re-detecting from current disk bytes
+    QString recordedNlPath = path("recorded_nl.txt");
+    writeBytes(recordedNlPath, QStringList{QStringLiteral("int value = 1;")}.join("\r\n").toUtf8());
+    {
+        SearchResultTreeItem file;
+        file.encoding = ENCODING_UTF8;
+        file.newlineType = NewlineType::Unix;
+        addMatch(file, 0, 4, 5, QStringLiteral("value"));
+        QCOMPARE(SearchResultReplacer::replaceInUnopenedFile(recordedNlPath, *results, file, QStringLiteral("renamed")),
+                 SearchResultReplaceError::None);
+        const QByteArray got = readBytes(recordedNlPath);
+        QVERIFY(!got.contains('\r'));
+        QVERIFY(QString::fromUtf8(got).contains(QStringLiteral("renamed = 1;")));
+    }
+
+    // 7. Loading must use recorded file.encoding (non-system-default codec, non-UTF-8 bytes)
+    const QByteArray sysEnc = pCharsetInfoManager->getDefaultSystemEncoding();
+    QByteArray legacyName = sysEnc.compare("GBK", Qt::CaseInsensitive) == 0
+                ? QByteArray("Big5") : QByteArray("GBK");
+    TextEncoder legacyEncoder(legacyName);
+    if (!legacyEncoder.isValid() || sysEnc.compare(legacyName, Qt::CaseInsensitive) == 0) {
+        legacyName = sysEnc.compare("Big5", Qt::CaseInsensitive) == 0
+                    ? QByteArray("GBK") : QByteArray("Big5");
+        legacyEncoder = TextEncoder(legacyName);
+    }
+    if (legacyEncoder.isValid()
+            && sysEnc.compare(legacyName, Qt::CaseInsensitive) != 0) {
+        const QByteArray commentBytes = legacyEncoder.encodeUnchecked(
+                    QString::fromUtf8("// 中文"));
+        const QStringList legacyLines{QString::fromUtf8("// 中文"), codeLine};
+        const auto legacyEncoded = legacyEncoder.encode(legacyLines.join("\n"));
+        QVERIFY(legacyEncoded.first);
+        const QByteArray legacyRaw = legacyEncoded.second;
+        TextDecoder utf8Dec(ENCODING_UTF8);
+        QVERIFY(!utf8Dec.decode(legacyRaw).first);
+        const QString legacyPath = path("legacy.txt");
+        writeBytes(legacyPath, legacyRaw);
+
+        SearchResultTreeItem file;
+        file.encoding = legacyName;
+        file.newlineType = NewlineType::Unix;
+        addMatch(file, 1, 4, 5, QStringLiteral("value"));
+        QCOMPARE(SearchResultReplacer::replaceInUnopenedFile(legacyPath, *results, file, QStringLiteral("renamed")),
+                 SearchResultReplaceError::None);
+        const QByteArray got = readBytes(legacyPath);
+        TextDecoder legacyDecoder(legacyName);
+        const auto decoded = legacyDecoder.decode(got);
+        QVERIFY(decoded.first);
+        QVERIFY(decoded.second.contains(QStringLiteral("renamed = 1;")));
+        QVERIFY(decoded.second.contains(QString::fromUtf8("// 中文")));
+        QVERIFY(!got.contains('\r'));
+        QVERIFY(got.contains(commentBytes));
+    } else {
+        qWarning() << "skip non-default legacy codec check: suitable codec unavailable";
+    }
+
+    // 8. Empty legacy caller encoding falls back without saving AUTO or losing matches
+    QString fallbackPath = path("fallback.txt");
+    writeBytes(fallbackPath, lines.join("\n").toUtf8());
+    {
+        SearchResultTreeItem file;
+        file.encoding.clear();
+        file.newlineType = NewlineType::Unix;
+        addMatch(file, 1, 4, 5, QStringLiteral("value"));
+        QCOMPARE(SearchResultReplacer::replaceInUnopenedFile(fallbackPath, *results, file, QStringLiteral("renamed")),
+                 SearchResultReplaceError::None);
+        const QByteArray got = readBytes(fallbackPath);
+        QVERIFY(QString::fromUtf8(got).contains(QStringLiteral("renamed = 1;")));
+        QVERIFY(QString::fromUtf8(got).contains(chineseComment));
+        QVERIFY(!got.contains('\r'));
+    }
+
+    // 9. Undecodable encoding hint fails without touching disk bytes
+    const QString badEncPath = path("bad_enc.txt");
+    const QByteArray badRaw = QByteArrayLiteral("// \xFF\xFF\xFF\nint value = 1;\n");
+    writeBytes(badEncPath, badRaw);
+    {
+        SearchResultTreeItem file;
+        file.encoding = "GBK";
+        file.newlineType = NewlineType::Unix;
+        addMatch(file, 1, 4, 5, QStringLiteral("value"));
+        bool threwFileError = false;
+        try {
+            SearchResultReplacer::replaceInUnopenedFile(badEncPath, *results, file, QStringLiteral("x"));
+        } catch (const FileError &) {
+            threwFileError = true;
+        }
+        QVERIFY(threwFileError);
+        QCOMPARE(readBytes(badEncPath), badRaw);
     }
 }

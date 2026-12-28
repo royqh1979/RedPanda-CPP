@@ -21,6 +21,8 @@ private slots:
     void test_find_occurrences_project_dense_references_dedup_order();
     void test_find_occurrences_project_disk_without_provider();
     void test_rename_unopened_files_preserves_encoding_and_newlines();
+    void test_rename_unopened_legacy_encoding_and_project_default();
+    void test_rename_fails_on_undetermined_file_encoding();
     void test_find_occurrences_project_unsaved_content();
     void test_find_occurrences_project_shared_occurrences();
     void test_find_occurrences_project_repeated_external_declarations();

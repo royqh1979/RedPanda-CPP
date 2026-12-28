@@ -282,7 +282,9 @@ struct RefactorFileScan {
 static std::shared_ptr<RefactorFileScan> scanRefactorFile(
         const QString &fileName, const QStringList &openContent,
         const CppRefactor::ContentProvider &contentProvider,
-        const QByteArray &defaultEncoding, NewlineType defaultNewlineType)
+        const QByteArray &defaultEncoding, NewlineType defaultNewlineType,
+        const QByteArray &fileEncodingHint = QByteArray(),
+        bool *loadError = nullptr)
 {
     auto scan = std::make_shared<RefactorFileScan>();
     scan->fileName = fileName;
@@ -297,10 +299,13 @@ static std::shared_ptr<RefactorFileScan> scanRefactorFile(
             QSynedit::Document diskDoc;
             QByteArray diskEncoding;
             try {
-                diskDoc.loadFromFile(fileName, ENCODING_AUTO_DETECT, diskEncoding);
+                loadDocumentWithEncodingHint(diskDoc, fileName, fileEncodingHint, diskEncoding);
                 scan->encoding = diskEncoding;
                 scan->newlineType = diskDoc.getNewlineType();
             } catch (const FileError &) {
+                if (loadError)
+                    *loadError = true;
+                return nullptr;
             }
         }
     } else if (!fileExists(fileName)) {
@@ -309,14 +314,19 @@ static std::shared_ptr<RefactorFileScan> scanRefactorFile(
         QSynedit::Document doc;
         QByteArray realEncoding;
         try {
-            doc.loadFromFile(fileName, ENCODING_AUTO_DETECT, realEncoding);
+            loadDocumentWithEncodingHint(doc, fileName, fileEncodingHint, realEncoding);
         } catch (const FileError &) {
+            if (loadError)
+                *loadError = true;
             return nullptr;
         }
         scan->lines = doc.content();
         scan->encoding = realEncoding;
         scan->newlineType = doc.getNewlineType();
     }
+    if (scan->encoding.isEmpty() || scan->encoding == ENCODING_AUTO_DETECT
+            || scan->encoding == ENCODING_PROJECT)
+        scan->encoding = ENCODING_UTF8;
 
     scan->syntaxer = SyntaxerManager::getSyntaxer(QSynedit::ProgrammingLanguage::CPP);
     const int lineCount = scan->lines.size();
@@ -454,9 +464,12 @@ bool CppRefactor::doFindOccurrences(
         auto unfreeze = finally([&editor] {
             editor->parser()->unFreeze();
         });
+        bool loadError = false;
         std::shared_ptr<RefactorFileScan> scan = scanRefactorFile(
                     editor->filename(), editor->content(), mContentProvider,
-                    editor->editorEncoding(), editor->getNewlineType());
+                    editor->editorEncoding(), editor->getNewlineType(), QByteArray(), &loadError);
+        if (loadError)
+            return false;
         if (scan) {
             SymbolReferenceFile file = matchFileIdentifiers(*scan, targets, editor->parser(), QString());
             file.documentVersion = editor->document()->contentVersion();
@@ -464,7 +477,7 @@ bool CppRefactor::doFindOccurrences(
                 results.files.append(file);
         }
     } else if (mProject) {
-        findOccurrencesInProject(editor, targets, results);
+        return findOccurrencesInProject(editor, targets, results);
     }
     return true;
 }
@@ -669,7 +682,7 @@ static QVector<PStatement> equivalentTargetsInCurrentParse(
     return result;
 }
 
-void CppRefactor::findOccurrencesInProject(
+bool CppRefactor::findOccurrencesInProject(
         Editor *editor,
         const QVector<PStatement> &targets,
         SymbolReferenceResults &results)
@@ -678,7 +691,7 @@ void CppRefactor::findOccurrencesInProject(
     QVector<SymbolIdentity> identities;
     {
         if (!parser->freeze())
-            return;
+            return false;
         auto unfreeze = finally([&parser] {
             parser->unFreeze();
         });
@@ -691,9 +704,15 @@ void CppRefactor::findOccurrencesInProject(
     }
 
     QStringList translationUnits;
+    QHash<QString, QByteArray> unitEncodingHints;
+    const QByteArray projectEncoding = mProject->options().encoding;
     for (const PProjectUnit &unit : mProject->unitList()) {
         if (isC_CPPSourceFile(getFileType(unit->fileName())))
             translationUnits.append(unit->fileName());
+        QByteArray encoding = unit->encoding();
+        if (encoding.isEmpty() || encoding == ENCODING_PROJECT)
+            encoding = projectEncoding;
+        unitEncodingHints.insert(unit->fileName(), encoding);
     }
     if (translationUnits.isEmpty())
         translationUnits.append(editor->filename());
@@ -735,8 +754,15 @@ void CppRefactor::findOccurrencesInProject(
             if (!scanSlot) {
                 const QStringList openContent = fileName == editor->filename()
                         ? editor->content() : QStringList();
+                QByteArray encodingHint = unitEncodingHints.value(fileName);
+                if (encodingHint.isEmpty() || encodingHint == ENCODING_PROJECT)
+                    encodingHint = projectEncoding;
+                bool loadError = false;
                 scanSlot = scanRefactorFile(fileName, openContent, mContentProvider,
-                                            ENCODING_UTF8, NewlineType::Windows);
+                                            ENCODING_UTF8, NewlineType::Windows, encodingHint,
+                                            &loadError);
+                if (loadError)
+                    return false;
             }
             if (!scanSlot)
                 continue;
@@ -774,6 +800,7 @@ void CppRefactor::findOccurrencesInProject(
             }
         }
     }
+    return true;
 }
 
 static bool hasRenameNameConflict(
@@ -1036,8 +1063,10 @@ RenameResult CppRefactor::prepareRename(
         if (hasRenameNameConflict(editor->parser(), targets, newWord))
             return RenameResult::NameConflict;
     }
-    if (!doFindOccurrences(editor, oldStatement, targets, scope, results))
-        return RenameResult::SymbolNotFound;
+    if (!doFindOccurrences(editor, oldStatement, targets, scope, results)) {
+        results.files.clear();
+        return RenameResult::EncodingError;
+    }
     if (results.files.isEmpty())
         return RenameResult::SymbolNotFound;
     for (const SymbolReferenceFile &file : results.files) {
@@ -1108,7 +1137,10 @@ RenameResult CppRefactor::applyRename(
                     return RenameResult::FileAccess;
                 QByteArray realEncoding;
                 try {
-                    item.editor->loadFromFile(file.fileName, ENCODING_AUTO_DETECT, realEncoding);
+                    loadDocumentWithEncodingHint(*item.editor->document(), file.fileName,
+                                                 file.encoding, realEncoding);
+                } catch (const QSynedit::BinaryFileError &) {
+                    return RenameResult::EncodingError;
                 } catch (const FileError &) {
                     return RenameResult::FileAccess;
                 }

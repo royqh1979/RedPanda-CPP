@@ -51,7 +51,7 @@ struct SymbolReference {
 struct SymbolReferenceFile {
     QString fileName;
     int documentVersion = -1;
-    QByteArray encoding;
+    QByteArray encoding = QByteArray(ENCODING_UTF8);
     NewlineType newlineType = NewlineType::Windows;
     QVector<SymbolReference> references;
 };
@@ -77,6 +77,7 @@ enum class RenameResult {
     NotInScope,
     ContentChanged,
     FileAccess,
+    EncodingError,
 };
 
 class CppRefactor : public QObject
@@ -130,7 +131,7 @@ private:
             const QVector<PStatement> &targets,
             SymbolReferenceScope scope,
             SymbolReferenceResults &results);
-    void findOccurrencesInProject(
+    bool findOccurrencesInProject(
             Editor *editor,
             const QVector<PStatement> &targets,
             SymbolReferenceResults &results);

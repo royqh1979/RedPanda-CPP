@@ -1,7 +1,7 @@
 Red Panda C++ Version 4.0
 
   - enhancement: Avoid redundant QString handle copies and allocations in basic text search pattern lookup and refactor command matching.
-  - fix: Preserve original file encoding (including BOM and non-UTF-8 encodings) and newline type when applying Refactor rename or Find/Replace batch replacement to files not open in editors.
+  - fix: Record file encoding and newline type during Find in Files and Refactor scanning, and load and save unopened files with the recorded values so BOM, project encodings such as GBK, and CRLF/LF are preserved regardless of system locale; skip files with undetermined encoding in Find in Files and fail Refactor instead of writing mojibake.
   - enhancement: Speed up project-wide Find References and Rename by scanning each file lexically once per search without creating temporary Editor widgets, then resolving candidates per translation unit and deduplicating with hash indexes.
   - enhancement: Speed up Find in Files searches by throttling progress dialog updates to 60ms intervals and removing duplicate processEvents calls after modal setValue (which already pumps events).
   - fix: Parse if constexpr conditions and create init-statement variables scoped to the if body.

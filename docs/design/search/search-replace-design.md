@@ -283,7 +283,14 @@ public:
 
 ### SearchResultReplacer
 
-`SearchResultReplacer` 只服务 Find in Files；查找引用和重命名不经过该组件。`replaceSelected` 接收一个已打开的 `QSynEdit`、该文件的搜索结果和替换文本，只处理 `selected=true` 的叶子项；`replaceInUnopenedFile` 处理未在编辑器中打开的文件，内部用 `QSynEdit` 以 `ENCODING_AUTO_DETECT` 加载并记录 `encoding`（真实 `realEncoding`）与 `getNewlineType()`，先执行 `replaceSelected` 成功后再按原换行符和原编码保存（纯 `ASCII` 回退 UTF-8 编码字节不变且兼容非 ASCII 替换串），不匹配返回 `ContentChanged` 时完全不写盘，IO/解码失败抛 `FileError` 由调用方处理。`SearchResultTreeItem::line/start` 与 `CharPos` 一样从 0 开始，不得再做 `start-1` 转换。
+`SearchResultReplacer` 只服务 Find in Files；查找引用和重命名不经过该组件。`SearchResultTreeItem` 在文件顶层节点记录搜索时的 `encoding` 与 `newlineType`（记录的 `encoding` 保证是具体编码，不得为空或 `AUTO`/`PROJECT`：打开编辑器优先取 `editor->editorEncoding()`，为 `AUTO` 等时回退 `fileEncoding()`，仍非具体编码回退 UTF-8）：`FileSearchEngine::searchFile` 加载时通过可选输出参数返回真实 `realEncoding` 和 `getNewlineType()`，`SearchInFileDialog::batchFindInFile` 填入这两个值，`batchFindInEditor` 填入 `editor->editorEncoding()` 与 `editor->getNewlineType()`。`replaceSelected` 接收一个已打开的 `QSynEdit`、该文件的搜索结果和替换文本，只处理 `selected=true` 的叶子项；`replaceInUnopenedFile` 处理未在编辑器中打开的文件，用 `loadDocumentWithEncodingHint` 按 `file.encoding`（而非 locale 自动猜测）加载，先执行 `replaceSelected` 成功后按 `file.newlineType` 和加载确认的真实编码保存（纯 `ASCII` 回退 UTF-8 编码字节不变且兼容非 ASCII 替换串），不匹配返回 `ContentChanged` 时完全不写盘，IO/解码失败抛 `FileError` 由调用方处理。`SearchResultTreeItem::line/start` 与 `CharPos` 一样从 0 开始，不得再做 `start-1` 转换。
+
+`loadDocumentWithEncodingHint`（`src/utils/file.h` 内联函数）为搜索回写与重构扫描/回写共用的加载辅助：先读文件头检查 BOM（UTF-8 BOM 或 `FF FE`），有 BOM 或提示为带 BOM 伪编码/`UTF-16`/`UTF-32`/无效 codec 时走 `ENCODING_AUTO_DETECT`（`Document::loadFromFile` 的 AUTO 分支优先按 BOM 解码并返回精确 BOM 编码）；无 BOM 且提示为具体有效编码时按该编码加载，避免英文等 locale 下 `ENCODING_AUTO_DETECT` 把 GBK 等项目编码误判为 UTF-8。`Document::loadFromFile` 的非 `AUTO` 分支不做 BOM 检测且 `"UTF-8 BOM"` 等伪编码不是有效 Qt codec 名，因此不能直接拿记录编码直传非 `AUTO` 分支。
+
+此外，`Document::loadFromFile` 的 `AUTO` 分支在 UTF-8 与默认/locale 候选编码全部严格解码失败后会 fall-through，仍带着默认系统编码走 `decodeUnchecked` 返回乱码文本和貌似正常的 `realEncoding`；非 `AUTO` 分支也只做 `decodeUnchecked` 不校验解码错误。因此 `loadDocumentWithEncodingHint` 在加载返回后统一做严格校验（BOM 编码已由 BOM 分支严格处理，跳过）：用返回的 `realEncoding` 构造 `TextDecoder` 对磁盘原始字节执行 `decode(raw)`，若 codec 无效或 `decode().first == false`（编码猜不对/提示编码与实际字节不匹配）则抛 `QSynedit::BinaryFileError`（继承 `FileError`），保证不会把乱码写入文件：
+
+- Find in Files：`FileSearchEngine::searchFile` 捕获后返回 0 且不产生任何匹配批次，`SearchInFileDialog` 因命中数为 0 不记录该文件结果（文件跳过）；`replaceInUnopenedFile` 让 `FileError` 抛给 MainWindow 提示且不写盘。
+- Refactor：`scanRefactorFile` 捕获 `FileError` 置 `loadError` 并返回 `nullptr`；`findOccurrencesInProject`/`doFindOccurrences` 返回 `false`，`prepareRename` 清空 `results.files` 中的部分结果并返回 `RenameResult::EncodingError`（查找引用 `findOccurrences` 返回 `false`），不静默跳过猜不对编码的文件；`applyRename` 对未打开文件加载抛出的 `BinaryFileError` 单独返回 `EncodingError`（其余 IO `FileError` 返回 `FileAccess`），保证整个重命名失败且不产生部分修改。
 
 执行顺序：
 
@@ -305,13 +312,13 @@ public:
 查找引用与重命名共用同一套目标解析、关联符号扩展和引用查找逻辑，并使用相同核心结果类型：
 
 - `SymbolReference`：文件、0 起始 line/ch、匹配长度、原始显示文本和引用角色；角色至少区分声明、定义与普通引用，构造函数、析构函数和模板特化仍通过其对应 statement 判断；
-- `SymbolReferenceFile`：一个文件及其引用列表、文档版本、记录的保存编码 `encoding`（磁盘文件为 `Document::loadFromFile` 返回的真实 `realEncoding`，含 BOM/非 UTF-8 编码）和换行符类型 `newlineType`（`NewlineType`）；
+- `SymbolReferenceFile`：一个文件及其引用列表、文档版本、记录的保存编码 `encoding`（磁盘文件经 `loadDocumentWithEncodingHint` 加载后返回的真实 `realEncoding`，含 BOM/非 UTF-8 编码）和换行符类型 `newlineType`（`NewlineType`）；
 - `SymbolReferenceResults`：目标符号、关联符号、所属 scope、当前文件/项目范围和按文件分组的结果；
 - `SymbolReferenceScope`：语义查找自己的范围枚举，不复用 `SearchFileScope`。
 
 `findOccurrences()` 只查找并返回核心结果，不修改文档，也不创建查找面板节点。独立的 Find References 命令把这些结果显示在现有查找面板中，但不打开文本替换面板。打开文件的未保存内容和编辑器实例分别通过显式 content provider、editor provider 获取，项目通过构造参数提供，不再从 MainWindow 隐式读取。
 
-查找引用的候选扫描不创建临时 `Editor` 控件，扫描缓存也只存 `QStringList`（不持有 `Document`）：行文本来源为当前编辑器 `openContent`、provider 行列表，或磁盘文件用栈上临时 `Document::loadFromFile`（`ENCODING_AUTO_DETECT`）解码后取出的 `QStringList`（栈对象函数返回即析构），同时把真实 `realEncoding` 和 `getNewlineType()` 记录进 `SymbolReferenceFile` 供未打开文件回存保持原编码/换行；provider 分支若文件存在于磁盘也读取磁盘文件的编码和换行符类型。`CppSyntaxer` 以顺序 `prevState` 链逐行扫描一遍，记录代码 `Identifier` 候选位置与逐行末尾语法状态（`lineEndStates`）。跨行注释/字符串仍由 Syntaxer 排除。候选匹配按 TU 上下文执行：`CppExpressionExtractor::extract` 的 `QStringList`/状态数组重载仅按需对名字匹配候选提取表达式，随后在各 TU 上下文调用 `findStatementOf` 与 `matchesTarget`（`isLineInActiveBranch` 仍按各 TU 判断）。`findOccurrencesInProject` 在同一搜索内按文件缓存词法扫描结果，跨 TU 合并用文件下标哈希表和 `(line, ch, length)` 位置 `QSet` 去重（保持首次出现顺序），`equivalentTargetsInCurrentParse` 先比对 `kind`/`fullName` 再构造 `SymbolIdentity`。等价目标是各 TU 找到的引用集合与旧逐 TU 全扫方式一致，而各 TU 重复的词法扫描只执行一次。
+查找引用的候选扫描不创建临时 `Editor` 控件，扫描缓存也只存 `QStringList`（不持有 `Document`）：行文本来源为当前编辑器 `openContent`、provider 行列表，或磁盘文件用栈上临时 `Document` 经 `loadDocumentWithEncodingHint` 解码后取出的 `QStringList`（栈对象函数返回即析构），同时把真实 `realEncoding` 和 `getNewlineType()` 记录进 `SymbolReferenceFile` 供未打开文件回存保持原编码/换行；provider 分支若文件存在于磁盘也按同样方式读取磁盘文件的编码和换行符类型。磁盘加载编码提示取自项目单元 `unit->encoding()`（为 `ENCODING_PROJECT` 时用项目默认编码 `project->options().encoding`），非单元文件回退项目默认编码，项目默认编码也非具体编码时才回退 `ENCODING_AUTO_DETECT` 加载。写入 `SymbolReferenceFile::encoding` 的记录值同样保证是具体编码（非空且非 `AUTO`/`PROJECT`），供回写加载与保存直接使用。`CppSyntaxer` 以顺序 `prevState` 链逐行扫描一遍，记录代码 `Identifier` 候选位置与逐行末尾语法状态（`lineEndStates`）。跨行注释/字符串仍由 Syntaxer 排除。候选匹配按 TU 上下文执行：`CppExpressionExtractor::extract` 的 `QStringList`/状态数组重载仅按需对名字匹配候选提取表达式，随后在各 TU 上下文调用 `findStatementOf` 与 `matchesTarget`（`isLineInActiveBranch` 仍按各 TU 判断）。`findOccurrencesInProject` 在同一搜索内按文件缓存词法扫描结果，跨 TU 合并用文件下标哈希表和 `(line, ch, length)` 位置 `QSet` 去重（保持首次出现顺序），`equivalentTargetsInCurrentParse` 先比对 `kind`/`fullName` 再构造 `SymbolIdentity`。等价目标是各 TU 找到的引用集合与旧逐 TU 全扫方式一致，而各 TU 重复的词法扫描只执行一次。
 
 重命名复用相同的语义查找结果，不另维护一套可能产生不同命中集合的搜索算法，按以下顺序执行：
 
@@ -322,7 +329,7 @@ public:
 5. 查找目标及所有关联符号的声明、定义和普通引用；项目查找覆盖当前各 TU 的 include 闭包，不搜索未被任何 TU 包含的其他头文件，同一头文件在多个 TU 中的相同命中按文件及位置去重；
 6. 在任何文档修改前完成名称冲突、声明/定义归属和范围外引用校验；
 7. UI 将全部待修改位置作为只读预览显示在现有查找面板中，用户确认或取消整个操作；预览不提供逐引用勾选，避免漏改声明、定义、覆盖函数或其它必须联动的位置；
-8. 用户确认后，先准备并校验所有文件的文档版本和原始文本，再按文件和位置逆序替换全部引用，并为每个打开文件建立一个 Undo 组；未打开文件使用临时编辑器保存，加载走 `ENCODING_AUTO_DETECT`（与扫描解码完全一致），保存使用 `SymbolReferenceFile` 记录的原始编码（纯 `ASCII` 回退 UTF-8 以避免非 ASCII 新标识符损坏）并显式设置记录的 `newlineType`，从而保留 BOM、原编码和 CRLF/LF/CR 换行符。内容变化、读写失败或任一校验失败都不得产生部分修改，必要时撤销已应用编辑器并恢复已保存文件的原字节。
+8. 用户确认后，先准备并校验所有文件的文档版本和原始文本，再按文件和位置逆序替换全部引用，并为每个打开文件建立一个 Undo 组；未打开文件使用临时编辑器保存，加载经 `loadDocumentWithEncodingHint` 并传入 `SymbolReferenceFile` 记录的 `encoding`（与扫描解码路径和入参一致），保存使用该记录的原始编码（纯 `ASCII` 回退 UTF-8 以避免非 ASCII 新标识符损坏）并显式设置记录的 `newlineType`，从而保留 BOM、原编码和 CRLF/LF/CR 换行符。内容变化、读写失败或任一校验失败都不得产生部分修改，必要时撤销已应用编辑器并恢复已保存文件的原字节。
 
 重命名允许用户选择的是重载等语义单位，不是任意文本命中项。底层可以复用位置校验、逆序替换和 Undo 分组等通用编辑能力，但不直接复用 `SearchResultReplacer` 当前逐文件、按勾选项替换的工作流；该工作流不能保证项目范围的全部语义校验先于任何文件修改。
 
@@ -391,7 +398,7 @@ Go to Definition/Declaration 与引用查找使用相同的精确目标匹配规
 
 ### SearchResultReplacer 正确性测试
 
-在 `test-file-search` 的 `TestSearchResultReplacer` 中覆盖（含 `test_unopened_disk_file_preserves_encoding_and_newlines` 覆盖 UTF-8 BOM+CRLF、GBK+LF、UTF-16 BOM+CRLF、纯 UTF-8+LF 及不匹配失败不改动原文件字节）：
+在 `test-file-search` 的 `TestSearchResultReplacer` 中覆盖（含 `test_unopened_disk_file_preserves_encoding_and_newlines` 覆盖按 `SearchResultTreeItem` 记录的 `encoding`/`newlineType` 回存 UTF-8 BOM+CRLF、GBK+LF（无 GBK codec 时跳过）、UTF-16 BOM+CRLF、纯 UTF-8+LF、记录换行类型优先于磁盘当前换行类型，以及不匹配失败不改动原文件字节；`TestFileSearchEngine` 覆盖 `searchFile` 的 `realEncoding`/`newlineType` 输出）：
 
 - 只替换已选项，未选项保持不变，单文件一次 Undo/Redo；
 - 首列、同行多个匹配和忽略大小写；
