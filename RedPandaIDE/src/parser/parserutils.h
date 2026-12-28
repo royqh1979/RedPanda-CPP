@@ -222,7 +222,8 @@ enum class StatementProperty {
     RvalueReference =     0x4000,
     Variadic =            0x8000,
     PureVirtual =         0x10000,
-    HasDefaultInitializer = 0x20000
+    HasDefaultInitializer = 0x20000,
+    FunctionType          = 0x40000 // bare function type typedef (e.g. typedef void Fn(int)), not a pointer
 };
 
 Q_DECLARE_FLAGS(StatementProperties, StatementProperty)
@@ -546,7 +547,8 @@ inline QString statementType(const PStatement &statement) {
         hasPointer |= derivation.kind == TypeDerivationKind::Pointer;
     }
     for (int i = compatibleType.derivations.count() - 1; i >= 0; --i) {
-        if (statement->properties.testFlag(StatementProperty::FunctionPointer)
+        if ((statement->properties.testFlag(StatementProperty::FunctionPointer)
+                || statement->properties.testFlag(StatementProperty::FunctionType))
                 && compatibleType.derivations[i].kind == TypeDerivationKind::Function) {
             compatibleType.derivations.remove(0, i + 1);
             break;

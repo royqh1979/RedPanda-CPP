@@ -1756,16 +1756,24 @@ void TestCppStatementBuilder::test_statement_builder_function_typedef_and_pointe
     PStatement fn = findStatement(model.childrenStatements(), "fn");
     QVERIFY(ftype && fptr && gvar && fn);
 
-    // function typedef: non-Scope leaf, Statement fields populated (args/normalizedArgs/typeInfo)
+    // function typedef: non-Scope leaf, FunctionType flag (not FunctionPointer), Function derivation kept
     QCOMPARE(ftype->kind, StatementKind::Typedef);
     QCOMPARE(typeid(*ftype), typeid(DeclaratorStatement));
     QVERIFY(!isScopeStatement(ftype));
     QVERIFY(!isFunctionStatement(ftype));
+    QVERIFY(ftype->properties.testFlag(StatementProperty::FunctionType));
+    QVERIFY(!ftype->properties.testFlag(StatementProperty::FunctionPointer));
     auto *ftypeStmt = static_cast<Statement *>(ftype.get());
     QVERIFY(ftypeStmt->args.startsWith('('));
     QCOMPARE(ftypeStmt->normalizedArgs, QStringLiteral("(int,double)"));
     QVERIFY(!ftypeStmt->typeInfo.qualifiedName.isEmpty());
+    QVERIFY(!ftypeStmt->typeInfo.derivations.isEmpty());
+    QCOMPARE(ftypeStmt->typeInfo.derivations.first().kind, TypeDerivationKind::Function);
+    QCOMPARE(ftypeStmt->typeInfo.derivations.first().parameters.size(), 2);
+    QCOMPARE(statementType(ftype), QStringLiteral("void"));
     QVERIFY(model.childrenStatements(ftype).isEmpty());
+    // pointer typedef carries FunctionPointer, not FunctionType
+    QVERIFY(!fptr->properties.testFlag(StatementProperty::FunctionType));
 
     // function pointer typedef & variable keep suffix args and normalizedArgs on Statement
     auto *fptrStmt = static_cast<Statement *>(fptr.get());

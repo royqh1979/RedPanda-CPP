@@ -1761,6 +1761,64 @@ void TestWidgets::test_function_tip_filters_and_ranks_overloads()
     QCOMPARE(tooltip.tipCount(), 6);
 }
 
+void TestWidgets::test_function_tip_function_pointer_and_typedef()
+{
+    const QString fileName = QStringLiteral("fnptr_tip.cpp");
+    const QStringList content{
+        "typedef int (*FnP)(int a, double b);",
+        "typedef void FnSig(int a, double b);",
+        "int (*rawFp)(int a, double b);",
+        "FnP namedFp;",
+        "FnSig *sigFp;",
+        "void testFn() {",
+        "    rawFp(1, 2.0);",
+        "    namedFp(1, 2.0);",
+        "    sigFp(1, 2.0);",
+        "}"
+    };
+    PCppParser parser = std::make_shared<CppParser>();
+    parser->setOnGetFileStream([&content](const QString &, QStringList &buffer, int &) {
+        buffer = content;
+        return true;
+    }, [](const QString &) { return 1; });
+    parser->addProjectFile(fileName);
+    CppParser::parseFileBlocking(parser, fileName, "");
+
+    Editor editor;
+    editor.setEditorSettings(&pSettings->editor());
+    editor.setColorManager(mColorManager.get());
+    editor.setFilename(fileName);
+    editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
+    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.applySettings();
+    editor.setFileType(FileType::CppSource);
+    editor.loadContent(content);
+    editor.setCppParser(parser);
+    FunctionTooltipWidget tooltip;
+    editor.setFunctionTooltip(&tooltip);
+    QLabel *label = tooltip.findChild<QLabel *>();
+    QVERIFY(label);
+
+    for (const char *callee : {"rawFp", "namedFp", "sigFp"}) {
+        const QString lineText = QString::fromLatin1("    ") + callee + "(1, 2.0);";
+        const int line = content.indexOf(lineText);
+        QVERIFY(line >= 0);
+        // first argument position
+        editor.setCaretPos({(int)lineText.indexOf('(') + 1, line});
+        QVERIFY(QMetaObject::invokeMethod(&editor, "onFunctionTipsTimer", Qt::DirectConnection));
+        QCOMPARE(tooltip.tipCount(), 1);
+        const QString plain = QTextDocumentFragment::fromHtml(label->text()).toPlainText();
+        QVERIFY2(plain.contains("int a") && plain.contains("double b"),
+                 qPrintable(QString(callee) + " tip: " + plain));
+
+        // second argument position after comma
+        editor.setCaretPos({(int)lineText.indexOf(',') + 1, line});
+        QVERIFY(QMetaObject::invokeMethod(&editor, "onFunctionTipsTimer", Qt::DirectConnection));
+        QCOMPARE(tooltip.tipCount(), 1);
+        QCOMPARE(tooltip.paramIndex(), 1);
+    }
+}
+
 void TestWidgets::test_function_tip_const_noarg_function()
 {
     FunctionTooltipWidget tooltip;

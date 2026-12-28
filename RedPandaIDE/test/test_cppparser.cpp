@@ -2828,3 +2828,49 @@ void TestCppParser::test_unterminated_condition_does_not_run_past_header_boundar
     QVERIFY(mParser->findStatement("AfterBrokenCondition"));
     QVERIFY(mParser->findStatement("global_after_broken_condition"));
 }
+
+void TestCppParser::test_function_pointer_call_display()
+{
+    const QString fileName = QStringLiteral("fnptr_display.cpp");
+    const QStringList lines{
+        "typedef int (*FnP)(int a, double b);",
+        "int (*fp)(int a, double b);",
+        "FnP fp3;",
+        "int normalFn(int a, double b);",
+        "void testCall() {",
+        "    fp(1, 2.0);",
+        "    fp3(1, 2.0);",
+        "    normalFn(1, 2.0);",
+        "}"
+    };
+    PCppParser parser = std::make_shared<CppParser>();
+    parser->setOnGetFileStream([&lines](const QString &, QStringList &buffer, int &) {
+        buffer = lines;
+        return true;
+    }, [](const QString &) { return 1; });
+    parser->addProjectFile(fileName);
+    CppParser::parseFileBlocking(parser, fileName, "");
+    PStatement scope = parser->findScopeStatement(fileName, 5);
+    QVERIFY(scope);
+
+    auto displayFor = [&](const QString &expr) {
+        CppTokenizer tk;
+        tk.tokenize({expr});
+        CppTokenizer::TokenList toks = tk.tokens();
+        EvalResult r = parser->evalExpression(fileName, toks, scope);
+        const auto displays = parser->functionCallDisplays({r});
+        return displays.isEmpty() ? CppParser::FunctionCallDisplay() : displays.first();
+    };
+
+    for (const QString &expr : {QStringLiteral("fp(1, 2.0)"), QStringLiteral("fp3(1, 2.0)")}) {
+        CppParser::FunctionCallDisplay d = displayFor(expr);
+        QVERIFY2(!d.fullName.isEmpty(), qPrintable("empty display for " + expr));
+        QCOMPARE(d.returnType, QStringLiteral("int"));
+        QCOMPARE(d.parameters, QStringList({QStringLiteral("int a"), QStringLiteral("double b")}));
+    }
+
+    // ordinary function display contract unchanged
+    CppParser::FunctionCallDisplay normal = displayFor("normalFn(1, 2.0)");
+    QCOMPARE(normal.returnType, QStringLiteral("int"));
+    QCOMPARE(normal.parameters, QStringList({QStringLiteral("int a"), QStringLiteral("double b")}));
+}

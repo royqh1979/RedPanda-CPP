@@ -1005,17 +1005,19 @@ PStatement CppStatementBuilder::createStatement(const DeclarationInfo &declarati
     normalStatement->typeInfo.derivations += declarator.derivations;
     if (isFunction(declarator)) {
         const TypeDerivation function = declarator.derivations.first();
-        normalStatement->typeInfo.derivations.removeFirst();
         normalStatement->args = renderParameterList(function, true);
         normalStatement->normalizedArgs = function.normalizedArgs.isEmpty()
                 ? renderNormalizedParameters(function, declaration.templateParameters)
                 : function.normalizedArgs;
         if (fnStatement) {
+            normalStatement->typeInfo.derivations.removeFirst();
             fnStatement->requiresClause = function.requiresClause;
             fnStatement->noexceptKind = function.noexceptKind;
             fnStatement->noexceptExpression = function.noexceptExpression;
             fnStatement->trailingReturnType = function.trailingReturnType;
             fnStatement->parameters = function.parameters;
+        } else if (kind == StatementKind::Typedef) {
+            statement->properties.setFlag(StatementProperty::FunctionType);
         }
         statement->properties.setFlag(StatementProperty::Override,
                                       function.functionProperties.testFlag(FunctionProperty::Override));

@@ -15,6 +15,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "typeoperationregistry.h"
+#include <optional>
+#include <memory>
 
 TypeOperationRegistry::TypeOperationRegistry(const CppTypeResolver &resolver)
     : mResolver(resolver)
@@ -88,6 +90,45 @@ TypeInfo TypeOperationRegistry::invokeResult(
     }
     if (arguments.isEmpty() && callable.qualifiedName == "std::ranges::join_fn")
         return makeView("std::ranges::join_closure", {}, evaluation);
+    const int fnIndex = functionCallDerivationIndex(callable);
+    if (fnIndex >= 0) {
+        const TypeDerivation &fn = callable.derivations[fnIndex];
+        const int parameterCount = fn.parameters.count();
+        bool variadic = fn.functionProperties.testFlag(FunctionProperty::Variadic);
+        bool parameterPack = false;
+        for (const ParameterInfo &parameter : fn.parameters)
+            parameterPack |= parameter.parameterPack;
+        int requiredCount = parameterCount;
+        while (requiredCount > 0
+               && !fn.parameters[requiredCount - 1].defaultArgumentText.isEmpty()) {
+            --requiredCount;
+        }
+        if (parameterPack)
+            requiredCount = qMin(requiredCount, parameterCount - 1);
+        if (arguments.count() < requiredCount
+                || (!variadic && !parameterPack && arguments.count() > parameterCount)) {
+            return {};
+        }
+        std::optional<CppTypeResolver::EvaluationContext> localEvaluation;
+        if (!evaluation)
+            localEvaluation.emplace();
+        CppTypeResolver::EvaluationContext &eval = evaluation ? *evaluation : *localEvaluation;
+        PTemplateBindingFrame bindings = std::make_shared<TemplateBindingFrame>();
+        const int checkCount = qMin(parameterCount, arguments.count());
+        for (int i = 0; i < checkCount; ++i) {
+            if (!fn.parameters[i].type)
+                continue;
+            TypeInfo resolvedParam;
+            if (mResolver.classifyArgumentConversion(
+                        *fn.parameters[i].type, arguments[i], bindings, PStatement(),
+                        eval, resolvedParam) == CppTypeResolver::ArgumentConversion::NoMatch) {
+                return {};
+            }
+        }
+        TypeInfo result = callable;
+        result.derivations.remove(0, fnIndex + 1);
+        return result;
+    }
     MemberEvalResult result = mResolver.invokeMember(callable, "operator()", arguments, evaluation);
     if (invocation)
         *invocation = result.invocation;
