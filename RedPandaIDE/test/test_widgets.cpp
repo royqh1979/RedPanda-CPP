@@ -1631,6 +1631,8 @@ void TestWidgets::test_ctrl_hover_uses_pointing_hand_cursor()
     editor.setFileType(FileType::CppSource);
     editor.loadContent(mMainContent);
     editor.setCppParser(mParser);
+    QTest::qWait(50);
+    QTRY_VERIFY_WITH_TIMEOUT(!mParser->parsing(), 10000);
     PStatement classStatement = mParser->findStatement("Foo");
     QVERIFY(classStatement);
     QSynedit::CharPos classPos{6, statementDeclarationForNavigation(classStatement, mMainFile).range.start.line};

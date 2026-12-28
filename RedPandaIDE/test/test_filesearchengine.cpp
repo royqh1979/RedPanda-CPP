@@ -170,15 +170,29 @@ void TestFileSearchEngine::test_search_file_encoding_and_errors()
     QCOMPARE(engine.searchFile(binaryPath, {"a", false, true, false}, callbacks), 0);
 
     QString badEncPath = directory.filePath("bad_encoding.txt");
+    QByteArray binaryBadBytes = QByteArrayLiteral("// ");
+    binaryBadBytes.append('\0');
+    binaryBadBytes.append(QByteArrayLiteral("\xFF\xFF\nint value = 1;\n"));
     file.setFileName(badEncPath);
     QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
-    const QByteArray badBytes = QByteArrayLiteral("// \xFF\xFF\xFF\nint value = 1;\n");
-    QVERIFY(file.write(badBytes) == badBytes.size());
+    QVERIFY(file.write(binaryBadBytes) == binaryBadBytes.size());
     file.close();
     matches.clear();
     realEncoding = "sentinel";
     QCOMPARE(engine.searchFile(badEncPath, {"value", false, true, false}, callbacks,
                                ENCODING_AUTO_DETECT, &realEncoding, &newlineType), 0);
+    QVERIFY(matches.isEmpty());
+    QCOMPARE(realEncoding, QByteArray("sentinel"));
+
+    file.setFileName(badEncPath);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    const QByteArray badUtf8Bytes = QByteArrayLiteral("// \xFF\xFF\xFF\nint value = 1;\n");
+    QVERIFY(file.write(badUtf8Bytes) == badUtf8Bytes.size());
+    file.close();
+    matches.clear();
+    realEncoding = "sentinel";
+    QCOMPARE(engine.searchFile(badEncPath, {"value", false, true, false}, callbacks,
+                               ENCODING_UTF8, &realEncoding, &newlineType), 0);
     QVERIFY(matches.isEmpty());
     QCOMPARE(realEncoding, QByteArray("sentinel"));
 }
