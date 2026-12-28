@@ -62,8 +62,6 @@ class FileSearchEngine {
 public:
     FileSearchEngine() = default;
 
-    static QString displayLineText(const QString &lineText);
-
     int searchText(
             const QString &fileName,
             const QStringList &lines,

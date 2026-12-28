@@ -22,7 +22,7 @@ Searcher::Searcher(QObject *parent) : QObject(parent)
 
 }
 
-QString Searcher::pattern()
+const QString &Searcher::pattern() const
 {
     return mPattern;
 }

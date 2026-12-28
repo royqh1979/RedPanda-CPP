@@ -365,7 +365,8 @@ static void appendSearchMatches(
         item->len = match.length;
         item->parent = parentItem.get();
         item->matchedText = match.lineText.mid(match.ch, match.length);
-        item->text = FileSearchEngine::displayLineText(match.lineText);
+        item->text = match.lineText;
+        item->text.replace('\t',' ');
         parentItem->results.append(item);
     }
 }
