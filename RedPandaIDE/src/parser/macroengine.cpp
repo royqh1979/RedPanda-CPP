@@ -128,7 +128,7 @@ bool isOperator(const PreprocessedToken &t, QLatin1String text)
 } // namespace
 
 MacroEngine::MacroEngine(TokenTextArena &textArena, DefineLookup lookup,
-                                       const QStringViewHashMap<PDefine> *macroIndex)
+                                       const FixedQStringViewHashMap<PDefine> *macroIndex)
     : mPool(&textArena), mLookup(std::move(lookup)), mMacroIndex(macroIndex)
 {
 }

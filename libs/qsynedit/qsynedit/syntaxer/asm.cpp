@@ -1508,11 +1508,45 @@ void ASMSyntaxer::initData()
     }
 }
 
+const QStringViewHashMap<char> &ASMSyntaxer::instructionKeywords()
+{
+    // Built once per process; Instructions is filled by initData() in the constructor.
+    static const QStringViewHashMap<char> map = [] {
+        QStringViewHashMap<char> m;
+        for (auto it = Instructions.constBegin(); it != Instructions.constEnd(); ++it)
+            m.insert(it.key(), 0);
+        return m;
+    }();
+    return map;
+}
+
+const QStringViewHashMap<char> &ASMSyntaxer::plainRegisterKeywords()
+{
+    static const QStringViewHashMap<char> map = [] {
+        QStringViewHashMap<char> m;
+        for (const QString &key : Registers)
+            m.insert(key, 0);
+        return m;
+    }();
+    return map;
+}
+
+const QStringViewHashMap<char> &ASMSyntaxer::prefixedRegisterKeywords()
+{
+    static const QStringViewHashMap<char> map = [] {
+        QStringViewHashMap<char> m;
+        for (const QString &key : PrefixedRegisters)
+            m.insert(key, 0);
+        return m;
+    }();
+    return map;
+}
+
 ASMSyntaxer::TokenId ASMSyntaxer::getIdentType(const QString &ident, QChar nextChar)
 {
     if (nextChar == ':')
         return TokenId::Label;
-    if (Instructions.contains(ident))
+    if (instructionKeywords().contains(ident))
         return TokenId::Instruction;
     else if (isRegister(ident))
         return TokenId::Register;
@@ -1528,7 +1562,7 @@ ASMSyntaxer::TokenId ASMSyntaxer::getIdentType(const QString &ident, QChar nextC
 
 bool ASMSyntaxer::isRegister(const QString &ident) const
 {
-    return Registers.contains(ident) || PrefixedRegisters.contains(ident);
+    return plainRegisterKeywords().contains(ident) || prefixedRegisterKeywords().contains(ident);
 }
 
 bool ASMSyntaxer::isCommentStartChar(QChar ch)

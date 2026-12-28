@@ -18,6 +18,7 @@
 #define QSYNEDIT_ASM_SYNTAXER_H
 
 #include "syntaxer.h"
+#include <qt_utils/stringviewhashmap.h>
 
 namespace QSynedit {
 
@@ -94,6 +95,9 @@ private:
     static void initData();
     TokenId getIdentType(const QString& ident,  QChar nextChar);
 protected:
+    static const QStringViewHashMap<char> &instructionKeywords();
+    static const QStringViewHashMap<char> &plainRegisterKeywords();
+    static const QStringViewHashMap<char> &prefixedRegisterKeywords();
     virtual bool isCommentStartChar(QChar ch);
     virtual bool isRegister(const QString &ident) const;
     virtual void procNull();

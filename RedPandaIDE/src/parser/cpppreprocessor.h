@@ -146,7 +146,7 @@ private:
         PParsedFileInfo currentFileInfo;
         QList<PParsedFile> includeStack;
         QList<BranchResult> branchResultStack;
-        QStringViewHashMap<PDefine> macroIndex{65536}; // session macro table
+        FixedQStringViewHashMap<PDefine> macroIndex{65536}; // session macro table
         QSet<QString> processedFiles;
         qint64 scannedIncludeCount = 0;
         bool canStillSetIncludeGuard = false;

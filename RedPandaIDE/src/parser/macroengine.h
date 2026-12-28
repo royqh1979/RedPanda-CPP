@@ -43,7 +43,7 @@ public:
     using HasIncludeOperand = std::function<bool(const QVector<PreprocessedToken> &, bool)>;
 
     MacroEngine(TokenTextArena &textArena, DefineLookup lookup,
-                       const QStringViewHashMap<PDefine> *macroIndex = nullptr);
+                       const FixedQStringViewHashMap<PDefine> *macroIndex = nullptr);
 
     static QStringList splitParameterCells(const QVector<PreprocessedToken> &tokens);
     static void compileReplacementList(const PDefine &define);
@@ -182,7 +182,7 @@ private:
 
     TokenTextArena *mPool;
     DefineLookup mLookup;
-    const QStringViewHashMap<PDefine> *mMacroIndex = nullptr;
+    const FixedQStringViewHashMap<PDefine> *mMacroIndex = nullptr;
     PDefine mLookupScratch;
     HasIncludeOperand mHasIncludeHandler;
     QVector<Frame> mFrames;

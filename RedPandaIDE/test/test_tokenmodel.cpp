@@ -424,12 +424,12 @@ void TestTokenModel::test_boundary_metadata_and_whitespace_uniqueness()
 
 void TestTokenModel::test_string_view_hash_map_stable_slots()
 {
-    QStringViewHashMap<int> map(1024);
+    FixedQStringViewHashMap<int> map(1024);
     map.insert(QStringLiteral("alpha"), 1);
     map.insert(QStringLiteral("beta"), 2);
-    const int *betaPtr = map.valuePtr(QStringView(QStringLiteral("beta")), QStringViewHashMap<int>::hashKey(QStringLiteral("beta")));
+    const int *betaPtr = map.valuePtr(QStringView(QStringLiteral("beta")), FixedQStringViewHashMap<int>::hashKey(QStringLiteral("beta")));
     QVERIFY(betaPtr != nullptr);
-    const int *alphaPtr = map.valuePtr(QStringView(QStringLiteral("alpha")), QStringViewHashMap<int>::hashKey(QStringLiteral("alpha")));
+    const int *alphaPtr = map.valuePtr(QStringView(QStringLiteral("alpha")), FixedQStringViewHashMap<int>::hashKey(QStringLiteral("alpha")));
     QVERIFY(alphaPtr != nullptr);
     QCOMPARE(*alphaPtr, 1);
 
@@ -438,18 +438,18 @@ void TestTokenModel::test_string_view_hash_map_stable_slots()
     QVERIFY(map.remove(QStringLiteral("beta")));
     QCOMPARE(map.value(QStringLiteral("beta"), -1), -1);
 
-    const int *alphaPtr2 = map.valuePtr(QStringView(QStringLiteral("alpha")), QStringViewHashMap<int>::hashKey(QStringLiteral("alpha")));
+    const int *alphaPtr2 = map.valuePtr(QStringView(QStringLiteral("alpha")), FixedQStringViewHashMap<int>::hashKey(QStringLiteral("alpha")));
     QCOMPARE(alphaPtr2, alphaPtr);
     QCOMPARE(*alphaPtr, 1);
 
     map.insert(QStringLiteral("beta"), 42);
     QCOMPARE(map.value(QStringLiteral("beta"), -1), 42);
-    QCOMPARE(map.valuePtr(QStringView(QStringLiteral("beta")), QStringViewHashMap<int>::hashKey(QStringLiteral("beta"))), betaPtr);
+    QCOMPARE(map.valuePtr(QStringView(QStringLiteral("beta")), FixedQStringViewHashMap<int>::hashKey(QStringLiteral("beta"))), betaPtr);
 }
 
 void TestTokenModel::test_string_view_hash_map()
 {
-    QStringViewHashMap<int> map(4096);
+    FixedQStringViewHashMap<int> map(4096);
     QVERIFY(map.isEmpty());
     map.insert(QStringLiteral("alpha"), 1);
     map.insert(QStringLiteral("beta"), 2);
@@ -504,6 +504,79 @@ void TestTokenModel::test_string_view_hash_map()
     int afterReinsertCount = 0;
     map.forEach([&afterReinsertCount](const QString &, int) { ++afterReinsertCount; });
     QCOMPARE(afterReinsertCount, 1);
+}
+
+void TestTokenModel::test_string_view_hash_map_growing()
+{
+    QStringViewHashMap<int> map;
+    QVERIFY(map.isEmpty());
+    QCOMPARE(map.size(), 0);
+
+    for (int i = 0; i < 5000; ++i)
+        map.insert(QStringLiteral("key_%1").arg(i), i * 7);
+    QCOMPARE(map.size(), 5000);
+    for (int i = 0; i < 5000; ++i) {
+        const QString key = QStringLiteral("key_%1").arg(i);
+        QCOMPARE(map.value(key, -1), i * 7);
+        QCOMPARE(map.value(QStringView(key), -1), i * 7);
+        QVERIFY(map.contains(key));
+        QVERIFY(map.contains(QStringView(key)));
+    }
+
+    map.insert(QStringLiteral("key_123"), 42);
+    QCOMPARE(map.size(), 5000);
+    QCOMPARE(map.value(QStringLiteral("key_123"), -1), 42);
+    const quint32 h123 = QStringViewHashMap<int>::hashKey(QStringLiteral("key_123"));
+    const int *p123 = map.valuePtr(QStringView(QStringLiteral("key_123")), h123);
+    QVERIFY(p123 != nullptr);
+    QCOMPARE(*p123, 42);
+    QVERIFY(map.valuePtr(QStringView(QStringLiteral("missing")), QStringViewHashMap<int>::hashKey(QStringLiteral("missing"))) == nullptr);
+
+    for (int i = 0; i < 2500; ++i) {
+        QVERIFY(map.remove(QStringLiteral("key_%1").arg(i * 2)));
+        QVERIFY(!map.remove(QStringView(QStringLiteral("key_%1").arg(i * 2))));
+    }
+    QCOMPARE(map.size(), 2500);
+    for (int i = 0; i < 2500; ++i) {
+        QVERIFY(!map.contains(QStringLiteral("key_%1").arg(i * 2)));
+        const int expected = (i * 2 + 1 == 123) ? 42 : (i * 2 + 1) * 7;
+        QCOMPARE(map.value(QStringLiteral("key_%1").arg(i * 2 + 1), -1), expected);
+    }
+
+    // Insert new keys into a tombstone-heavy table, forcing both tombstone reuse and rehashes.
+    for (int i = 0; i < 8000; ++i)
+        map.insert(QStringLiteral("new_%1").arg(i), i - 100);
+    QCOMPARE(map.size(), 10500);
+    for (int i = 0; i < 2500; ++i) {
+        const int expected = (i * 2 + 1 == 123) ? 42 : (i * 2 + 1) * 7;
+        QCOMPARE(map.value(QStringLiteral("key_%1").arg(i * 2 + 1), -1), expected);
+    }
+    for (int i = 0; i < 8000; ++i)
+        QCOMPARE(map.value(QStringLiteral("new_%1").arg(i), -1), i - 100);
+    QCOMPARE(map.value(QStringLiteral("key_1"), -1), 7);
+
+    int forEachCount = 0;
+    map.forEach([&forEachCount](const QString &, int) { ++forEachCount; });
+    QCOMPARE(forEachCount, map.size());
+
+    map.clear();
+    QVERIFY(map.isEmpty());
+    QCOMPARE(map.value(QStringLiteral("new_0"), -1), -1);
+    forEachCount = 0;
+    map.forEach([&forEachCount](const QString &, int) { ++forEachCount; });
+    QCOMPARE(forEachCount, 0);
+
+    map.insert(QStringLiteral("after_clear"), 99);
+    QCOMPARE(map.size(), 1);
+    QCOMPARE(map.value(QStringView(QStringLiteral("after_clear")), -1), 99);
+
+    QStringViewHashMap<int> moved(std::move(map));
+    QCOMPARE(moved.value(QStringLiteral("after_clear"), -1), 99);
+    // Moved-from map is reusable after clear().
+    map.clear();
+    map.insert(QStringLiteral("reused"), 11);
+    QCOMPARE(map.size(), 1);
+    QCOMPARE(map.value(QStringLiteral("reused"), -1), 11);
 }
 
 void TestTokenModel::test_cpp_keyword_table_and_token_field()

@@ -72,12 +72,24 @@ bool NASMSyntaxer::isCommentStartChar(QChar ch)
 
 bool NASMSyntaxer::isDirective(const QString &ident)
 {
-    return Directives.contains(ident);
+    static const QStringViewHashMap<char> index = [] {
+        QStringViewHashMap<char> m;
+        for (const QString &key : Directives)
+            m.insert(key, 0);
+        return m;
+    }();
+    return index.contains(ident);
 }
 
 bool NASMSyntaxer::isPreprocessDirective(const QString &ident)
 {
-    return PreprocessorDirectives.contains(ident);
+    static const QStringViewHashMap<char> index = [] {
+        QStringViewHashMap<char> m;
+        for (const QString &key : PreprocessorDirectives)
+            m.insert(key, 0);
+        return m;
+    }();
+    return index.contains(ident);
 }
 
 QString NASMSyntaxer::languageName() const
