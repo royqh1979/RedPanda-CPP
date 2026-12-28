@@ -8,6 +8,7 @@ class TestCppStatementBuilder : public CppParserComponentTestCase
     Q_OBJECT
 private slots:
     void test_statement_kind_and_family_contract();
+    void test_range_for_variable_kind_matches_local_variable();
     void test_statement_builder_function_typedef_and_pointer_fields();
     void test_statement_factory_initializes_statements();
     void test_scope_range_queries();

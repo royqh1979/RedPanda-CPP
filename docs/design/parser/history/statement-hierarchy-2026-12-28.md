@@ -1,6 +1,6 @@
 # Statement 类系与 `familyMask` 内存布局重构方案
 
-状态：第一批（10 类单继承叶子类系、`familyMask`、字段下沉、`templatePattern` 指针化、删除 downcast helper 与死字段）已于 **2026-12-28** 实施、验收并合入 master（合并提交 `fa4bdf00`）；第二批（补全临时字段移出 AST、`usageCount` 持久计数死分支修复、补全过滤排序局部值结构优化）已于 **2026-12-28** 实施并通过全部验收门禁（实测摘要见 §6 第二批实测结果摘要）。第三批（`StatementKind` 双轨收敛）尚未实施，仅保留计划备查。
+状态：第一批（10 类单继承叶子类系、`familyMask`、字段下沉、`templatePattern` 指针化、删除 downcast helper 与死字段）已于 **2026-12-28** 实施、验收并合入 master（合并提交 `fa4bdf00`）；第二批（补全临时字段移出 AST、`usageCount` 持久计数死分支修复、补全过滤排序局部值结构优化）已于 **2026-12-28** 实施并通过全部验收门禁（实测摘要见 §6 第二批实测结果摘要）。第三批中的 range-for 变量 `kind` 统一（改用 `kind=Variable` + `scope=Local`，与经典局部变量一致）已于 **2026-12-28** 单独实施；第三批其余 `getKindOfStatement` 命名与残留 `kind` 组合判断整理尚未实施，仅保留计划备查。
 
 ## 1. 目标与硬约束
 

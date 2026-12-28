@@ -1102,6 +1102,8 @@ void TestCppStatementBuilder::test_function_scopes_auto_loops_catch_and_using()
     QVERIFY(x);
     QCOMPARE(statementType(x), "std::string");
     QCOMPARE(x->scope, StatementScope::Local);
+    QCOMPARE(x->kind, StatementKind::Variable);
+    QCOMPARE(getKindOfStatement(x), StatementKind::LocalVariable);
     QCOMPARE(evaluate("x.size()", rangeFor).type.toString(), "unsigned long");
     QVERIFY(!evaluate("x.size()", iterate).isValid());
     QCOMPARE(fileInfo.findScopeAt({25, 2}), rangeFor);
@@ -1110,6 +1112,8 @@ void TestCppStatementBuilder::test_function_scopes_auto_loops_catch_and_using()
     QVERIFY(classicFor);
     PStatement i = findStatement(std::dynamic_pointer_cast<ScopeStatement>(classicFor)->children, "i");
     QVERIFY(i);
+    QCOMPARE(i->kind, StatementKind::Variable);
+    QCOMPARE(getKindOfStatement(i), getKindOfStatement(x));
     QCOMPARE(statementType(i), "std::iterator<std::string>");
     QCOMPARE(evaluate("i->size()", classicFor).type.toString(), "unsigned long");
     QVERIFY(!evaluate("i->size()", iterate).isValid());
@@ -1537,6 +1541,60 @@ void TestCppStatementBuilder::test_unscoped_enumerators_have_outer_and_enum_scop
     QCOMPARE(std::dynamic_pointer_cast<Statement>(resolver.findStatement("blue"))->value, "5");
     QVERIFY(resolver.findStatement("Scoped::value"));
     QVERIFY(!resolver.findStatement("value"));
+}
+
+void TestCppStatementBuilder::test_range_for_variable_kind_matches_local_variable()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "int values[3] = {1, 2, 3};\n"
+                "void f() {\n"
+                "  int ordinary = 0;\n"
+                "  for (int v : values) { (void)v; }\n"
+                "  for (const auto &ref : values) { (void)ref; }\n"
+                "  for (int k = 0; int v2 : values) { (void)v2; }\n"
+                "}\n",
+                declarations, CppVersion::Cpp20));
+    StatementModel model;
+    CppStatementBuilder builder(model, mTokenizer, {CppCompilerType::GCC, CppVersion::Cpp20});
+    StatementBuildContext context;
+    context.fileName = "/tmp/range_for_kind.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+
+    PStatement fn = findStatement(model.childrenStatements(), "f");
+    QVERIFY(fn);
+
+    auto findDeep = [&](auto &&self, const PStatement &scope, const QString &name) -> PStatement {
+        if (!isScopeStatement(scope))
+            return PStatement();
+        for (const PStatement &child : static_cast<const ScopeStatement *>(scope.get())->children) {
+            if (child->command == name)
+                return child;
+            PStatement found = self(self, child, name);
+            if (found)
+                return found;
+        }
+        return PStatement();
+    };
+    auto checkLocal = [&](const QString &name) {
+        PStatement node = findDeep(findDeep, fn, name);
+        QVERIFY2(node != nullptr, qPrintable(QStringLiteral("missing loop variable ") + name));
+        if (!node)
+            return;
+        QCOMPARE(node->scope, StatementScope::Local);
+        QCOMPARE(node->kind, StatementKind::Variable);
+        QCOMPARE(getKindOfStatement(node), StatementKind::LocalVariable);
+    };
+    checkLocal(QStringLiteral("ordinary"));
+    checkLocal(QStringLiteral("v"));
+    checkLocal(QStringLiteral("ref"));
+    checkLocal(QStringLiteral("v2")); // C++20 init-statement range-for branch (rangeExpressionTokens second site)
+    PStatement v = findDeep(findDeep, fn, QStringLiteral("v"));
+    PStatement ref = findDeep(findDeep, fn, QStringLiteral("ref"));
+    QVERIFY(v && ref);
+    QCOMPARE(statementType(v), QStringLiteral("int"));
+    QVERIFY(!static_cast<Statement *>(ref.get())->typeInfo.derivations.isEmpty());
 }
 
 void TestCppStatementBuilder::test_statement_kind_and_family_contract()
