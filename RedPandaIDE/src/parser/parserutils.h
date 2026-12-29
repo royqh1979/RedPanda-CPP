@@ -642,6 +642,7 @@ public:
     void addDirectInclude(const QString &fileName) { mDirectIncludes.append(fileName); }
     bool including(const QString &fileName) const { return mIncludes.contains(fileName); }
     PStatement findScopeAt(const SourcePosition &position) const { return mScopes.findScopeAt(position); }
+    const CppScopes &scopes() const { return mScopes; }
     void addStatement(const PStatement &statement) { mStatements.insert(statement->fullName,statement); }
     void removeStatement(const PStatement &statement) {
         for (auto it = mStatements.find(statement->fullName);
@@ -657,8 +658,6 @@ public:
     int addScope(const SourceRange &range, const PStatement &scope, int parentIndex = -1) {
         return mScopes.addScope(range, scope, parentIndex);
     }
-    void removeLastScope() { mScopes.removeLastScope(); }
-    PStatement lastScope() const { return mScopes.lastScope(); }
     void addUsing(const QString &usingSymbol) { mUsings.insert(usingSymbol); }
 
     QString fileName() const { return mFileName; }

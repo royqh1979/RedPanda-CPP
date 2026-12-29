@@ -71,6 +71,7 @@ private slots:
     void test_rename_dollar_and_unicode_identifier();
     void test_rename_prepare_apply_and_stale_content();
     void test_rename_undo_redo();
+    void test_rename_scope_boundary_and_prototype_cases();
 
 private:
     std::shared_ptr<Editor> makeEditor(const QString &fileName);

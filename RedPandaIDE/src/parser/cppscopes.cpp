@@ -47,31 +47,42 @@ struct ScopesProfileScope {
     qint64 &target;
     QElapsedTimer timer;
 };
-}
 
-std::shared_ptr<AbstractStatement> CppScopes::findScopeAt(const SourcePosition &position) const
+std::shared_ptr<AbstractStatement> findInnermostScope(const QVector<CppScope> &scopes,
+                              const QVector<int> &indices,
+                              const SourcePosition &position)
 {
-    if (mScopes.isEmpty() || !position.isValid())
+    if (indices.isEmpty())
         return nullptr;
 
     int low = 0;
-    int high = mScopes.count();
+    int high = indices.size();
     while (low < high) {
-        int mid = low + (high - low) / 2;
-        if (mScopes[mid].range.start <= position)
+        const int mid = low + (high - low) / 2;
+        if (scopes.at(indices.at(mid)).range.start <= position)
             low = mid + 1;
         else
             high = mid;
     }
 
-    int index = low - 1;
-    while (index >= 0) {
-        const CppScope &scope = mScopes[index];
-        if (scope.range.contains(position))
-            return scope.statement.lock();
-        index = scope.parentIndex;
+    for (int i = low - 1; i >= 0; --i) {
+        const CppScope &scope = scopes.at(indices.at(i));
+        if (!(scope.range.start <= position) || !scope.range.contains(position))
+            continue;
+        if (std::shared_ptr<AbstractStatement> inner = findInnermostScope(scopes, scope.children, position))
+            return inner;
+        if (std::shared_ptr<AbstractStatement> self = scope.statement.lock())
+            return self;
     }
     return nullptr;
+}
+}
+
+std::shared_ptr<AbstractStatement> CppScopes::findScopeAt(const SourcePosition &position) const
+{
+    if (mRootIndices.isEmpty() || !position.isValid())
+        return nullptr;
+    return findInnermostScope(mScopes, mRootIndices, position);
 }
 
 int CppScopes::addScope(const SourceRange &range,
@@ -80,34 +91,25 @@ int CppScopes::addScope(const SourceRange &range,
     ScopesProfileScope profileScope(scopesProfile.insertNs);
     ++scopesProfile.insertCount;
     Q_ASSERT(parentIndex >= -1 && parentIndex < mScopes.count());
-    if (parentIndex >= 0) {
-        Q_ASSERT(mScopes[parentIndex].range.contains(range.start));
-        Q_ASSERT(mScopes[parentIndex].range.start <= range.start);
-    }
-    int index = 0;
-    while (index < mScopes.count() && mScopes[index].range.start <= range.start)
-        ++index;
-    Q_ASSERT(parentIndex < index);
 
-    mScopes.insert(index, CppScope{range, statement, parentIndex});
-    for (int i = 0; i < mScopes.count(); ++i) {
-        if (i != index && mScopes[i].parentIndex >= index)
-            ++mScopes[i].parentIndex;
+    const int index = mScopes.count();
+    mScopes.append(CppScope{range, statement, parentIndex, {}});
+    QVector<int> &siblings = parentIndex >= 0 ? mScopes[parentIndex].children : mRootIndices;
+    int lo = 0;
+    int hi = siblings.size();
+    while (lo < hi) {
+        const int mid = (lo + hi) / 2;
+        if (mScopes.at(siblings.at(mid)).range.start < range.start)
+            lo = mid + 1;
+        else
+            hi = mid;
     }
-    if (mScopes[index].parentIndex >= index)
-        ++mScopes[index].parentIndex;
+    siblings.insert(lo, index);
     return index;
 }
 
-std::shared_ptr<AbstractStatement> CppScopes::lastScope() const
+void CppScopes::clear()
 {
-    if (mScopes.isEmpty())
-        return nullptr;
-    return mScopes.back().statement.lock();
-}
-
-void CppScopes::removeLastScope()
-{
-    if (!mScopes.isEmpty())
-        mScopes.pop_back();
+    mScopes.clear();
+    mRootIndices.clear();
 }

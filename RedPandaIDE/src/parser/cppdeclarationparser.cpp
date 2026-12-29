@@ -1027,6 +1027,7 @@ bool CppDeclarationParser::parseDeclarator(DeclaratorInfo &result)
 bool CppDeclarationParser::parseFunctionSuffix(TypeDerivation &function)
 {
     TokenCursor::Checkpoint suffixStart = mCursor.checkpoint();
+    const SourcePosition openParenPos = mCursor.current().position;
     function = TypeDerivation::function();
     mCursor.advance();
     bool valid = true;
@@ -1059,6 +1060,7 @@ bool CppDeclarationParser::parseFunctionSuffix(TypeDerivation &function)
         mCursor.restore(suffixStart);
         return false;
     }
+    function.parameterRange = SourceRange{openParenPos, mCursor.peek(-1).position};
 
     while (!mCursor.atEnd()) {
         const CppKeyword kw = mCursor.current().keyword;
@@ -1674,6 +1676,7 @@ bool CppDeclarationParser::parseLambda(LambdaInfo &result)
     skipBalancedToken();
 
     if (tokenTextEquals(mCursor.currentText(), QLatin1String("("))) {
+        const SourcePosition openParenPos = mCursor.current().position;
         mCursor.advance();
         if (!mCursor.consume(")")) {
             while (!mCursor.atEnd()) {
@@ -1693,6 +1696,7 @@ bool CppDeclarationParser::parseLambda(LambdaInfo &result)
                 }
             }
         }
+        result.parameterRange = SourceRange{openParenPos, mCursor.peek(-1).position};
     }
 
     while (!mCursor.atEnd()) {

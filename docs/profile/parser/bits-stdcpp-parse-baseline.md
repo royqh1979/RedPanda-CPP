@@ -298,3 +298,20 @@ Statement 比第 2 节净增 15 项已逐项核对：`numeric_limits<unsigned __
 | 完整 Parse completeParseMs (ms) | 428, 436, 440, 448, 440 | 440（区间 428–448） | 464.00（区间 456–477） |
 
 完整 Parse 与最近基线（第 15 节 464 ms、statement-hierarchy 记录 432–439 ms）相比处于既有波动区间，无回退。`STDLIB_TEST_STATEMENTS` 为 **62,441**（较 61,231/61,277 增加约 1.2k），来源是 `else {` 现在建立独立 `DeclarationKind::Block` 与作用域（此前 `else` 块未单独成 Block）以及独立 `{}` 块不再被前一条变量声明吞并而正常登记 Block，属于补齐原本缺失的作用域节点而非新增符号；测试内断言全部通过。
+## 17. 2026-12-29 声明区间收尾移除与作用域树索引重构验收
+
+工具链：GCC 15.3.0（`E:/workspaces/contributes/mingw/mingw64-15.3`）+ libstdc++、C++17、Qt 5.15 Release，入口 `test_standard_library_parse_baseline`（Tokenize 已并入 Preprocess 故为 0），设置 `LC_ALL=C` 前台无并发单独运行 5 次取中位数，未开启详细 profile 环境变量。
+
+| 指标 | 5 次原始值 | 中位数 | 第 16 节基线中位数 |
+| --- | --- | ---: | ---: |
+| Preprocess (ms) | 198, 196, 196, 194, 199 | 196 | 198 |
+| Tokenize (ms) | 0, 0, 0, 0, 0 | 0 | 0 |
+| Parse declarations (ms) | 87.32, 92.36, 91.24, 91.83, 89.33 | 91.24 | 91.24 |
+| Build statements (ms) | 125.63, 133.59, 131.09, 131.64, 128.30 | 131.09 | 131.21 |
+| 完整 Parse completeParseMs (ms) | 426, 437, 434, 433, 432 | 433（区间 426–437） | 440（区间 428–448） |
+
+完整 Parse 中位数 433 ms 较第 16 节基线 440 ms 低 7 ms，Parse declarations 与 Build statements 中位数均与基线持平（差异 < 0.2 ms），无性能回退。开启 `REDPANDA_PARSER_PROFILE=1` 观测 `SCOPES_PROFILE` 作用域插入耗时约 1.50–1.64 ms（20,337 次插入，含函数原型参数作用域登记）。
+
+`STDLIB_TEST_STATEMENTS` 为 **62,435**（第 16 节为 62,441，净少 6 个 Statement）。函数原型参数作用域只写入 `CppScopes` 查询结构，不额外创建 Statement；数量净变化来自非花括号普通 `else` 以 `Expression` 子语句挂在所属 if Block 下而不再由外层块循环拆成独立的顶层节点，以及函数原型不再把后续独立块并入自身。
+
+回归与测试：Qt 5.15 Release 与 Debug 均 `all-test-targets` 构建成功且 `ctest --output-on-failure` **7/7** 通过；另在本地独立部署的 MSYS2 官方 Qt 6.12.1-3 运行库/头文件构建下完整运行 `test-cppparser`（16 个套件）、`test-editor`（6 个套件）、`test-refactor`、`test-widgets` 全部 0 失败，原 CI 失败场景 `test_completion_after_type_is_suppressed` 在去掉测试侧 `freeze()` 后连跑 30 次全部通过。新增覆盖槽包括 `TestCppStatementBuilder` 的 `test_scope_ranges_contract_and_prototype_blocks`、`test_scope_lookup_position_matrix`、`test_scope_control_bodies_brace_variants`、`test_cpp_scopes_invariants_and_nonmonotonic_handles`、`test_scope_parameter_positions_and_shadowing`、`test_scope_large_sibling_and_nested_blocks`、`TestCppParser::test_find_scope_statement_cross_file_and_boundaries` 与 `TestCppRefactor::test_rename_scope_boundary_and_prototype_cases`。

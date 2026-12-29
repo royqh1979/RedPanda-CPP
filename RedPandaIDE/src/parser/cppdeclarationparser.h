@@ -29,6 +29,7 @@ template <typename T> class QStringViewHashMap;
 struct LambdaInfo {
     QString command;
     SourceRange range;
+    SourceRange parameterRange; // Parameter list (..); invalid when the lambda omits (..).
     QVector<ParameterInfo> parameters;
     TypeInfo returnType;
     bool hasTrailingReturnType = false;

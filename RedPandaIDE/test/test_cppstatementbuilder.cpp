@@ -1838,3 +1838,706 @@ void TestCppStatementBuilder::test_statement_builder_function_typedef_and_pointe
     QCOMPARE(fnStmt->noexceptKind, NoexceptKind::Always);
     QVERIFY(isScopeStatement(fn));
 }
+
+namespace {
+
+PStatement findInStatementMap(const StatementMap &map, const QString &name)
+{
+    const auto values = map.values(name);
+    for (const PStatement &s : values) {
+        if (s)
+            return s;
+    }
+    return nullptr;
+}
+
+template <typename Pred>
+PStatement findMatchingStatement(const StatementModel &model, Pred pred)
+{
+    PStatement result;
+    model.forEachStatement([&](const PStatement &s) {
+        if (!result && s && pred(s))
+            result = s;
+    });
+    return result;
+}
+
+QString describeScope(const PStatement &s)
+{
+    if (!s)
+        return QStringLiteral("<global>");
+    return QStringLiteral("kind=%1 name=%2 parent=%3")
+            .arg(static_cast<int>(s->kind)).arg(s->command)
+            .arg(s->parentScope.lock() ? s->parentScope.lock()->command : QString());
+}
+
+void checkScopeAt(const ParsedFileInfo &info, int line, int col, const PStatement &expected, const QString &tag)
+{
+    const PStatement actual = info.findScopeAt(SourcePosition{line, col});
+    QVERIFY2(actual == expected,
+             qPrintable(QStringLiteral("%1 at (%2,%3): expected %4, got %5")
+                        .arg(tag).arg(line).arg(col).arg(describeScope(expected), describeScope(actual))));
+}
+
+struct ScopeModelFixture {
+    CppTokenizer tokenizer;
+    QVector<PreprocessedToken> tokenViews;
+    StatementModel model;
+    ParsedFileInfo fileInfo;
+    QVector<DeclarationInfo> declarations;
+    QList<std::weak_ptr<AbstractStatement>> built;
+
+    explicit ScopeModelFixture(const QString &name = QStringLiteral("/tmp/scope_matrix.cpp"))
+        : fileInfo(name) {}
+
+    bool parseAndBuild(const QString &text, int cppVersion = CppVersion::Cpp17)
+    {
+        declarations.clear();
+        tokenizer.tokenize(text.split('\n'));
+        tokenViews = toTokenList(tokenizer.tokens());
+        TokenCursor cursor(tokenViews);
+        int synthId = 0;
+        CppSyntaxParser parser(cursor, {CppCompilerType::GCC, cppVersion},
+                               [&synthId] { return QStringLiteral("__syn_%1").arg(++synthId); });
+        while (!cursor.atEnd()) {
+            if (cursor.current().kind == CppTokenizer::TokenKind::Preprocessor
+                    || cursor.current().kind == CppTokenizer::TokenKind::FileBoundary) {
+                cursor.advance();
+                continue;
+            }
+            const int before = cursor.index();
+            DeclarationInfo declaration;
+            if (!parser.parseDeclaration(declaration))
+                return false;
+            declarations.append(declaration);
+            if (cursor.index() == before)
+                return false;
+        }
+
+        StatementBuildContext context;
+        context.fileName = fileInfo.fileName();
+        context.fileInfo = &fileInfo;
+        context.inProject = true;
+        CppStatementBuilder builder(model, tokenizer);
+        for (const DeclarationInfo &d : declarations)
+            built.append(builder.build(d, context));
+        return true;
+    }
+
+    PStatement globalNamed(const QString &name) const
+    {
+        return findInStatementMap(model.childrenStatements(), name);
+    }
+
+    PStatement childNamed(const PStatement &parent, const QString &name) const
+    {
+        return parent ? findInStatementMap(model.childrenStatements(parent), name) : PStatement();
+    }
+};
+
+void checkCppScopesInvariants(const CppScopes &scopes, const QStringList &lines, const QString &caseName)
+{
+    const QVector<CppScope> &entries = scopes.entries();
+    for (int i = 0; i < entries.size(); ++i) {
+        const CppScope &e = entries.at(i);
+        const int parent = e.parentIndex;
+        if (parent >= 0) {
+            QVERIFY2(parent < entries.size() && parent != i, qPrintable(caseName + " bad parentIndex"));
+            const SourceRange &pr = entries.at(parent).range;
+            QVERIFY2(pr.contains(e.range.start) && pr.contains(e.range.end),
+                     qPrintable(QStringLiteral("%1 child not contained in parent at scope %2")
+                                .arg(caseName).arg(i)));
+        }
+        for (int j = i + 1; j < entries.size(); ++j) {
+            const CppScope &o = entries.at(j);
+            int p = o.parentIndex;
+            bool isAncestor = false;
+            int guard = 0;
+            while (p >= 0 && guard++ <= entries.size()) {
+                if (p == i) {
+                    isAncestor = true;
+                    break;
+                }
+                p = entries.at(p).parentIndex;
+            }
+            p = e.parentIndex;
+            guard = 0;
+            while (p >= 0 && guard++ <= entries.size()) {
+                if (p == j) {
+                    isAncestor = true;
+                    break;
+                }
+                p = entries.at(p).parentIndex;
+            }
+            if (isAncestor)
+                continue;
+            QVERIFY2(!e.range.contains(o.range.start) && !e.range.contains(o.range.end)
+                     && !o.range.contains(e.range.start) && !o.range.contains(e.range.end),
+                     qPrintable(QStringLiteral("%1 sibling scope overlap at %2 and %3").arg(caseName).arg(i).arg(j)));
+        }
+    }
+
+    for (int line = 0; line < lines.size(); ++line) {
+        const QString &text = lines.at(line);
+        for (int col = 0; col <= text.size(); ++col) {
+            const SourcePosition pos{line, col};
+            PStatement expected;
+            int bestDepth = -1;
+            for (const CppScope &e : entries) {
+                if (!e.range.contains(pos))
+                    continue;
+                int depth = 0;
+                int p = e.parentIndex;
+                int guard = 0;
+                while (p >= 0 && guard++ <= entries.size()) {
+                    ++depth;
+                    p = entries.at(p).parentIndex;
+                }
+                PStatement stmt = e.statement.lock();
+                if (!stmt)
+                    continue;
+                if (depth > bestDepth) {
+                    bestDepth = depth;
+                    expected = stmt;
+                }
+            }
+            const PStatement actual = scopes.findScopeAt(pos);
+            QVERIFY2(actual == expected,
+                     qPrintable(QStringLiteral("%1 pos(%2,%3) expected %4 got %5")
+                                .arg(caseName).arg(line).arg(col).arg(describeScope(expected), describeScope(actual))));
+        }
+    }
+}
+
+} // namespace
+
+void TestCppStatementBuilder::test_scope_ranges_contract_and_prototype_blocks()
+{
+    const QStringList protoInner{
+        QStringLiteral("void f(int p);"),
+        QStringLiteral("auto f(int p) -> int;"),
+        QStringLiteral("int* f(int p);"),
+    };
+    for (const QString &protoLine : protoInner) {
+        const QString text = QStringLiteral("void outer() {\n  ") + protoLine
+                + QStringLiteral(" { int standalone = 1; }\n  int afterBlock = 2;\n}\n");
+        ScopeModelFixture fx;
+        QVERIFY2(fx.parseAndBuild(text), qPrintable(text));
+        QCOMPARE(fx.declarations.count(), 1);
+        const DeclarationInfo &outerDecl = fx.declarations.first();
+        QCOMPARE(outerDecl.kind, DeclarationKind::Simple);
+        QVERIFY(outerDecl.children.size() >= 2);
+        const DeclarationInfo *proto = nullptr;
+        const DeclarationInfo *blk = nullptr;
+        for (const DeclarationInfo &c : outerDecl.children) {
+            if (c.kind == DeclarationKind::Block) {
+                if (!blk)
+                    blk = &c;
+            } else if (!proto) {
+                proto = &c;
+            }
+        }
+        QVERIFY(proto && blk);
+        QVERIFY(!proto->bodyRange.isValid());
+        QVERIFY2(proto->children.isEmpty(), qPrintable(text + " prototype swallowed block children"));
+        const QStringList lines = text.split('\n');
+        const int semiCol = lines.at(1).indexOf(QLatin1Char(';'));
+        QCOMPARE(proto->range.start.line, 1);
+        QCOMPARE(proto->range.end, (SourcePosition{1, semiCol}));
+
+        const int openBraceCol = lines.at(1).indexOf(QLatin1Char('{'));
+        const int closeBraceCol = lines.at(1).indexOf(QLatin1Char('}'));
+        QCOMPARE(blk->bodyRange.start, (SourcePosition{1, openBraceCol}));
+        QCOMPARE(blk->bodyRange.end, (SourcePosition{1, closeBraceCol}));
+        QCOMPARE(blk->range.end, (SourcePosition{1, closeBraceCol}));
+
+        PStatement outerFn = fx.globalNamed(QStringLiteral("outer"));
+        QVERIFY(outerFn);
+        PStatement standalone = findMatchingStatement(fx.model, [](const PStatement &s) {
+            return s->command == QLatin1String("standalone");
+        });
+        QVERIFY(standalone);
+        QVERIFY(standalone->parentScope.lock() != outerFn);
+        QVERIFY(standalone->parentScope.lock()->kind == StatementKind::Block);
+
+        const int parenOpenCol = protoLine.indexOf(QLatin1Char('(')) + 2;
+        const int parenCloseCol = protoLine.indexOf(QLatin1Char(')')) + 2;
+        PStatement protoFn = fx.childNamed(outerFn, QStringLiteral("f"));
+        QVERIFY(protoFn && !statementHasDefinition(protoFn));
+        checkScopeAt(fx.fileInfo, 1, parenOpenCol, protoFn, QStringLiteral("prototype openParen"));
+        checkScopeAt(fx.fileInfo, 1, parenCloseCol, protoFn, QStringLiteral("prototype closeParen"));
+        checkScopeAt(fx.fileInfo, 1, parenCloseCol + 1, outerFn, QStringLiteral("prototype after closeParen"));
+        checkScopeAt(fx.fileInfo, 1, semiCol, outerFn, QStringLiteral("prototype semicolon"));
+
+        const int varPos = lines.at(1).indexOf(QStringLiteral("standalone"));
+        const PStatement standaloneScope = fx.fileInfo.findScopeAt(SourcePosition{1, varPos});
+        QVERIFY(standaloneScope);
+        QCOMPARE(standaloneScope->kind, StatementKind::Block);
+        QCOMPARE(standaloneScope, standalone->parentScope.lock());
+        checkScopeAt(fx.fileInfo, 1, openBraceCol, standaloneScope, QStringLiteral("standalone block open"));
+        checkScopeAt(fx.fileInfo, 1, varPos, standaloneScope, QStringLiteral("standalone var pos"));
+        checkScopeAt(fx.fileInfo, 1, closeBraceCol, standaloneScope, QStringLiteral("standalone close brace"));
+        checkScopeAt(fx.fileInfo, 1, closeBraceCol + 1, outerFn, QStringLiteral("after standalone block"));
+        checkScopeAt(fx.fileInfo, 2, lines.at(2).indexOf(QStringLiteral("afterBlock")), outerFn, QStringLiteral("outer afterBlock"));
+    }
+
+    {
+        const QString text = QStringLiteral("int* f(int a, int b = sizeof(a)) { return nullptr; }");
+        ScopeModelFixture fx;
+        QVERIFY(fx.parseAndBuild(text));
+        QCOMPARE(fx.declarations.count(), 1);
+        const DeclarationInfo &d = fx.declarations.first();
+        const int openParenCol = text.indexOf(QLatin1Char('('));
+        const int openBraceCol = text.indexOf(QLatin1Char('{'));
+        const int closeBraceCol = text.indexOf(QLatin1Char('}'));
+        QCOMPARE(d.range.start, (SourcePosition{0, 0}));
+        QCOMPARE(d.bodyRange.start, (SourcePosition{0, openBraceCol}));
+        QCOMPARE(d.bodyRange.end, (SourcePosition{0, closeBraceCol}));
+        QCOMPARE(d.range.end, (SourcePosition{0, closeBraceCol}));
+        PStatement fn = fx.globalNamed(QStringLiteral("f"));
+        QVERIFY(fn && statementHasDefinition(fn));
+        checkScopeAt(fx.fileInfo, 0, openParenCol, fn, QStringLiteral("def openParen"));
+        checkScopeAt(fx.fileInfo, 0, text.indexOf(QStringLiteral("a,")), fn, QStringLiteral("param a"));
+        checkScopeAt(fx.fileInfo, 0, text.indexOf(QStringLiteral("b =")), fn, QStringLiteral("param b"));
+        checkScopeAt(fx.fileInfo, 0, text.indexOf(QStringLiteral("a)"), text.indexOf(QStringLiteral("sizeof"))), fn, QStringLiteral("default arg a"));
+        checkScopeAt(fx.fileInfo, 0, text.indexOf(QStringLiteral("return")), fn, QStringLiteral("body return"));
+        checkScopeAt(fx.fileInfo, 0, closeBraceCol, fn, QStringLiteral("def close brace"));
+        checkScopeAt(fx.fileInfo, 0, closeBraceCol + 1, nullptr, QStringLiteral("after def close brace"));
+        checkScopeAt(fx.fileInfo, 0, text.indexOf(QStringLiteral("f(")), nullptr, QStringLiteral("fn name before param openParen"));
+    }
+
+    {
+        const QString text = QStringLiteral("auto f(int x) -> decltype(x) { return x; }");
+        ScopeModelFixture fx;
+        QVERIFY(fx.parseAndBuild(text));
+        PStatement fn = fx.globalNamed(QStringLiteral("f"));
+        QVERIFY(fn);
+        checkScopeAt(fx.fileInfo, 0, text.indexOf(QStringLiteral("x)")), fn, QStringLiteral("trailing return param x"));
+        checkScopeAt(fx.fileInfo, 0, text.indexOf(QStringLiteral("x)"), text.indexOf(QStringLiteral("decltype"))), fn, QStringLiteral("trailing return type x"));
+    }
+
+    {
+        const QString text = QStringLiteral("struct S { int m; } trailingVar;");
+        ScopeModelFixture fx;
+        QVERIFY(fx.parseAndBuild(text));
+        QCOMPARE(fx.declarations.count(), 1);
+        const DeclarationInfo &d = fx.declarations.first();
+        const int openBraceCol = text.indexOf(QLatin1Char('{'));
+        const int closeBraceCol = text.indexOf(QLatin1Char('}'));
+        QCOMPARE(d.bodyRange.start, (SourcePosition{0, openBraceCol}));
+        QCOMPARE(d.bodyRange.end, (SourcePosition{0, closeBraceCol}));
+        QCOMPARE(d.range.end, (SourcePosition{0, text.lastIndexOf(QLatin1Char(';'))}));
+        PStatement s = fx.globalNamed(QStringLiteral("S"));
+        QVERIFY(s);
+        checkScopeAt(fx.fileInfo, 0, openBraceCol, s, QStringLiteral("class open brace"));
+        checkScopeAt(fx.fileInfo, 0, text.indexOf(QStringLiteral("m;")), s, QStringLiteral("class field m"));
+        checkScopeAt(fx.fileInfo, 0, closeBraceCol, s, QStringLiteral("class close brace"));
+        checkScopeAt(fx.fileInfo, 0, text.indexOf(QStringLiteral("trailingVar")), nullptr, QStringLiteral("trailing var outside class body"));
+    }
+
+    {
+        const QString text = QStringLiteral("void host() { auto fn = [](int qp) { int local = qp; return local; }; int after = 1; }");
+        ScopeModelFixture fx;
+        QVERIFY(fx.parseAndBuild(text));
+        PStatement call = findMatchingStatement(fx.model, [](const PStatement &s) {
+            return s->command == QLatin1String("operator()");
+        });
+        PStatement host = fx.globalNamed(QStringLiteral("host"));
+        QVERIFY(call && host);
+        const int paramQ = text.indexOf(QStringLiteral("qp)"));
+        const int bodyQ = text.lastIndexOf(QStringLiteral("qp;"));
+        const int lambdaClose = text.indexOf(QLatin1Char('}'));
+        checkScopeAt(fx.fileInfo, 0, paramQ, call, QStringLiteral("lambda param q"));
+        checkScopeAt(fx.fileInfo, 0, bodyQ, call, QStringLiteral("lambda body q"));
+        checkScopeAt(fx.fileInfo, 0, lambdaClose, call, QStringLiteral("lambda close brace"));
+        checkScopeAt(fx.fileInfo, 0, text.indexOf(QStringLiteral("fn =")), host, QStringLiteral("lambda outer var fn"));
+        checkScopeAt(fx.fileInfo, 0, text.indexOf(QStringLiteral("after")), host, QStringLiteral("var after lambda"));
+    }
+}
+
+void TestCppStatementBuilder::test_scope_lookup_position_matrix()
+{
+    {
+        const QString line = QStringLiteral("void alpha(int ap) { int x = 1; } void beta(int bp) { int y = 2; }");
+        ScopeModelFixture fx;
+        QVERIFY(fx.parseAndBuild(line));
+        PStatement alpha = fx.globalNamed(QStringLiteral("alpha"));
+        PStatement beta = fx.globalNamed(QStringLiteral("beta"));
+        QVERIFY(alpha && beta);
+        const int alphaEnd = line.indexOf(QLatin1Char('}'));
+        const int betaStartParen = line.indexOf(QLatin1Char('('), line.indexOf(QStringLiteral("beta")));
+        const int betaEnd = line.lastIndexOf(QLatin1Char('}'));
+        checkScopeAt(fx.fileInfo, 0, line.indexOf(QStringLiteral("ap)")), alpha, QStringLiteral("alpha param"));
+        checkScopeAt(fx.fileInfo, 0, line.indexOf(QStringLiteral("x =")), alpha, QStringLiteral("alpha body"));
+        checkScopeAt(fx.fileInfo, 0, alphaEnd, alpha, QStringLiteral("alpha close brace"));
+        checkScopeAt(fx.fileInfo, 0, alphaEnd + 1, nullptr, QStringLiteral("gap after alpha"));
+        checkScopeAt(fx.fileInfo, 0, line.indexOf(QStringLiteral("void"), 1), nullptr, QStringLiteral("beta void keyword gap"));
+        checkScopeAt(fx.fileInfo, 0, betaStartParen, beta, QStringLiteral("beta open paren"));
+        checkScopeAt(fx.fileInfo, 0, line.indexOf(QStringLiteral("bp)")), beta, QStringLiteral("beta param"));
+        checkScopeAt(fx.fileInfo, 0, line.indexOf(QStringLiteral("y =")), beta, QStringLiteral("beta body"));
+        checkScopeAt(fx.fileInfo, 0, betaEnd, beta, QStringLiteral("beta close brace"));
+        checkScopeAt(fx.fileInfo, 0, betaEnd + 1, nullptr, QStringLiteral("after beta end"));
+    }
+
+    {
+        const QString text = QStringLiteral("namespace NS { struct C { int field; int method(int mp) { return mp; } int proto(int pp); }; }");
+        ScopeModelFixture fx;
+        QVERIFY(fx.parseAndBuild(text));
+        PStatement ns = fx.globalNamed(QStringLiteral("NS"));
+        PStatement c = fx.childNamed(ns, QStringLiteral("C"));
+        QVERIFY(ns && c);
+        PStatement method = fx.childNamed(c, QStringLiteral("method"));
+        PStatement proto = fx.childNamed(c, QStringLiteral("proto"));
+        QVERIFY(method && proto);
+
+        const int nsOpen = text.indexOf(QLatin1Char('{'));
+        const int classOpen = text.indexOf(QLatin1Char('{'), nsOpen + 1);
+        const int methodOpenParen = text.indexOf(QLatin1Char('('), text.indexOf(QStringLiteral("method")));
+        const int protoCloseParen = text.indexOf(QLatin1Char(')'), text.indexOf(QStringLiteral("proto")));
+
+        checkScopeAt(fx.fileInfo, 0, nsOpen, ns, QStringLiteral("ns body open"));
+        checkScopeAt(fx.fileInfo, 0, text.indexOf(QStringLiteral("C {")), ns, QStringLiteral("class name inside ns"));
+        checkScopeAt(fx.fileInfo, 0, classOpen, c, QStringLiteral("class body open"));
+        checkScopeAt(fx.fileInfo, 0, text.indexOf(QStringLiteral("field")), c, QStringLiteral("class field"));
+        checkScopeAt(fx.fileInfo, 0, text.indexOf(QStringLiteral("method")), c, QStringLiteral("method name before param list"));
+        checkScopeAt(fx.fileInfo, 0, methodOpenParen, method, QStringLiteral("method open paren"));
+        checkScopeAt(fx.fileInfo, 0, text.indexOf(QStringLiteral("mp)")), method, QStringLiteral("method param"));
+        checkScopeAt(fx.fileInfo, 0, text.indexOf(QStringLiteral("mp;"), text.indexOf(QStringLiteral("method"))), method, QStringLiteral("method body use"));
+        checkScopeAt(fx.fileInfo, 0, protoCloseParen, proto, QStringLiteral("proto close paren"));
+        checkScopeAt(fx.fileInfo, 0, protoCloseParen + 1, c, QStringLiteral("proto after closeParen belongs to class"));
+    }
+
+    {
+        const QString text = QStringLiteral("namespace A::B { int v; } namespace R { int r1; } namespace R { int r2; }");
+        ScopeModelFixture fx;
+        QVERIFY(fx.parseAndBuild(text));
+        PStatement b = findMatchingStatement(fx.model, [](const PStatement &s) {
+            return s->kind == StatementKind::Namespace && s->command == QLatin1String("B");
+        });
+        PStatement r = fx.globalNamed(QStringLiteral("R"));
+        QVERIFY(b && r);
+        const int nsOpen1 = text.indexOf(QLatin1Char('{'));
+        const int nsClose1 = text.indexOf(QLatin1Char('}'));
+        const int rOpen1 = text.indexOf(QLatin1Char('{'), text.indexOf(QStringLiteral("namespace R")));
+        const int rOpen2 = text.indexOf(QLatin1Char('{'), rOpen1 + 1);
+        const int rClose1 = text.indexOf(QLatin1Char('}'), rOpen1);
+        checkScopeAt(fx.fileInfo, 0, text.indexOf(QStringLiteral("v;")), b, QStringLiteral("A::B inner scope"));
+        checkScopeAt(fx.fileInfo, 0, nsOpen1, b, QStringLiteral("A::B open brace"));
+        checkScopeAt(fx.fileInfo, 0, nsClose1 + 1, nullptr, QStringLiteral("gap after first ns"));
+        checkScopeAt(fx.fileInfo, 0, rOpen1, r, QStringLiteral("R first reopen"));
+        checkScopeAt(fx.fileInfo, 0, rOpen2, r, QStringLiteral("R second reopen"));
+        checkScopeAt(fx.fileInfo, 0, rClose1 + 1, nullptr, QStringLiteral("gap between reopened R"));
+        checkScopeAt(fx.fileInfo, 0, text.size(), nullptr, QStringLiteral("EOL after all"));
+    }
+
+    {
+        const QString text = QStringLiteral("void f(){ int v=0; { int v=1; use(v); } use(v); }");
+        ScopeModelFixture fx;
+        QVERIFY(fx.parseAndBuild(text));
+        PStatement f = fx.globalNamed(QStringLiteral("f"));
+        QVERIFY(f);
+        PStatement innerBlock = findMatchingStatement(fx.model, [&](const PStatement &s) {
+            return s->kind == StatementKind::Block && s->parentScope.lock() == f;
+        });
+        QVERIFY(innerBlock);
+        const int outerOpen = text.indexOf(QLatin1Char('{'));
+        const int innerOpen = text.indexOf(QLatin1Char('{'), outerOpen + 1);
+        const int innerClose = text.indexOf(QLatin1Char('}'), innerOpen + 1);
+        const int innerUse = text.indexOf(QStringLiteral("use"), innerOpen);
+        const int outerUse = text.indexOf(QStringLiteral("use"), innerClose);
+        checkScopeAt(fx.fileInfo, 0, innerUse, innerBlock, QStringLiteral("inner shadow block use"));
+        checkScopeAt(fx.fileInfo, 0, innerOpen, innerBlock, QStringLiteral("inner block open"));
+        checkScopeAt(fx.fileInfo, 0, innerClose, innerBlock, QStringLiteral("inner block close"));
+        checkScopeAt(fx.fileInfo, 0, innerClose + 1, f, QStringLiteral("after inner block"));
+        checkScopeAt(fx.fileInfo, 0, outerUse, f, QStringLiteral("outer use token"));
+        checkScopeAt(fx.fileInfo, 0, text.lastIndexOf(QLatin1Char('}')), f, QStringLiteral("outer fn close"));
+        checkScopeAt(fx.fileInfo, 0, text.lastIndexOf(QLatin1Char('}')) + 1, nullptr, QStringLiteral("after outer fn"));
+    }
+}
+
+void TestCppStatementBuilder::test_scope_control_bodies_brace_variants()
+{
+    const QStringList thenBodies{QStringLiteral("{ use(iv); }"), QStringLiteral("use(iv);")};
+    const QStringList elseBodies{QString(), QStringLiteral("{ useElse(iv); }"), QStringLiteral("useElse(iv);")};
+    for (const QString &thenBody : thenBodies) {
+        for (const QString &elseBody : elseBodies) {
+            QString text = QStringLiteral("void f(bool cond) {\n");
+            text += QStringLiteral("  if (int iv = 1; cond) ") + thenBody;
+            if (!elseBody.isEmpty())
+                text += QStringLiteral(" else ") + elseBody;
+            text += QStringLiteral("\n  int afterIf = 0;\n}\n");
+            ScopeModelFixture fx;
+            QVERIFY2(fx.parseAndBuild(text), qPrintable(text));
+            PStatement fn = fx.globalNamed(QStringLiteral("f"));
+            QVERIFY(fn);
+            const QStringList lines = text.split('\n');
+            const int headerLine = 1;
+            const int ivHeaderCol = lines.at(headerLine).indexOf(QStringLiteral("iv ="));
+            const PStatement ifScope = fx.fileInfo.findScopeAt(SourcePosition{headerLine, ivHeaderCol});
+            QVERIFY2(ifScope && ifScope->kind == StatementKind::Block, qPrintable(text));
+            QCOMPARE(ifScope->parentScope.lock(), fn);
+
+            checkScopeAt(fx.fileInfo, headerLine, ivHeaderCol, ifScope, QStringLiteral("if init var"));
+            const int condCol = lines.at(headerLine).indexOf(QStringLiteral("cond)"));
+            checkScopeAt(fx.fileInfo, headerLine, condCol, ifScope, QStringLiteral("if condition"));
+
+            const int thenUse = lines.at(headerLine).indexOf(QStringLiteral("iv"), condCol + 1);
+            if (elseBody.isEmpty()) {
+                checkScopeAt(fx.fileInfo, headerLine, thenUse, ifScope, QStringLiteral("if-only then body"));
+            } else {
+                const int elsePos = lines.at(headerLine).indexOf(QStringLiteral("else"));
+                const int elseUseIv = lines.at(headerLine).indexOf(QStringLiteral("iv"), elsePos);
+                if (elseBody.startsWith(QLatin1Char('{'))) {
+                    const PStatement elseScope = fx.fileInfo.findScopeAt(SourcePosition{headerLine, elseUseIv});
+                    QVERIFY2(elseScope && elseScope->kind == StatementKind::Block && elseScope != ifScope,
+                             qPrintable(QStringLiteral("brace else scope should be child Block: ") + text));
+                    QCOMPARE(elseScope->parentScope.lock(), ifScope);
+                    checkScopeAt(fx.fileInfo, headerLine, elseUseIv, elseScope, QStringLiteral("brace else body iv"));
+                } else {
+                    checkScopeAt(fx.fileInfo, headerLine, elseUseIv, ifScope, QStringLiteral("non-brace else body in if scope"));
+                }
+                checkScopeAt(fx.fileInfo, headerLine, thenUse, ifScope, QStringLiteral("if then body iv"));
+            }
+            const int afterCol = lines.at(2).indexOf(QStringLiteral("afterIf"));
+            checkScopeAt(fx.fileInfo, 2, afterCol, fn, QStringLiteral("statement after if"));
+        }
+    }
+
+    {
+        const QString line = QStringLiteral("void f(){ int sum=0; for(int fi=0; fi<3; ++fi) sum+=fi; int tail = sum; }");
+        ScopeModelFixture fx;
+        QVERIFY(fx.parseAndBuild(line));
+        PStatement fn = fx.globalNamed(QStringLiteral("f"));
+        const int fiCol = line.indexOf(QStringLiteral("fi="));
+        const PStatement loopScope = fx.fileInfo.findScopeAt(SourcePosition{0, fiCol});
+        QVERIFY(loopScope && loopScope->kind == StatementKind::Block);
+        QCOMPARE(loopScope->parentScope.lock(), fn);
+        checkScopeAt(fx.fileInfo, 0, line.indexOf(QStringLiteral("fi<")), loopScope, QStringLiteral("for cond fi"));
+        const int bodySum = line.indexOf(QStringLiteral("sum+="), line.indexOf(QStringLiteral("for")));
+        checkScopeAt(fx.fileInfo, 0, bodySum, loopScope, QStringLiteral("for non-brace body"));
+        checkScopeAt(fx.fileInfo, 0, line.indexOf(QStringLiteral("tail")), fn, QStringLiteral("same-line after non-brace for"));
+    }
+
+    {
+        const QString text = QStringLiteral("void f(int c) {\n"
+                                            "  switch (int sv = c; sv) {\n"
+                                            "    case 1: { int cs = 1; use(sv); break; }\n"
+                                            "    default: use(sv); break;\n"
+                                            "  }\n"
+                                            "  int afterSw = 0;\n"
+                                            "}\n");
+        ScopeModelFixture fx;
+        QVERIFY(fx.parseAndBuild(text));
+        PStatement fn = fx.globalNamed(QStringLiteral("f"));
+        const QStringList lines = text.split('\n');
+        const int svHeader = lines.at(1).indexOf(QStringLiteral("sv"));
+        const PStatement swScope = fx.fileInfo.findScopeAt(SourcePosition{1, svHeader});
+        QVERIFY(swScope && swScope->kind == StatementKind::Block);
+        QCOMPARE(swScope->parentScope.lock(), fn);
+        checkScopeAt(fx.fileInfo, 3, lines.at(3).indexOf(QStringLiteral("sv")), swScope, QStringLiteral("switch default body sv"));
+        const int caseUseSv = lines.at(2).indexOf(QStringLiteral("sv"));
+        const PStatement caseScope = fx.fileInfo.findScopeAt(SourcePosition{2, caseUseSv});
+        QVERIFY(caseScope && caseScope->kind == StatementKind::Block);
+        PStatement anc = caseScope;
+        bool reachesSwitch = false;
+        while (anc) {
+            if (anc == swScope) {
+                reachesSwitch = true;
+                break;
+            }
+            anc = anc->parentScope.lock();
+        }
+        QVERIFY2(reachesSwitch, qPrintable(text));
+        checkScopeAt(fx.fileInfo, 5, lines.at(5).indexOf(QStringLiteral("afterSw")), fn, QStringLiteral("after switch"));
+    }
+
+    {
+        const QString text = QStringLiteral("struct E {};\n"
+                                            "void f() {\n"
+                                            "  try { call(); } catch (const E &ep) { use(ep); } catch (...) { use(1); }\n"
+                                            "  int afterTry = 0;\n"
+                                            "}\n");
+        ScopeModelFixture fx;
+        QVERIFY(fx.parseAndBuild(text));
+        PStatement fn = fx.globalNamed(QStringLiteral("f"));
+        const QStringList lines = text.split('\n');
+        const QString &line = lines.at(2);
+        const int epHeader = line.indexOf(QStringLiteral("ep)"));
+        const PStatement catchScope = fx.fileInfo.findScopeAt(SourcePosition{2, epHeader});
+        QVERIFY(catchScope && catchScope->kind == StatementKind::Block);
+        QCOMPARE(catchScope->parentScope.lock(), fn);
+        checkScopeAt(fx.fileInfo, 2, line.lastIndexOf(QStringLiteral("ep")), catchScope, QStringLiteral("catch body ep"));
+        checkScopeAt(fx.fileInfo, 3, lines.at(3).indexOf(QStringLiteral("afterTry")), fn, QStringLiteral("after try/catch"));
+    }
+
+}
+
+void TestCppStatementBuilder::test_cpp_scopes_invariants_and_nonmonotonic_handles()
+{
+    {
+        CppScopes scopes;
+        auto rootB = StatementFactory::createUnknown(PStatement(), QStringLiteral("rootB"), QStringLiteral("rootB"));
+        auto rootA = StatementFactory::createUnknown(PStatement(), QStringLiteral("rootA"), QStringLiteral("rootA"));
+        auto childB = StatementFactory::createUnknown(PStatement(), QStringLiteral("childB"), QStringLiteral("childB"));
+        const int handleB = scopes.addScope({{20, 0}, {40, 100}}, rootB);
+        const int handleA = scopes.addScope({{0, 0}, {15, 100}}, rootA);
+        scopes.addScope({{25, 0}, {28, 50}}, childB, handleB);
+        QCOMPARE(scopes.findScopeAt({26, 10}), childB);
+        QCOMPARE(scopes.findScopeAt({22, 10}), rootB);
+        QCOMPARE(scopes.findScopeAt({5, 10}), rootA);
+        for (const CppScope &entry : scopes.entries()) {
+            if (entry.statement.lock() == childB) {
+                QVERIFY(entry.parentIndex >= 0);
+                QCOMPARE(scopes.entries().at(entry.parentIndex).statement.lock(), rootB);
+            }
+        }
+        Q_UNUSED(handleA);
+    }
+
+    {
+        CppScopes scopes;
+        auto outer = StatementFactory::createUnknown(PStatement(), QStringLiteral("outer"), QStringLiteral("outer"));
+        PStatement inner = StatementFactory::createUnknown(PStatement(), QStringLiteral("inner"), QStringLiteral("inner"));
+        const int outerHandle = scopes.addScope({{0, 0}, {20, 100}}, outer);
+        scopes.addScope({{2, 0}, {8, 50}}, inner, outerHandle);
+        QCOMPARE(scopes.findScopeAt({5, 10}), inner);
+        inner.reset();
+        QCOMPARE(scopes.findScopeAt({5, 10}), outer);
+    }
+
+    const QString rich = QStringLiteral(
+        "namespace N1 { namespace N2 { struct Box { int member; int run(int arg) { return arg + member; } int proto(int p); }; } }\n"
+        "namespace N1::Inline { int value = 1; }\n"
+        "namespace N1::Inline { int more = 2; }\n"
+        "namespace { int hidden = 3; }\n"
+        "template<typename T> auto fn2(T x) -> decltype(x) { if (int c = 1; c > 0) { x += c; } else { int e = 2; x += e; } return x; }\n"
+        "void loops(int n) {\n"
+        "  for (int i = 0; i < n; ++i) { int b = i; n += b; }\n"
+        "  int arr[2] = {1, 2}; for (auto item : arr) n += item;\n"
+        "  while (int w = n) { n = w - 1; }\n"
+        "  switch (int sc = n; sc) { case 1: n = 2; break; default: n = 0; }\n"
+        "}\n"
+        "void catches() { try { loops(1); } catch (const N1::N2::Box &b) { } catch (...) { } }\n"
+        "void lamTest() { auto l = [](int q) { auto inner = [&q]() { return q; }; return inner(); }; int tail = 0; }\n");
+    ScopeModelFixture fx;
+    QVERIFY2(fx.parseAndBuild(rich, CppVersion::Cpp20), "rich fixture parse failed");
+    checkCppScopesInvariants(fx.fileInfo.scopes(), rich.split('\n'), QStringLiteral("rich parsed scopes"));
+
+    int paramCount = 0;
+    fx.model.forEachStatement([&](const PStatement &s) {
+        if (s && s->kind == StatementKind::Parameter && !s->command.isEmpty()) {
+            ++paramCount;
+            const int line = s->definition.range.start.line;
+            const int col = s->definition.range.start.column;
+            checkScopeAt(fx.fileInfo, line, col, s->parentScope.lock(), QStringLiteral("parameter parentScope invariant"));
+        }
+    });
+    QVERIFY(paramCount >= 5);
+}
+
+void TestCppStatementBuilder::test_scope_parameter_positions_and_shadowing()
+{
+    ScopeModelFixture fx;
+    QVERIFY(fx.parseAndBuild(
+                "void outer(int shared) {\n"
+                "  int local = shared;\n"
+                "  {\n"
+                "    int shared = 2;\n"
+                "    use(shared);\n"
+                "  }\n"
+                "  use(shared);\n"
+                "  void innerProto(int sharedP);\n"
+                "}\n", CppVersion::Cpp20));
+    PStatement fn = fx.globalNamed(QStringLiteral("outer"));
+    QVERIFY(fn);
+    const QStringList lines{
+        QString(), QString(), QString(),
+        QStringLiteral("    int shared = 2;"),
+        QStringLiteral("    use(shared);"),
+        QStringLiteral("  }"),
+        QStringLiteral("  use(shared);"),
+        QStringLiteral("  void innerProto(int sharedP);")
+    };
+    const int innerDeclCol = lines.at(3).indexOf(QStringLiteral("shared ="));
+    const PStatement innerBlock = fx.fileInfo.findScopeAt(SourcePosition{3, innerDeclCol});
+    QVERIFY(innerBlock && innerBlock != fn);
+    checkScopeAt(fx.fileInfo, 4, lines.at(4).indexOf(QStringLiteral("shared)")), innerBlock, QStringLiteral("inner shadow use"));
+    checkScopeAt(fx.fileInfo, 5, lines.at(5).indexOf(QLatin1Char('}')), innerBlock, QStringLiteral("inner block close"));
+    checkScopeAt(fx.fileInfo, 6, lines.at(6).indexOf(QStringLiteral("shared)")), fn, QStringLiteral("outer shared use after inner"));
+    const int protoParamCol = lines.at(7).indexOf(QStringLiteral("sharedP"));
+    checkScopeAt(fx.fileInfo, 7, protoParamCol, fx.childNamed(fn, QStringLiteral("innerProto")), QStringLiteral("block-local prototype param"));
+}
+
+void TestCppStatementBuilder::test_scope_large_sibling_and_nested_blocks()
+{
+    {
+        CppScopes scopes;
+        QVector<PStatement> roots(1000);
+        QVector<int> handles(1000, -1);
+        for (int i = 999; i >= 0; --i) {
+            roots[i] = StatementFactory::createUnknown(PStatement(), QStringLiteral("r%1").arg(i), QStringLiteral("r%1").arg(i));
+            handles[i] = scopes.addScope({{i * 3, 0}, {i * 3 + 2, 50}}, roots[i]);
+        }
+        QVector<PStatement> children(1000);
+        for (int i = 0; i < 1000; i += 7) {
+            children[i] = StatementFactory::createUnknown(PStatement(), QStringLiteral("c%1").arg(i), QStringLiteral("c%1").arg(i));
+            scopes.addScope({{i * 3 + 1, 0}, {i * 3 + 1, 20}}, children[i], handles[i]);
+        }
+        for (int i = 0; i < 1000; i += 7) {
+            const int line = i * 3 + 1;
+            PStatement hit = scopes.findScopeAt(SourcePosition{line, 10});
+            QVERIFY2(hit == children[i], qPrintable(QStringLiteral("i=%1 got %2").arg(i).arg(describeScope(hit))));
+            for (const CppScope &e : scopes.entries()) {
+                if (e.statement.lock() == hit) {
+                    QCOMPARE(scopes.entries().at(e.parentIndex).statement.lock(), roots[i]);
+                    break;
+                }
+            }
+        }
+        for (int i = 0; i < 1000; ++i) {
+            const int line = i * 3;
+            PStatement rootHit = scopes.findScopeAt(SourcePosition{line, 0});
+            QVERIFY(rootHit == roots[i]);
+        }
+    }
+
+    {
+        QStringList lines{QStringLiteral("void many() {")};
+        for (int i = 0; i < 2000; ++i) {
+            lines.append(QStringLiteral("  { int v") + QString::number(i) + QStringLiteral(" = ") + QString::number(i) + QStringLiteral("; }"));
+        }
+        lines.append(QStringLiteral("}"));
+        ScopeModelFixture fx;
+        QVERIFY(fx.parseAndBuild(lines.join('\n')));
+        PStatement fn = fx.globalNamed(QStringLiteral("many"));
+        QVERIFY(fn);
+        const QStringList parsedLines = lines;
+        for (int i = 0; i < 2000; i += 13) {
+            const int col = parsedLines.at(i + 1).indexOf(QStringLiteral("v") + QString::number(i));
+            const PStatement scope = fx.fileInfo.findScopeAt(SourcePosition{i + 1, col});
+            QVERIFY2(scope && scope->kind == StatementKind::Block && scope != fn, qPrintable(QString::number(i)));
+            PStatement var = findInStatementMap(fx.model.childrenStatements(scope), QStringLiteral("v") + QString::number(i));
+            QVERIFY2(var && var->parentScope.lock() == scope, qPrintable(QString::number(i)));
+        }
+    }
+
+    {
+        const int depth = 300;
+        QString text = QStringLiteral("void deep() {");
+        for (int i = 0; i < depth; ++i)
+            text += QLatin1Char('{');
+        text += QStringLiteral("int bottom = 1;");
+        for (int i = 0; i < depth; ++i)
+            text += QLatin1Char('}');
+        text += QStringLiteral("}");
+        ScopeModelFixture fx;
+        QVERIFY(fx.parseAndBuild(text));
+        const int bottomCol = text.indexOf(QStringLiteral("bottom"));
+        const PStatement bottomScope = fx.fileInfo.findScopeAt(SourcePosition{0, bottomCol});
+        QVERIFY(bottomScope && bottomScope->kind == StatementKind::Block);
+        const PStatement bottomVar = findInStatementMap(fx.model.childrenStatements(bottomScope), QStringLiteral("bottom"));
+        QVERIFY2(bottomVar, "bottom variable not in innermost block scope");
+        PStatement outerOfBottom = bottomScope->parentScope.lock();
+        QVERIFY(outerOfBottom && outerOfBottom->kind == StatementKind::Block);
+    }
+}

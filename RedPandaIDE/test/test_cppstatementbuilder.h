@@ -46,6 +46,12 @@ private slots:
     void test_integer_constant_expression_invalid_division();
     void test_deduction_guides_are_consumed_without_statements();
     void test_unscoped_enumerators_have_outer_and_enum_scope();
+    void test_scope_ranges_contract_and_prototype_blocks();
+    void test_scope_lookup_position_matrix();
+    void test_scope_control_bodies_brace_variants();
+    void test_cpp_scopes_invariants_and_nonmonotonic_handles();
+    void test_scope_parameter_positions_and_shadowing();
+    void test_scope_large_sibling_and_nested_blocks();
 };
 
 #endif // TEST_CPPSTATEMENTBUILDER_H

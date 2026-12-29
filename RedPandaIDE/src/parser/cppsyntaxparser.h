@@ -48,7 +48,6 @@ private:
     QStringList readBaseClasses();
     void skipBalanced();
     void skipDeclaration();
-    void finishRanges(DeclarationInfo &result, const SourcePosition &start);
     void nameAnonymousType(DeclarationInfo &declaration);
     bool parseTrailingDeclarators(DeclarationInfo &result);
 
