@@ -5,6 +5,7 @@
 #include <QTest>
 #include "test_editor_manager_reparse.h"
 #include "src/editormanager.h"
+#include "src/reformatter/basereformatter.h"
 #include "src/settings.h"
 #include "src/settings/codecompletionsettings.h"
 #include "src/settings/editorsettings.h"
@@ -170,7 +171,7 @@ void TestEditorManagerReparse::test_batch_update_reparses_only_final_editor()
     last->hide();
 }
 
-void TestEditorManagerReparse::test_auto_reparse_switch_gates_only_automatic()
+void TestEditorManagerReparse::test_auto_reparse_switch_blocks_all_reparse_paths()
 {
     PCppParser parser = std::make_shared<CppParser>();
     std::unique_ptr<Editor> editor = std::make_unique<Editor>();
@@ -182,7 +183,7 @@ void TestEditorManagerReparse::test_auto_reparse_switch_gates_only_automatic()
     editor->applySettings();
     editor->setFilename("auto_switch.cpp");
     parser->setOnGetFileStream([ed = editor.get()](const QString &file, QStringList &buffer, int &version) {
-        if (file != "auto_switch.cpp")
+        if (file != ed->filename())
             return false;
         buffer = ed->content();
         version = ed->document()->contentVersion();
@@ -190,21 +191,113 @@ void TestEditorManagerReparse::test_auto_reparse_switch_gates_only_automatic()
     }, [](const QString &) { return 0; });
     editor->setCppParser(parser);
 
+    const bool oldParseTodos = mEditorSettings->parseTodos();
+    mEditorSettings->setParseTodos(true);
+    auto restoreSettings = finally([&] { mEditorSettings->setParseTodos(oldParseTodos); });
+
     QSignalSpy started(parser.get(), &CppParser::parseStarted);
+    QSignalSpy syntaxSpy(editor.get(), &Editor::syntaxCheckRequested);
+    QSignalSpy todoSpy(editor.get(), &Editor::parseTodoRequested);
     editor->setAutoReparseEnabled(false);
     editor->replaceContent("int v1;\nint v2;\n");
+    editor->reparse();
+    editor->refreshAnalysis();
+    editor->reparseTodo();
+    editor->checkSyntaxInBack();
+    editor->setContextFile("context.c", true);
+    editor->setFileType(FileType::CSource, true);
+    editor->setContextFile(QString(), false);
+    editor->setFileType(FileType::CppSource, false);
     QThread::msleep(60);
     QCoreApplication::processEvents();
     QCOMPARE(started.count(), 0);
+    QCOMPARE(syntaxSpy.count(), 0);
+    QCOMPARE(todoSpy.count(), 0);
 
+    editor->setAutoReparseEnabled(true);
     editor->reparse();
     QTRY_COMPARE(started.count(), 1);
     QTRY_VERIFY(!parser->parsing());
+    editor->setCppParser(nullptr);
+}
 
-    editor->setAutoReparseEnabled(true);
-    editor->replaceContent("int v1;\nint v2;\nint v3;\n");
-    QTRY_COMPARE(started.count(), 2);
+void TestEditorManagerReparse::test_reformat_and_save_respect_auto_reparse_switch()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString path = tmp.filePath("reformat.cpp");
+    QVERIFY(writeTestSource(path, {"int a;"}));
+
+    class AppendingReformatter : public BaseReformatter {
+    public:
+        QString refomat(const QString &content, QString &, bool &isOk) override
+        {
+            isOk = true;
+            return content + "\nint reformatted_line;\n";
+        }
+    };
+
+    Editor editor;
+    editor.setEditorSettings(mEditorSettings.get());
+    editor.setCodeCompletionSettings(mCompletionSettings);
+    editor.setColorManager(mColorManager.get());
+    editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
+    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.applySettings();
+    editor.setFilename(path);
+    editor.setFileType(FileType::CppSource, false);
+    editor.setGetReformatterFunc([](Editor *) {
+        return std::make_unique<AppendingReformatter>();
+    });
+    PCppParser parser = std::make_shared<CppParser>();
+    parser->setOnGetFileStream([ed = &editor](const QString &file, QStringList &buffer, int &version) {
+        if (file != ed->filename())
+            return false;
+        buffer = ed->content();
+        version = ed->document()->contentVersion();
+        return true;
+    }, [](const QString &) { return 0; });
+    editor.setCppParser(parser);
+    editor.loadContent(QStringList{"int a;"});
+
+    const bool oldAutoFormat = mEditorSettings->autoFormatWhenSaved();
+    mEditorSettings->setAutoFormatWhenSaved(false);
+    auto restoreSettings = finally([&] {
+        mEditorSettings->setAutoFormatWhenSaved(oldAutoFormat);
+    });
+    QSignalSpy started(parser.get(), &CppParser::parseStarted);
+
+    editor.reformat(false);
+    QVERIFY(editor.content().join('\n').contains("reformatted_line"));
+    QThread::msleep(60);
+    QCoreApplication::processEvents();
+    QCOMPARE(started.count(), 0);
+    QVERIFY(editor.autoReparseEnabled());
+
+    editor.reformat(true);
+    QTRY_COMPARE(started.count(), 1);
     QTRY_VERIFY(!parser->parsing());
+
+    editor.setAutoReparseEnabled(false);
+    editor.reformat(true);
+    QThread::msleep(60);
+    QCoreApplication::processEvents();
+    QCOMPARE(started.count(), 1);
+    QVERIFY(!editor.autoReparseEnabled());
+    editor.setAutoReparseEnabled(true);
+
+    mEditorSettings->setAutoFormatWhenSaved(true);
+    editor.save(true, false);
+    QVERIFY(editor.autoReparseEnabled());
+    QThread::msleep(60);
+    QCoreApplication::processEvents();
+    QCOMPARE(started.count(), 1);
+
+    editor.show();
+    editor.save(true, true);
+    QTRY_COMPARE(started.count(), 2);
+    editor.hide();
+    editor.setCppParser(nullptr);
 }
 
 void TestEditorManagerReparse::test_begin_update_restores_saved_auto_reparse_states()

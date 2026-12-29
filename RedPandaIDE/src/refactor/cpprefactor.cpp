@@ -1337,6 +1337,28 @@ RenameResult CppRefactor::applyRename(
     if (prepared.isEmpty())
         return RenameResult::SymbolNotFound;
 
+    QVector<QPair<Editor *, bool>> savedAutoReparse;
+    for (const PreparedFile &item : prepared) {
+        if (!item.editor)
+            continue;
+        bool exists = false;
+        for (const auto &entry : savedAutoReparse) {
+            if (entry.first == item.editor) {
+                exists = true;
+                break;
+            }
+        }
+        if (exists)
+            continue;
+        savedAutoReparse.append({item.editor, item.editor->autoReparseEnabled()});
+        item.editor->setAutoReparseEnabled(false);
+    }
+    auto restoreAutoReparse = finally([&savedAutoReparse] {
+        for (const auto &entry : savedAutoReparse) {
+            if (entry.first)
+                entry.first->setAutoReparseEnabled(entry.second);
+        }
+    });
     QVector<PreparedFile *> applied;
     QVector<PreparedFile *> saved;
     auto rollback = [&] {
@@ -1439,6 +1461,11 @@ RenameResult CppRefactor::renameUndefinedLocalVariable(
 
     QSynedit::PSyntaxer syntaxer = SyntaxerManager::getSyntaxer(
                 QSynedit::ProgrammingLanguage::CPP);
+    const bool oldAutoReparse = editor->autoReparseEnabled();
+    editor->setAutoReparseEnabled(false);
+    auto restoreAutoReparse = finally([editor, oldAutoReparse] {
+        editor->setAutoReparseEnabled(oldAutoReparse);
+    });
     editor->clearSelection();
     editor->beginEditing();
     for (int line = scopeDefinition.range.start.line;

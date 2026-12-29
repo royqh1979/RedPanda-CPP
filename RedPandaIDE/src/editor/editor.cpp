@@ -385,10 +385,17 @@ bool Editor::save(bool force, bool doReparse) {
         return saveAs("", doReparse);
     }    
     try {
-        if (mEditorSettings->autoFormatWhenSaved()) {
-            reformat(false);
-        } else if (mEditorSettings->removeTrailingSpacesWhenSaved()) {
-            trimTrailingSpaces();
+        {
+            const bool oldAutoReparse = autoReparseEnabled();
+            setAutoReparseEnabled(false);
+            auto restoreAutoReparse = finally([this, oldAutoReparse] {
+                setAutoReparseEnabled(oldAutoReparse);
+            });
+            if (mEditorSettings->autoFormatWhenSaved()) {
+                reformat(false);
+            } else if (mEditorSettings->removeTrailingSpacesWhenSaved()) {
+                trimTrailingSpaces();
+            }
         }
         // must emit fileSaving/fileSaved signal out of saveFile(),
         // to let fileSystemWatcher's addPath/removePath() invoked out of the saveFile().
@@ -486,14 +493,21 @@ bool Editor::saveAs(const QString &name, bool doCheckSyntax){
         mParser->invalidateFile(mFilename);
     }
 
-    if (mEditorSettings->autoFormatWhenSaved()) {
-        reformat(false);
-    } else if (mEditorSettings->removeTrailingSpacesWhenSaved()) {
-        trimTrailingSpaces();
+    {
+        const bool oldAutoReparse = autoReparseEnabled();
+        setAutoReparseEnabled(false);
+        auto restoreAutoReparse = finally([this, oldAutoReparse] {
+            setAutoReparseEnabled(oldAutoReparse);
+        });
+        if (mEditorSettings->autoFormatWhenSaved()) {
+            reformat(false);
+        } else if (mEditorSettings->removeTrailingSpacesWhenSaved()) {
+            trimTrailingSpaces();
+        }
+        mFilename = newName;
+        setFileType(getFileType(mFilename));
+        setStatusChanged(QSynedit::StatusChange::Custom0);
     }
-    mFilename = newName;
-    setFileType(getFileType(mFilename));
-    setStatusChanged(QSynedit::StatusChange::Custom0);
 
     if (mFileSystemWatcher)
         mFileSystemWatcher->removePath(oldName);
@@ -3072,7 +3086,7 @@ Editor::QuoteStatus Editor::getQuoteStatus()
 
 void Editor::reparse()
 {
-    if (!mInited || !mCodeCompletionEnabled || !mParser)
+    if (!mAutoReparseEnabled || !mInited || !mCodeCompletionEnabled || !mParser)
         return;
     Q_ASSERT(syntaxer()->language() == QSynedit::ProgrammingLanguage::CPP);
     if (!mParser->enabled())
@@ -3089,6 +3103,8 @@ void Editor::refreshAnalysis()
 
 void Editor::reparseTodo()
 {
+    if (!mAutoReparseEnabled)
+        return;
     if (mEditorSettings->parseTodos())
         emit parseTodoRequested(mFilename, inProject());
 }
@@ -5395,23 +5411,30 @@ void Editor::reformat(bool doReparse)
         return;
     QSet<int> breakpointsBackup = mBreakpointLines;
     QSet<int> bookmarksBackup = mBookmarkLines;
-    QSynEdit::replaceContent(newContent);
+    {
+        const bool oldAutoReparse = autoReparseEnabled();
+        setAutoReparseEnabled(false);
+        auto restoreAutoReparse = finally([this, oldAutoReparse] {
+            setAutoReparseEnabled(oldAutoReparse);
+        });
+        QSynEdit::replaceContent(newContent);
+        foreach(int line, breakpointsBackup) {
+            toggleBreakpoint(line);
+        }
+        foreach(int line, bookmarksBackup) {
+            toggleBookmark(line);
+        }
+    }
     if (doReparse) {
         reparse();
         checkSyntaxInBack();
         reparseTodo();
     }
-    foreach(int line, breakpointsBackup) {
-        toggleBreakpoint(line);
-    }
-    foreach(int line, bookmarksBackup) {
-        toggleBookmark(line);
-    }
 }
 
 void Editor::checkSyntaxInBack()
 {
-    if (!mInited)
+    if (!mAutoReparseEnabled || !mInited)
         return;
     if (readOnly())
         return;

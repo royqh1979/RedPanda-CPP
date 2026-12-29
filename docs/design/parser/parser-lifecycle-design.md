@@ -140,7 +140,7 @@ Editor 隐藏时调用实例级停止接口，不等待后台线程结束；显�
 
 普通文件的 `openFile()` / `openFiles()` 由 `EditorManager` 实现，`MainWindow` 只做薄壳转发（工程文件分流留在 `MainWindow::openFiles()`），不再使用 `mOpeningFiles` 全局标志。`openFile()` 激活已打开或新建 Editor 时只调用 `activeEditor()` 切换视图/焦点，不额外显式 `reparse()`：Editor 从不可见变可见时由 `showEvent` → `EditorManager::onEditorShown()` 触发一次 `Editor::refreshAnalysis()`（`reparse()`、`checkSyntaxInBack()`、`reparseTodo()`）。Goto、ClassBrowser、搜索、书签、断点和调试堆栈等同文件导航只切换视图、焦点和 caret，不显式发起 reparse。非激活（`activate=false`）或所在面板容器不可见时打开的新 Editor 不在打开瞬间解析，等首次显示时解析一次。fileType/contextFile 的实际变化仍由各 setter 的既有解析逻辑处理，外部文件变更继续使用独立 loadFile 流程。
 
-`Editor::autoReparseEnabled`（默认 true）只门禁 `onStatusChanged` 里的自动 reparse 分支，不影响显式调用 `reparse()` / `refreshAnalysis()`。`beginUpdate()` / `endUpdate()` 在最外层批量开始时保存所有现有 Editor 的原 `autoReparseEnabled` 并置 false（批量中新建的 Editor 同样纳入），结束时按原值恢复且不主动发解析。批量打开和关闭复用 EditorManager 的嵌套 `beginUpdate()` / `endUpdate()`：
+`Editor::autoReparseEnabled`（默认 true）是 Editor 的 parse 总开关：为 false 时 `reparse()`、`checkSyntaxInBack()`、`reparseTodo()` 三个入口全部直接返回（因此 `onStatusChanged`、`refreshAnalysis()`、`setFileType`/`setContextFile` 等内部触发的解析也一并静默，关时无漏项）；恢复开关后手动调用才执行。事务性改文本统一遵循「保存各自原 `old` → 关开关（RAII/finally 保证异常/提前 return 也恢复）→ 执行修改（含 rollback `undo()`）→ 恢复各自 `old` → 收尾显式解析一次」。`beginUpdate()` / `endUpdate()` 在最外层批量开始时保存所有现有 Editor 的原 `autoReparseEnabled` 并置 false（批量中新建的 Editor 同样纳入），结束时按原值恢复且不主动发解析；`EditorManager` 的 `onEditorShown` 和 `reparseEditor` 不再单独用 `mUpdateCount` 判断解析抑制，统一由开关自身门控。批量打开和关闭复用 EditorManager 的嵌套 `beginUpdate()` / `endUpdate()`：
 
 - 批量打开期间，中间 Editor 的 show 和自动 reparse 被抑制，结束时恢复开关并对最终 active Editor 执行一次 `refreshAnalysis()` 和激活；`loadLastOpens()` 在批量恢复后沿用对左右面板当前 Editor 各一次 `reparse()` 的收尾；
 - 批量关闭内层只停止并失效被关闭文件，最外层结束后只解析仍存在的 active Editor；

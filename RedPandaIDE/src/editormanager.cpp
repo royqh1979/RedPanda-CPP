@@ -472,7 +472,7 @@ void EditorManager::onBreakpointsCleared(const Editor *e)
 
 void EditorManager::reparseEditor(Editor *editor)
 {
-    if (!editor || mUpdateCount > 0)
+    if (!editor)
         return;
     if (pMainWindow && (pMainWindow->isClosingAll() || pMainWindow->isQuitting()
                         || pMainWindow->openingProject()))
@@ -483,10 +483,9 @@ void EditorManager::reparseEditor(Editor *editor)
 void EditorManager::onEditorShown(Editor *e)
 {
     Q_ASSERT(e!=nullptr);
-    if (mUpdateCount == 0
-            && (!pMainWindow || (!pMainWindow->isClosingAll() && !pMainWindow->isQuitting()
-                                 && !pMainWindow->openingProject()
-                                 && (!e->inProject() || !pMainWindow->closingProject())))) {
+    if (!pMainWindow || (!pMainWindow->isClosingAll() && !pMainWindow->isQuitting()
+                         && !pMainWindow->openingProject()
+                         && (!e->inProject() || !pMainWindow->closingProject()))) {
         e->refreshAnalysis();
     }
     if (pMainWindow) {

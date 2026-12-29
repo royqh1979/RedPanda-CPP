@@ -16,6 +16,7 @@ Red Panda C++ Version 4.0
   - enhancement: Support C++17 structured bindings with auto&, const auto&, auto&& and range-for declarations, create binding variables in their enclosing scopes (including switch init-statements), and deduce binding types for arrays, aggregate members and std::tuple/std::pair/std::array.
   - enhancement: Speed up code completion filtering and sorting (~69% faster in microbenchmarks) by storing match ranges and scores in popup-local value buffers instead of allocating per-match objects on shared AST statements.
   - fix: Use persistent symbol usage statistics for completion usage sorting and increment them on selection without overwriting stored counts after reparse or restart.
+  - fix: Suppress intermediate background reparses during multi-file rename, reformat and auto-format-on-save using the per-editor reparse switch, parsing once after the switch is restored; refresh the parser AST after Find in Files replacement in opened editors.
 
   - fix: Keep Function derivations in function type typedefs instead of stripping them from typeInfo so function typedef pointers resolve to the correct function type.
   - fix: Support calling function pointer variables (including typedef pointers, member function pointer fields and function-type-typedef pointers) in expression evaluation, and decay bare function names to function pointers in call arguments instead of matching int parameters.

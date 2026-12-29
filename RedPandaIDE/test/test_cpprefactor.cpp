@@ -1,4 +1,5 @@
 #include <QTest>
+#include <QSignalSpy>
 #include "test_parser_utils.h"
 #include <QFileSystemWatcher>
 #include <QDir>
@@ -1315,6 +1316,65 @@ void TestCppRefactor::test_rename_local_lambda_and_structured_binding()
     QCOMPARE(editor->content().at(0), "int value;");
     QCOMPARE(editor->content().at(3),
              "void f(){auto [x,y]=pair; int local=1; auto l=[&local]{return local+x;};}");
+}
+
+void TestCppRefactor::test_rename_switch_suppresses_reparse()
+{
+    const QString header = QDir::current().absoluteFilePath("tmp/switch_rename.h");
+    const QString other = QDir::current().absoluteFilePath("tmp/switch_rename_other.cpp");
+    mFiles[header] = QStringList{"void f();"};
+    mFiles[mMainFile] = QStringList{
+        "#include \"switch_rename.h\"", "void f() {}", "void a(){f();}"};
+    mFiles[other] = QStringList{"#include \"switch_rename.h\"", "void b(){f();}"};
+    setProjectFiles({header, mMainFile, other});
+    parseFileBlockingForTest(mParser, mMainFile, "");
+    auto editor = makeEditor(mMainFile);
+    auto otherEditor = makeEditor(other);
+
+    CppRefactor::ContentProvider contentProvider = [this](const QString &fileName,
+                                                          QStringList &buffer) {
+        if (!mFiles.contains(fileName))
+            return false;
+        buffer = mFiles.value(fileName);
+        return true;
+    };
+    CppRefactor::EditorProvider editorProvider = [&](const QString &fileName) -> Editor * {
+        if (fileName == mMainFile)
+            return editor.get();
+        if (fileName == other)
+            return otherEditor.get();
+        return nullptr;
+    };
+    CppRefactor refactor(mProject, contentProvider, editorProvider);
+    SymbolReferenceResults results;
+    QCOMPARE(refactor.prepareRename(editor.get(), {5, 1}, "renamed", std::nullopt, results),
+             RenameResult::Success);
+
+    editor->setAutoReparseEnabled(false);
+    otherEditor->setAutoReparseEnabled(true);
+    QSignalSpy startedSpy(mParser.get(), &CppParser::parseStarted);
+    QCOMPARE(refactor.applyRename(editor.get(), results, "renamed"), RenameResult::Success);
+    QCOMPARE(startedSpy.count(), 0);
+    QCOMPARE(editor->autoReparseEnabled(), false);
+    QCOMPARE(otherEditor->autoReparseEnabled(), true);
+
+    const QString localFile = QDir::current().absoluteFilePath("tmp/switch_local.cpp");
+    mFiles[localFile] = QStringList{"void f(){int existing; foo=existing;}"};
+    mParser->addProjectFile(localFile);
+    parseFileBlockingForTest(mParser, localFile, "");
+    auto localEditor = makeEditor(localFile);
+    startedSpy.clear();
+    localEditor->setAutoReparseEnabled(true);
+    QCOMPARE(refactor.renameUndefinedLocalVariable(localEditor.get(), {23, 0}, "bar"),
+             RenameResult::Success);
+    QCOMPARE(startedSpy.count(), 0);
+    QVERIFY(localEditor->autoReparseEnabled());
+
+    localEditor->setAutoReparseEnabled(false);
+    QCOMPARE(refactor.renameUndefinedLocalVariable(localEditor.get(), {23, 0}, "bar2"),
+             RenameResult::Success);
+    QCOMPARE(startedSpy.count(), 0);
+    QVERIFY(!localEditor->autoReparseEnabled());
 }
 
 void TestCppRefactor::test_rename_undefined_local_conflict_and_scope()

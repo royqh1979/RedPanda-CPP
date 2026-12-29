@@ -1582,7 +1582,14 @@ void MainWindow::executeTool(PToolItem item)
     case ToolItemOutputTarget::RepalceWholeDocument:
         e=mEditorManager->getEditor();
         if (e) {
-            e->replaceContent(errorMessage + byteArrayToString(output, item->isUTF8));
+            {
+                const bool oldAutoReparse = e->autoReparseEnabled();
+                e->setAutoReparseEnabled(false);
+                auto restoreAutoReparse = finally([e, oldAutoReparse] {
+                    e->setAutoReparseEnabled(oldAutoReparse);
+                });
+                e->replaceContent(errorMessage + byteArrayToString(output, item->isUTF8));
+            }
             e->reparse();
             e->checkSyntaxInBack();
             e->reparseTodo();
@@ -8837,58 +8844,108 @@ void MainWindow::on_btnReplace_clicked()
         return;
     }
     QString newWord = ui->cbReplaceInHistory->currentText();
-    foreach (const PSearchResultTreeItem& file, results->results()) {
-        bool hasSelections = false;
-        foreach(const PSearchResultTreeItem& item,file->results) {
-            if (item->selected) {
-                hasSelections = true;
+    auto hasSelectedItems = [](const PSearchResultTreeItem &file) {
+        for (const PSearchResultTreeItem &item : file->results) {
+            if (item->selected)
+                return true;
+        }
+        return false;
+    };
+    if (ui->chkOpenFileInEditors->isChecked()) {
+        mEditorManager->beginUpdate();
+        {
+            auto endBatch = finally([this] { mEditorManager->endUpdate(); });
+            for (const PSearchResultTreeItem &file : results->results()) {
+                if (!hasSelectedItems(file))
+                    continue;
+                if (!mEditorManager->openFile(file->filename, false)) {
+                    QMessageBox::critical(this,
+                                          tr("Replace Error"),
+                                          tr("Can't open file '%1' for replace!").arg(file->filename));
+                    return;
+                }
+            }
+        }
+    }
+    QVector<QPair<Editor*, bool>> savedAutoReparse;
+    for (const PSearchResultTreeItem &file : results->results()) {
+        if (!hasSelectedItems(file))
+            continue;
+        Editor *editor = mEditorManager->getOpenedEditor(file->filename);
+        if (!editor)
+            continue;
+        bool seen = false;
+        for (const auto &entry : savedAutoReparse) {
+            if (entry.first == editor) {
+                seen = true;
                 break;
             }
         }
-        if (!hasSelections)
+        if (seen)
             continue;
-        Editor* editor = nullptr;
-        if (ui->chkOpenFileInEditors->isChecked()) {
-            editor = openFile(file->filename);
-            if (!editor) {
-                QMessageBox::critical(this,
-                                      tr("Replace Error"),
-                                      tr("Can't open file '%1' for replace!").arg(file->filename));
-                return;
+        savedAutoReparse.append({editor, editor->autoReparseEnabled()});
+        editor->setAutoReparseEnabled(false);
+    }
+    {
+        auto restoreAndReparse = finally([&] {
+            for (const auto &entry : savedAutoReparse) {
+                if (entry.first)
+                    entry.first->setAutoReparseEnabled(entry.second);
             }
-        } else {
-            editor = mEditorManager->getOpenedEditor(file->filename);
-        }
-        if (!editor) {
-            try {
-                if (SearchResultReplacer::replaceInUnopenedFile(
-                            file->filename, *results, *file, newWord)
-                        != SearchResultReplaceError::None) {
+            QSet<const CppParser *> reparsedParsers;
+            for (const auto &entry : savedAutoReparse) {
+                Editor *e = entry.first;
+                if (!e)
+                    continue;
+                const CppParser *parser = e->parser().get();
+                if (parser && reparsedParsers.contains(parser))
+                    continue;
+                if (parser)
+                    reparsedParsers.insert(parser);
+                e->reparse();
+            }
+            for (const auto &entry : savedAutoReparse) {
+                if (entry.first && entry.first->isVisible()) {
+                    entry.first->checkSyntaxInBack();
+                    entry.first->reparseTodo();
+                }
+            }
+        });
+        foreach (const PSearchResultTreeItem& file, results->results()) {
+            if (!hasSelectedItems(file))
+                continue;
+            Editor* editor = mEditorManager->getOpenedEditor(file->filename);
+            if (!editor) {
+                try {
+                    if (SearchResultReplacer::replaceInUnopenedFile(
+                                file->filename, *results, *file, newWord)
+                            != SearchResultReplaceError::None) {
+                        QMessageBox::critical(this,
+                                              tr("Replace Error"),
+                                              tr("Contents has changed since last search!"));
+                        return;
+                    }
+                } catch(FileError e) {
                     QMessageBox::critical(this,
                                           tr("Replace Error"),
-                                          tr("Contents has changed since last search!"));
+                                          e.reason());
                     return;
                 }
-            } catch(FileError e) {
-                QMessageBox::critical(this,
+                continue;
+            }
+            editor->clearSelection();
+            if (SearchResultReplacer::replaceSelected(
+                        *editor, *results, *file, newWord)
+                    != SearchResultReplaceError::None) {
+                QMessageBox::critical(editor,
                                       tr("Replace Error"),
-                                      e.reason());
+                                      tr("Contents has changed since last search!"));
                 return;
             }
-            continue;
         }
-        editor->clearSelection();
-        if (SearchResultReplacer::replaceSelected(
-                    *editor, *results, *file, newWord)
-                != SearchResultReplaceError::None) {
-            QMessageBox::critical(editor,
-                                  tr("Replace Error"),
-                                  tr("Contents has changed since last search!"));
-            return;
-        }
+        showSearchReplacePanel(false);
+        stretchMessagesPanel(false);
     }
-    showSearchReplacePanel(false);
-    stretchMessagesPanel(false);
 }
 
 void MainWindow::on_btnCancelReplace_clicked()
