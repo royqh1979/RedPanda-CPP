@@ -198,16 +198,24 @@ public:
     QString getPreviousWordAtPositionForSuggestion(const QSynedit::CharPos& p,
                                                    QSynedit::TokenType &tokenType);
     void reformat(bool doReparse=true);
+    void trimTrailingSpaces();
     void checkSyntaxInBack();
     void gotoDeclaration(const QSynedit::CharPos& pos);
     void gotoDefinition(const QSynedit::CharPos& pos);
     PStatement resolveClassOrConstructorAt(
             const PStatement &statement, const QSynedit::CharPos &pos);
     QString getParserHint(const QStringList& expression, const QSynedit::CharPos& p);
+    // Explicit reparse; also aligns mLineCount / mModifiedYetNotReparse baseline.
     void reparse();
     void refreshAnalysis();
     void reparseTodo();
     bool autoReparseEnabled() const { return mAutoReparseEnabled; }
+    // Strictly scoped suppression switch. Allowed to set false ONLY for:
+    // 1) EditorManager::beginUpdate/endUpdate batch windows;
+    // 2) cross-editor text transactions (applyRename, Find-in-Files batch replace);
+    // 3) Editor::trimTrailingSpaces (trailing whitespace does not affect AST);
+    // 4) self-managed preview widgets (editDemo) that reparse manually.
+    // Single-file commands (reformat/save/searchReplace etc.) must NOT wrap it.
     void setAutoReparseEnabled(bool enabled) { mAutoReparseEnabled = enabled; }
     void insertString(const QString& value, bool moveCursor);
     void insertCodeSnippet(const QString& code);
@@ -505,6 +513,7 @@ private:
 
     bool mCodeCompletionEnabled;
     bool mAutoReparseEnabled = true;
+    quint64 mReparseRequestCount = 0;
 
 
     QMap<int,PSyntaxIssueList> mSyntaxIssues;
@@ -535,7 +544,7 @@ private:
     bool mAutoBackupEnabled;
 
     bool mSaving;
-    bool mCurrentLineModified;
+    bool mModifiedYetNotReparse;
     int mXOffsetSince;
     int mTabStopBegin;
     int mTabStopEnd;
@@ -556,6 +565,7 @@ private:
     FileType mFileType;
     QString mContextFile;
 
+    friend class MainWindow;
     friend class TestEditorDisplay;
     friend class TestEditorSymbolCompletion;
     friend class TestEditorGeneral;

@@ -20,7 +20,9 @@ private slots:
     void test_split_panels_use_their_own_parsers();
     void test_batch_update_reparses_only_final_editor();
     void test_auto_reparse_switch_blocks_all_reparse_paths();
-    void test_reformat_and_save_respect_auto_reparse_switch();
+    void test_reformat_and_save_reparse_once_without_switch();
+    void test_multi_line_modified_auto_reparse_frequency();
+    void test_trim_trailing_spaces_no_reparse();
     void test_begin_update_restores_saved_auto_reparse_states();
     void test_new_editor_assigns_panel_shared_parser();
     void test_open_files_parses_only_final_editor_once();

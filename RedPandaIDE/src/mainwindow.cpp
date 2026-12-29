@@ -1582,17 +1582,13 @@ void MainWindow::executeTool(PToolItem item)
     case ToolItemOutputTarget::RepalceWholeDocument:
         e=mEditorManager->getEditor();
         if (e) {
-            {
-                const bool oldAutoReparse = e->autoReparseEnabled();
-                e->setAutoReparseEnabled(false);
-                auto restoreAutoReparse = finally([e, oldAutoReparse] {
-                    e->setAutoReparseEnabled(oldAutoReparse);
-                });
-                e->replaceContent(errorMessage + byteArrayToString(output, item->isUTF8));
+            const quint64 reparseCountBefore = e->mReparseRequestCount;
+            e->replaceContent(errorMessage + byteArrayToString(output, item->isUTF8));
+            if (e->mReparseRequestCount == reparseCountBefore) {
+                e->reparse();
+                e->checkSyntaxInBack();
+                e->reparseTodo();
             }
-            e->reparse();
-            e->checkSyntaxInBack();
-            e->reparseTodo();
         }
         break;
     case ToolItemOutputTarget::ReplaceCurrentSelection:

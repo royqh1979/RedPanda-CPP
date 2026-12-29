@@ -1461,11 +1461,6 @@ RenameResult CppRefactor::renameUndefinedLocalVariable(
 
     QSynedit::PSyntaxer syntaxer = SyntaxerManager::getSyntaxer(
                 QSynedit::ProgrammingLanguage::CPP);
-    const bool oldAutoReparse = editor->autoReparseEnabled();
-    editor->setAutoReparseEnabled(false);
-    auto restoreAutoReparse = finally([editor, oldAutoReparse] {
-        editor->setAutoReparseEnabled(oldAutoReparse);
-    });
     editor->clearSelection();
     editor->beginEditing();
     for (int line = scopeDefinition.range.start.line;

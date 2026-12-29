@@ -29,7 +29,8 @@ void TestQSyneditBase::onLineMoved(int from, int to)
 
 void TestQSyneditBase::onStatusChanged(StatusChanges change)
 {
-    mStatusChanges.append(change & ~(StatusChange::TopPos) & ~(StatusChange::LeftPos));
+    mStatusChanges.append(change & ~(StatusChange::TopPos) & ~(StatusChange::LeftPos)
+                         & ~(StatusChange::MultiLineModified));
 }
 
 void TestQSyneditBase::onReparsed(int start, int count)

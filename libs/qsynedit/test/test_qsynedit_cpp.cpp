@@ -60,6 +60,47 @@ void TestQSyneditCpp::loadDemoFile()
     clearSignalDatas();
 }
 
+void TestQSyneditCpp::test_multi_line_modified_status()
+{
+    clearContent();
+    mEdit->setSelText("int a;\nint b;\nint c;");
+    QList<StatusChanges> seen;
+    QObject signalContext;
+    connect(mEdit.get(), &QSynEdit::statusChanged, &signalContext,
+            [&](StatusChanges changes) { seen.append(changes); });
+    seen.clear();
+
+    mEdit->replaceLine(0, "int single;");
+    for (StatusChanges changes : seen)
+        QVERIFY(!changes.testFlag(StatusChange::MultiLineModified));
+    seen.clear();
+
+    mEdit->beginEditing();
+    mEdit->replaceLine(0, "int batch0;");
+    mEdit->replaceLine(1, "int batch1;");
+    mEdit->endEditing();
+    bool multiFlagSeen = false;
+    for (StatusChanges changes : seen)
+        multiFlagSeen = multiFlagSeen || changes.testFlag(StatusChange::MultiLineModified);
+    QVERIFY(multiFlagSeen);
+    seen.clear();
+
+    mEdit->setCaretPos(CharPos{1, 2});
+    for (StatusChanges changes : seen)
+        QVERIFY(!changes.testFlag(StatusChange::MultiLineModified));
+    seen.clear();
+
+    mEdit->setCaretAndSelection(CharPos{2, 2}, CharPos{0, 0}, CharPos{4, 2});
+    mEdit->toggleComment();
+    QVERIFY(mEdit->lineText(0).startsWith("//"));
+    QVERIFY(mEdit->lineText(1).startsWith("//"));
+    bool commentFlagSeen = false;
+    for (StatusChanges changes : seen)
+        commentFlagSeen = commentFlagSeen || changes.testFlag(StatusChange::MultiLineModified);
+    QVERIFY(commentFlagSeen);
+    clearContent();
+}
+
 void TestQSyneditCpp::test_next_char()
 {
 

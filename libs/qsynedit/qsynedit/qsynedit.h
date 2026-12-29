@@ -552,9 +552,10 @@ public:
     // Undoable whole-content replacement: preserve the initiating view's
     // caret/top anchor and other views' caret/selection coordinates.
     void replaceContent(const QString& newContent);
-    // load-style full reset: replaces the whole document content, resets
-    // the view state and clears the undo history (NOT an undoable edit,
-    // and does not mark the document modified).
+    // load-style full reset for widget loading: replaces the whole document content,
+    // resets the view state and clears the undo history (NOT an undoable edit, does not
+    // mark the document modified, and may emit no statusChanged). Never triggers reparse;
+    // an owner with a parser must call reparse() explicitly after loadContent if needed.
     void loadContent(const QString& text);
     void loadContent(const QStringList& text);
 

@@ -221,7 +221,9 @@ item 在两栈间原样往返（不经字段拷贝），`perLineLeftChars` 因�
   `QSynEdit::setModified` 只做委托；`StatusChange::Modified` 的逐视图通知保留
   旧语义（每次编辑都发，不只是跳变）。**`setDocument` 挂接时不得用 undo 栈
   重算文档的 modified 标志**（文档可以在空 undo 历史下处于 modified 状态）。
-  `loadContent`（原 `setContent`，载入式整文档重置、不可撤销、不标 modified）
+  `loadContent`（原 `setContent`，面向 widget 的载入式整文档重置、不可撤销、不标 modified，
+  在无其它标志位变化时可完全不发 `statusChanged`；自身从不触发解析，挂了 parser 的 owner
+  需要 AST 时必须在 `loadContent` 后显式 `reparse()`）
   与 `loadFromFile` 同族；编辑式替换统一走 `QSynEdit::replaceContent`。
 - **每视图独立**：caret、选区、滚动、gutter、折叠 collapsed 状态、readOnly、
   字体/字号（字体度量已完全视图化：GlyphCalculator 独立成
@@ -816,6 +818,12 @@ Gutter 自己感知不到）。两条路径不是冗余。
   语义必须精确。
 - `statusChanged(StatusChanges)`：caret/selection/modified/滚动位置等状态位的聚合通知，
   带 `mStatusChanges` 合并机制（一次编辑聚合后只发一次）。用于状态栏更新等。
+  其中 `MultiLineModified` 是由 `onDocumentContentChanged` 在批次合并结束后叠加置位的
+  正交标志（**与 `Modified` 非互斥，可同时出现在同一次发射里**）：批内 `SetLine` 行号跨度
+  跨多行（`minLine < maxLine`）或含 `Move` 时置位；同批对同一行多次 `SetLine` 因合并规则
+  保留为多条记录，不算多行（按行号 min/max 判，不按 `changes.size()` 判）；纯 `Insert`/`Delete`
+  交给行数变化观察。供 IDE `Editor` 自动 reparse 识别多行批量命令（一次命令一批只触发一次），
+  单行敲字符/单行粘贴保持低频启发式，不逐字符解析。
 - `changed()`：内容被修改过（如设置对话框标记"已编辑"）。与
   `statusChanged(StatusChange::ModifyChanged)` 语义重叠，前者是简单的"改过"标记，
   后者携带具体状态位。

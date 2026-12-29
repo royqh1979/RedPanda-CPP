@@ -1330,6 +1330,15 @@ void TestCppRefactor::test_rename_switch_suppresses_reparse()
     parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     auto otherEditor = makeEditor(other);
+    const bool oldCcEnabled = pSettings->codeCompletion().enabled();
+    pSettings->codeCompletion().setEnabled(true);
+    auto restoreCcEnabled = finally([&] {
+        pSettings->codeCompletion().setEnabled(oldCcEnabled);
+    });
+    for (const std::shared_ptr<Editor> &ed : {editor, otherEditor}) {
+        ed->setCodeCompletionSettings(&pSettings->codeCompletion());
+        ed->applySettings();
+    }
 
     CppRefactor::ContentProvider contentProvider = [this](const QString &fileName,
                                                           QStringList &buffer) {
@@ -1359,22 +1368,50 @@ void TestCppRefactor::test_rename_switch_suppresses_reparse()
     QCOMPARE(otherEditor->autoReparseEnabled(), true);
 
     const QString localFile = QDir::current().absoluteFilePath("tmp/switch_local.cpp");
-    mFiles[localFile] = QStringList{"void f(){int existing; foo=existing;}"};
+    mFiles[localFile] = QStringList{
+        "void f(){", "    int existing;", "    foo=existing;", "    foo++;", "}"};
     mParser->addProjectFile(localFile);
-    parseFileBlockingForTest(mParser, localFile, "");
     auto localEditor = makeEditor(localFile);
-    startedSpy.clear();
+    localEditor->setCodeCompletionSettings(&pSettings->codeCompletion());
+    localEditor->applySettings();
+    PCppParser localParser = std::make_shared<CppParser>();
+    localParser->setOnGetFileStream([localEditor](const QString &file,
+                                                 QStringList &buffer, int &version) {
+        if (file != localEditor->filename())
+            return false;
+        buffer = localEditor->content();
+        version = localEditor->document()->contentVersion();
+        return true;
+    }, [localEditor](const QString &file) {
+        return file == localEditor->filename()
+                ? localEditor->document()->contentVersion() : 0;
+    });
+    localEditor->setCppParser(localParser);
+    parseFileBlockingForTest(localParser, localFile, "");
+    QSignalSpy localStartedSpy(localParser.get(), &CppParser::parseStarted);
     localEditor->setAutoReparseEnabled(true);
-    QCOMPARE(refactor.renameUndefinedLocalVariable(localEditor.get(), {23, 0}, "bar"),
+    QCOMPARE(refactor.renameUndefinedLocalVariable(localEditor.get(), {4, 2}, "bar"),
              RenameResult::Success);
-    QCOMPARE(startedSpy.count(), 0);
+    QThread::msleep(60);
+    QCoreApplication::processEvents();
+    QCOMPARE(localStartedSpy.count(), 0);
     QVERIFY(localEditor->autoReparseEnabled());
 
+    localEditor->reparse();
+    QTRY_COMPARE(localStartedSpy.count(), 1);
+    QTRY_VERIFY(!localParser->parsing());
+
     localEditor->setAutoReparseEnabled(false);
-    QCOMPARE(refactor.renameUndefinedLocalVariable(localEditor.get(), {23, 0}, "bar2"),
+    localStartedSpy.clear();
+    QCOMPARE(refactor.renameUndefinedLocalVariable(localEditor.get(), {4, 2}, "baz"),
              RenameResult::Success);
-    QCOMPARE(startedSpy.count(), 0);
+    localEditor->reparse();
+    QThread::msleep(60);
+    QCoreApplication::processEvents();
+    QCOMPARE(localStartedSpy.count(), 0);
     QVERIFY(!localEditor->autoReparseEnabled());
+    localEditor->setAutoReparseEnabled(true);
+    localEditor->setCppParser(nullptr);
 }
 
 void TestCppRefactor::test_rename_undefined_local_conflict_and_scope()

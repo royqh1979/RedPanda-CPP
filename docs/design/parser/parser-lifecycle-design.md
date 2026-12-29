@@ -140,7 +140,15 @@ Editor 隐藏时调用实例级停止接口，不等待后台线程结束；显�
 
 普通文件的 `openFile()` / `openFiles()` 由 `EditorManager` 实现，`MainWindow` 只做薄壳转发（工程文件分流留在 `MainWindow::openFiles()`），不再使用 `mOpeningFiles` 全局标志。`openFile()` 激活已打开或新建 Editor 时只调用 `activeEditor()` 切换视图/焦点，不额外显式 `reparse()`：Editor 从不可见变可见时由 `showEvent` → `EditorManager::onEditorShown()` 触发一次 `Editor::refreshAnalysis()`（`reparse()`、`checkSyntaxInBack()`、`reparseTodo()`）。Goto、ClassBrowser、搜索、书签、断点和调试堆栈等同文件导航只切换视图、焦点和 caret，不显式发起 reparse。非激活（`activate=false`）或所在面板容器不可见时打开的新 Editor 不在打开瞬间解析，等首次显示时解析一次。fileType/contextFile 的实际变化仍由各 setter 的既有解析逻辑处理，外部文件变更继续使用独立 loadFile 流程。
 
-`Editor::autoReparseEnabled`（默认 true）是 Editor 的 parse 总开关：为 false 时 `reparse()`、`checkSyntaxInBack()`、`reparseTodo()` 三个入口全部直接返回（因此 `onStatusChanged`、`refreshAnalysis()`、`setFileType`/`setContextFile` 等内部触发的解析也一并静默，关时无漏项）；恢复开关后手动调用才执行。事务性改文本统一遵循「保存各自原 `old` → 关开关（RAII/finally 保证异常/提前 return 也恢复）→ 执行修改（含 rollback `undo()`）→ 恢复各自 `old` → 收尾显式解析一次」。`beginUpdate()` / `endUpdate()` 在最外层批量开始时保存所有现有 Editor 的原 `autoReparseEnabled` 并置 false（批量中新建的 Editor 同样纳入），结束时按原值恢复且不主动发解析；`EditorManager` 的 `onEditorShown` 和 `reparseEditor` 不再单独用 `mUpdateCount` 判断解析抑制，统一由开关自身门控。批量打开和关闭复用 EditorManager 的嵌套 `beginUpdate()` / `endUpdate()`：
+`QSynEdit` 在 `statusChanged` 上提供正交标志 `MultiLineModified`（与 `Modified` 非互斥，可在同一发射中同时出现）：一批中多行 `SetLine` 文本替换或 `Move` 时置位。`Editor::onStatusChanged` 的自动 reparse 条件统一受外层 `mAutoReparseEnabled && !FileLoaded && !ReadOnlyChanged` 门控，内层满足「`MultiLineModified`（多行批量命令）/ 原有行数变化条件 / 原有 `mModifiedYetNotReparse && CaretY`（前序批次遗留未重解析修改后换行）」之一即触发一次 `reparse`（及条件 `checkSyntaxInBack`、`reparseTodo`）。单行敲字符、单行粘贴一个词保持原有低频规则，不逐字符解析。`mModifiedYetNotReparse` 表示「内容已修改但尚未发出 reparse」，只在 `reparse()` 真正发出非阻塞解析时清零；`reparse()` 同时同步 `mLineCount` 基线。`QSynEdit::loadContent` 是面向 widget 的载入式重置原语，不触发解析（甚至可能不发 `statusChanged`）；需要 AST 的调用方/测试必须在 `loadContent` 后显式调用 `reparse()`。
+
+`Editor::autoReparseEnabled`（默认 true）为 false 时 `reparse()`、`checkSyntaxInBack()`、`reparseTodo()` 全部静默（自动路径与手动路径都不漏项）。**开关使用严格白名单**，只有以下 4 类位置允许关闭它，其它单文件命令（`reformat`/`save`/`SearchDialog` Replace All/`executeTool`/`insertCodeSnippet` 等）一律用 `onStatusChanged` 的自动触发 + 显式调用（通过 `mReparseRequestCount` 去重避免格式化与 `save` 双发），不包开关：
+1. `EditorManager::beginUpdate`/`endUpdate` 批量窗口（最外层保存并恢复每个 Editor 的原值，批量中新建 Editor 同样纳入，结束不主动发解析）；`onEditorShown`/`reparseEditor` 不再单独用 `mUpdateCount` 判断解析抑制。
+2. 跨 Editor 写文本事务：`CppRefactor::applyRename`（多文件循环含 rollback 的 `undo()`）与 MainWindow Find in Files 批量替换分支；内部用 RAII/finally 恢复原值，**收尾 reparse 在 MainWindow**（恢复开关后按 parser 去重对 Find in Files 受影响文件解析一次，重命名沿用 MainWindow 现有的收尾调用点）。
+3. `Editor::trimTrailingSpaces()`（`Editor` 同名包装调基类实现）：只去行尾空白不改 token/位置，包开关静默并保存恢复开关与 `mModifiedYetNotReparse` 原值。
+4. 配色预览 `editDemo`：widget 永久关闭其 `autoReparseEnabled`，由 widget 自己在构造时显式同步解析一次。
+
+批量打开和关闭复用 EditorManager 的嵌套 `beginUpdate()` / `endUpdate()`：
 
 - 批量打开期间，中间 Editor 的 show 和自动 reparse 被抑制，结束时恢复开关并对最终 active Editor 执行一次 `refreshAnalysis()` 和激活；`loadLastOpens()` 在批量恢复后沿用对左右面板当前 Editor 各一次 `reparse()` 的收尾；
 - 批量关闭内层只停止并失效被关闭文件，最外层结束后只解析仍存在的 active Editor；

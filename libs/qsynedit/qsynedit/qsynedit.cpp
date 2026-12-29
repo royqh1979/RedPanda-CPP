@@ -8528,6 +8528,22 @@ void QSynEdit::onDocumentContentChanged(const DocumentChangeSet &changes, bool f
             recomputeMaxLineWidthAndNotify();
         finalizeMaxLineWidth();
     }
+    // Coalescing keeps repeated SetLine writes to the SAME line as separate entries,
+    // so test line span (min < max), not entry count. Pure Insert/Delete line-count
+    // changes are already covered by listeners' lineCount tracking.
+    int minSetLine = INT_MAX;
+    int maxSetLine = -1;
+    bool hasLineMove = false;
+    for (const DocumentChange &change : changes) {
+        if (change.kind == DocumentChangeKind::SetLine) {
+            minSetLine = qMin(minSetLine, change.line);
+            maxSetLine = qMax(maxSetLine, change.line + change.count - 1);
+        } else if (change.kind == DocumentChangeKind::Move) {
+            hasLineMove = true;
+        }
+    }
+    if (hasLineMove || minSetLine < maxSetLine)
+        setStatusChanged(StatusChange::MultiLineModified);
 }
 
 void QSynEdit::shiftAnchorByChange(const DocumentChange &change, int &line, int &segment)

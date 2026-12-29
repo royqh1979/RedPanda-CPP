@@ -114,6 +114,9 @@ enum StatusChange {
     Custom4  = 0x4000,
     Custom5  = 0x8000,
     FileLoaded = 0x10000,
+    // Additive flag (independent of Modified, never exclusive with it): this batch
+    // replaced text on multiple distinct lines or moved lines.
+    MultiLineModified = 0x20000,
 };
 
 

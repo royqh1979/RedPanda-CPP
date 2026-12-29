@@ -15,6 +15,7 @@ private slots:
     void loadDemoFile();
 
     void test_next_char();
+    void test_multi_line_modified_status();
     void test_get_token_data();
     void test_get_token();
     void test_token_begin_data();
