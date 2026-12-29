@@ -236,14 +236,13 @@ public:
     QString folder();
     void buildPrivateResource();
     void closeUnit(PProjectUnit& unit);
-    PProjectUnit doAutoOpen();
+    QList<PProjectEditorLayout> collectAutoOpenLayouts();
     bool fileAlreadyExists(const QString& s);
 
     QString getNodePath(PProjectModelNode node);
     void incrementBuildNumber();
 
     Editor* openUnit(PProjectUnit& unit, bool forceOpen=true);
-    Editor* openUnit(PProjectUnit& unit, const PProjectEditorLayout& layout);
     Editor* unitEditor(const PProjectUnit& unit) const;
     Editor* unitEditor(const ProjectUnit* unit) const;
 

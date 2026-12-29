@@ -26,6 +26,8 @@ private slots:
     void test_begin_update_restores_saved_auto_reparse_states();
     void test_new_editor_assigns_panel_shared_parser();
     void test_open_files_parses_only_final_editor_once();
+    void test_open_files_requests_layout_focus_and_parse_once();
+    void test_open_files_requests_already_open_and_default_target();
     void test_open_file_activation_and_single_file_reparse_counts();
     void test_open_file_hidden_panel_parses_when_shown();
     void test_refresh_analysis_respects_individual_toggles();

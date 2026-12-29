@@ -224,7 +224,7 @@ public:
     TodoModel* todoModel();
 
     Editor* openFile(QString filename, bool activate=true, FileType fileType=FileType::None, const QString& contextFile = QString());
-    void openProject(QString filename, bool openFiles = true);
+    void openProject(QString filename, bool autoOpenLayout = true);
     void changeOptions(const QString& widgetName=QString(), const QString& groupName=QString());
     void changeProjectOptions(const QString& widgetName=QString(), const QString& groupName=QString());
 
@@ -937,7 +937,6 @@ private:
     SearchInFileDialog *mSearchInFilesDialog;
     SearchDialog *mSearchDialog;
     bool mQuitting;
-    bool mOpeningProject;
     bool mClosingProject;
     QElapsedTimer mParserTimer;
     int  mParsingCount;
@@ -1096,7 +1095,6 @@ public:
     bool isQuitting() const;
     const std::shared_ptr<VisitHistoryManager> &visitHistoryManager() const;
     bool closingProject() const;
-    bool openingProject() const;
 
     OJProblemSetModel *getOJProblemSetModel() const;
     OJProblemModel *getOJProblemModel() const;

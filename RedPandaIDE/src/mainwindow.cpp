@@ -169,7 +169,6 @@ MainWindow::MainWindow(QWidget *parent)
       mSearchInFilesDialog{nullptr},
       mSearchDialog{nullptr},
       mQuitting{false},
-      mOpeningProject{false},
       mClosingProject{false},
       mParsingCount{0},
       mCheckSyntaxInBack{false},
@@ -1987,19 +1986,41 @@ Editor* MainWindow::openFile(QString filename, bool activate, FileType fileType,
     return editor;
 }
 
-void MainWindow::openProject(QString filename, bool openFiles)
+namespace {
+QList<EditorOpenRequest> makeProjectLayoutOpenRequests(
+    const QList<PProjectEditorLayout> &layouts)
 {
-    mOpeningProject=true;
-    auto action=finally([this]{
-        mOpeningProject=false;
-    });
+    QList<EditorOpenRequest> requests;
+    for (const PProjectEditorLayout &layout : layouts) {
+        if (!layout || layout->filename.isEmpty() || !fileExists(layout->filename))
+            continue;
+        if (getFileType(layout->filename) == FileType::Other)
+            continue;
+        EditorOpenRequest req;
+        req.filename = layout->filename;
+        req.applyLayout = true;
+        req.caretX = layout->caretX;
+        req.caretY = layout->caretY;
+        req.topLine = layout->topLine;
+        req.topSegment = layout->topSegment;
+        req.left = layout->left;
+        req.wordWrap = layout->wordWrap;
+        req.focused = layout->isFocused;
+        requests.append(req);
+    }
+    return requests;
+}
+}
+
+void MainWindow::openProject(QString filename, bool autoOpenLayout)
+{
     if (!fileExists(filename)) {
         return;
     }
     QFileInfo info=QFileInfo(filename);
     if (info.isAbsolute())
         filename = info.absoluteFilePath();
-    Editor* oldEditor=nullptr;
+    QPointer<Editor> oldEditor = nullptr;
     if (mProject) {
         if (mProject->filename() == filename)
             return;
@@ -2030,7 +2051,7 @@ void MainWindow::openProject(QString filename, bool openFiles)
     }
     //ui->tabProject->setVisible(true);
     //stretchExplorerPanel(true);
-    if (openFiles)
+    if (autoOpenLayout)
         ui->tabExplorer->setCurrentWidget(ui->tabProject);
 
     // Only update class browser once
@@ -2047,10 +2068,7 @@ void MainWindow::openProject(QString filename, bool openFiles)
 //    actProjectManager.Execute;
         //checkForDllProfiling();
 
-    //parse the project
-    //  UpdateClassBrowsing;
-
-    reparseActiveProject();
+    mProject->reconfigureParser();
 
     mBookmarkModel->setIsForProject(true);
     mBookmarkModel->loadProjectBookmarks(
@@ -2064,17 +2082,40 @@ void MainWindow::openProject(QString filename, bool openFiles)
     if (pSettings->editor().parseTodos())
         mTodoParser->parseFiles(mProject->unitFiles());
 
-    if (openFiles) {
-        PProjectUnit unit = mProject->doAutoOpen();
-        setProjectViewCurrentUnit(unit);
+    PProjectUnit focusedUnit;
+    QList<EditorOpenRequest> openRequests;
+    if (autoOpenLayout) {
+        const QList<PProjectEditorLayout> layouts = mProject->collectAutoOpenLayouts();
+        openRequests = makeProjectLayoutOpenRequests(layouts);
+        for (const PProjectEditorLayout &layout : layouts) {
+            if (layout->isFocused)
+                focusedUnit = mProject->findUnit(layout->filename);
+        }
     }
 
-    //update editor's inproject flag
-    foreach (PProjectUnit unit, mProject->unitList()) {
-        Editor* e = mEditorManager->getOpenedEditor(unit->fileName());
-        mProject->associateEditorToUnit(e,unit);
-        if (e)
-            e->resetBookmarks(mBookmarkModel);
+    mEditorManager->beginUpdate();
+    {
+        auto endAssocBatch = finally([this] { mEditorManager->endUpdate(); });
+        if (oldEditor) {
+            mEditorManager->closeEditor(oldEditor);
+            oldEditor = nullptr;
+        }
+        // update editor's project membership, parser and encoding while batched
+        foreach (PProjectUnit unit, mProject->unitList()) {
+            Editor* e = mEditorManager->getOpenedEditor(unit->fileName());
+            mProject->associateEditorToUnit(e,unit);
+            if (e)
+                e->resetBookmarks(mBookmarkModel);
+        }
+    }
+
+    if (autoOpenLayout) {
+        mEditorManager->openFiles(openRequests);
+        setProjectViewCurrentUnit(focusedUnit);
+    } else {
+        Editor *active = mEditorManager->getEditor();
+        if (active && active->inProject())
+            active->reparse();
     }
 
     Editor * e = mEditorManager->getEditor();
@@ -2085,8 +2126,6 @@ void MainWindow::openProject(QString filename, bool openFiles)
     updateCompilerSet();
     updateClassBrowserForEditor(e);
     mClassBrowserModel->endUpdate();
-    if (oldEditor)
-        mEditorManager->closeEditor(oldEditor);
     setupSlotsForProject();
     //updateForEncodingInfo();
 }
@@ -3763,7 +3802,8 @@ void MainWindow::loadLastOpens()
         //mVisitHistoryManager->removeFile(editorFilename);
     }
     if (mProject && mEditorManager->pageCount()==0) {
-        mProject->doAutoOpen();
+        mEditorManager->openFiles(
+            makeProjectLayoutOpenRequests(mProject->collectAutoOpenLayouts()));
         mEditorManager->updateEditorBookmarks();
         mEditorManager->updateEditorBreakpoints();
     }
@@ -10882,11 +10922,6 @@ void MainWindow::on_actionOI_Wiki_triggered()
 void MainWindow::on_actionTurtle_Graphics_Manual_triggered()
 {
     QDesktopServices::openUrl(QUrl("https://zhuanlan.zhihu.com/p/538666844"));
-}
-
-bool MainWindow::openingProject() const
-{
-    return mOpeningProject;
 }
 
 

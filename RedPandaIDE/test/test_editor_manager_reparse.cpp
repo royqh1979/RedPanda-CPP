@@ -510,6 +510,115 @@ void TestEditorManagerReparse::test_open_files_parses_only_final_editor_once()
         QVERIFY((*mManager)[i]->autoReparseEnabled());
 }
 
+void TestEditorManagerReparse::test_open_files_requests_layout_focus_and_parse_once()
+{
+    pSettings->codeCompletion().setShareParser(true);
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QStringList files;
+    for (int i = 1; i <= 3; ++i) {
+        const QString f = tmp.filePath(QString("lay%1.cpp").arg(i));
+        QStringList lines;
+        for (int k = 0; k < 12; ++k)
+            lines << QString("int lay%1_sym_%2;").arg(i).arg(k);
+        QVERIFY(writeTestSource(f, lines));
+        files.append(f);
+    }
+
+    mLeftTabs.resize(800, 600);
+    mLeftTabs.show();
+    QCoreApplication::processEvents();
+    PCppParser shared = mManager->sharedParser(ParserLanguage::CPlusPlus, mManager->leftPageWidget());
+    QSignalSpy started(shared.get(), &CppParser::parseStarted);
+
+    QList<EditorOpenRequest> requests;
+    for (int i = 0; i < 3; ++i) {
+        EditorOpenRequest req;
+        req.filename = files[i];
+        req.applyLayout = true;
+        req.caretY = i + 1;
+        req.caretX = 3;
+        req.wordWrap = (i == 1) ? 1 : 0;
+        req.focused = (i == 1);
+        requests.append(req);
+    }
+
+    mManager->openFiles(requests);
+
+    QCOMPARE(mManager->pageCount(), 3);
+    Editor *active = mManager->getEditor();
+    QVERIFY(active);
+    QCOMPARE(active->filename(), files[1]);
+    QCOMPARE(mLeftTabs.currentWidget(), active);
+    QTRY_COMPARE(started.count(), 1);
+    QTRY_VERIFY(!shared->parsing());
+    QThread::msleep(40);
+    QCoreApplication::processEvents();
+    QCOMPARE(started.count(), 1);
+    QVERIFY(shared->findStatement("lay2_sym_0"));
+    QVERIFY(!shared->findStatement("lay3_sym_0"));
+    for (int i = 0; i < 3; ++i) {
+        Editor *e = mManager->getOpenedEditor(files[i]);
+        QVERIFY(e);
+        QCOMPARE(e->caretLine(), i + 1);
+        QCOMPARE(e->caretCh(), 3);
+        QCOMPARE(e->wordWrap(), i == 1);
+        QVERIFY(e->autoReparseEnabled());
+    }
+}
+
+void TestEditorManagerReparse::test_open_files_requests_already_open_and_default_target()
+{
+    pSettings->codeCompletion().setShareParser(true);
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString fa = tmp.filePath("ctx_a.cpp");
+    const QString fb = tmp.filePath("ctx_b.cpp");
+    QStringList linesA;
+    QStringList linesB;
+    for (int k = 0; k < 8; ++k) {
+        linesA << QString("int ctx_a_sym_%1;").arg(k);
+        linesB << QString("int ctx_b_sym_%1;").arg(k);
+    }
+    QVERIFY(writeTestSource(fa, linesA));
+    QVERIFY(writeTestSource(fb, linesB));
+
+    mLeftTabs.show();
+    QCoreApplication::processEvents();
+    PCppParser shared = mManager->sharedParser(ParserLanguage::CPlusPlus, mManager->leftPageWidget());
+    QSignalSpy done(shared.get(), &CppParser::parseFinished);
+    mManager->openFile(fa, true, FileType::None, QStringLiteral("ctx.cpp"));
+    QTRY_COMPARE(done.count(), 1);
+    QTRY_VERIFY(!shared->parsing());
+
+    Editor *ea = mManager->getOpenedEditor(fa);
+    QVERIFY(ea);
+    QCOMPARE(ea->contextFile(), QStringLiteral("ctx.cpp"));
+    const int oldCaretCh = ea->caretCh();
+
+    EditorOpenRequest ra;
+    ra.filename = fa;
+    ra.contextFile = QStringLiteral("other_ctx.cpp");
+    EditorOpenRequest rb;
+    rb.filename = fb;
+    rb.applyLayout = true;
+    rb.caretY = 0;
+    rb.caretX = 5;
+
+    QSignalSpy started(shared.get(), &CppParser::parseStarted);
+    mManager->openFiles(QList<EditorOpenRequest>{ra, rb});
+
+    Editor *active = mManager->getEditor();
+    QVERIFY(active);
+    QCOMPARE(active->filename(), fb);
+    QTRY_COMPARE(started.count(), 1);
+    QTRY_VERIFY(!shared->parsing());
+    QCOMPARE(started.count(), 1);
+    QCOMPARE(ea->contextFile(), QStringLiteral("ctx.cpp"));
+    QCOMPARE(ea->caretCh(), oldCaretCh);
+    QVERIFY(shared->findStatement("ctx_b_sym_0"));
+}
+
 void TestEditorManagerReparse::test_open_file_activation_and_single_file_reparse_counts()
 {
     pSettings->codeCompletion().setShareParser(true);

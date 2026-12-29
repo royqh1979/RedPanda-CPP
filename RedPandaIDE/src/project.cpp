@@ -405,38 +405,6 @@ Editor* Project::openUnit(PProjectUnit& unit, bool forceOpen) {
     return nullptr;
 }
 
-Editor *Project::openUnit(PProjectUnit &unit, const PProjectEditorLayout &layout)
-{
-    if (!unit->fileName().isEmpty() && fileExists(unit->fileName())) {
-        if (getFileType(unit->fileName())==FileType::Other) {
-            return nullptr;
-        }
-
-        Editor * editor = mEditorManager->getOpenedEditor(unit->fileName());
-        if (editor) {//already opened in the editors
-            associateEditor(editor);
-            mEditorManager->activeEditor(editor,true);
-            return editor;
-        }
-        QByteArray encoding;
-        encoding = unit->encoding();
-        if (encoding==ENCODING_PROJECT)
-            encoding=options().encoding;
-        editor = mEditorManager->newEditor(unit->fileName(), encoding, FileType::None, QString(), false);
-        if (editor) {
-            editor->setCaretLine(layout->caretY);
-            editor->setCaretCh(layout->caretX);
-            if (layout->wordWrap >= 0)
-                editor->setWordWrap(layout->wordWrap != 0);
-            editor->setTopLineSegment(layout->topLine, layout->topSegment);
-            editor->setLeftPos(layout->left);
-            mEditorManager->activeEditor(editor,true);
-            return editor;
-        }
-    }
-    return nullptr;
-}
-
 Editor *Project::unitEditor(const PProjectUnit &unit) const
 {
     if (!unit)
@@ -1777,38 +1745,21 @@ void Project::createFileSystemFolderNode(
     }
 }
 
-PProjectUnit Project::doAutoOpen()
+QList<PProjectEditorLayout> Project::collectAutoOpenLayouts()
 {
     QHash<QString,PProjectEditorLayout> layouts = loadLayout();
-
     QHash<int,PProjectEditorLayout> opennedMap;
-
-    QString focusedFilename;
-    foreach (const PProjectEditorLayout &layout,layouts) {
-        if (layout->isOpen && layout->order>=0) {
-            if (layout->isFocused)
-                focusedFilename = layout->filename;
-            opennedMap.insert(layout->order,layout);
-        }
+    for (const PProjectEditorLayout &layout : layouts) {
+        if (layout->isOpen && layout->order >= 0)
+            opennedMap.insert(layout->order, layout);
     }
-
-    for (int i=0;i<mUnits.count();i++) {
-        PProjectEditorLayout editorLayout = opennedMap.value(i,PProjectEditorLayout());
-        if (editorLayout) {
-            PProjectUnit unit = findUnit(editorLayout->filename);
-            openUnit(unit,editorLayout);
-        }
+    QList<PProjectEditorLayout> result;
+    for (int i = 0; i < mUnits.count(); ++i) {
+        PProjectEditorLayout editorLayout = opennedMap.value(i, PProjectEditorLayout());
+        if (editorLayout)
+            result.append(editorLayout);
     }
-
-    if (!focusedFilename.isEmpty()) {
-        PProjectUnit unit = findUnit(focusedFilename);
-        if (unit) {
-            Editor * editor = unitEditor(unit);
-            mEditorManager->activeEditor(editor,true);
-        }
-        return unit;
-    }
-    return PProjectUnit();
+    return result;
 }
 
 bool Project::fileAlreadyExists(const QString &s)

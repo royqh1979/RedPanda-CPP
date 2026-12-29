@@ -251,19 +251,51 @@ Editor* EditorManager::openFile(QString filename, bool activate, FileType fileTy
 
 void EditorManager::openFiles(const QStringList &files)
 {
+    QList<EditorOpenRequest> requests;
+    for (const QString &file : files) {
+        EditorOpenRequest req;
+        req.filename = file;
+        requests.append(req);
+    }
+    if (!requests.isEmpty())
+        requests.last().focused = true;
+    openFiles(requests);
+}
+
+void EditorManager::openFiles(const QList<EditorOpenRequest> &requests)
+{
+    Editor *preferred = nullptr;
+    Editor *lastOpened = nullptr;
     beginUpdate();
-    auto end = finally([this] {
+    auto end = finally([this, &preferred, &lastOpened] {
         endUpdate();
-        Editor* active = getEditor();
+        Editor *active = preferred ? preferred : (lastOpened ? lastOpened : getEditor());
         if (active) {
             active->refreshAnalysis();
             activeEditor(active, true);
         }
     });
-    for (int i = 0; i < files.length() - 1; ++i)
-        openFile(files[i], false);
-    if (!files.isEmpty())
-        openFile(files.last(), true);
+    for (const EditorOpenRequest &req : requests) {
+        Editor *editor = getOpenedEditor(req.filename);
+        if (!editor)
+            editor = openFile(req.filename, false, req.fileType, req.contextFile);
+        if (!editor)
+            continue;
+        lastOpened = editor;
+        if (req.applyLayout) {
+            editor->setCaretLine(req.caretY);
+            editor->setCaretCh(req.caretX);
+            if (req.wordWrap >= 0)
+                editor->setWordWrap(req.wordWrap != 0);
+            editor->setTopLineSegment(req.topLine, req.topSegment);
+            editor->setLeftPos(req.left);
+        }
+        if (req.focused)
+            preferred = editor;
+    }
+    Editor *target = preferred ? preferred : lastOpened;
+    if (target)
+        activeEditor(target, true);
 }
 
 QTabWidget*  EditorManager::getNewEditorPageControl() const {
@@ -474,8 +506,7 @@ void EditorManager::reparseEditor(Editor *editor)
 {
     if (!editor)
         return;
-    if (pMainWindow && (pMainWindow->isClosingAll() || pMainWindow->isQuitting()
-                        || pMainWindow->openingProject()))
+    if (pMainWindow && (pMainWindow->isClosingAll() || pMainWindow->isQuitting()))
         return;
     editor->reparse();
 }
@@ -484,7 +515,6 @@ void EditorManager::onEditorShown(Editor *e)
 {
     Q_ASSERT(e!=nullptr);
     if (!pMainWindow || (!pMainWindow->isClosingAll() && !pMainWindow->isQuitting()
-                         && !pMainWindow->openingProject()
                          && (!e->inProject() || !pMainWindow->closingProject()))) {
         e->refreshAnalysis();
     }
@@ -720,7 +750,7 @@ PCppParser EditorManager::createParserForEditor(Editor *editor)
     Q_ASSERT(editor->syntaxer()!=nullptr);
     if (editor->syntaxer()->language() != QSynedit::ProgrammingLanguage::CPP)
         return nullptr;
-    if (pMainWindow->project() && pMainWindow->project()->inProject(editor)) {
+    if (pMainWindow && pMainWindow->project() && pMainWindow->project()->inProject(editor)) {
         return pMainWindow->project()->cppParser();
     }
     if (editor->codeCompletionEnabled()) {

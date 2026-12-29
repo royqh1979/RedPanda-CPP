@@ -30,6 +30,20 @@
 
 class MainWindow;
 class Project;
+
+struct EditorOpenRequest {
+    QString filename;
+    FileType fileType = FileType::None;
+    QString contextFile;
+    bool applyLayout = false;
+    int caretX = 0;
+    int caretY = 0;
+    int topLine = 0;
+    int topSegment = 0;
+    int left = 0;
+    int wordWrap = -1;
+    bool focused = false;
+};
 class EditorManager : public QObject
 {
     Q_OBJECT
@@ -53,6 +67,7 @@ public:
     Editor* openFile(QString filename, bool activate=true, FileType fileType=FileType::None,
                      const QString &contextFile = QString());
     void openFiles(const QStringList &files);
+    void openFiles(const QList<EditorOpenRequest> &requests);
 
     Editor* getEditor(int index=-1, QTabWidget* tabsWidget=nullptr) const;
 

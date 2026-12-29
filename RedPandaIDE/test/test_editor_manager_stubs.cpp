@@ -99,7 +99,6 @@ CaretList &MainWindow::caretList()
 
 bool MainWindow::isClosingAll() const { return false; }
 bool MainWindow::isQuitting() const { return false; }
-bool MainWindow::openingProject() const { return false; }
 bool MainWindow::closingProject() const { return false; }
 void MainWindow::updateStatusbarForLineCol(const Editor *) {}
 void MainWindow::updateForStatusbarModeInfo(const Editor *) {}

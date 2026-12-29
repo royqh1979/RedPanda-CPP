@@ -148,6 +148,8 @@ Editor 隐藏时调用实例级停止接口，不等待后台线程结束；显�
 3. `Editor::trimTrailingSpaces()`（`Editor` 同名包装调基类实现）：只去行尾空白不改 token/位置，包开关静默并保存恢复开关与 `mModifiedYetNotReparse` 原值。
 4. 配色预览 `editDemo`：widget 永久关闭其 `autoReparseEnabled`，由 widget 自己在构造时显式同步解析一次。
 
+工程打开（`MainWindow::openProject(QString filename, bool autoOpenLayout = true)`）也不再用全局标志（`mOpeningProject`/`openingProject()` 已删除）：`mProject = Project::load(...)` 后先 `mProject->reconfigureParser()` 只配 parser（include/宏/`projectFiles`，不立即 `reparseActiveProject()`），再加载工程书签/断点/TODO 模型（保证 `newEditor` 的 `resetBookmarks`/`resetBreakpoints` 读到模型），随后在一个 `beginUpdate/endUpdate` 短批量窗口内关掉初始空白新建 tab 并对已打开 tab 做 `associateEditorToUnit`（parser 归属切换在批量内完成、途中 `reparse` 被开关静默）与 `resetBookmarks`。`autoOpenLayout=true` 时通过 `Project::collectAutoOpenLayouts()`（替代已删除的 `doAutoOpen()` 与孤立的 `openUnit` 布局重载）收集 `isOpen && order>=0` 布局项，转成 `EditorOpenRequest` 交给 `EditorManager::openFiles(const QList<EditorOpenRequest>&)` 统一批量打开：非激活 `openFile` + 开关内应用布局（caret/scroll/wordWrap），已打开文件不重置其 `contextFile`/`fileType`；循环内在开关仍关闭时激活 `focused`（无则最后打开的项），`finally` 恢复开关后只对最终目标 `Editor` 做一次 `refreshAnalysis()`。`loadLastOpens` 中 `pageCount()==0` 的工程布局兜底也复用同一收集与批量入口。只有 refactor（全工程重命名扫描）才逐 TU 解析整个工程，打开工程不做全工程预解析。
+
 批量打开和关闭复用 EditorManager 的嵌套 `beginUpdate()` / `endUpdate()`：
 
 - 批量打开期间，中间 Editor 的 show 和自动 reparse 被抑制，结束时恢复开关并对最终 active Editor 执行一次 `refreshAnalysis()` 和激活；`loadLastOpens()` 在批量恢复后沿用对左右面板当前 Editor 各一次 `reparse()` 的收尾；
