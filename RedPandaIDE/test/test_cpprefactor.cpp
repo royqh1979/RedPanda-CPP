@@ -3080,3 +3080,102 @@ void TestCppRefactor::test_keyword_cleanup_regressions()
         "};"};
     QCOMPARE(editor->content(), expected);
 }
+
+void TestCppRefactor::test_rename_scope_boundary_and_prototype_cases()
+{
+    mParser->setLanguage(ParserLanguage::CPlusPlus);
+    mParser->addProjectFile(mMainFile);
+    CppRefactor refactor;
+
+    {
+        const QStringList lines{
+            "void protoFn(int outerP);",
+            "{ int localB = 1; int moreB = localB; }",
+            "void otherFn() { int outerP = 2; use(outerP); }"
+        };
+        mFiles[mMainFile] = lines;
+        CppParser::parseFileBlocking(mParser, mMainFile, "");
+        auto editor = makeEditor(mMainFile);
+
+        QStringList expectedLocalB = lines;
+        expectedLocalB[1].replace("localB", "localB2");
+        const int declB = lines.at(1).indexOf("localB");
+        const int useB = lines.at(1).lastIndexOf("localB");
+        for (int col : {declB, useB}) {
+            mFiles[mMainFile] = lines;
+            editor->loadContent(lines);
+            CppParser::parseFileBlocking(mParser, mMainFile, "");
+            QCOMPARE(refactor.renameSymbol(editor.get(), {col, 1}, "localB2"), RenameResult::Success);
+            QCOMPARE(editor->content(), expectedLocalB);
+        }
+
+        QStringList expectedOuterP = lines;
+        expectedOuterP[2].replace("outerP", "renamedOuterP");
+        const int declOuter = lines.at(2).indexOf("outerP");
+        const int useOuter = lines.at(2).lastIndexOf("outerP");
+        for (int col : {declOuter, useOuter}) {
+            mFiles[mMainFile] = lines;
+            editor->loadContent(lines);
+            CppParser::parseFileBlocking(mParser, mMainFile, "");
+            QCOMPARE(refactor.renameSymbol(editor.get(), {col, 2}, "renamedOuterP"), RenameResult::Success);
+            QCOMPARE(editor->content(), expectedOuterP);
+        }
+    }
+
+    {
+        const QStringList lines{
+            "void f(bool c) {",
+            "  if (int sharedV = 1; sharedV > 0) a(sharedV); else b(sharedV);",
+            "  int keepV = 0;",
+            "}"
+        };
+        QStringList expected = lines;
+        expected[1].replace("sharedV", "renamedV");
+        QVector<int> cols;
+        int pos = lines.at(1).indexOf("sharedV");
+        while (pos >= 0) {
+            cols.append(pos);
+            pos = lines.at(1).indexOf("sharedV", pos + 7);
+        }
+        QCOMPARE(cols.size(), 4);
+        for (int col : cols) {
+            mFiles[mMainFile] = lines;
+            auto editor = makeEditor(mMainFile);
+            editor->loadContent(lines);
+            CppParser::parseFileBlocking(mParser, mMainFile, "");
+            QCOMPARE(refactor.renameSymbol(editor.get(), {col, 1}, "renamedV"), RenameResult::Success);
+            QCOMPARE(editor->content(), expected);
+        }
+    }
+
+    {
+        const QString line = "void g() { int shadow = 1; { int shadow = 2; use(shadow); } use(shadow); }";
+        const QStringList lines{line};
+        QVector<int> allCols;
+        int pos = line.indexOf("shadow");
+        while (pos >= 0) {
+            allCols.append(pos);
+            pos = line.indexOf("shadow", pos + 6);
+        }
+        QCOMPARE(allCols.size(), 4);
+        const QVector<QVector<int>> innerSpans{
+            {0, allCols.at(1), 6}, {0, allCols.at(2), 6}};
+        const QVector<QVector<int>> outerSpans{
+            {0, allCols.at(0), 6}, {0, allCols.at(3), 6}};
+        for (const auto &entry : QVector<QPair<QVector<QVector<int>>, QVector<QVector<int>>>>{
+                 {innerSpans, outerSpans}, {outerSpans, innerSpans}}) {
+            const QString word = entry.first == innerSpans ? "innerS" : "outerS";
+            const QStringList expected = replaceSpans(lines, entry.first, word);
+            const QVector<int> fromCols = entry.first == innerSpans
+                    ? QVector<int>{allCols.at(1), allCols.at(2)}
+                    : QVector<int>{allCols.at(0), allCols.at(3)};
+            for (int col : fromCols) {
+                mFiles[mMainFile] = lines;
+                auto editor = makeEditor(mMainFile);
+                CppParser::parseFileBlocking(mParser, mMainFile, "");
+                QCOMPARE(refactor.renameSymbol(editor.get(), {col, 0}, word), RenameResult::Success);
+                QCOMPARE(editor->content(), expected);
+            }
+        }
+    }
+}

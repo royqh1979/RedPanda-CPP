@@ -168,8 +168,18 @@ bool CppSyntaxParser::parseDeclaration(DeclarationInfo &result)
         success = parseEnum(result);
     else if (bodyKw == CppKeyword::Using)
         success = parseUsing(result);
-    else
+    else {
         success = mDeclarationParser.parseSimpleDeclaration(result);
+        if (success) {
+            const bool functionDecl = !result.declarators.isEmpty()
+                    && !result.declarators.first().derivations.isEmpty()
+                    && result.declarators.first().derivations.first().kind == TypeDerivationKind::Function;
+            if (functionDecl && mCursor.currentText() == QLatin1String("{")
+                    && mCursor.peek(-1).text != QLatin1String(";")) {
+                parseBlock(result);
+            }
+        }
+    }
     if (success) {
         if (result.templateKind == TemplateDeclarationKind::Primary) {
             for (const DeclaratorInfo &declarator : result.declarators) {
@@ -179,7 +189,11 @@ bool CppSyntaxParser::parseDeclaration(DeclarationInfo &result)
                 }
             }
         }
-        finishRanges(result, start);
+        result.range.start = start;
+        const bool isFunctionBody = result.bodyRange.isValid()
+                && result.kind == DeclarationKind::Simple;
+        result.range.end = isFunctionBody
+                ? result.bodyRange.end : mCursor.peek(-1).position;
     } else {
         mCursor.restore(checkpoint);
         result = DeclarationInfo();
@@ -461,19 +475,6 @@ bool CppSyntaxParser::parseUsing(DeclarationInfo &result)
     result.specifiers.type.derivations += targetDeclarator.derivations;
     mCursor.consume(";");
     return true;
-}
-
-void CppSyntaxParser::finishRanges(DeclarationInfo &result, const SourcePosition &start)
-{
-    result.range.start = start;
-    const bool isFunctionDef = !result.declarators.isEmpty()
-            && !result.declarators.first().derivations.isEmpty()
-            && result.declarators.first().derivations.first().kind == TypeDerivationKind::Function;
-    if (isFunctionDef && mCursor.currentText() == QLatin1String("{")) {
-        parseBlock(result);
-        mCursor.consume(";");
-    }
-    result.range.end = mCursor.peek(-1).position;
 }
 
 void CppSyntaxParser::skipUntil(const QSet<QString> &delimiters)
@@ -790,15 +791,25 @@ bool CppSyntaxParser::parseControlBlock(DeclarationInfo &result)
     if (!parseStatementBody(result))
         return false;
     if (isIf && mCursor.currentText() == QLatin1String("else")
-            && mCursor.peek(1).text == QLatin1String("{")) {
+            && mCursor.peek(1).keyword != CppKeyword::If) {
         mCursor.advance();
-        DeclarationInfo elseBlock;
-        elseBlock.kind = DeclarationKind::Block;
-        elseBlock.range.start = mCursor.current().position;
-        if (!parseStatementBody(elseBlock))
-            return false;
-        result.range.end = elseBlock.range.end;
-        result.children.append(std::move(elseBlock));
+        if (mCursor.currentText() == QLatin1String("{")) {
+            DeclarationInfo elseBlock;
+            elseBlock.kind = DeclarationKind::Block;
+            elseBlock.range.start = mCursor.current().position;
+            if (!parseStatementBody(elseBlock))
+                return false;
+            result.range.end = elseBlock.range.end;
+            result.children.append(std::move(elseBlock));
+        } else {
+            if (mCursor.atEnd() || mCursor.currentText() == QLatin1String("}"))
+                return false;
+            DeclarationInfo exprChild;
+            mDeclarationParser.parseExpression(exprChild, {";", "}"});
+            mCursor.consume(";");
+            result.range.end = mCursor.peek(-1).position;
+            result.children.append(std::move(exprChild));
+        }
     }
     return true;
 }
@@ -809,9 +820,7 @@ bool CppSyntaxParser::parseStatementBody(DeclarationInfo &result)
         return parseBlock(result);
     if (mCursor.atEnd() || mCursor.currentText() == QLatin1String("}"))
         return false;
-    result.bodyRange.start = mCursor.current().position;
     skipDeclaration();
-    result.bodyRange.end = mCursor.peek(-1).position;
     mCursor.consume(";");
     result.range.end = mCursor.peek(-1).position;
     return true;

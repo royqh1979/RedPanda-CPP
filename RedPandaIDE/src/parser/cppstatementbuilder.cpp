@@ -831,11 +831,22 @@ QList<std::weak_ptr<AbstractStatement>> CppStatementBuilder::build(
         int bodyScopeIndex = -1;
         if (context.fileInfo) {
             context.fileInfo->addStatement(statement);
-            if (declaration.bodyRange.isValid()
-                    && (kind == StatementKind::Class || kind == StatementKind::Namespace
-                        || isFunction(declarator))) {
+            if (kind == StatementKind::Class && declaration.bodyRange.isValid()) {
                 bodyScopeIndex = context.fileInfo->addScope(
                             declaration.bodyRange, statement, context.parentScopeIndex);
+            } else if (isFunction(declarator)) {
+                const SourceRange &paramRange = declarator.derivations.first().parameterRange;
+                SourceRange scopeRange;
+                if (declaration.bodyRange.isValid()) {
+                    scopeRange = SourceRange{
+                        paramRange.isValid() ? paramRange.start : declaration.bodyRange.start,
+                        declaration.bodyRange.end};
+                } else if (paramRange.isValid()) {
+                    scopeRange = paramRange;
+                }
+                if (scopeRange.isValid())
+                    bodyScopeIndex = context.fileInfo->addScope(
+                                scopeRange, statement, context.parentScopeIndex);
             }
         }
         result.append(statement);
@@ -1493,9 +1504,13 @@ void CppStatementBuilder::buildLambdas(const QVector<std::shared_ptr<LambdaInfo>
                 context.fileInfo->addStatement(parameterStatement);
         }
         int scopeIndex = -1;
-        if (context.fileInfo)
+        if (context.fileInfo && info->body->bodyRange.isValid()) {
+            const SourceRange scopeRange{
+                info->parameterRange.isValid() ? info->parameterRange.start : info->body->bodyRange.start,
+                info->body->bodyRange.end};
             scopeIndex = context.fileInfo->addScope(
-                        info->body->bodyRange, call, context.parentScopeIndex);
+                        scopeRange, call, context.parentScopeIndex);
+        }
         buildChildren(*info->body, context, call, scopeIndex);
 
         if (!info->hasTrailingReturnType) {

@@ -3238,3 +3238,70 @@ void TestCppParser::test_cpp17_if_constexpr()
     QVERIFY(sentinel != nullptr);
     QCOMPARE(statementType(sentinel), QStringLiteral("int"));
 }
+
+void TestCppParser::test_find_scope_statement_cross_file_and_boundaries()
+{
+    mParser->setLanguage(ParserLanguage::CPlusPlus);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString header = dir.filePath("header.h");
+    const QString main = dir.filePath("main.cpp");
+    const QStringList headerLines{
+        "namespace NS {",
+        "class Widget {",
+        "public:",
+        "    int work(int hp) { return hp; }",
+        "    int proto(int pp);",
+        "};",
+        "}",
+        "int globalH = 0;"
+    };
+    const QStringList mainLines{
+        "#include \"header.h\"",
+        "namespace NS {",
+        "int extra = globalH;",
+        "}",
+        "void localFn(int mp) {",
+        "    if (mp > 0) { int innerV = mp; } else { int elseV = mp; }",
+        "    int tailV = mp;",
+        "}",
+        "int outsideV = 0;"
+    };
+    QVERIFY(writeLines(header, headerLines));
+    QVERIFY(writeLines(main, mainLines));
+    mParser->addProjectFile(main);
+    CppParser::parseFileBlocking(mParser, main, "");
+
+    PStatement work = mParser->findStatement(QStringLiteral("NS::Widget::work"));
+    PStatement proto = mParser->findStatement(QStringLiteral("NS::Widget::proto"));
+    PStatement localFn = mParser->findStatement(QStringLiteral("localFn"));
+    QVERIFY2(work && proto && localFn, qPrintable(QStringLiteral("work=%1 proto=%2 localFn=%3")
+                                                .arg(bool(work)).arg(bool(proto)).arg(bool(localFn))));
+
+    QVERIFY(mParser->findScopeStatement(header, 3, headerLines.at(3).indexOf(QStringLiteral("hp)"))) == work);
+    QVERIFY(mParser->findScopeStatement(header, 3, headerLines.at(3).indexOf(QStringLiteral("return"))) == work);
+    QVERIFY(mParser->findScopeStatement(header, 4, headerLines.at(4).indexOf(QStringLiteral("pp)"))) == proto);
+    QVERIFY(!mParser->findScopeStatement(header, 7, headerLines.at(7).indexOf(QStringLiteral("globalH"))));
+    QVERIFY(!mParser->findScopeStatement(main, 0, 0));
+
+    const PStatement nsScope = mParser->findScopeStatement(main, 2, mainLines.at(2).indexOf(QStringLiteral("extra")));
+    QVERIFY(nsScope && nsScope->kind == StatementKind::Namespace && nsScope->command == QLatin1String("NS"));
+
+    QVERIFY(mParser->findScopeStatement(main, 4, mainLines.at(4).indexOf(QStringLiteral("mp)"))) == localFn);
+    QVERIFY(!mParser->findScopeStatement(main, 8, mainLines.at(8).indexOf(QStringLiteral("outsideV"))));
+
+    const int line5 = 5;
+    const int elseUseMp = mainLines.at(line5).indexOf(QStringLiteral("mp"), mainLines.at(line5).indexOf(QStringLiteral("else")));
+    const PStatement elseScope = mParser->findScopeStatement(main, line5, elseUseMp);
+    QVERIFY(elseScope && elseScope->kind == StatementKind::Block && elseScope != localFn);
+    const int ifUseMp = mainLines.at(line5).indexOf(QStringLiteral("mp"));
+    const PStatement ifScope = mParser->findScopeStatement(main, line5, ifUseMp);
+    QVERIFY(ifScope && ifScope != localFn);
+
+    PStatement foundParam = mParser->findStatementOf(main, QStringLiteral("mp"), 4, mainLines.at(4).indexOf(QStringLiteral("mp)")));
+    QVERIFY(foundParam && foundParam->kind == StatementKind::Parameter);
+    PStatement bodyParam = mParser->findStatementOf(main, QStringLiteral("mp"), 6, mainLines.at(6).indexOf(QStringLiteral("mp")));
+    QCOMPARE(bodyParam, foundParam);
+    PStatement elseParam = mParser->findStatementOf(main, QStringLiteral("mp"), line5, elseUseMp);
+    QCOMPARE(elseParam, foundParam);
+}

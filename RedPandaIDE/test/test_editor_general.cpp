@@ -754,7 +754,22 @@ void TestEditorGeneral::test_completion_after_type_is_suppressed()
         {{"struct Value {};",
           "void f() {",
           "  const Value *value;",
-          "}"}, 2}
+          "}"}, 2},
+        {{"struct Value {};",
+          "using ValueAlias = Value;",
+          "void f(ValueAlias value);"}, 2},
+        {{"struct Value {};",
+          "using ValueAlias = Value;",
+          "void f(ValueAlias first, ValueAlias value) {}"}, 2},
+        {{"struct Value {};",
+          "using ValueAlias = Value;",
+          "struct S { void f(ValueAlias value); };"}, 2},
+        {{"struct Value {};",
+          "using ValueAlias = Value;",
+          "auto f(ValueAlias value) -> void {}"}, 2},
+        {{"struct Value {};",
+          "using ValueAlias = Value;",
+          "auto lam = [](ValueAlias value) {};"}, 2}
     };
     for (const CompletionCase &test : cases) {
         for (bool useIme : {false, true}) {
@@ -787,7 +802,6 @@ void TestEditorGeneral::test_completion_after_type_is_suppressed()
             popup.setShowEditorCaretFunc([] {});
             mEditor->setCompletionPopup(&popup);
 
-            QVERIFY(parser->freeze());
             if (useIme) {
                 QInputMethodEvent event;
                 event.setCommitString("v");
@@ -796,7 +810,6 @@ void TestEditorGeneral::test_completion_after_type_is_suppressed()
                 QKeyEvent event(QEvent::KeyPress, Qt::Key_V, Qt::NoModifier, "v");
                 mEditor->keyPressEvent(&event);
             }
-            parser->unFreeze();
 
             QCOMPARE(mEditor->lineText(test.line), editorLines[test.line] + "v");
             QVERIFY2(!popup.isVisible(), qPrintable(test.parsedLines[test.line]));

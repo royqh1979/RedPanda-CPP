@@ -94,6 +94,7 @@ private slots:
     void test_cpp17_structured_binding_types();
     void test_cpp17_ctad();
     void test_cpp17_if_constexpr();
+    void test_find_scope_statement_cross_file_and_boundaries();
 };
 
 

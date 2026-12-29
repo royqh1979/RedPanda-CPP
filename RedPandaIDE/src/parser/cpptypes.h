@@ -191,6 +191,7 @@ struct TypeDerivation {
     TypeQualifiers qualifiers = TypeQualifier::None;
     QString memberClass;
     QString text;
+    SourceRange parameterRange; // Parameter list (..) for Function derivations.
     QVector<ParameterInfo> parameters;
     FunctionProperties functionProperties = FunctionProperty::None;
     ReferenceQualifier refQualifier = ReferenceQualifier::None;
@@ -390,7 +391,7 @@ struct DeclarationInfo {
     QString fileName;
     SourceRange range;
     SourcePosition typeStart;
-    SourceRange bodyRange;
+    SourceRange bodyRange; // Brace-enclosed body ({..}); invalid for non-brace bodies.
     DeclSpecifierInfo specifiers;
     QVector<DeclaratorInfo> declarators;
     TemplateDeclarationKind templateKind = TemplateDeclarationKind::None;

@@ -23,21 +23,24 @@ struct CppScope {
     SourceRange range;
     std::weak_ptr<AbstractStatement> statement;
     int parentIndex = -1;
+    QVector<int> children;
 };
 
+// Append-only node storage so integer handles and parentIndex never shift after insertion.
+// Children index lists are ordered by range.start for binary-search tree queries.
 class CppScopes
 {
 public:
     std::shared_ptr<AbstractStatement> findScopeAt(const SourcePosition &position) const;
     int addScope(const SourceRange &range, const std::shared_ptr<AbstractStatement> &statement,
                  int parentIndex = -1);
-    std::shared_ptr<AbstractStatement> lastScope() const;
-    void removeLastScope();
-    void clear() { mScopes.clear(); }
+    void clear();
     int count() const { return mScopes.count(); }
+    const QVector<CppScope> &entries() const { return mScopes; }
 
 private:
     QVector<CppScope> mScopes;
+    QVector<int> mRootIndices;
 };
 
 #endif // CPPSCOPES_H
