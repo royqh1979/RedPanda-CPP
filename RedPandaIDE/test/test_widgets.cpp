@@ -234,6 +234,7 @@ void TestWidgets::initTestCase()
     pSettings = mSettings.get();
     pSettings->dirs().load();
     pSettings->ui().load();
+    pSettings->editor().load();
     pSettings->codeCompletion().load();
     mColorManager = std::make_unique<ColorManager>(&pSettings->dirs());
 }
