@@ -2124,9 +2124,10 @@ void TestCppStatementBuilder::test_scope_ranges_contract_and_prototype_blocks()
         const DeclarationInfo &d = fx.declarations.first();
         const int openBraceCol = text.indexOf(QLatin1Char('{'));
         const int closeBraceCol = text.indexOf(QLatin1Char('}'));
+        const int lastSemiCol = text.lastIndexOf(QLatin1Char(';'));
         QCOMPARE(d.bodyRange.start, (SourcePosition{0, openBraceCol}));
         QCOMPARE(d.bodyRange.end, (SourcePosition{0, closeBraceCol}));
-        QCOMPARE(d.range.end, (SourcePosition{0, text.lastIndexOf(QLatin1Char(';'))}));
+        QCOMPARE(d.range.end, (SourcePosition{0, lastSemiCol}));
         PStatement s = fx.globalNamed(QStringLiteral("S"));
         QVERIFY(s);
         checkScopeAt(fx.fileInfo, 0, openBraceCol, s, QStringLiteral("class open brace"));
