@@ -29,9 +29,7 @@
 #include <QTest>
 #include <QTextDocumentFragment>
 #include <QTreeView>
-#ifdef REDPANDA_PARSER_STDLIB_TEST
 #include "test_parser_utils.h"
-#endif
 #include "src/colorscheme.h"
 #include "src/refactor/cpprefactor.h"
 #include "src/editor/editor.h"

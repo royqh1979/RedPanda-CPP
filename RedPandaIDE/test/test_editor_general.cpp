@@ -15,9 +15,9 @@
 #include "src/settings/dirsettings.h"
 #include "src/settings/editorsettings.h"
 #include "test_editor_general.h"
+#include "test_parser_utils.h"
 #ifdef REDPANDA_PARSER_STDLIB_TEST
 #include "src/editor/cppexpressionextractor.h"
-#include "test_parser_utils.h"
 #endif
 
 void TestEditorGeneral::test_syntax_check_target_editor()
