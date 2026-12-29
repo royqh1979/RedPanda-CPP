@@ -739,7 +739,6 @@ PCppParser EditorManager::sharedParser(QHash<ParserLanguage,std::weak_ptr<CppPar
                     std::bind(&EditorManager::getVersionOfOpenedEditor,
                               this, std::placeholders::_1));
         reconfigureCppParser(parser, {});
-        parser->setEnabled(true);
         sharedParsers.insert(language,parser);
     }
     return parser;
@@ -798,7 +797,6 @@ PCppParser EditorManager::createParserForEditor(Editor *editor)
                                        std::bind(&EditorManager::getVersionOfOpenedEditor,
                                                  this, std::placeholders::_1));
             reconfigureCppParser(parser, {});
-            parser->setEnabled(true);
             return parser;
         }
     }

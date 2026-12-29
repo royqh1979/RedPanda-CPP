@@ -100,7 +100,6 @@ std::shared_ptr<Project> Project::create(
     ini.SetValue("Project","filename", toByteArray(extractRelativePath(project->directory(),
                                                                        project->mFilename)));
     ini.SetValue("Project","name", toByteArray(project->mName));
-    project->mParser->setEnabled(false);
     if (!project->assignTemplate(pTemplate,useCpp))
         return std::shared_ptr<Project>();
 

@@ -136,8 +136,6 @@ public:
     FunctionCallDisplay functionCallDisplay(const EvalResult &result) const;
     QVector<FunctionCallDisplay> functionCallDisplays(const QVector<EvalResult> &results) const;
     QString prettyPrintCall(const EvalResult &result) const;
-    bool enabled() const;
-    void setEnabled(bool newEnabled);
     void setOnGetFileStream(const GetFileStreamFunc &stream, const GetFileVersionFunc &version);
     const QSet<QString>& includePaths();
     const StatementModel &statementList() const;
@@ -239,7 +237,6 @@ private:
     int mSerialCount;
     QString mSerialId;
     int mUniqId;
-    bool mEnabled;
     bool mSharedByFiles;
     bool mIsSystemHeader;
     static std::atomic_bool sApplicationExiting;

@@ -1162,7 +1162,7 @@ void Editor::prepareHighlightTokens(
         }
     }
     QVector<PStatement> statements(tokens.size());
-    bool useTrace = mParser && mParser->enabled() && !mParser->parsing()
+    bool useTrace = mParser && !mParser->parsing()
             && highlightSyntaxer->language() == QSynedit::ProgrammingLanguage::CPP
             && lineContext.inActiveBranch && !lineContext.isIncludeLine;
     if (useTrace) {
@@ -1277,7 +1277,7 @@ void Editor::prepareHighlightToken(
                 background = highlightSyntaxer->identifierAttribute()->background();
             }
             return;
-        } else if (mParser->enabled() && tokenType == QSynedit::TokenType::Identifier) {
+        } else if (mParser && tokenType == QSynedit::TokenType::Identifier) {
             //Syntax color for different identifier types
             CharPos p{ch,line};
 
@@ -1471,7 +1471,7 @@ void Editor::mouseReleaseEvent(QMouseEvent *event)
                 QString filename = mParser->getHeaderFileName(mFilename,lineContent);
                 openFileInContext(filename, CharPos{0,0});
                 return;
-            } else if (mParser->enabled()) {
+            } else if (mParser) {
                 gotoDefinition(p);
                 return;
             }
@@ -3077,8 +3077,6 @@ void Editor::reparse()
     if (!mAutoReparseEnabled || !mInited || !mCodeCompletionEnabled || !mParser)
         return;
     Q_ASSERT(syntaxer()->language() == QSynedit::ProgrammingLanguage::CPP);
-    if (!mParser->enabled())
-        return;
     mLineCount = lineCount();
     mModifiedYetNotReparse = false;
     ++mReparseRequestCount;
@@ -3347,7 +3345,7 @@ void Editor::showCompletion(const QString& preWord,bool autoComplete, CodeComple
         return;
     if (type==CodeCompletionType::KeywordsOnly) {
     } else {
-        if (!mParser || !mParser->enabled())
+        if (!mParser)
             return;
     }
 
@@ -4187,7 +4185,7 @@ void Editor::updateFunctionTip(bool showTip)
         return;
     }
 
-    if (!mParser || !mParser->enabled())
+    if (!mParser)
         return;
 
     bool isFunction = false;

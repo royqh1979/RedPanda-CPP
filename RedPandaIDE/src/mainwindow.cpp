@@ -142,7 +142,7 @@ static CppRefactor::EditorProvider openedEditorProvider(MainWindow *mainWindow)
 static QModelIndex classBrowserIndexForCurrentSymbol(
         Editor *editor, const ClassBrowserModel *model)
 {
-    if (!editor || !model || !editor->parser() || !editor->parser()->enabled())
+    if (!editor || !model || !editor->parser())
         return QModelIndex();
     QSynedit::CharPos pos = editor->caretPos();
     PStatement statement = editor->parser()->findStatementOf(
@@ -891,7 +891,7 @@ void MainWindow::updateEditorActions(const Editor *e)
         ui->actionGoto_Definition->setEnabled(e->parser()!=nullptr);
         ui->actionFind_references->setEnabled(e->parser()!=nullptr);
         ui->actionLocate_in_Class_Browser->setEnabled(
-                    e->parser() && e->parser()->enabled());
+                    e->parser() != nullptr);
         ui->actionMove_To_Other_View->setEnabled(editorManager()->pageCount()>1);
         ui->actionSplit_View->setEnabled(editorManager()->peerOf(e)==nullptr);
 
@@ -5347,7 +5347,7 @@ void MainWindow::onEditorContextMenu(const QPoint& pos)
             menu.addAction(ui->actionDebug);
             menu.addSeparator();
         }
-        if (editor->parser() && editor->parser()->enabled()) {
+        if (editor->parser()) {
             menu.addAction(ui->actionGoto_Declaration);
             menu.addAction(ui->actionGoto_Definition);
             menu.addAction(ui->actionFind_references);

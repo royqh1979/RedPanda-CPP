@@ -129,7 +129,7 @@ PStatement NewClassCandidatesModel::getCandidate(int row) const
 
 void NewClassCandidatesModel::fillClasses()
 {
-    if (!mParser->enabled())
+    if (!mParser)
         return;
     if (!mParser->freeze())
         return;

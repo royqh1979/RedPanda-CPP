@@ -262,7 +262,7 @@ void ClassBrowserModel::doFillStatements(const PCppParser &parser)
             mUpdating = false;
             emit refreshEnd();
         });
-        if (!parser || !parser->enabled()) {
+        if (!parser) {
             clear();
             return;
         }

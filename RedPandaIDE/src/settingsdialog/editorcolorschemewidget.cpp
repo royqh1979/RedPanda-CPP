@@ -95,7 +95,6 @@ EditorColorSchemeWidget::EditorColorSchemeWidget(ColorManager *colorManager, con
             return 0;
         return ui->editDemo->document()->contentVersion();
     });
-    parser->setEnabled(true);
     ui->editDemo->setAutoReparseEnabled(false);
     ui->editDemo->setCppParser(parser);
     ui->editDemo->replaceContent(

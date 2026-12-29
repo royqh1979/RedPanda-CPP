@@ -28,7 +28,6 @@ void reconfigureCppParser(std::shared_ptr<CppParser> parser,
         return;
     // Configure parser
     parser->resetForReuse();
-    parser->setEnabled(true);
 
     // Set options depending on the current compiler set
     if (compilerSetIndex<0) {

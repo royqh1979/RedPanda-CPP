@@ -33,7 +33,7 @@ std::atomic_bool CppParser::sApplicationExiting{false};
 
 CppParser::CppParser()
     : mParserId(cppParserCount.fetchAndAddRelaxed(1)),
-      mSerialCount(0), mUniqId(0), mEnabled(true), mSharedByFiles(false),
+      mSerialCount(0), mUniqId(0), mSharedByFiles(false),
       mIsSystemHeader(false),
       mStatementList(std::make_unique<StatementModel>()),
       mPreprocessor(std::make_unique<CppPreprocessor>()),
@@ -429,8 +429,6 @@ void CppParser::invalidateOutsideBoundaryFiles(const QString &fileName)
 
 void CppParser::invalidateFileAndDependents(const QString &fileName)
 {
-    if (!mEnabled)
-        return;
     {
         QMutexLocker locker(&mMutex);
         if (mParsing || mLockCount > 0)
@@ -451,8 +449,6 @@ void CppParser::invalidateFileAndDependents(const QString &fileName)
 
 void CppParser::invalidateFile(const QString &fileName)
 {
-    if (!mEnabled)
-        return;
     {
         QMutexLocker locker(&mMutex);
         if (mParsing || mLockCount > 0)
@@ -1700,20 +1696,9 @@ PStatement CppParser::findMacro(const QString &phrase, const QString &fileName) 
     return {};
 }
 
-bool CppParser::enabled() const
-{
-    return mEnabled;
-}
-
-void CppParser::setEnabled(bool newEnabled)
-{
-    if (mEnabled != newEnabled) {
-        mEnabled = newEnabled;
-        if (!mEnabled)
-            resetForReuse();
-    }
-}
-
+// CppParser intentionally has no enabled switch. Owners decide whether to request parsing
+// (Editor autoReparseEnabled, mCodeCompletionEnabled, non-null parser); only application exit,
+// freeze lock count and blocking tokens gate parser entry points below.
 void CppParser::setOnGetFileStream(const GetFileStreamFunc &stream, const GetFileVersionFunc &version)
 {
     mPreprocessor->setOnGetFileStream(stream, version);
@@ -1757,7 +1742,7 @@ void CppParser::updateSerialId()
 quint64 CppParser::freezeBlocking()
 {
     QMutexLocker locker(&mMutex);
-    if (!mEnabled || sApplicationExiting.load() || mBlockingToken != 0 || mLockCount > 0)
+    if (sApplicationExiting.load() || mBlockingToken != 0 || mLockCount > 0)
         return 0;
     ++mNextBlockingToken;
     if (mNextBlockingToken == 0)
@@ -1779,7 +1764,7 @@ bool CppParser::parseFileBlocking(quint64 token, const QString &fileName,
 {
     {
         QMutexLocker locker(&mMutex);
-        if (token == 0 || token != mBlockingToken || !mEnabled || sApplicationExiting.load()
+        if (token == 0 || token != mBlockingToken || sApplicationExiting.load()
                 || mLockCount > 0)
             return false;
         ++mBlockingWaiters;
@@ -1791,7 +1776,7 @@ bool CppParser::parseFileBlocking(quint64 token, const QString &fileName,
     while (true) {
         {
             QMutexLocker locker(&mMutex);
-            if (!mEnabled || sApplicationExiting.load() || token != mBlockingToken)
+            if (sApplicationExiting.load() || token != mBlockingToken)
                 return false;
             if (!mParsing) {
                 mStopParsing.store(false);
@@ -1824,7 +1809,7 @@ void CppParser::parseFileNonBlocking(PCppParser parser, const QString &fileName,
     if (!parser)
         return;
     QMutexLocker locker(&parser->mMutex);
-    if (!parser->mEnabled || sApplicationExiting.load() || parser->mLockCount > 0
+    if (sApplicationExiting.load() || parser->mLockCount > 0
             || parser->mBlockingToken != 0)
         return;
     parser->mLastParseFileCommand = std::make_unique<ParseFileCommand>();
@@ -1844,7 +1829,7 @@ void CppParser::runNonBlockingParseLoop()
         std::unique_ptr<ParseFileCommand> command;
         {
             QMutexLocker locker(&mMutex);
-            if (!mEnabled || sApplicationExiting.load() || !mLastParseFileCommand) {
+            if (sApplicationExiting.load() || !mLastParseFileCommand) {
                 mNonBlockingThread = nullptr;
                 return;
             }
