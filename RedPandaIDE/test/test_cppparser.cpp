@@ -1,4 +1,5 @@
 #include <QTest>
+#include "test_parser_utils.h"
 #include <atomic>
 #include <QSemaphore>
 #include <QTemporaryDir>
@@ -15,7 +16,7 @@ void TestCppParser::test_parse_var()
                            });
            return true;
                                 }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser,"text.cpp","");
+    parseFileBlockingForTest(mParser,"text.cpp","");
     QCOMPARE(mParser->statementList().count(),1);
     PStatement statement = mParser->findStatement("xxx");
     QVERIFY(statement!=nullptr);
@@ -36,7 +37,7 @@ void TestCppParser::test_global_variable_reference_scope()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     QCOMPARE(mParser->statementList().count(), 3);
     QVERIFY(!mParser->findStatement("main::ttt"));
@@ -60,7 +61,7 @@ void TestCppParser::test_include_visibility()
     QString main = dir.filePath("main.cpp");
     QVERIFY(writeLines(header, {"class Bar {};"}));
     QVERIFY(writeLines(main, {"#include \"project.h\"", "Bar value;"}));
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
 
     QVERIFY(mParser->getIncludedFiles(main).contains(header));
     PStatement statement = mParser->findStatementOf(main, QStringList{"Bar"}, 1, 0);
@@ -90,7 +91,7 @@ void TestCppParser::test_class_forward_declaration_merges_with_definition()
                 : QStringList{"#include \"define.h\"", "#include \"declare.h\"",
                               "#include \"declare_other.h\""};
         QVERIFY(writeLines(main, includes));
-        CppParser::parseFileBlocking(mParser, main, "");
+        parseFileBlockingForTest(mParser, main, "");
 
         QCOMPARE(mParser->statementList().childrenStatements().values("Foo").size(), 1);
         PStatement statement = mParser->findStatement("Foo");
@@ -109,7 +110,7 @@ void TestCppParser::test_include_global_variable_reference()
     QString main = dir.filePath("main.cpp");
     QVERIFY(writeLines(header, {"int shared;"}));
     QVERIFY(writeLines(main, {"#include \"project.h\"", "void f(){shared=1;}"}));
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
 
     PStatement statement = mParser->findStatementOf(main, QStringList{"shared"}, 1, 0);
     QVERIFY(statement);
@@ -125,7 +126,7 @@ void TestCppParser::test_include_inline_function_call()
     QString main = dir.filePath("main.cpp");
     QVERIFY(writeLines(header, {"inline void inlineFunction() {}"}));
     QVERIFY(writeLines(main, {"#include \"project.h\"", "void f(){inlineFunction();}"}));
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
 
     PStatement declaration = mParser->findStatement("inlineFunction");
     QVERIFY(declaration);
@@ -161,7 +162,7 @@ void TestCppParser::test_local_extern_variable_uses_external_statement()
         buffer = QStringList{"int external;", "void f(){extern int external; external=1;}"};
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     PStatement external = mParser->findStatement("external");
     QVERIFY(external);
@@ -187,7 +188,7 @@ void TestCppParser::test_static_extern_variable_definitions()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     PStatement global = mParser->findStatement("global");
     QVERIFY(global && statementHasDefinition(global));
@@ -247,7 +248,7 @@ void TestCppParser::test_static_extern_function_definitions()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     PStatement global = mParser->findStatement("global");
     QVERIFY(global && statementHasDefinition(global));
@@ -290,7 +291,7 @@ void TestCppParser::test_extern_variable_declaration_definition_order()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     for (const QString &name : {QString("first"), QString("second")}) {
         PStatement statement = mParser->findStatement(name);
@@ -320,7 +321,7 @@ void TestCppParser::test_extern_function_declaration_definition_order()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     for (const QString &name : {QString("first"), QString("second")}) {
         PStatement statement = mParser->findStatement(name);
@@ -349,7 +350,7 @@ void TestCppParser::test_unresolved_member_function_reference()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     PStatement reference = mParser->findStatementOf(
                 "text.cpp", QStringList{"c", ".", "append"}, 6, 0);
@@ -374,7 +375,7 @@ void TestCppParser::test_nested_template_member_definition()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     PStatement function = mParser->findStatement("C::f");
     QVERIFY(function);
@@ -403,7 +404,7 @@ void TestCppParser::test_nested_return_type_navigation()
         "typename C<T>::result_type",
         "C<T>::f() { return {}; }"
     }));
-    CppParser::parseFileBlocking(mParser, implementation, header);
+    parseFileBlockingForTest(mParser, implementation, header);
 
     PStatement expected = mParser->findStatement("C::result_type");
     QVERIFY(expected);
@@ -424,7 +425,7 @@ void TestCppParser::test_extern_template_class_declaration()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     PStatement specialization = mParser->findStatement("C<int>");
     QVERIFY(specialization);
@@ -460,7 +461,7 @@ void TestCppParser::test_forward_declaration_prefers_definition_for_eval()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     PStatement reference = mParser->findStatementOf(
                 "text.cpp", QStringList{"c", ".", "value", "(", ")"}, 13, 0);
@@ -496,7 +497,7 @@ void TestCppParser::test_file_using_namespace_type_lookup()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     PStatement queue = mParser->findStatement("std::queue");
     PStatement stringSize = mParser->findStatement("std::string::size");
@@ -535,7 +536,7 @@ void TestCppParser::test_base_member_return_uses_declaration_bindings()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     PStatement scope = mParser->findScopeStatement("text.cpp", 9, 0);
     QVERIFY(scope);
@@ -559,7 +560,7 @@ void TestCppParser::test_derived_member_hides_base_overloads()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
     PStatement scope = mParser->findScopeStatement("text.cpp", 3, 12);
     QVERIFY(scope);
     QStringList expression{"object", ".", "value", "(", "1.0", ")"};
@@ -599,7 +600,7 @@ void TestCppParser::test_member_overload_resolution()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     PStatement scope = mParser->findScopeStatement("text.cpp", 15, 16);
     QVERIFY(scope);
@@ -650,7 +651,7 @@ void TestCppParser::test_conversion_overload_resolution()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
     PStatement scope = mParser->findScopeStatement("text.cpp", 22, 12);
     QVERIFY(scope);
     PStatement shortStatement = mParser->findStatementOf("text.cpp", "shortValue", 22, 12);
@@ -687,7 +688,7 @@ void TestCppParser::test_trailing_return_member_template()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
     PStatement scope = mParser->findScopeStatement("text.cpp", 6, 12);
     QVERIFY(scope);
     QStringList expression{"mapping", ".", "find", "(", "\"x\"", ")"};
@@ -711,7 +712,7 @@ void TestCppParser::test_find_statement_of_overload_resolution()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     PStatement integer = mParser->findStatementOf(
                 "text.cpp", {"f", "(", "1", ")"}, 4, 0);
@@ -743,7 +744,7 @@ void TestCppParser::test_find_statement_of_template_specialization()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     const QVector<QPair<QStringList, int>> cases{
         {{"Foo", "<", "char", ">"}, 0},
@@ -778,7 +779,7 @@ void TestCppParser::test_alias_statement_identity()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     PStatement alias = mParser->findStatement("Alias");
     PStatement dependent = mParser->findStatement("C::Dependent");
@@ -813,7 +814,7 @@ void TestCppParser::test_overload_statement_identity_trace()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
     PStatement scope = mParser->findScopeStatement("text.cpp", 5, 0);
     QVERIFY(scope);
 
@@ -862,7 +863,7 @@ void TestCppParser::test_expression_identifier_trace()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     PStatement scope = mParser->findScopeStatement("text.cpp", 8, 0);
     QVERIFY(scope);
@@ -916,7 +917,7 @@ void TestCppParser::test_semantic_statement_identity_eval()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
     PStatement scope = mParser->findScopeStatement("text.cpp", 4, 0);
     QVERIFY(scope);
 
@@ -960,7 +961,7 @@ void TestCppParser::test_parse_vars()
     mParser->setOnGetFileStream(nullptr, nullptr);
     QFileInfo file("resources/vars.cpp");
     QVERIFY(file.exists());
-    CppParser::parseFileBlocking(mParser,file.absoluteFilePath(),"");
+    parseFileBlockingForTest(mParser,file.absoluteFilePath(),"");
     PStatement statement;
     statement = mParser->findStatement("a1");
     QVERIFY(statement!=nullptr);
@@ -1222,7 +1223,7 @@ void TestCppParser::test_struct()
     mParser->setOnGetFileStream(nullptr, nullptr);
     QFileInfo file("resources/struct.cpp");
     QVERIFY(file.exists());
-    CppParser::parseFileBlocking(mParser,file.absoluteFilePath(),"");
+    parseFileBlockingForTest(mParser,file.absoluteFilePath(),"");
     PStatement statement;
     statement = mParser->findStatement("TTT");
     QVERIFY(statement!=nullptr);
@@ -1273,7 +1274,7 @@ void TestCppParser::test_resolve_members_of_class_access_scope()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
     PStatement base = mParser->findStatement("Base");
     PStatement derived = mParser->findStatement("Derived");
     PStatement publicDerived = mParser->findStatement("PublicDerived");
@@ -1314,7 +1315,7 @@ void TestCppParser::test_deleted_function_statements()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "deleted.cpp", "");
+    parseFileBlockingForTest(mParser, "deleted.cpp", "");
 
     PStatement atomicFlag = mParser->findStatement("atomic_flag");
     QVERIFY(atomicFlag);
@@ -1345,7 +1346,7 @@ void TestCppParser::test_macro_generated_declaration_location()
         "MAKE_ITEM()",
         "ITEM_TYPE typed_item;"
     }));
-    CppParser::parseFileBlocking(mParser, mainFile, "");
+    parseFileBlockingForTest(mParser, mainFile, "");
 
     PStatement macroItem = mParser->findStatement("macro_item");
     QVERIFY(macroItem);
@@ -1390,7 +1391,7 @@ void TestCppParser::test_macro_location_in_system_header_ancestor()
         "int main_root;"
     }));
     mParser->addIncludePath(sysDir);
-    CppParser::parseFileBlocking(mParser, mainFile, "");
+    parseFileBlockingForTest(mParser, mainFile, "");
 
     PStatement sysItem = mParser->findStatement("sys_macro_item");
     QVERIFY(sysItem);
@@ -1427,7 +1428,7 @@ void TestCppParser::test_preprocessor_statements()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "macros.cpp", "");
+    parseFileBlockingForTest(mParser, "macros.cpp", "");
 
     PStatement object = mParser->findStatement("OBJECT_MACRO");
     QVERIFY(object);
@@ -1473,7 +1474,7 @@ void TestCppParser::test_scoped_preprocessor_statements()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "scoped_macros.cpp", "");
+    parseFileBlockingForTest(mParser, "scoped_macros.cpp", "");
 
     for (const QString &name : {"NAMESPACE_MACRO", "CLASS_MACRO", "FUNCTION_BODY_MACRO"}) {
         PStatement statement = mParser->findStatement(name);
@@ -1495,7 +1496,7 @@ void TestCppParser::test_preprocessor_condition_with_unknown_special_macros()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "offsetof.h", "");
+    parseFileBlockingForTest(mParser, "offsetof.h", "");
 
     PStatement statement = mParser->findStatement("offsetof");
     QVERIFY(statement);
@@ -1514,7 +1515,7 @@ void TestCppParser::test_label_statements()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "labels.cpp", "");
+    parseFileBlockingForTest(mParser, "labels.cpp", "");
 
     PStatement function = mParser->findStatement("f");
     QVERIFY(function);
@@ -1558,7 +1559,7 @@ void TestCppParser::test_predefined_func_variable()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     PStatement alphaFunc = mParser->findStatementOf("text.cpp", QStringList{"__func__"}, 0, 13);
     QVERIFY(alphaFunc);
@@ -1590,7 +1591,7 @@ void TestCppParser::test_structured_bindings()
     mParser->setOnGetFileStream(nullptr, nullptr);
     QFileInfo file("resources/structured-bindings.cpp");
     QVERIFY(file.exists());
-    CppParser::parseFileBlocking(mParser,file.absoluteFilePath(),"");
+    parseFileBlockingForTest(mParser,file.absoluteFilePath(),"");
     const QMap<QString, QString> expectedTypes{
         {QStringLiteral("a"), QStringLiteral("int")},
         {QStringLiteral("b"), QStringLiteral("short")},
@@ -1629,7 +1630,7 @@ void TestCppParser::test_find_statement_of_inline_namespace()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     PStatement stdNamespace = mParser->findStatementOf("text.cpp", QStringList{"std"}, 0, 0);
     QVERIFY(stdNamespace);
@@ -1685,7 +1686,7 @@ void TestCppParser::test_nested_namespace_scope_parentage()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     const QStringList expectedScopes{
         "A", "A::B", "A::B::C", "A::B::C::D", "A::B::C::D::X",
@@ -1715,7 +1716,7 @@ void TestCppParser::test_variable_template_specialization_name()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
     PStatement specialization;
     mParser->statementList().forEachStatement([&](const PStatement &statement) {
         if (statement->fullName == "HashTable::is_key<Arg,key_type,Detail::Identity>")
@@ -1750,7 +1751,7 @@ void TestCppParser::test_member_alias_template_specialization()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     PStatement value = mParser->findStatement("Value");
     QVERIFY(value);
@@ -1773,7 +1774,7 @@ void TestCppParser::test_unknown_non_type_default_preserves_alias_resolution()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     PStatement value = mParser->findStatement("Value");
     QVERIFY(value);
@@ -1792,7 +1793,7 @@ void TestCppParser::test_using_declaration_function_overload_set()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     QStringList expression{"std", "::", "remove", "(", "1", ",", "2", ")"};
     EvalResult result = mParser->evalExpression("text.cpp", expression, {});
@@ -1820,7 +1821,7 @@ void TestCppParser::test_using_declaration_preserves_alias_display()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     QStringList expression{"lst", ".", "remove", "(", "String", "(", ")", ")"};
     PStatement scope = mParser->findScopeStatement("text.cpp", 11, 0);
@@ -1862,7 +1863,7 @@ void TestCppParser::test_overload_rejects_unrelated_class_specialization()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     for (const QString &name : {QString("it"), QString("dequeIt")}) {
         QStringList expression{"std", "::", "copy", "(", name, ",", name, ",", name, ")"};
@@ -1885,7 +1886,7 @@ void TestCppParser::test_empty_template_argument_list()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     CppTypeResolver resolver(mParser->statementList());
     TypeInfo type;
@@ -1904,7 +1905,7 @@ void TestCppParser::test_const_template_parameter_substitution()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     CppTypeResolver resolver(mParser->statementList());
     TypeInfo type;
@@ -1929,7 +1930,7 @@ void TestCppParser::test_auto_reference_collapsing()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     for (const QString &name : {QString("value"), QString("other")}) {
         PStatement statement = mParser->findStatementOf("text.cpp", name, 3, 0);
@@ -1950,7 +1951,7 @@ void TestCppParser::test_void_t_detection_failure()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     CppTypeResolver resolver(mParser->statementList());
     TypeInfo type;
@@ -1978,7 +1979,7 @@ void TestCppParser::test_standard_type_traits_require_cpp11()
             };
             return true;
         }, [](const QString &) { return 1; });
-        CppParser::parseFileBlocking(mParser, fileName, "");
+        parseFileBlockingForTest(mParser, fileName, "");
         return Result{
             mParser->findTypeDefinitionOf(
                         fileName, "std::add_lvalue_reference<Value>::type", {}),
@@ -2009,7 +2010,7 @@ void TestCppParser::test_member_declaration_definition_in_namespace()
 
     mParser->addIncludePath(tmp.path());
     mParser->addProjectFile(main);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     PStatement statement = mParser->findStatement("N::C::method");
     QVERIFY(statement);
     QVERIFY(statementHasDefinition(statement));
@@ -2021,7 +2022,7 @@ void TestCppParser::test_member_declaration_definition_in_namespace()
     QVERIFY(statement);
     QVERIFY(!statementHasDefinition(statement));
 
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     statement = mParser->findStatement("N::C::method");
     QVERIFY(statement);
     QVERIFY(statementHasDefinition(statement));
@@ -2029,7 +2030,7 @@ void TestCppParser::test_member_declaration_definition_in_namespace()
     mParser->invalidateFileAndDependents(declaration);
     QVERIFY(!mParser->findStatement("N::C::method"));
 
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     statement = mParser->findStatement("N::C::method");
     QVERIFY(statement);
     QVERIFY(statementHasDefinition(statement));
@@ -2066,7 +2067,7 @@ void TestCppParser::test_overloaded_declaration_definition_merge()
 
     mParser->addIncludePath(tmp.path());
     mParser->addProjectFile(main);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     PStatementList namespaces = mParser->findNamespace("N");
     QVERIFY(namespaces && namespaces->count() == 1);
     auto nameSpace = std::dynamic_pointer_cast<NamespaceStatement>(namespaces->first());
@@ -2139,7 +2140,7 @@ void TestCppParser::test_local_declarations_in_disjoint_blocks_remain_distinct()
         buffer = QStringList{"void f() {", "  { int value; }", "  { int value; }", "}"};
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "main.cpp", "");
+    parseFileBlockingForTest(mParser, "main.cpp", "");
     PStatement function = mParser->findStatement("f");
     QVERIFY(function);
     QList<PStatement> variables;
@@ -2163,7 +2164,7 @@ void TestCppParser::test_namespace_index_inline_filter_and_invalidation()
                              "namespace std { inline namespace __cxx11 { int inlineValue; } }"};
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "main.cpp", "");
+    parseFileBlockingForTest(mParser, "main.cpp", "");
     QCOMPARE(mParser->findNamespace("std")->count(), 1);
     QCOMPARE(mParser->findNamespace("std", true)->count(), 1);
     QVERIFY(mParser->findStatement("std::inlineValue"));
@@ -2182,7 +2183,7 @@ void TestCppParser::test_namespace_index_does_not_promote_inline_descendants()
                              "namespace outer::regular { int reopened; }"};
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "main.cpp", "");
+    parseFileBlockingForTest(mParser, "main.cpp", "");
     QCOMPARE(mParser->findNamespace("outer")->count(), 1);
     QCOMPARE(mParser->findNamespace("outer", true)->count(), 1);
     QCOMPARE(mParser->findNamespace("outer::regular")->count(), 1);
@@ -2205,7 +2206,7 @@ void TestCppParser::test_reopened_namespaces_share_unique_entity()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     PStatement a = mParser->findStatement("A");
     PStatement b = mParser->findStatement("A::B");
@@ -2243,8 +2244,8 @@ void TestCppParser::test_namespace_occurrence_invalidation_across_roots()
             return false;
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "a.cpp", "");
-    CppParser::parseFileBlocking(mParser, "b.cpp", "");
+    parseFileBlockingForTest(mParser, "a.cpp", "");
+    parseFileBlockingForTest(mParser, "b.cpp", "");
 
     PStatement n = mParser->findStatement("N");
     PStatement deep = mParser->findStatement("N::Deep");
@@ -2282,7 +2283,7 @@ void TestCppParser::test_anonymous_namespaces_remain_distinct()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     const auto anonymous = mParser->statementList().childrenStatements().values("");
     QCOMPARE(anonymous.count(), 2);
@@ -2305,8 +2306,8 @@ void TestCppParser::test_inline_namespace_occurrence_invalidation()
             return false;
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "plain.cpp", "");
-    CppParser::parseFileBlocking(mParser, "inline.cpp", "");
+    parseFileBlockingForTest(mParser, "plain.cpp", "");
+    parseFileBlockingForTest(mParser, "inline.cpp", "");
 
     PStatement v = mParser->findStatement("N::V");
     QVERIFY(v);
@@ -2324,7 +2325,7 @@ void TestCppParser::test_inline_namespace_occurrence_invalidation()
     QVERIFY(!namespaceV->declSpecifierProperties.testFlag(DeclSpecifierProperty::Inline));
     QCOMPARE(mParser->findNamespace("N", true)->count(), 1);
 
-    CppParser::parseFileBlocking(mParser, "inline.cpp", "");
+    parseFileBlockingForTest(mParser, "inline.cpp", "");
     QCOMPARE(mParser->findStatement("N::V"), v);
     QCOMPARE(namespaceV->declarations.count(), 2);
     QVERIFY(namespaceV->declSpecifierProperties.testFlag(DeclSpecifierProperty::Inline));
@@ -2342,7 +2343,7 @@ void TestCppParser::test_inline_namespace_overloads()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
 
     PStatement n = mParser->findStatement("N");
     QVERIFY(n);
@@ -2364,7 +2365,7 @@ void TestCppParser::test_inline_namespace_overloads()
     }
     QCOMPARE(visibleOverloads, 2);
 
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
     n = mParser->findStatement("N");
     QVERIFY(n);
     QCOMPARE(mParser->statementList().childrenStatements(n).values("f").count(), 2);
@@ -2453,7 +2454,7 @@ void TestCppParser::test_normal_destructor_releases_resources()
         buffer = QStringList{"int value;"};
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
     std::weak_ptr<AbstractStatement> statement = mParser->findStatement("value");
     std::weak_ptr<ParsedFileInfo> fileInfo = mParser->findFileInfo("text.cpp");
     QVERIFY(!statement.expired());
@@ -2471,7 +2472,7 @@ void TestCppParser::test_application_exit_destructor_abandons_resources()
         buffer = QStringList{"int value;"};
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
     std::weak_ptr<AbstractStatement> statement = mParser->findStatement("value");
     std::weak_ptr<ParsedFileInfo> fileInfo = mParser->findFileInfo("text.cpp");
 
@@ -2494,17 +2495,17 @@ void TestCppParser::test_parse_checks_root_and_changes()
     QVERIFY(tmp.isValid());
     QString main = tmp.filePath("main.cpp");
     QVERIFY(writeLines(main, {"int first;"}));
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     PStatement first = mParser->findStatement("first");
     QVERIFY(first);
     QCOMPARE(mParser->preprocessorEventCountsForTest(main).scan, 1);
 
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     QCOMPARE(mParser->findStatement("first"), first);
     QCOMPARE(mParser->preprocessorEventCountsForTest(main).scan, 1);
 
     QVERIFY(writeLines(main, {"int second;"}));
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     QVERIFY(mParser->findStatement("second"));
     QVERIFY(!mParser->findStatement("first"));
     QCOMPARE(mParser->preprocessorEventCountsForTest(main).scan, 2);
@@ -2520,11 +2521,11 @@ void TestCppParser::test_context_file_info_controls_header_coverage()
     QVERIFY(mParser->isFileParsedInContext(header, main));
 
     QVERIFY(writeLines(main, {"int context_value;"}));
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     QVERIFY(!mParser->isFileParsedInContext(header, main));
 
     QVERIFY(writeLines(main, {"#include \"header.h\"", "int context_value;"}));
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     QVERIFY(mParser->isFileParsedInContext(header, main));
 }
 
@@ -2566,17 +2567,17 @@ void TestCppParser::test_project_parse_checks_all_files()
     QVERIFY(writeLines(header, {"int before;"}));
     mParser->addIncludePath(tmp.path());
     mParser->addProjectFile(main);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     PStatement before = mParser->findStatement("before");
     QVERIFY(before);
     QCOMPARE(mParser->preprocessorEventCountsForTest(main).scan, 1);
 
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     QCOMPARE(mParser->findStatement("before"), before);
     QCOMPARE(mParser->preprocessorEventCountsForTest(main).scan, 1);
 
     QVERIFY(writeLines(header, {"int after;"}));
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     QVERIFY(mParser->findStatement("after"));
     QVERIFY(!mParser->findStatement("before"));
     QCOMPARE(mParser->preprocessorEventCountsForTest(main).scan, 2);
@@ -2595,18 +2596,18 @@ void TestCppParser::test_parse_uses_content_versions()
     }, [version](const QString &) {
         return *version;
     });
-    CppParser::parseFileBlocking(mParser, "editor.cpp", "");
+    parseFileBlockingForTest(mParser, "editor.cpp", "");
     PStatement first = mParser->findStatement("first");
     QVERIFY(first);
     QCOMPARE(mParser->preprocessorEventCountsForTest("editor.cpp").scan, 1);
 
-    CppParser::parseFileBlocking(mParser, "editor.cpp", "");
+    parseFileBlockingForTest(mParser, "editor.cpp", "");
     QCOMPARE(mParser->findStatement("first"), first);
     QCOMPARE(mParser->preprocessorEventCountsForTest("editor.cpp").scan, 1);
 
     *content = QStringList{"int second;"};
     ++*version;
-    CppParser::parseFileBlocking(mParser, "editor.cpp", "");
+    parseFileBlockingForTest(mParser, "editor.cpp", "");
     QVERIFY(mParser->findStatement("second"));
     QVERIFY(!mParser->findStatement("first"));
     QCOMPARE(mParser->preprocessorEventCountsForTest("editor.cpp").scan, 2);
@@ -2631,7 +2632,7 @@ void TestCppParser::test_lambda_function_argument_scope()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "main.cpp", "");
+    parseFileBlockingForTest(mParser, "main.cpp", "");
 
     PStatement ui = mParser->findStatementOf("main.cpp", "ui", 6, 0);
     QVERIFY(ui);
@@ -2677,7 +2678,7 @@ void TestCppParser::test_nested_lambda_function_argument_scope()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "main.cpp", "");
+    parseFileBlockingForTest(mParser, "main.cpp", "");
 
     PStatement outer = mParser->findStatementOf("main.cpp", "outer", 7, 0);
     QVERIFY(outer);
@@ -2713,7 +2714,7 @@ void TestCppParser::test_lambda_evaluation_reuses_parse_statement()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "main.cpp", "");
+    parseFileBlockingForTest(mParser, "main.cpp", "");
 
     QVector<PStatement> lambdas;
     mParser->statementList().forEachStatement([&](const PStatement &statement) {
@@ -2753,7 +2754,7 @@ void TestCppParser::test_parallel_lambda_arguments()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "main.cpp", "");
+    parseFileBlockingForTest(mParser, "main.cpp", "");
 
     QVector<PStatement> lambdas;
     mParser->statementList().forEachStatement([&](const PStatement &statement) {
@@ -2783,7 +2784,7 @@ void TestCppParser::test_qualified_name_lookup_preserves_template_scope()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "main.cpp", "");
+    parseFileBlockingForTest(mParser, "main.cpp", "");
 
     QVERIFY(mParser->findStatement("N::Box"));
     PStatement specialization = mParser->findStatement("N::Box<N::Inner>");
@@ -2833,7 +2834,7 @@ void TestCppParser::test_unterminated_condition_does_not_run_past_header_boundar
         return false;
     }, [](const QString &) { return 1; });
 
-    CppParser::parseFileBlocking(mParser, "main.cpp", "");
+    parseFileBlockingForTest(mParser, "main.cpp", "");
     QVERIFY(mParser->findStatement("AfterBrokenCondition"));
     QVERIFY(mParser->findStatement("global_after_broken_condition"));
 }
@@ -2858,7 +2859,7 @@ void TestCppParser::test_function_pointer_call_display()
         return true;
     }, [](const QString &) { return 1; });
     parser->addProjectFile(fileName);
-    CppParser::parseFileBlocking(parser, fileName, "");
+    parseFileBlockingForTest(parser, fileName, "");
     PStatement scope = parser->findScopeStatement(fileName, 5, 0);
     QVERIFY(scope);
 
@@ -2916,7 +2917,7 @@ void TestCppParser::test_cpp17_switch_init_and_structured_binding_scope()
         return true;
     }, [](const QString &) { return 1; });
     parser->addProjectFile(fileName);
-    CppParser::parseFileBlocking(parser, fileName, "");
+    parseFileBlockingForTest(parser, fileName, "");
 
     auto evalAt = [&](const QString &expr, int line) {
         CppTokenizer tk;
@@ -3026,7 +3027,7 @@ void TestCppParser::test_cpp17_structured_binding_types()
         return true;
     }, [](const QString &) { return 1; });
     parser->addProjectFile(fileName);
-    CppParser::parseFileBlocking(parser, fileName, "");
+    parseFileBlockingForTest(parser, fileName, "");
 
     auto checkType = [&](int line, const QString &name, const QString &expected) {
         PStatement s = parser->findStatementOf(fileName, name, line, 8);
@@ -3123,7 +3124,7 @@ void TestCppParser::test_cpp17_ctad()
         return true;
     }, [](const QString &) { return 1; });
     parser->addProjectFile(fileName);
-    CppParser::parseFileBlocking(parser, fileName, "");
+    parseFileBlockingForTest(parser, fileName, "");
 
     auto typeOfAt = [&](const QString &name, int line, TypeInfo &out) {
         PStatement s = parser->findStatementOf(fileName, name, line, 0);
@@ -3172,7 +3173,7 @@ void TestCppParser::test_cpp17_ctad()
     // reparsing with a modified guide replaces old guide instead of duplicating
     content[8] = QStringLiteral("template<typename T> PairEx(T) -> PairEx<T, short>;");
     parser->invalidateSingleFileForTest(fileName);
-    CppParser::parseFileBlocking(parser, fileName, "");
+    parseFileBlockingForTest(parser, fileName, "");
     checkCtad(16, QStringLiteral("ex1"), QStringLiteral("PairEx"),
               QStringList({QStringLiteral("int"), QStringLiteral("short")}));
     checkCtad(17, QStringLiteral("ex2"), QStringLiteral("PairEx"),
@@ -3210,7 +3211,7 @@ void TestCppParser::test_cpp17_if_constexpr()
         return true;
     }, [](const QString &) { return 1; });
     parser->addProjectFile(fileName);
-    CppParser::parseFileBlocking(parser, fileName, "");
+    parseFileBlockingForTest(parser, fileName, "");
 
     auto evalAt = [&](const QString &expr, int line) {
         CppTokenizer tk;
@@ -3270,7 +3271,7 @@ void TestCppParser::test_find_scope_statement_cross_file_and_boundaries()
     QVERIFY(writeLines(header, headerLines));
     QVERIFY(writeLines(main, mainLines));
     mParser->addProjectFile(main);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
 
     PStatement work = mParser->findStatement(QStringLiteral("NS::Widget::work"));
     PStatement proto = mParser->findStatement(QStringLiteral("NS::Widget::proto"));

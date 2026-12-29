@@ -284,7 +284,7 @@ void TestWidgets::init()
         return true;
     }, [](const QString &) { return 1; });
     mParser->addProjectFile(mMainFile);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
 }
 
 void TestWidgets::test_code_completion_inherited_access()
@@ -379,7 +379,7 @@ void TestWidgets::test_code_completion_namespaces_respect_scope()
         return true;
     }, [](const QString &) { return 1; });
     mParser->addProjectFile(mMainFile);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     int globalLine = mMainContent.count() - 1;
 
     CodeCompletionPopup globalPopup(mColorManager.get(), nullptr);
@@ -422,7 +422,7 @@ void TestWidgets::test_code_completion_inline_namespaces()
         return true;
     }, [](const QString &) { return 1; });
     mParser->addProjectFile(mMainFile);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     PStatement namespaceStatement = mParser->findStatement("std");
     QVERIFY(namespaceStatement);
     CodeCompletionPopup popup(mColorManager.get(), nullptr);
@@ -447,7 +447,7 @@ void TestWidgets::test_code_completion_standard_library_string()
     mParser = std::make_shared<CppParser>();
     QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
     mParser->addProjectFile(main);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     CodeCompletionPopup popup(mColorManager.get(), nullptr);
     popup.setParser(mParser);
     QSet<QString> names = completionNames(popup, "std", main, CodeCompletionType::Normal,
@@ -498,7 +498,7 @@ void TestWidgets::test_code_completion_standard_library_vector_subscript()
     mParser = std::make_shared<CppParser>();
     QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
     mParser->addProjectFile(main);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
 
     CodeCompletionPopup popup(mColorManager.get(), nullptr);
     popup.setParser(mParser);
@@ -540,7 +540,7 @@ void TestWidgets::test_code_completion_standard_library_make_shared()
     mParser = std::make_shared<CppParser>();
     QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
     mParser->addProjectFile(main);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
 
     CodeCompletionPopup popup(mColorManager.get(), nullptr);
     popup.setParser(mParser);
@@ -570,7 +570,7 @@ void TestWidgets::test_code_completion_standard_library_using_namespace()
     mParser = std::make_shared<CppParser>();
     QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
     mParser->addProjectFile(main);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
 
     CodeCompletionPopup popup(mColorManager.get(), nullptr);
     popup.setParser(mParser);
@@ -596,7 +596,7 @@ void TestWidgets::test_goto_standard_library_string()
     mParser = std::make_shared<CppParser>();
     QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
     mParser->addProjectFile(main);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     PStatement stringAlias = mParser->findStatementOf(main, {"std", "::", "string"}, 1, 0);
     QVERIFY(stringAlias);
     QVERIFY(statementHasDefinition(stringAlias));
@@ -637,7 +637,7 @@ void TestWidgets::test_goto_standard_library_conditional_alias()
     QString bitsStdcpp;
     mParser = std::make_shared<CppParser>();
     QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     PStatement basicString = mParser->findStatement("std::basic_string");
     PStatement alias = mParser->findStatement("std::basic_string::_If_sv");
     QVERIFY(basicString && alias);
@@ -710,7 +710,7 @@ void TestWidgets::test_class_browser_standard_library_header_context()
     if (!QFileInfo::exists(stringFile) || !QFileInfo::exists(basicStringTcc))
         QSKIP("This test requires the libstdc++ basic_string.tcc layout");
 
-    CppParser::parseFileBlocking(mParser, basicStringTcc, stringFile);
+    parseFileBlockingForTest(mParser, basicStringTcc, stringFile);
 
     PParsedFileInfo fileInfo = mParser->findFileInfo(basicStringTcc);
     QVERIFY(fileInfo);
@@ -736,7 +736,7 @@ void TestWidgets::test_class_browser_standard_library_ostream_context()
     if (!QFileInfo::exists(ostreamTcc))
         QSKIP("This test requires the libstdc++ ostream.tcc layout");
 
-    CppParser::parseFileBlocking(mParser, ostreamTcc, bitsStdcpp);
+    parseFileBlockingForTest(mParser, ostreamTcc, bitsStdcpp);
 
     ClassBrowserModel model;
     model.setParser(mParser);
@@ -758,7 +758,7 @@ void TestWidgets::test_class_browser_refresh_profile()
     QString fileName = QFileInfo(QString::fromUtf8(__FILE__)).dir().filePath(
                 "../../libs/qsynedit/test/resources/miniaudio.h");
     QVERIFY(QFileInfo::exists(fileName));
-    CppParser::parseFileBlocking(mParser, fileName, "");
+    parseFileBlockingForTest(mParser, fileName, "");
 
     ClassBrowserModel model;
     model.setParser(mParser);
@@ -816,7 +816,7 @@ void TestWidgets::test_standard_library_template_consumers()
     mParser = std::make_shared<CppParser>();
     QVERIFY(configureStandardLibraryParser(mParser, bitsStdcpp));
     mParser->addProjectFile(main);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
 
     CodeCompletionPopup popup(mColorManager.get(), nullptr);
     popup.setParser(mParser);
@@ -1066,7 +1066,7 @@ void TestWidgets::test_class_browser_reopened_namespace_single_node()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "classbrowser.cpp", "");
+    parseFileBlockingForTest(mParser, "classbrowser.cpp", "");
 
     ClassBrowserModel model;
     model.setParser(mParser);
@@ -1090,7 +1090,7 @@ void TestWidgets::test_class_browser_current_file_limits_reopened_namespace()
             buffer = QStringList{"namespace N { int current; }"};
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, currentFile, contextFile);
+    parseFileBlockingForTest(mParser, currentFile, contextFile);
 
     ClassBrowserModel model;
     model.setParser(mParser);
@@ -1119,7 +1119,7 @@ void TestWidgets::test_class_browser_current_file_out_of_line_member()
         }
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, currentFile, contextFile);
+    parseFileBlockingForTest(mParser, currentFile, contextFile);
 
     ClassBrowserModel model;
     model.setParser(mParser);
@@ -1141,7 +1141,7 @@ void TestWidgets::test_class_browser_inline_namespace_aliases()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "classbrowser.cpp", "");
+    parseFileBlockingForTest(mParser, "classbrowser.cpp", "");
 
     ClassBrowserModel model;
     model.setParser(mParser);
@@ -1195,7 +1195,7 @@ void TestWidgets::test_class_browser_model_index_for_current_file_statement()
     mParser = std::make_shared<CppParser>();
     mParser->addIncludePath(tmp.path());
     mParser->addProjectFile(sourceFile);
-    CppParser::parseFileBlocking(mParser, sourceFile, "");
+    parseFileBlockingForTest(mParser, sourceFile, "");
     ClassBrowserModel model;
     model.setParser(mParser);
     model.setCurrentFile(sourceFile);
@@ -1255,7 +1255,7 @@ void TestWidgets::test_class_browser_incremental_refresh_preserves_view_state()
     }, [contentVersion](const QString &) {
         return *contentVersion;
     });
-    CppParser::parseFileBlocking(mParser, fileName, "");
+    parseFileBlockingForTest(mParser, fileName, "");
 
     ClassBrowserModel model;
     model.setParser(mParser);
@@ -1292,7 +1292,7 @@ void TestWidgets::test_class_browser_incremental_refresh_preserves_view_state()
         view.setEnabled(true);
     });
 
-    CppParser::parseFileBlocking(mParser, fileName, "");
+    parseFileBlockingForTest(mParser, fileName, "");
     QCOMPARE(resetSpy.count(), 0);
     QModelIndex unchangedN = findNode(model, {}, "N");
     QModelIndex unchangedA = findNode(model, unchangedN, "A");
@@ -1312,7 +1312,7 @@ void TestWidgets::test_class_browser_incremental_refresh_preserves_view_state()
         "}"
     };
     ++*contentVersion;
-    CppParser::parseFileBlocking(mParser, fileName, "");
+    parseFileBlockingForTest(mParser, fileName, "");
 
     QVERIFY(disabledDuringRefresh);
     QVERIFY(view.isEnabled());
@@ -1467,7 +1467,7 @@ void TestWidgets::test_goto_statement_definitions()
         return true;
     }, [](const QString &) { return 1; });
     mParser->addProjectFile(mMainFile);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
 
     PStatement deleted = mParser->findStatement("deleted");
     QVERIFY(deleted);
@@ -1585,7 +1585,7 @@ void TestWidgets::test_goto_definition_prefers_current_file()
         mParser = std::make_shared<CppParser>();
         mParser->addIncludePath(tmp.path());
         mParser->addProjectFile(mMainFile);
-        CppParser::parseFileBlocking(mParser, mMainFile, "");
+        parseFileBlockingForTest(mParser, mMainFile, "");
 
         PStatement value = mParser->findStatementOf(mMainFile, "value", 2, 0);
         QVERIFY(value);
@@ -1693,7 +1693,7 @@ void TestWidgets::test_function_tip_filters_and_ranks_overloads()
         return true;
     }, [](const QString &) { return 1; });
     parser->addProjectFile(fileName);
-    CppParser::parseFileBlocking(parser, fileName, "");
+    parseFileBlockingForTest(parser, fileName, "");
 
     PStatement scope = parser->findScopeStatement(fileName, 12, 0);
     QVector<TypeInfo> evaluatedArguments;
@@ -1881,7 +1881,7 @@ void TestWidgets::test_function_tip_function_pointer_and_typedef()
         return true;
     }, [](const QString &) { return 1; });
     parser->addProjectFile(fileName);
-    CppParser::parseFileBlocking(parser, fileName, "");
+    parseFileBlockingForTest(parser, fileName, "");
 
     Editor editor;
     editor.setEditorSettings(&pSettings->editor());
@@ -2059,13 +2059,13 @@ void TestWidgets::test_editor_color_scheme_demo_parser_is_self_contained()
 
     // addIncludePath is configuration-only and must run after resetForReuse, never on a
     // cached active parser. Seed a completed no-path parse to cover the race explicitly.
-    CppParser::parseFileBlocking(parser, demo->filename(), "");
+    parseFileBlockingForTest(parser, demo->filename(), "");
     QVERIFY(parser->includePaths().isEmpty());
 
     parser->resetForReuse();
     QVERIFY(parser->includePaths().isEmpty());
     parser->addIncludePath(tmp.path());
-    CppParser::parseFileBlocking(parser, demo->filename(), "");
+    parseFileBlockingForTest(parser, demo->filename(), "");
     QVERIFY(parser->findStatement("iostream_value"));
     QVERIFY(parser->findStatement("conio_value"));
 }
@@ -2076,7 +2076,7 @@ void TestWidgets::test_class_browser_current_file_change_clears_immediately()
         buffer = QStringList{"struct A { int member; };"};
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "first.cpp", "");
+    parseFileBlockingForTest(mParser, "first.cpp", "");
     ClassBrowserModel model;
     model.setParser(mParser);
     model.setCurrentFile("first.cpp");
@@ -2111,7 +2111,7 @@ void TestWidgets::test_class_browser_anonymous_typedef_type()
         buffer = QStringList{"typedef struct { int xxx; } Test;"};
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, fileName, "");
+    parseFileBlockingForTest(mParser, fileName, "");
 
     ClassBrowserModel model;
     model.setParser(mParser);
@@ -2151,7 +2151,7 @@ void TestWidgets::test_class_browser_anonymous_type_sorting()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, fileName, "");
+    parseFileBlockingForTest(mParser, fileName, "");
 
     ClassBrowserModel model;
     model.setParser(mParser);
@@ -2255,7 +2255,7 @@ void TestWidgets::test_class_browser_sort_key_priority()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, fileName, "");
+    parseFileBlockingForTest(mParser, fileName, "");
 
     bool oldSortAlpha = pSettings->ui().classBrowserSortAlpha();
     bool oldSortType = pSettings->ui().classBrowserSortType();
@@ -2344,7 +2344,7 @@ void TestWidgets::test_class_browser_sort_uses_current_file_positions()
         }
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, currentFile, contextFile);
+    parseFileBlockingForTest(mParser, currentFile, contextFile);
 
     bool oldSortAlpha = pSettings->ui().classBrowserSortAlpha();
     bool oldSortType = pSettings->ui().classBrowserSortType();
@@ -2375,7 +2375,7 @@ void TestWidgets::test_class_browser_macros_sort_first()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, fileName, "");
+    parseFileBlockingForTest(mParser, fileName, "");
 
     bool oldSortAlpha = pSettings->ui().classBrowserSortAlpha();
     bool oldSortType = pSettings->ui().classBrowserSortType();
@@ -2409,7 +2409,7 @@ void TestWidgets::test_anonymous_type_lookup_completion_and_eval()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, fileName, "");
+    parseFileBlockingForTest(mParser, fileName, "");
 
     PStatement alias = mParser->findStatement("Test");
     PStatement variable = mParser->findStatement("value");
@@ -2444,7 +2444,7 @@ void TestWidgets::test_anonymous_type_lookup_completion_and_eval()
     QCOMPARE(mParser->evalExpression(fileName, colorExpression, scope).type.declaration.lock(),
              enumType);
 
-    CppParser::parseFileBlocking(mParser, fileName, "");
+    parseFileBlockingForTest(mParser, fileName, "");
     PStatement reparsedAlias = mParser->findStatement("Test");
     QVERIFY(reparsedAlias);
     QCOMPARE(std::dynamic_pointer_cast<Statement>(reparsedAlias)->typeInfo.qualifiedName,
@@ -2467,7 +2467,7 @@ void TestWidgets::test_elaborated_struct_member_completion()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, fileName, "");
+    parseFileBlockingForTest(mParser, fileName, "");
 
     PStatement node = mParser->findStatement("Node");
     QVERIFY(node && node->kind == StatementKind::Class);
@@ -2515,7 +2515,7 @@ void TestWidgets::test_named_struct_typedef_lookup_completion_and_class_browser(
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, fileName, "");
+    parseFileBlockingForTest(mParser, fileName, "");
 
     PStatement node = mParser->findStatement("Node");
     QVERIFY(node && node->kind == StatementKind::Class);
@@ -2554,7 +2554,7 @@ void TestWidgets::test_unscoped_enum_completion_and_class_browser()
         };
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, fileName, "");
+    parseFileBlockingForTest(mParser, fileName, "");
 
     CodeCompletionPopup popup(mColorManager.get(), nullptr);
     popup.setParser(mParser);

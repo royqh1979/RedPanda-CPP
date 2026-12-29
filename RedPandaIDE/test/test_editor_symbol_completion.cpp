@@ -1,4 +1,5 @@
 #include <QTest>
+#include "test_parser_utils.h"
 #include "src/settings/codecompletionsettings.h"
 #include "src/settings/dirsettings.h"
 #include "src/settings/editorsettings.h"
@@ -2301,7 +2302,7 @@ void TestEditorSymbolCompletion::test_unknown_receiver_hides_existing_completion
         buffer = lines;
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(parser, "main.cpp", "");
+    parseFileBlockingForTest(parser, "main.cpp", "");
 
     CodeCompletionSettings completionSettings(mSettingsPersistor.get());
     completionSettings.setEnabled(true);
@@ -2776,7 +2777,7 @@ void TestEditorSymbolCompletion::test_doxygen_header_editing_areas()
         buffer = initial;
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(parser, "text.cpp", "");
+    parseFileBlockingForTest(parser, "text.cpp", "");
     QVERIFY(parser->findFunctionAt("text.cpp", 2));
     mEditor->setFilename("text.cpp");
     mEditor->setCppParser(parser);

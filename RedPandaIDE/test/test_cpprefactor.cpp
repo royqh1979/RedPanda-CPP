@@ -1,4 +1,5 @@
 #include <QTest>
+#include "test_parser_utils.h"
 #include <QFileSystemWatcher>
 #include <QDir>
 #include <QFile>
@@ -108,7 +109,7 @@ void TestCppRefactor::test_find_occurrences_current_file()
         "value=other;",
     };
     mParser->addProjectFile(mMainFile);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor;
     SymbolReferenceResults results;
@@ -132,7 +133,7 @@ void TestCppRefactor::test_find_occurrences_excludes_inactive_preprocessor_lines
         "int read(){return value;}",
     };
     mParser->addProjectFile(mMainFile);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor;
     SymbolReferenceResults results;
@@ -150,7 +151,7 @@ void TestCppRefactor::test_find_occurrences_same_line_distinct_declarations()
         "int use(){return first+second;}",
     };
     mParser->addProjectFile(mMainFile);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor;
     SymbolReferenceResults firstResults;
@@ -169,7 +170,7 @@ void TestCppRefactor::test_find_occurrences_project_unsaved_content()
     mFiles[header] = QStringList{"int value;"};
     mFiles[mMainFile] = QStringList{"#include \"refactor.h\"", "int use(){return value;}"};
     setProjectFiles({mMainFile, header});
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     editor->loadContent(QStringList{"#include \"refactor.h\"", "int use(){return value+1;}"});
     CppRefactor refactor(mProject, [this](const QString &fileName, QStringList &buffer) {
@@ -216,7 +217,7 @@ void TestCppRefactor::test_find_occurrences_project_shared_occurrences()
     };
     mMainFile = a;
     setProjectFiles({header, a, b});
-    CppParser::parseFileBlocking(mParser, a, "");
+    parseFileBlockingForTest(mParser, a, "");
     auto editor = makeEditor(a);
     CppRefactor refactor(mProject, [this](const QString &fileName, QStringList &buffer) {
         if (!mFiles.contains(fileName))
@@ -260,7 +261,7 @@ void TestCppRefactor::test_find_occurrences_project_repeated_external_declaratio
     mFiles[definition] = QStringList{"void f() {}"};
     mMainFile = a;
     setProjectFiles({a, b, definition});
-    CppParser::parseFileBlocking(mParser, a, "");
+    parseFileBlockingForTest(mParser, a, "");
     auto editor = makeEditor(a);
     CppRefactor refactor(mProject, [this](const QString &fileName, QStringList &buffer) {
         if (!mFiles.contains(fileName))
@@ -296,7 +297,7 @@ void TestCppRefactor::test_find_occurrences_project_overloads_and_scopes()
     };
     mMainFile = a;
     setProjectFiles({header, a, b});
-    CppParser::parseFileBlocking(mParser, a, "");
+    parseFileBlockingForTest(mParser, a, "");
     auto editor = makeEditor(a);
     CppRefactor refactor(mProject, [this](const QString &fileName, QStringList &buffer) {
         if (!mFiles.contains(fileName))
@@ -321,7 +322,7 @@ void TestCppRefactor::test_find_occurrences_project_kind_and_linkage()
     mFiles[b] = mFiles[a];
     mMainFile = a;
     setProjectFiles({a, b});
-    CppParser::parseFileBlocking(mParser, a, "");
+    parseFileBlockingForTest(mParser, a, "");
     auto editor = makeEditor(a);
     CppRefactor refactor(mProject, [this](const QString &fileName, QStringList &buffer) {
         if (!mFiles.contains(fileName))
@@ -346,7 +347,7 @@ void TestCppRefactor::test_find_occurrences_project_kind_and_linkage()
     mFiles[b] = QStringList{"class item {};"};
     mMainFile = a;
     setProjectFiles({a, b});
-    CppParser::parseFileBlocking(mParser, a, "");
+    parseFileBlockingForTest(mParser, a, "");
     editor = makeEditor(a);
     CppRefactor kindRefactor(mProject, [this](const QString &fileName, QStringList &buffer) {
         if (!mFiles.contains(fileName))
@@ -378,7 +379,7 @@ void TestCppRefactor::test_find_occurrences_project_local_extern_and_const()
     };
     mMainFile = a;
     setProjectFiles({a, b});
-    CppParser::parseFileBlocking(mParser, a, "");
+    parseFileBlockingForTest(mParser, a, "");
     auto editor = makeEditor(a);
     CppRefactor refactor(mProject, [this](const QString &fileName, QStringList &buffer) {
         if (!mFiles.contains(fileName))
@@ -420,7 +421,7 @@ void TestCppRefactor::test_same_name_isolation_across_scopes()
         "void g(){int value; value=2;}",
     };
     mParser->addProjectFile(mMainFile);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor;
 
@@ -463,7 +464,7 @@ void TestCppRefactor::test_rename_rejects_project_external_declaration()
     QVERIFY(output.open(QIODevice::WriteOnly | QIODevice::Truncate));
     output.write("extern int value;\n");
     output.close();
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor(mProject, [this](const QString &fileName, QStringList &buffer) {
         if (!mFiles.contains(fileName))
@@ -489,7 +490,7 @@ void TestCppRefactor::test_rename_rejects_project_external_reference()
     QVERIFY(output.open(QIODevice::WriteOnly | QIODevice::Truncate));
     output.write("inline void use(){f();}\n");
     output.close();
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor(mProject, [this](const QString &fileName, QStringList &buffer) {
         if (!mFiles.contains(fileName))
@@ -511,7 +512,7 @@ void TestCppRefactor::test_rename_same_class_defined_in_multiple_tus()
     mFiles[mMainFile] = QStringList{"class Foo {};", "Foo value;"};
     mFiles[other] = QStringList{"class Foo {};", "Foo other;"};
     setProjectFiles({mMainFile, other});
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor(mProject, [this](const QString &fileName, QStringList &buffer) {
         if (!mFiles.contains(fileName))
@@ -537,7 +538,7 @@ void TestCppRefactor::test_rename_project_open_editor_undo_and_stale()
         "#include \"open_rename.h\"", "void f() {}", "void a(){f();}"};
     mFiles[other] = QStringList{"#include \"open_rename.h\"", "void b(){f();}"};
     setProjectFiles({header, mMainFile, other});
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     auto otherEditor = makeEditor(other);
     otherEditor->loadContent(QStringList{
@@ -579,7 +580,7 @@ void TestCppRefactor::test_rename_project_open_editor_undo_and_stale()
 
     mFiles[mMainFile] = editor->content();
     mFiles[header] = QStringList{"void renamed();"};
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     QCOMPARE(refactor.prepareRename(editor.get(), {5, 1}, "final", std::nullopt, results),
              RenameResult::Success);
     otherEditor->loadContent(QStringList{"// changed"});
@@ -619,7 +620,7 @@ void TestCppRefactor::test_rename_project_after_tu_macro_replay_mismatch()
     configOutput.write(mFiles.value(config).join('\n').toUtf8());
     configOutput.close();
     mParser->addIncludePath(QDir::current().absoluteFilePath("tmp"));
-    CppParser::parseFileBlocking(mParser, a, "");
+    parseFileBlockingForTest(mParser, a, "");
 
     auto editor = makeEditor(a);
     auto otherEditor = makeEditor(b);
@@ -689,7 +690,7 @@ void TestCppRefactor::test_rename_project_after_partial_occurrence_replay()
     repeatedOutput.write(mFiles.value(repeated).join('\n').toUtf8());
     repeatedOutput.close();
     mParser->addIncludePath(QDir::current().absoluteFilePath("tmp"));
-    CppParser::parseFileBlocking(mParser, a, "");
+    parseFileBlockingForTest(mParser, a, "");
 
     mFiles[a] = QStringList{
         "#include <repeat_project.h>", "extern int value;", "void a(){value=1;}"};
@@ -771,7 +772,7 @@ void TestCppRefactor::test_rename_project_after_include_order_replay_mismatch()
         output.close();
     }
     mParser->addIncludePath(QDir::current().absoluteFilePath("tmp"));
-    CppParser::parseFileBlocking(mParser, a, "");
+    parseFileBlockingForTest(mParser, a, "");
 
     auto editor = makeEditor(a);
     auto otherEditor = makeEditor(b);
@@ -831,7 +832,7 @@ void TestCppRefactor::test_rename_class_constructor_destructor()
         "Foo value;",
     };
     mParser->addProjectFile(mMainFile);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor;
     QCOMPARE(refactor.renameSymbol(editor.get(), {6, 0}, "Bar"), RenameResult::Success);
@@ -855,7 +856,7 @@ void TestCppRefactor::test_rename_elaborated_struct_type()
         "}",
     };
     mParser->addProjectFile(mMainFile);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor;
 
@@ -894,7 +895,7 @@ void TestCppRefactor::test_rename_cpp_named_struct_typedef_project()
         "void b(){Node yyy; struct Node zzz; PNode p=&yyy; Other other; Alias alias;}",
     };
     setProjectFiles({header, a, b});
-    CppParser::parseFileBlocking(mParser, header, "");
+    parseFileBlockingForTest(mParser, header, "");
     auto editor = makeEditor(header);
     CppRefactor refactor(mProject, [this](const QString &fileName, QStringList &buffer) {
         if (!mFiles.contains(fileName))
@@ -939,7 +940,7 @@ void TestCppRefactor::test_rename_c_struct_tag_preserves_typedef()
     };
     mParser->setLanguage(ParserLanguage::C);
     mParser->addProjectFile(mMainFile);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor;
     int tagPos = mFiles[mMainFile][0].indexOf("Node");
@@ -963,7 +964,7 @@ void TestCppRefactor::test_rename_c_typedef_preserves_struct_tag()
     };
     mParser->setLanguage(ParserLanguage::C);
     mParser->addProjectFile(mMainFile);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor;
     int aliasPos = mFiles[mMainFile][0].indexOf("} Node") + 2;
@@ -983,7 +984,7 @@ void TestCppRefactor::test_rename_anonymous_typedef_pointer_alias()
         "node pointer;",
     };
     mParser->addProjectFile(mMainFile);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor;
     int aliasPos = mFiles[mMainFile][0].lastIndexOf("node");
@@ -1002,7 +1003,7 @@ void TestCppRefactor::test_rename_overload_subset()
         "void call(){f(1);f(1.0);}",
     };
     mParser->addProjectFile(mMainFile);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor;
     QVector<PStatement> overloads = refactor.overloadsOf(editor.get(), {5, 0});
@@ -1035,7 +1036,7 @@ void TestCppRefactor::test_rename_overload_name_conflict_uses_signature()
         "void call(){f(1);g(1.0);}",
     };
     mParser->addProjectFile(mMainFile);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor;
     QCOMPARE(refactor.renameSymbol(editor.get(), {5, 0}, "g"), RenameResult::Success);
@@ -1046,7 +1047,7 @@ void TestCppRefactor::test_rename_overload_name_conflict_uses_signature()
 
     mFiles[mMainFile] = QStringList{"void f(int) {}", "void g(int) {}"};
     editor->loadContent(mFiles.value(mMainFile));
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     QCOMPARE(refactor.renameSymbol(editor.get(), {5, 0}, "g"),
              RenameResult::NameConflict);
     QCOMPARE(editor->content(), mFiles.value(mMainFile));
@@ -1059,7 +1060,7 @@ void TestCppRefactor::test_rename_name_conflict_checks_all_targets()
         "struct Derived:Base {void f(int) override {} void g(int) {}};",
     };
     mParser->addProjectFile(mMainFile);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor;
     QCOMPARE(refactor.renameSymbol(editor.get(), {26, 0}, "g"),
@@ -1068,21 +1069,21 @@ void TestCppRefactor::test_rename_name_conflict_checks_all_targets()
 
     mFiles[mMainFile] = QStringList{"class Foo {};", "class Bar {};"};
     editor->loadContent(mFiles.value(mMainFile));
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     QCOMPARE(refactor.renameSymbol(editor.get(), {6, 0}, "Bar"),
              RenameResult::NameConflict);
     QCOMPARE(editor->content(), mFiles.value(mMainFile));
 
     mFiles[mMainFile] = QStringList{"class Foo {public: void Bar();};"};
     editor->loadContent(mFiles.value(mMainFile));
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     QCOMPARE(refactor.renameSymbol(editor.get(), {6, 0}, "Bar"),
              RenameResult::NameConflict);
     QCOMPARE(editor->content(), mFiles.value(mMainFile));
 
     mFiles[mMainFile] = QStringList{"void f(){int value; int other; value=other;}"};
     editor->loadContent(mFiles.value(mMainFile));
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     QCOMPARE(refactor.renameSymbol(editor.get(), {13, 0}, "other"),
              RenameResult::NameConflict);
     QCOMPARE(editor->content(), mFiles.value(mMainFile));
@@ -1095,7 +1096,7 @@ void TestCppRefactor::test_rename_overrides_both_directions()
         "struct Derived:Base {void f(int) override {} void f(double) override {}};",
     };
     mParser->addProjectFile(mMainFile);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor;
     QVector<PStatement> selected;
@@ -1118,7 +1119,7 @@ void TestCppRefactor::test_rename_overrides_both_directions()
         "struct Derived:Base {void f(int) override {} void f(double) override {}};",
     };
     mParser->addProjectFile(mMainFile);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     editor = makeEditor(mMainFile);
     selected.clear();
     for (const PStatement &overload : refactor.overloadsOf(editor.get(), {26, 1})) {
@@ -1146,7 +1147,7 @@ void TestCppRefactor::test_rename_template_specializations()
         "Foo<int>::~Foo() {}",
     };
     mParser->addProjectFile(mMainFile);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor;
     QCOMPARE(refactor.renameSymbol(editor.get(), {25, 0}, "Bar"), RenameResult::Success);
@@ -1166,7 +1167,7 @@ void TestCppRefactor::test_rename_partial_template_specialization()
         "template<class T> class Foo<T*> {};",
     };
     mParser->addProjectFile(mMainFile);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor;
     QCOMPARE(refactor.renameSymbol(editor.get(), {25, 0}, "Bar"),
@@ -1183,7 +1184,7 @@ void TestCppRefactor::test_rename_visibility_and_using_declaration()
         "struct Derived:Base {using Base::f;};",
     };
     mParser->addProjectFile(mMainFile);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor;
     QCOMPARE(refactor.renameSymbol(editor.get(), {26, 0}, "g"), RenameResult::Success);
@@ -1201,7 +1202,7 @@ void TestCppRefactor::test_rename_namespace_alias_and_enum()
         "E value=E::A;",
     };
     mParser->addProjectFile(mMainFile);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor;
     QCOMPARE(refactor.renameSymbol(editor.get(), {10, 0}, "O"), RenameResult::Success);
@@ -1224,7 +1225,7 @@ void TestCppRefactor::test_rename_type_alias_preserves_target()
     mFiles[a] = QStringList{"#include \"rename_type_alias.h\"", "void a(){Alias value; value.append();}"};
     mFiles[b] = QStringList{"#include \"rename_type_alias.h\"", "void b(){Alias value; value.append();}"};
     setProjectFiles({header, a, b});
-    CppParser::parseFileBlocking(mParser, header, "");
+    parseFileBlockingForTest(mParser, header, "");
     auto editor = makeEditor(header);
     CppRefactor refactor(mProject, [this](const QString &fileName, QStringList &buffer) {
         if (!mFiles.contains(fileName))
@@ -1261,7 +1262,7 @@ void TestCppRefactor::test_rename_member_through_alias_preserves_alias()
     mFiles[a] = QStringList{"#include \"rename_member_alias.h\"", "void a(){Alias value; value.append();}"};
     mFiles[b] = QStringList{"#include \"rename_member_alias.h\"", "void b(){Alias value; value.append();}"};
     setProjectFiles({header, a, b});
-    CppParser::parseFileBlocking(mParser, a, "");
+    parseFileBlockingForTest(mParser, a, "");
     auto editor = makeEditor(a);
     CppRefactor refactor(mProject, [this](const QString &fileName, QStringList &buffer) {
         if (!mFiles.contains(fileName))
@@ -1307,7 +1308,7 @@ void TestCppRefactor::test_rename_local_lambda_and_structured_binding()
         "void f(){auto [x,y]=pair; int value=1; auto l=[&value]{return value+x;};}",
     };
     mParser->addProjectFile(mMainFile);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor;
     QCOMPARE(refactor.renameSymbol(editor.get(), {34, 3}, "local"), RenameResult::Success);
@@ -1320,7 +1321,7 @@ void TestCppRefactor::test_rename_undefined_local_conflict_and_scope()
 {
     mFiles[mMainFile] = QStringList{"void f(){int existing; foo=existing;}"};
     mParser->addProjectFile(mMainFile);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor;
     QCOMPARE(refactor.renameUndefinedLocalVariable(editor.get(), {23, 0}, "existing"),
@@ -1343,9 +1344,9 @@ void TestCppRefactor::test_rename_invalid_and_cross_file()
     output.write("class Bar {};\n");
     output.close();
     mParser->addProjectFile(header);
-    CppParser::parseFileBlocking(mParser, header, "");
+    parseFileBlockingForTest(mParser, header, "");
     mParser->addProjectFile(mMainFile);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor;
     QCOMPARE(refactor.renameSymbol(nullptr, {0, 0}, "Other"), RenameResult::InvalidInput);
@@ -1360,7 +1361,7 @@ void TestCppRefactor::test_rename_prepare_apply_and_stale_content()
 {
     mFiles[mMainFile] = QStringList{"int value;", "int use(){return value;}"};
     mParser->addProjectFile(mMainFile);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor;
     SymbolReferenceResults results;
@@ -1385,7 +1386,7 @@ void TestCppRefactor::test_rename_dollar_and_unicode_identifier()
     const QString oldName = "$" + QString::fromUcs4(U"\U00010400") + "value";
     mFiles[mMainFile] = QStringList{"int " + oldName + ";", "int use(){return " + oldName + ";}"};
     mParser->addProjectFile(mMainFile);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor;
     const QString newName = "$" + QString::fromUcs4(U"\U00010401") + "新值";
@@ -1398,7 +1399,7 @@ void TestCppRefactor::test_rename_undo_redo()
 {
     mFiles[mMainFile] = QStringList{"int value;", "int use(){return value;}"};
     mParser->addProjectFile(mMainFile);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor;
     QCOMPARE(refactor.renameSymbol(editor.get(), {4, 0}, "other"), RenameResult::Success);
@@ -1422,7 +1423,7 @@ void TestCppRefactor::test_find_occurrences_comments_strings_and_adjacent_tokens
         "void use() { target = target2; /* target */ target++; }", // 7
     };
     mParser->addProjectFile(mMainFile);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor;
     SymbolReferenceResults results;
@@ -1470,7 +1471,7 @@ void TestCppRefactor::test_find_occurrences_project_macro_branch_and_shared_head
     };
     mMainFile = a;
     setProjectFiles({header, a, b});
-    CppParser::parseFileBlocking(mParser, a, "");
+    parseFileBlockingForTest(mParser, a, "");
     auto editor = makeEditor(a);
     CppRefactor refactor(mProject, [this](const QString &fileName, QStringList &buffer) {
         if (!mFiles.contains(fileName))
@@ -1544,7 +1545,7 @@ void TestCppRefactor::test_find_occurrences_project_dense_references_dedup_order
     };
     mMainFile = a;
     setProjectFiles({header, a, b});
-    CppParser::parseFileBlocking(mParser, a, "");
+    parseFileBlockingForTest(mParser, a, "");
     auto editor = makeEditor(a);
     CppRefactor refactor(mProject, [this](const QString &fileName, QStringList &buffer) {
         if (!mFiles.contains(fileName))
@@ -1617,7 +1618,7 @@ void TestCppRefactor::test_find_occurrences_project_disk_without_provider()
         out.write(mFiles.value(fileName).join("\r\n").toUtf8());
         out.close();
     }
-    CppParser::parseFileBlocking(mParser, a, "");
+    parseFileBlockingForTest(mParser, a, "");
     auto editor = makeEditor(a);
     editor->loadContent(mFiles.value(a));
 
@@ -1700,7 +1701,7 @@ void TestCppRefactor::test_rename_unopened_files_preserves_encoding_and_newlines
     writeBytes(u16File, u16Bom + u16Enc.encodeUnchecked(mFiles[u16File].join("\r\n")));
     writeBytes(provFile, (mFiles[provFile].join("\n") + "\n").toUtf8());
 
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor(mProject, [this, provFile](const QString &fileName, QStringList &buffer) {
         if (fileName != provFile)
@@ -1846,7 +1847,7 @@ void TestCppRefactor::test_rename_unopened_legacy_encoding_and_project_default()
     }
     QVERIFY(sawLegacyUnit && sawBomUnit);
 
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor(mProject);
     const QString newName = QStringLiteral("renamedVal");
@@ -1911,7 +1912,7 @@ void TestCppRefactor::test_rename_fails_on_undetermined_file_encoding()
         }
         QVERIFY(configured);
 
-        CppParser::parseFileBlocking(mParser, mMainFile, "");
+        parseFileBlockingForTest(mParser, mMainFile, "");
         auto editor = makeEditor(mMainFile);
         CppRefactor refactor(mProject);
 
@@ -1997,7 +1998,7 @@ void TestCppRefactor::test_rename_c_parameter_device_demo()
     mParser->setLanguage(ParserLanguage::C);
     mParser->addProjectFile(fileName);
     mFiles[fileName] = original;
-    CppParser::parseFileBlocking(mParser, fileName, "");
+    parseFileBlockingForTest(mParser, fileName, "");
     auto editor = makeEditor(fileName);
     editor->setFileType(FileType::CSource);
 
@@ -2014,7 +2015,7 @@ void TestCppRefactor::test_rename_c_parameter_device_demo()
     auto reload = [&](const QStringList &lines) {
         mFiles[fileName] = lines;
         editor->loadContent(lines);
-        CppParser::parseFileBlocking(mParser, fileName, "");
+        parseFileBlockingForTest(mParser, fileName, "");
     };
     auto referencePositions = [](const SymbolReferenceResults &r) {
         QVector<QVector<int>> v;
@@ -2073,7 +2074,7 @@ void TestCppRefactor::test_rename_parameters_positions_and_multiline()
     const QStringList original = mFiles[mMainFile];
     mParser->addProjectFile(mMainFile);
     mParser->setLanguage(ParserLanguage::CPlusPlus);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor;
 
@@ -2084,7 +2085,7 @@ void TestCppRefactor::test_rename_parameters_positions_and_multiline()
         for (const QSynedit::CharPos &pos : fromPositions) {
             mFiles[mMainFile] = lines;
             editor->loadContent(lines);
-            CppParser::parseFileBlocking(mParser, mMainFile, "");
+            parseFileBlockingForTest(mParser, mMainFile, "");
             QCOMPARE(refactor.renameSymbol(editor.get(), pos, newWord), RenameResult::Success);
             QCOMPARE(editor->content(), expected);
             QCOMPARE(editor->content(), expected);
@@ -2122,7 +2123,7 @@ void TestCppRefactor::test_rename_parameters_positions_and_multiline()
     lf.write(mFiles[lamFile].join("\n").toUtf8());
     lf.close();
     mParser->addProjectFile(lamFile);
-    CppParser::parseFileBlocking(mParser, lamFile, "");
+    parseFileBlockingForTest(mParser, lamFile, "");
     auto lamEditor = makeEditor(lamFile);
     const QString &lamLine = mFiles[lamFile][0];
     const int lp1 = lamLine.indexOf("lp");
@@ -2133,7 +2134,7 @@ void TestCppRefactor::test_rename_parameters_positions_and_multiline()
         mFiles[lamFile] = QStringList{
             "auto f = [](int lp, int other) { return lp + other; };"};
         lamEditor->loadContent(mFiles[lamFile]);
-        CppParser::parseFileBlocking(mParser, lamFile, "");
+        parseFileBlockingForTest(mParser, lamFile, "");
         QCOMPARE(refactor.renameSymbol(lamEditor.get(), {ch, 0}, "p0"), RenameResult::Success);
         QCOMPARE(lamEditor->content(), lamExpected);
     }
@@ -2168,7 +2169,7 @@ void TestCppRefactor::test_rename_scopes_same_name_boundaries()
         for (const QSynedit::CharPos &pos : fromPos) {
             mFiles[mMainFile] = original;
             editor->loadContent(original);
-            CppParser::parseFileBlocking(mParser, mMainFile, "");
+            parseFileBlockingForTest(mParser, mMainFile, "");
             QCOMPARE(refactor.renameSymbol(editor.get(), pos, newWord), RenameResult::Success);
             QCOMPARE(editor->content(), expected);
             QCOMPARE(editor->content(), expected);
@@ -2231,7 +2232,7 @@ void TestCppRefactor::test_rename_brace_line_scope_boundaries()
         for (const QSynedit::CharPos &pos : fromPos) {
             mFiles[mMainFile] = original;
             editor->loadContent(original);
-            CppParser::parseFileBlocking(mParser, mMainFile, "");
+            parseFileBlockingForTest(mParser, mMainFile, "");
             QCOMPARE(refactor.renameSymbol(editor.get(), pos, newWord), RenameResult::Success);
             QCOMPARE(editor->content(), expected);
             QCOMPARE(editor->content(), expected);
@@ -2268,7 +2269,7 @@ void TestCppRefactor::test_rename_brace_line_scope_boundaries()
     for (int ch : {hD, hD + 1, hU}) {
         mFiles[mMainFile] = oneLiner;
         editor->loadContent(oneLiner);
-        CppParser::parseFileBlocking(mParser, mMainFile, "");
+        parseFileBlockingForTest(mParser, mMainFile, "");
         QCOMPARE(refactor.renameSymbol(editor.get(), {ch, 0}, "arg"), RenameResult::Success);
         QCOMPARE(editor->content(), (QStringList{
                  "void h(int arg) { arg = 2; }",
@@ -2316,7 +2317,7 @@ void TestCppRefactor::test_rename_member_access_and_access_levels()
         for (const QSynedit::CharPos &pos : fromPos) {
             mFiles[mMainFile] = original;
             editor->loadContent(original);
-            CppParser::parseFileBlocking(mParser, mMainFile, "");
+            parseFileBlockingForTest(mParser, mMainFile, "");
             QCOMPARE(refactor.renameSymbol(editor.get(), pos, newWord), RenameResult::Success);
             QCOMPARE(editor->content(), expected);
             QCOMPARE(editor->content(), expected);
@@ -2345,7 +2346,7 @@ void TestCppRefactor::test_rename_member_access_and_access_levels()
     const int pObj = original[22].indexOf("p");
     mFiles[mMainFile] = original;
     editor->loadContent(original);
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     SymbolReferenceResults pRes;
     QVERIFY(refactor.findOccurrences(editor.get(), {pObj, 22}, pRes));
     QCOMPARE(pRes.targets.size(), 1);
@@ -2412,7 +2413,7 @@ void TestCppRefactor::test_rename_cursor_column_boundaries()
         "    return alpha;",        // 3
         "}"};                       // 4
     mFiles[mMainFile] = original;
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor;
 
@@ -2436,14 +2437,14 @@ void TestCppRefactor::test_rename_cursor_column_boundaries()
     for (const QSynedit::CharPos &pos : goodPositions) {
         mFiles[mMainFile] = original;
         editor->loadContent(original);
-        CppParser::parseFileBlocking(mParser, mMainFile, "");
+        parseFileBlockingForTest(mParser, mMainFile, "");
         SymbolReferenceResults found;
         QVERIFY2(refactor.findOccurrences(editor.get(), pos, found),
                  qUtf8Printable(QStringLiteral("findOccurrences failed at %1,%2").arg(pos.ch).arg(pos.line)));
         QCOMPARE(occurrenceSpans(found), sortedSpans(spans));
         mFiles[mMainFile] = original;
         editor->loadContent(original);
-        CppParser::parseFileBlocking(mParser, mMainFile, "");
+        parseFileBlockingForTest(mParser, mMainFile, "");
         QCOMPARE(refactor.renameSymbol(editor.get(), pos, "beta"), RenameResult::Success);
         QCOMPARE(editor->content(), expected);
     }
@@ -2452,7 +2453,7 @@ void TestCppRefactor::test_rename_cursor_column_boundaries()
     for (const QSynedit::CharPos &pos : QVector<QSynedit::CharPos>{{0, 0}, {3, 0}, {5, 0}, {0, 4}, {1, 4}, {0, 1}}) {
         mFiles[mMainFile] = original;
         editor->loadContent(original);
-        CppParser::parseFileBlocking(mParser, mMainFile, "");
+        parseFileBlockingForTest(mParser, mMainFile, "");
         SymbolReferenceResults found;
         const bool ok = refactor.findOccurrences(editor.get(), pos, found);
         if (ok) {
@@ -2482,7 +2483,7 @@ void TestCppRefactor::test_rename_overloads_and_ctor_dtor_positions()
     for (const QVector<int> &selectedLines : {QVector<int>{0, 2}, QVector<int>{0, 1, 2}}) {
         mFiles[mMainFile] = ovOrig;
         editor->loadContent(ovOrig);
-        CppParser::parseFileBlocking(mParser, mMainFile, "");
+        parseFileBlockingForTest(mParser, mMainFile, "");
         QVector<PStatement> selected;
         for (const PStatement &s : refactor.overloadsOf(editor.get(), {5, 4})) {
             for (int l : selectedLines) {
@@ -2507,10 +2508,10 @@ void TestCppRefactor::test_rename_overloads_and_ctor_dtor_positions()
 
         mFiles[mMainFile] = ovOrig;
         editor->loadContent(ovOrig);
-        CppParser::parseFileBlocking(mParser, mMainFile, "");
+        parseFileBlockingForTest(mParser, mMainFile, "");
         mFiles[mMainFile] = ovOrig;
         editor->loadContent(ovOrig);
-        CppParser::parseFileBlocking(mParser, mMainFile, "");
+        parseFileBlockingForTest(mParser, mMainFile, "");
         QCOMPARE(refactor.renameSymbol(editor.get(), {5, 4}, "task", selected), RenameResult::Success);
         QCOMPARE(editor->content(), expected);
     }
@@ -2553,7 +2554,7 @@ void TestCppRefactor::test_rename_overloads_and_ctor_dtor_positions()
     for (const QSynedit::CharPos &pos : ctFrom) {
         mFiles[mMainFile] = ctOrig;
         editor->loadContent(ctOrig);
-        CppParser::parseFileBlocking(mParser, mMainFile, "");
+        parseFileBlockingForTest(mParser, mMainFile, "");
         QCOMPARE(refactor.renameSymbol(editor.get(), pos, "Gadget"), RenameResult::Success);
         QCOMPARE(editor->content(), ctExpected);
         QCOMPARE(editor->content(), ctExpected);
@@ -2575,7 +2576,7 @@ void TestCppRefactor::test_rename_operator_parameters_and_rejections()
         "    return (a + b).x + (a < b) + a[0];",                              // 7
         "}"};                                                                  // 8
     mFiles[mMainFile] = original;
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor;
 
@@ -2594,7 +2595,7 @@ void TestCppRefactor::test_rename_operator_parameters_and_rejections()
         for (const QSynedit::CharPos &pos : fromPos) {
             mFiles[mMainFile] = original;
             editor->loadContent(original);
-            CppParser::parseFileBlocking(mParser, mMainFile, "");
+            parseFileBlockingForTest(mParser, mMainFile, "");
             QCOMPARE(refactor.renameSymbol(editor.get(), pos, newWord), RenameResult::Success);
             QCOMPARE(editor->content(), expected);
             QCOMPARE(editor->content(), expected);
@@ -2620,7 +2621,7 @@ void TestCppRefactor::test_rename_operator_parameters_and_rejections()
     for (const QSynedit::CharPos &pos : badPositions) {
         mFiles[mMainFile] = original;
         editor->loadContent(original);
-        CppParser::parseFileBlocking(mParser, mMainFile, "");
+        parseFileBlockingForTest(mParser, mMainFile, "");
         SymbolReferenceResults prep;
         RenameResult pr = refactor.prepareRename(editor.get(), pos, "renamed", std::nullopt, prep);
         QVERIFY(refactor.renameSymbol(editor.get(), pos, "renamed") != RenameResult::Success);
@@ -2650,7 +2651,7 @@ void TestCppRefactor::test_rename_operator_parameters_and_rejections()
         const QSynedit::CharPos realPos{ch, pos.line};
         mFiles[mMainFile] = miscFile;
         editor->loadContent(miscFile);
-        CppParser::parseFileBlocking(mParser, mMainFile, "");
+        parseFileBlockingForTest(mParser, mMainFile, "");
         RenameResult mr = refactor.renameSymbol(editor.get(), realPos, "renamed");
         QCOMPARE(mr != RenameResult::Success, true);
         QCOMPARE(editor->content(), miscFile);
@@ -2660,7 +2661,7 @@ void TestCppRefactor::test_rename_operator_parameters_and_rejections()
     for (const QString &badName : QStringList{QString(), "123abc", "+", "class", "if", "a b", "operator"}) {
         mFiles[mMainFile] = original;
         editor->loadContent(original);
-        CppParser::parseFileBlocking(mParser, mMainFile, "");
+        parseFileBlockingForTest(mParser, mMainFile, "");
         QCOMPARE(refactor.renameSymbol(editor.get(), {rhsD, 2}, badName), RenameResult::InvalidInput);
         QCOMPARE(editor->content(), original);
     }
@@ -2684,7 +2685,7 @@ void TestCppRefactor::test_rename_destructor_rejected_and_ctor_class_family()
         "    p->~Widget();",                // 10
         "}"};                               // 11
     mFiles[mMainFile] = original;
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor;
 
@@ -2696,7 +2697,7 @@ void TestCppRefactor::test_rename_destructor_rejected_and_ctor_class_family()
     for (const QSynedit::CharPos &pos : dtorPositions) {
         mFiles[mMainFile] = original;
         editor->loadContent(original);
-        CppParser::parseFileBlocking(mParser, mMainFile, "");
+        parseFileBlockingForTest(mParser, mMainFile, "");
         SymbolReferenceResults prep;
         RenameResult dpr = refactor.prepareRename(editor.get(), pos, "Gadget", std::nullopt, prep);
         QCOMPARE(dpr, RenameResult::NotRenameable);
@@ -2729,7 +2730,7 @@ void TestCppRefactor::test_rename_destructor_rejected_and_ctor_class_family()
     for (const QSynedit::CharPos &pos : familyFrom) {
         mFiles[mMainFile] = original;
         editor->loadContent(original);
-        CppParser::parseFileBlocking(mParser, mMainFile, "");
+        parseFileBlockingForTest(mParser, mMainFile, "");
         QCOMPARE(refactor.renameSymbol(editor.get(), pos, "Gadget"), RenameResult::Success);
         QCOMPARE(editor->content(), expected);
     }
@@ -2781,7 +2782,7 @@ void TestCppRefactor::test_rename_complex_realistic_scenario()
                  qUtf8Printable(QStringLiteral("token %1 missing on line %2").arg(fromToken).arg(refLine + 1)));
         mFiles[mMainFile] = current;
         editor->loadContent(current);
-        CppParser::parseFileBlocking(mParser, mMainFile, "");
+        parseFileBlockingForTest(mParser, mMainFile, "");
         CppRefactor refactor;
         QCOMPARE(refactor.renameSymbol(editor.get(), {ch, refLine}, toWord), RenameResult::Success);
         const QStringList expected = replaceSpans(current, expectedSpans, toWord);
@@ -2807,7 +2808,7 @@ void TestCppRefactor::test_rename_complex_realistic_scenario()
     {
         mFiles[mMainFile] = current;
         editor->loadContent(current);
-        CppParser::parseFileBlocking(mParser, mMainFile, "");
+        parseFileBlockingForTest(mParser, mMainFile, "");
         CppRefactor refactor;
         const int declCh = current[12].indexOf("count");
         SymbolReferenceResults found;
@@ -2844,7 +2845,7 @@ void TestCppRefactor::test_rename_complex_realistic_scenario()
     {
         mFiles[mMainFile] = current;
         editor->loadContent(current);
-        CppParser::parseFileBlocking(mParser, mMainFile, "");
+        parseFileBlockingForTest(mParser, mMainFile, "");
         CppRefactor refactor;
         const int computeCh = current[23].indexOf("compute");
         QVector<PStatement> overloads = refactor.overloadsOf(
@@ -2907,7 +2908,7 @@ void TestCppRefactor::test_rename_control_statement_variables()
         for (const QSynedit::CharPos &pos : fromPositions) {
             mFiles[mMainFile] = before;
             editor->loadContent(before);
-            CppParser::parseFileBlocking(mParser, mMainFile, "");
+            parseFileBlockingForTest(mParser, mMainFile, "");
             CppRefactor refactor;
             SymbolReferenceResults found;
             QVERIFY2(refactor.findOccurrences(editor.get(), pos, found),
@@ -3069,7 +3070,7 @@ void TestCppRefactor::test_keyword_cleanup_regressions()
         "    operator Target() const { return Target{1}; }",
         "};"};
     mFiles[mMainFile] = before;
-    CppParser::parseFileBlocking(mParser, mMainFile, "");
+    parseFileBlockingForTest(mParser, mMainFile, "");
     auto editor = makeEditor(mMainFile);
     CppRefactor refactor;
     const int declCh = before[0].indexOf("Target");
@@ -3095,7 +3096,7 @@ void TestCppRefactor::test_rename_scope_boundary_and_prototype_cases()
             "void otherFn() { int outerP = 2; use(outerP); }"
         };
         mFiles[mMainFile] = lines;
-        CppParser::parseFileBlocking(mParser, mMainFile, "");
+        parseFileBlockingForTest(mParser, mMainFile, "");
         auto editor = makeEditor(mMainFile);
 
         QStringList expectedLocalB = lines;
@@ -3105,7 +3106,7 @@ void TestCppRefactor::test_rename_scope_boundary_and_prototype_cases()
         for (int col : {declB, useB}) {
             mFiles[mMainFile] = lines;
             editor->loadContent(lines);
-            CppParser::parseFileBlocking(mParser, mMainFile, "");
+            parseFileBlockingForTest(mParser, mMainFile, "");
             QCOMPARE(refactor.renameSymbol(editor.get(), {col, 1}, "localB2"), RenameResult::Success);
             QCOMPARE(editor->content(), expectedLocalB);
         }
@@ -3117,7 +3118,7 @@ void TestCppRefactor::test_rename_scope_boundary_and_prototype_cases()
         for (int col : {declOuter, useOuter}) {
             mFiles[mMainFile] = lines;
             editor->loadContent(lines);
-            CppParser::parseFileBlocking(mParser, mMainFile, "");
+            parseFileBlockingForTest(mParser, mMainFile, "");
             QCOMPARE(refactor.renameSymbol(editor.get(), {col, 2}, "renamedOuterP"), RenameResult::Success);
             QCOMPARE(editor->content(), expectedOuterP);
         }
@@ -3143,7 +3144,7 @@ void TestCppRefactor::test_rename_scope_boundary_and_prototype_cases()
             mFiles[mMainFile] = lines;
             auto editor = makeEditor(mMainFile);
             editor->loadContent(lines);
-            CppParser::parseFileBlocking(mParser, mMainFile, "");
+            parseFileBlockingForTest(mParser, mMainFile, "");
             QCOMPARE(refactor.renameSymbol(editor.get(), {col, 1}, "renamedV"), RenameResult::Success);
             QCOMPARE(editor->content(), expected);
         }
@@ -3173,7 +3174,7 @@ void TestCppRefactor::test_rename_scope_boundary_and_prototype_cases()
             for (int col : fromCols) {
                 mFiles[mMainFile] = lines;
                 auto editor = makeEditor(mMainFile);
-                CppParser::parseFileBlocking(mParser, mMainFile, "");
+                parseFileBlockingForTest(mParser, mMainFile, "");
                 QCOMPARE(refactor.renameSymbol(editor.get(), {col, 0}, word), RenameResult::Success);
                 QCOMPARE(editor->content(), expected);
             }

@@ -74,7 +74,7 @@ reconfigureCppParser
 
 ### 按需重解析与多 TU 缓存
 
-`parseFile(file, context)` 是强制和按需重解析的统一入口，不再保留 force/non-force 两套语义。只有请求的 file/context 与当前生效组合相同、当前 root/context 及其 include 闭包的 FileInfo 完整，并且闭包内编辑器版本或磁盘 mtime/size 均未变化时才能跳过。非阻塞入口 private `parseFile` 在 `mParsing` 忙或已有阻塞等待者（`mBlockingWaiters > 0`）时写 `mLastParseFileCommand` 并立即返回 `false`；public 成员 `parseFileBlocking(file, context, updateView)` 是同步阻塞入口（static `parseFileBlocking` 原签名保留并转发到它），在 `mMutex` 锁内循环认领 `mParsing` 后同样调用共用执行体 `doParseFile` 并遵守同一未变化去重规则。切换 TU 时即使目标 FileInfo 仍存在，也不能据此直接跳过。
+`parseFile` 执行体 `doParseFile(file, context)` 是强制和按需重解析的统一入口，不再保留 force/non-force 两套语义。只有请求的 file/context 与当前生效组合相同、当前 root/context 及其 include 闭包的 FileInfo 完整，并且闭包内编辑器版本或磁盘 mtime/size 均未变化时才能跳过。public 静态非阻塞入口 `parseFileNonBlocking(parser, file, context, updateView)` 只把最新请求写入单 pending 槽 `mLastParseFileCommand`（新覆盖旧，容量 1），不直接执行解析；public 成员 `parseFileBlocking(token, file, context, updateView)` 是带凭证的同步阻塞入口（static `parseFileBlocking` 同名带 token 转发并返回 `bool`），验证凭证后在 `mMutex` 锁内循环认领 `mParsing`，再调用共用执行体 `doParseFile` 并遵守同一未变化去重规则。切换 TU 时即使目标 FileInfo 仍存在，也不能据此直接跳过。
 
 内存内容通过成对配置的文件读取和版本回调提供；读取回调同时返回内容与本次版本，版本回调用于不读取全文的变化检查。可变化的内存内容必须提供真实递增版本，纯磁盘文件使用 mtime/size。Replay 失效和 parse 跳过复用同一文件变化判断，但 `hasChangedFiles()` 不承担 FileInfo 完整性语义。
 
@@ -109,9 +109,11 @@ Compiler 的 Parser 是准备 autolink 参数的必需输入。Compiler 任务�
 
 实际解析期间不能全程持锁，否则 `resetForReuse()` 无法及时设置停止状态，public 查询也不能快速返回。解析停止和清理必须在发布结果前完成。
 
-`parseFile`（非阻塞认领）与成员 `parseFileBlocking`（阻塞认领）在 `mMutex` 锁内完成 `mParsing` 置位和 `updateSerialId()` 后，出锁调用私有 `doParseFile`（自身不加锁、不负责认领状态）；`doParseFile` 收尾 RAII 在 `mMutex` 锁内复位 `mParsing=false` 并发出 `parseFinished`，后台线程的 `mParsing` 复位不依赖 GUI 事件循环。
+非阻塞 worker 认领循环与成员 `parseFileBlocking`（带 token 阻塞认领）在 `mMutex` 锁内完成 `mParsing` 置位和 `updateSerialId()` 后，出锁调用私有 `doParseFile`（自身不加锁、不负责认领状态）；`doParseFile` 收尾 RAII 在 `mMutex` 锁内复位 `mParsing=false` 并发出 `parseFinished`，后台线程的 `mParsing` 复位不依赖 GUI 事件循环。
 
-成员 `parseFileBlocking` 认领成功时同时执行 `mLastParseFileCommand.reset()`（同步优先级最高、旧 pending 作废），不写入也不消费 pending 队列；未抢到 `mParsing` 时在锁外 `msleep(10)` 重试，不调用 `processEvents()`。`mLockCount > 0`、`mEnabled == false` 或应用退出标志置位时立即返回 `false`。阻塞入口在等待期间通过 `mBlockingWaiters`（RAII 保证所有返回路径递减）登记等待者；非阻塞 `parseFile` 忙判断同时检查 `mBlockingWaiters > 0`，防止持续到达的新非阻塞请求抢占 `mParsing` 把阻塞请求饿住。
+阻塞凭证与结果保护：`freezeBlocking()` 在 `mMutex` 锁内生成非零 `quint64` 凭证存入 `mBlockingToken` 并清空旧 `mLastParseFileCommand`；已有凭证、旧 `mLockCount` 冻结占用、`mEnabled == false` 或应用退出时立即返回 `0`（不等待、不阻塞）。`unFreezeBlocking(token)` 仅当 token 与当前有效凭证一致时清零释放。`parseFileBlocking(token, ...)` 仅接受匹配且非零的凭证，在 `mLockCount == 0` 时认领执行，返回后凭证继续有效，直到调用方消费完结果调用 `unFreezeBlocking(token)` 释放；凭证有效期内任何非阻塞请求和执行都被挡住。blocking parse（`freezeBlocking` / 带 token `parseFileBlocking` / `unFreezeBlocking`）只允许在 GUI 线程使用，以避免多线程并发发起与事件重入竞争；调用方须在消费完结果后再释放 token，且 token 持有期间不泵主线程事件循环、获取失败不重试（仅测试内部互斥验证时通过工作线程构造并发场景）。旧 `freeze()`/`unFreeze()`（`mLockCount`）保留只读冻结语义：期间非阻塞请求入口直接忽略不排队，`parseFileBlocking` 即使带有效凭证也拒绝执行。
+
+非阻塞后台调度由单 worker 串行消费：worker 用 `mNonBlockingThread` 指针（`mMutex` 锁内判空，退出时在锁内置空）标识是否存在，每个 parser 同时最多一个后台 worker。worker 循环在 `mMutex` 锁内判断：pending 为空或禁用/应用退出时锁内清空指针退出；`mParsing`、`mBlockingWaiters > 0`、`mLockCount > 0` 或 `mBlockingToken != 0` 时锁外 `msleep(10)` 让出不抢任务；否则在锁内取走 pending 并置 `mParsing=true` 后解锁执行 `doParseFile`（不论返回 true 还是 `early-skip` 的 false 都继续循环消费新 pending）。不打断正在运行的解析，不调用 `processEvents()`。`parseFileBlocking` 认领成功时执行 `mLastParseFileCommand.reset()` 作废旧 pending；`mEnabled == false` 或应用退出时拒绝；阻塞等待期间通过 `mBlockingWaiters`（RAII 递减）登记等待者，worker 领取前检查 `mBlockingWaiters` 避免阻塞调用被持续非阻塞请求饿住。所有解析执行体 `doParseFile` 的调用（blocking 与 worker）都必须先在 `mMutex` 下认领 `mParsing=true`，从机制上保证任意时刻不会有两个解析并发执行。
 
 以下事项不能用一次入口加锁代替分析：
 

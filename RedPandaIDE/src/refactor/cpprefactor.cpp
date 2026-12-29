@@ -904,18 +904,21 @@ bool CppRefactor::findOccurrencesInProject(
         resultPosSets.append(std::move(posSet));
     }
 
-    auto restoreCurrentParse = finally([&parser, &editor] {
-        CppParser::parseFileBlocking(parser, editor->filename(),
-                                     editor->contextFile(), false);
+    const quint64 token = parser->freezeBlocking();
+    Q_ASSERT_X(token != 0, "findOccurrencesInProject",
+               "unexpected concurrent blocking session");
+    if (token == 0)
+        return false;
+    auto releaseToken = finally([&parser, token] {
+        parser->unFreezeBlocking(token);
+    });
+    auto restoreCurrentParse = finally([&parser, &editor, token] {
+        parser->parseFileBlocking(token, editor->filename(),
+                                  editor->contextFile(), false);
     });
     QHash<QString, std::shared_ptr<RefactorFileScan>> scanCache;
     for (const QString &translationUnit : translationUnits) {
-        CppParser::parseFileBlocking(parser, translationUnit, "", false);
-        if (!parser->freeze())
-            continue;
-        auto unfreeze = finally([&parser] {
-            parser->unFreeze();
-        });
+        parser->parseFileBlocking(token, translationUnit, "", false);
         QVector<PStatement> currentTargets = equivalentTargetsInCurrentParse(
                     parser, identities, translationUnit);
         if (currentTargets.isEmpty())

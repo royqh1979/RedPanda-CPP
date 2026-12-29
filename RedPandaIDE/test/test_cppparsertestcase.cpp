@@ -1,4 +1,5 @@
 #include "test_cppparsertestcase.h"
+#include "test_parser_utils.h"
 #include <QFile>
 #include <QFileInfo>
 
@@ -27,6 +28,6 @@ QString CppParserTestCase::parseSyntaxResource(const PCppParser &parser, const Q
 {
     QString path = QFileInfo("resources/syntax/" + fileName).absoluteFilePath();
     parser->setOnGetFileStream(nullptr, nullptr);
-    CppParser::parseFileBlocking(parser, path, "");
+    parseFileBlockingForTest(parser, path, "");
     return path;
 }

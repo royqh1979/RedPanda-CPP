@@ -1,4 +1,5 @@
 #include <QTest>
+#include "test_parser_utils.h"
 #include <QTemporaryDir>
 #include "test_cppparsertyntax.h"
 
@@ -186,7 +187,7 @@ void TestCppParserSyntax::test_gnu_attributes_before_function_declarations()
         "int c_print(const char *__restrict__ format, ...);",
         "}"
     }));
-    CppParser::parseFileBlocking(mParser, file, "");
+    parseFileBlockingForTest(mParser, file, "");
 
     for (const char *name : {"global_print", "block_print", "c_print"}) {
         PStatement statement = mParser->findStatement(QString::fromLatin1(name));
@@ -280,7 +281,7 @@ void TestCppParserSyntax::test_gnu_declaration_extensions()
         QVERIFY(tmp.isValid());
         QString file = tmp.filePath("extension.cpp");
         QVERIFY(writeLines(file, {declaration}));
-        CppParser::parseFileBlocking(mParser, file, "");
+        parseFileBlockingForTest(mParser, file, "");
 
         PStatement statement = mParser->findStatement(symbol);
         if (compilerType == CppCompilerType::GCC && clangOnly) {
@@ -331,7 +332,7 @@ void TestCppParserSyntax::test_gnu_alignof_expressions()
     QVERIFY(tmp.isValid());
     QString file = tmp.filePath("alignof.cpp");
     QVERIFY(writeLines(file, {"int value;"}));
-    CppParser::parseFileBlocking(mParser, file, "");
+    parseFileBlockingForTest(mParser, file, "");
 
     CppTokenizer tokenizer;
     tokenizer.tokenize({expression});
@@ -378,7 +379,7 @@ void TestCppParserSyntax::test_gnu_builtin_type_expressions()
     QVERIFY(tmp.isValid());
     QString file = tmp.filePath("builtin_type.cpp");
     QVERIFY(writeLines(file, {declaration}));
-    CppParser::parseFileBlocking(mParser, file, "");
+    parseFileBlockingForTest(mParser, file, "");
     QVERIFY(mParser->findStatement("value"));
 
     CppTokenizer tokenizer;

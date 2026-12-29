@@ -8627,18 +8627,28 @@ void MainWindow::on_actionRename_Symbol_triggered()
     }
     if (expression.isEmpty())
         return;
-    if (editor->modified()) {
-        CppParser::parseFileBlocking(editor->parser(), editor->filename(),
-                                      editor->contextFile(),
-                                      false);
-    }
-    PStatement oldStatement = editor->parser()->findStatementOf(
-                editor->filename(), expression, oldCaret.line, oldCaret.ch);
-    if (!oldStatement) {
-        if (PStatement functionScope = editor->parser()->findFunctionAt(
-                    editor->filename(), oldCaret.line))
-            oldStatement = editor->parser()->findStatementOf(
-                        editor->filename(), expression, functionScope);
+    PStatement oldStatement;
+    {
+        const PCppParser parser = editor->parser();
+        const quint64 token = parser->freezeBlocking();
+        Q_ASSERT_X(token != 0, "on_actionRename_Symbol_triggered",
+                   "unexpected concurrent blocking session");
+        if (token == 0)
+            return;
+        auto unfreezeToken = finally([&parser, token] {
+            parser->unFreezeBlocking(token);
+        });
+        if (editor->modified()) {
+            parser->parseFileBlocking(token, editor->filename(), editor->contextFile(), false);
+        }
+        oldStatement = parser->findStatementOf(
+                    editor->filename(), expression, oldCaret.line, oldCaret.ch);
+        if (!oldStatement) {
+            if (PStatement functionScope = parser->findFunctionAt(
+                        editor->filename(), oldCaret.line))
+                oldStatement = parser->findStatementOf(
+                            editor->filename(), expression, functionScope);
+        }
     }
     bool isUndefinedLocalVar = !oldStatement;
     if (isUndefinedLocalVar && expression.size() != 1)

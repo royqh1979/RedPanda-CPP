@@ -42,7 +42,7 @@ void TestEditorGeneral::test_syntax_check_target_editor()
     QVERIFY(writeLines(actualFile, {"int value;"}));
 
     PCppParser parser = std::make_shared<CppParser>();
-    CppParser::parseFileBlocking(parser, actualFile, contextFile);
+    parseFileBlockingForTest(parser, actualFile, contextFile);
     QVERIFY(parser->isFileParsedInContext(actualFile, contextFile));
 
     auto contextEditor = std::make_shared<Editor>();
@@ -103,7 +103,7 @@ void TestEditorGeneral::test_hard_define_statement_visibility_and_hint()
         buffer = QStringList{"int value = __cplusplus;"};
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(parser, "main.cpp", "");
+    parseFileBlockingForTest(parser, "main.cpp", "");
     PStatement statement = parser->findStatementOf("main.cpp", QStringList{"__cplusplus"}, 0, 0);
     QVERIFY(statement);
     QCOMPARE(statement->kind, StatementKind::Preprocessor);
@@ -121,7 +121,7 @@ void TestEditorGeneral::test_predefined_func_hint()
         buffer = QStringList{"void alpha() {", "}", "void declarationOnly();"};
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(parser, "main.cpp", "");
+    parseFileBlockingForTest(parser, "main.cpp", "");
     mEditor->setFilename("main.cpp");
     mEditor->setCppParser(parser);
     QString hint = mEditor->getParserHint({"__func__"}, {0, 1});
@@ -342,7 +342,7 @@ void TestEditorGeneral::test_export_semantic_highlight()
         buffer = lines;
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(parser, "main.cpp", "");
+    parseFileBlockingForTest(parser, "main.cpp", "");
     mEditor->setFilename("main.cpp");
     mEditor->loadContent(lines);
     mEditor->setCppParser(parser);
@@ -414,7 +414,7 @@ void TestEditorGeneral::test_completion_after_member_operator()
         buffer = parsedLines;
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(parser, "main.cpp", "");
+    parseFileBlockingForTest(parser, "main.cpp", "");
     mEditor->setFilename("main.cpp");
     mEditor->loadContent(editorLines);
     mEditor->setCaretPos({(int)mEditor->lineText(4).length(), 4});
@@ -460,7 +460,7 @@ void TestEditorGeneral::test_completion_after_using_includes_namespaces()
         buffer = parsedLines;
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(parser, "main.cpp", "");
+    parseFileBlockingForTest(parser, "main.cpp", "");
     struct UsingCase {
         QString input;
         QStringList required;
@@ -521,7 +521,7 @@ void TestEditorGeneral::test_completion_using_declaration_member_operator()
         buffer = parsedLines;
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(parser, "main.cpp", "");
+    parseFileBlockingForTest(parser, "main.cpp", "");
     mEditor = std::make_shared<Editor>();
     mEditor->setEditorSettings(mEditorSettings.get());
     mEditor->setColorManager(mColorManager.get());
@@ -580,7 +580,7 @@ void TestEditorGeneral::test_completion_using_namespace_member_operator()
         buffer = parsedLines;
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(parser, "main.cpp", "");
+    parseFileBlockingForTest(parser, "main.cpp", "");
     mEditor->setFilename("main.cpp");
     mEditor->loadContent(editorLines);
     mEditor->setCaretPos({(int)mEditor->lineText(7).length(), 7});
@@ -625,7 +625,7 @@ void TestEditorGeneral::test_completion_context_analysis()
             buffer = lines;
             return true;
         }, [](const QString &) { return 1; });
-        CppParser::parseFileBlocking(parser, "main.cpp", "");
+        parseFileBlockingForTest(parser, "main.cpp", "");
         mEditor->setCppParser(parser);
         mEditor->loadContent(lines);
         int line = lines.size() - 1;
@@ -679,7 +679,7 @@ void TestEditorGeneral::test_completion_literal_operator_suffix()
         return true;
     }, [](const QString &) { return 1; });
     parser->addProjectFile("main.cpp");
-    CppParser::parseFileBlocking(parser, "main.cpp", "");
+    parseFileBlockingForTest(parser, "main.cpp", "");
     QVERIFY(!parser->listLiteralOperators("main.cpp", 0).isEmpty());
     mEditor = std::make_shared<Editor>();
     mEditor->setEditorSettings(mEditorSettings.get());
@@ -782,7 +782,7 @@ void TestEditorGeneral::test_completion_after_type_is_suppressed()
                 buffer = lines;
                 return true;
             }, [](const QString &) { return 1; });
-            CppParser::parseFileBlocking(parser, "main.cpp", "");
+            parseFileBlockingForTest(parser, "main.cpp", "");
 
             mEditor = std::make_shared<Editor>();
             mEditor->setEditorSettings(mEditorSettings.get());
@@ -859,7 +859,7 @@ void TestEditorGeneral::test_parser_hint_resolved_call_signature()
         buffer = lines;
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(parser, "main.cpp", "");
+    parseFileBlockingForTest(parser, "main.cpp", "");
     mEditor->setFileType(FileType::CppSource, false);
     mEditor->setFilename("main.cpp");
     mEditor->loadContent(lines);
@@ -941,7 +941,7 @@ void TestEditorGeneral::test_parser_hint_standard_library_remove()
     PCppParser parser = std::make_shared<CppParser>();
     QString bitsStdcpp;
     QVERIFY(configureStandardLibraryParser(parser, bitsStdcpp));
-    CppParser::parseFileBlocking(parser, filename, "");
+    parseFileBlockingForTest(parser, filename, "");
     mEditor->setFileType(FileType::CppSource, false);
     mEditor->setFilename(filename);
     mEditor->loadContent(lines);
@@ -977,7 +977,7 @@ void TestEditorGeneral::test_parser_hint_standard_library_nested_return_type()
     PCppParser parser = std::make_shared<CppParser>();
     QString bitsStdcpp;
     QVERIFY(configureStandardLibraryParser(parser, bitsStdcpp));
-    CppParser::parseFileBlocking(parser, main, "");
+    parseFileBlockingForTest(parser, main, "");
     const QString listTcc = parser->getHeaderFileName(main, "<bits/list.tcc>");
     QFile file(listTcc);
     QVERIFY(file.open(QIODevice::ReadOnly));
@@ -1024,7 +1024,7 @@ void TestEditorGeneral::test_completion_confirm_abort_from_standard_library()
     PCppParser parser = std::make_shared<CppParser>();
     QString bitsStdcpp;
     QVERIFY(configureStandardLibraryParser(parser, bitsStdcpp));
-    CppParser::parseFileBlocking(parser, filename, "");
+    parseFileBlockingForTest(parser, filename, "");
 
     mEditor->setFilename(filename);
     mEditor->setFileType(FileType::CppSource, false);
@@ -1100,7 +1100,7 @@ void TestEditorGeneral::test_parser_hint_unqualified_std_remove()
     PCppParser parser = std::make_shared<CppParser>();
     QString bitsStdcpp;
     QVERIFY(configureStandardLibraryParser(parser, bitsStdcpp));
-    CppParser::parseFileBlocking(parser, filename, "");
+    parseFileBlockingForTest(parser, filename, "");
     mEditor->setFileType(FileType::CppSource, false);
     mEditor->setFilename(filename);
     mEditor->loadContent(lines);
@@ -1138,7 +1138,7 @@ void TestEditorGeneral::test_completion_using_string_member()
     PCppParser parser = std::make_shared<CppParser>();
     QString bitsStdcpp;
     QVERIFY(configureStandardLibraryParser(parser, bitsStdcpp));
-    CppParser::parseFileBlocking(parser, filename, "");
+    parseFileBlockingForTest(parser, filename, "");
     PStatement variable = parser->findStatementOf(filename, "sss", 6, 0);
     PStatement imported = parser->findStatement("string");
     PStatement stringAlias = parser->findStatement("std::string");
@@ -1200,7 +1200,7 @@ void TestEditorGeneral::test_completion_confirm_const_noarg_function()
     PCppParser parser = std::make_shared<CppParser>();
     QString bitsStdcpp;
     QVERIFY(configureStandardLibraryParser(parser, bitsStdcpp));
-    CppParser::parseFileBlocking(parser, filename, "");
+    parseFileBlockingForTest(parser, filename, "");
 
     mEditor->setFilename(filename);
     mEditor->setFileType(FileType::CppSource, false);
@@ -1259,7 +1259,7 @@ void TestEditorGeneral::test_completion_usage_count_increments_persistent_value(
         return true;
     }, [](const QString &) { return 1; });
     parser->addProjectFile(filename);
-    CppParser::parseFileBlocking(parser, filename, "");
+    parseFileBlockingForTest(parser, filename, "");
 
     mEditor->setFilename(filename);
     mEditor->setFileType(FileType::CppSource, false);
@@ -1306,7 +1306,7 @@ void TestEditorGeneral::test_completion_usage_count_increments_persistent_value(
         return true;
     }, [](const QString &) { return 1; });
     parser2->addProjectFile(filename);
-    CppParser::parseFileBlocking(parser2, filename, "");
+    parseFileBlockingForTest(parser2, filename, "");
     mEditor->setCppParser(parser2);
     popup.setParser(parser2);
     popup.prepareSearch(fullName, {}, QString(), {}, filename, 0,
@@ -1339,7 +1339,7 @@ void TestEditorGeneral::test_semantic_export_profile()
     QString fileName = QFINDTESTDATA("../../libs/qsynedit/test/resources/miniaudio.h");
     QVERIFY(!fileName.isEmpty());
     PCppParser parser = std::make_shared<CppParser>();
-    CppParser::parseFileBlocking(parser, fileName, "");
+    parseFileBlockingForTest(parser, fileName, "");
     mEditor->setFilename(fileName);
     QByteArray encoding;
     mEditor->loadFromFile(fileName, ENCODING_AUTO_DETECT, encoding);

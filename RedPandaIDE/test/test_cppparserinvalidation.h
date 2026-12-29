@@ -43,6 +43,10 @@ private slots:
     void test_member_parse_file_blocking_with_queued_nonblocking();
     void test_static_parse_file_blocking_does_not_drop_to_pending();
     void test_parse_file_blocking_priority_over_new_nonblocking();
+    void test_nonblocking_overwrites_pending_and_lets_running_parse_finish();
+    void test_blocking_token_protects_results_and_validates_credential();
+    void test_parse_file_blocking_discards_old_pending_nonblocking();
+    void test_nonblocking_worker_serializes_requests_without_concurrency();
 };
 
 

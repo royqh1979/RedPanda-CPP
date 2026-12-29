@@ -223,7 +223,7 @@ void TestCppParserPublicApiBaseline::verifyAndProfile(const QString &stem)
     QString bitsStdcpp;
     QVERIFY(configureStandardLibraryParser(
                 mParser, bitsStdcpp, isC ? ParserLanguage::C : ParserLanguage::CPlusPlus));
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
 
     QStringList lookupMissing;
     QStringList implementationGaps;

@@ -1,3 +1,5 @@
+#include <QCoreApplication>
+#include "test_parser_utils.h"
 #include <QTest>
 #include <QTemporaryDir>
 #include <QSemaphore>
@@ -29,13 +31,13 @@ void TestCppParserInvalidation::test_shared_boundary_statement_invalidation()
 
     mParser->addIncludePath(tmp.path());
     mParser->addProjectFile(main);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     QVERIFY(mParser->findStatement("shared_value"));
 
     // A stops including the shared header; main and B remain unchanged.
     QVERIFY(writeFile(a, {"int a_value;"}));
     mParser->invalidateFileAndDependents(a);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     QVERIFY(mParser->findStatement("a_value") != nullptr);
     QVERIFY(mParser->findStatement("b_value") != nullptr);
     QVERIFY(mParser->findStatement("shared_value") != nullptr);
@@ -64,11 +66,11 @@ void TestCppParserInvalidation::test_shared_boundary_statement_invalidation_only
 
     mParser->addIncludePath(tmp.path());
     mParser->addProjectFile(main);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     QVERIFY(mParser->findStatement("shared_value"));
 
     mParser->invalidateFileAndDependents(a);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     QVERIFY(mParser->findStatement("a_value") != nullptr);
     QVERIFY(mParser->findStatement("b_value") != nullptr);
     QVERIFY(mParser->findStatement("shared_value") != nullptr);
@@ -88,7 +90,7 @@ void TestCppParserInvalidation::test_include_return_preserves_boundary_ancestor(
     QVERIFY(writeLines(b, {"int nested_value;"}));
     mParser->addIncludePath(includeDir);
 
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     PStatement before = mParser->findStatement("before_include");
     PStatement nested = mParser->findStatement("nested_value");
     PStatement after = mParser->findStatement("after_include");
@@ -107,14 +109,14 @@ void TestCppParserInvalidation::test_invalidation_preserves_earlier_boundary_rec
     QString changed = includeDir + "/plain_a.h";
     mParser->addIncludePath(includeDir);
     mParser->addProjectFile(root);
-    CppParser::parseFileBlocking(mParser, root, "");
+    parseFileBlockingForTest(mParser, root, "");
     PStatement before = mParser->findStatement("plain_b");
     QVERIFY(before);
 
     mParser->invalidateFileAndDependents(changed);
     QVERIFY(mParser->hasReplayRecord(earlier));
     QVERIFY(!mParser->hasReplayRecord(changed));
-    CppParser::parseFileBlocking(mParser, root, "");
+    parseFileBlockingForTest(mParser, root, "");
     QCOMPARE(mParser->findStatement("plain_b"), before);
 }
 
@@ -134,7 +136,7 @@ void TestCppParserInvalidation::test_removed_boundary_include_invalidates_prefix
     mParser->addIncludePath(tmp.path());
     mParser->addProjectFile(main);
     mParser->addProjectFile(other);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     QVERIFY(mParser->findStatementOf(main, "cached_b", 0, 0));
 
     QVERIFY(writeLines(a, {"int a_v2;"}));
@@ -145,12 +147,12 @@ void TestCppParserInvalidation::test_removed_boundary_include_invalidates_prefix
     QVERIFY(!mParser->findFileInfo(b));
     QVERIFY(!mParser->findStatement("cached_b"));
 
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     QVERIFY(mParser->findStatementOf(main, "a_v2", 0, 0));
     QVERIFY(!mParser->findStatementOf(main, "cached_b", 0, 0));
     QCOMPARE(mParser->preprocessorEventCountsForTest(b).invalidate, 1);
 
-    CppParser::parseFileBlocking(mParser, other, "");
+    parseFileBlockingForTest(mParser, other, "");
     QVERIFY(mParser->findStatementOf(other, "cached_b", 0, 0));
     QCOMPARE(mParser->preprocessorEventCountsForTest(a).scan, 2);
     QVERIFY(mParser->preprocessorEventCountsForTest(a).replay > 0);
@@ -174,7 +176,7 @@ void TestCppParserInvalidation::test_repeated_template_include_preserves_each_co
 
     mParser->addIncludePath(tmp.path());
     mParser->addProjectFile(main);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     PStatement first = mParser->findStatement("N1::tpl_value");
     PStatement second = mParser->findStatement("N2::default_value");
     QVERIFY(first);
@@ -200,7 +202,7 @@ void TestCppParserInvalidation::test_shared_template_statement_ownership()
 
     mParser->addIncludePath(tmp.path());
     mParser->addProjectFile(main);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     PStatement first = mParser->findStatement("N1::tpl_value");
     PStatement second = mParser->findStatement("N2::tpl_value");
     QVERIFY(first);
@@ -225,7 +227,7 @@ void TestCppParserInvalidation::test_statement_ownership_declaration_definition_
 
     mParser->addIncludePath(tmp.path());
     mParser->addProjectFile(main);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     PStatement statement = mParser->findStatement("declared_function");
     QVERIFY(statement);
     QVERIFY(statementHasDefinition(statement));
@@ -242,7 +244,7 @@ void TestCppParserInvalidation::test_statement_ownership_declaration_definition_
     QVERIFY(statement->declarations.contains(declaration));
     QVERIFY(!statement->definition.range.isValid());
 
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     statement = mParser->findStatement("declared_function");
     QVERIFY(statement);
     QVERIFY(statementHasDefinition(statement));
@@ -269,7 +271,7 @@ void TestCppParserInvalidation::test_extern_declaration_invalidation_recomputes_
     QVERIFY(writeLines(main, {"#include \"declare.h\"", "#include \"define.h\""}));
     mParser->addIncludePath(tmp.path());
     mParser->addProjectFile(main);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
 
     PStatement statement = mParser->findStatement("value");
     QVERIFY(statement && statementHasDefinition(statement));
@@ -282,7 +284,7 @@ void TestCppParserInvalidation::test_extern_declaration_invalidation_recomputes_
     QVERIFY(!std::dynamic_pointer_cast<Statement>(statement)
              ->declSpecifierProperties.testFlag(DeclSpecifierProperty::Extern));
 
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     statement = mParser->findStatement("value");
     QVERIFY(statement);
     QVERIFY(std::dynamic_pointer_cast<Statement>(statement)
@@ -290,7 +292,7 @@ void TestCppParserInvalidation::test_extern_declaration_invalidation_recomputes_
 
     QVERIFY(writeLines(definition, {"extern int value=1;"}));
     mParser->invalidateFileAndDependents(definition);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     statement = mParser->findStatement("value");
     QVERIFY(statement && statementHasDefinition(statement));
     mParser->invalidateSingleFileForTest(declaration);
@@ -312,7 +314,7 @@ void TestCppParserInvalidation::test_static_function_definition_invalidation_doe
     QVERIFY(writeLines(main, {"#include \"declare.h\"", "#include \"define.h\""}));
     mParser->addIncludePath(tmp.path());
     mParser->addProjectFile(main);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
 
     PStatement statement = mParser->findStatement("f");
     QVERIFY(statement && statementHasDefinition(statement));
@@ -324,7 +326,7 @@ void TestCppParserInvalidation::test_static_function_definition_invalidation_doe
              ->declSpecifierProperties.testFlag(DeclSpecifierProperty::Extern));
     QCOMPARE(statement->declarations.count(), 1);
 
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     statement = mParser->findStatement("f");
     QVERIFY(statement && statementHasDefinition(statement));
     QVERIFY(statementIsStatic(statement));
@@ -336,7 +338,7 @@ void TestCppParserInvalidation::test_last_variable_occurrence_invalidation_remov
         buffer = QStringList{"int value;"};
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(mParser, "text.cpp", "");
+    parseFileBlockingForTest(mParser, "text.cpp", "");
     QVERIFY(mParser->findStatement("value"));
     mParser->invalidateSingleFileForTest("text.cpp");
     QVERIFY(!mParser->findStatement("value"));
@@ -353,7 +355,7 @@ void TestCppParserInvalidation::test_boundary_invalidation_removes_defines_and_s
 
     mParser->addIncludePath(tmp.path());
     mParser->addProjectFile(main);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     PParsedFileInfo fileInfo = mParser->findFileInfo(header);
     QVERIFY(fileInfo);
     PReplayRecord replayRecord = mParser->findReplayRecord(header);
@@ -367,7 +369,7 @@ void TestCppParserInvalidation::test_boundary_invalidation_removes_defines_and_s
     QVERIFY(!mParser->findReplayRecord(header));
     QVERIFY(!mParser->findStatement("boundary_statement"));
 
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     fileInfo = mParser->findFileInfo(header);
     QVERIFY(fileInfo);
     replayRecord = mParser->findReplayRecord(header);
@@ -384,12 +386,12 @@ void TestCppParserInvalidation::test_replay_reuses_existing_statements()
     QString root = dir + "/order_ab.cpp";
     mParser->addIncludePath(includeDir);
     mParser->addProjectFile(root);
-    CppParser::parseFileBlocking(mParser, root, "");
+    parseFileBlockingForTest(mParser, root, "");
     PStatement before = mParser->findStatement("plain_a");
     QVERIFY(before);
     int count = mParser->statementList().count();
 
-    CppParser::parseFileBlocking(mParser, root, "");
+    parseFileBlockingForTest(mParser, root, "");
     QCOMPARE(mParser->findStatement("plain_a"), before);
     QCOMPARE(mParser->statementList().count(), count);
 }
@@ -408,7 +410,7 @@ void TestCppParserInvalidation::test_system_subtree_inheritance_uses_boundary_re
 
     mParser->addIncludePath(tmp.path());
     mParser->addProjectFile(main);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     QVERIFY(mParser->findFileInfo(base));
     QVERIFY(mParser->findFileInfo(base)->statements().contains("N::Base"));
     QVERIFY(!mParser->findReplayRecord(base));
@@ -439,7 +441,7 @@ void TestCppParserInvalidation::test_file_info_for_boundary_children()
 
     mParser->addIncludePath(tmp.path());
     mParser->addProjectFile(main);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
 
     PParsedFileInfo rootInfo = mParser->findFileInfo(root);
     PParsedFileInfo innerInfo = mParser->findFileInfo(inner);
@@ -460,7 +462,7 @@ void TestCppParserInvalidation::test_file_info_for_boundary_children()
     QVERIFY(mParser->findReplayRecord(root));
     QVERIFY(!mParser->findReplayRecord(inner));
 
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     rootInfo = mParser->findFileInfo(root);
     innerInfo = mParser->findFileInfo(inner);
     QVERIFY(rootInfo && innerInfo);
@@ -525,7 +527,7 @@ void TestCppParserInvalidation::test_cross_boundary_declaration_definition_file_
             mParser->addIncludePath(tmp.path());
             mParser->addProjectFile(main);
             mParser->addProjectFile(outside);
-            CppParser::parseFileBlocking(mParser, main, "");
+            parseFileBlockingForTest(mParser, main, "");
 
             auto hasOccurrence = [](const PStatement &statement, const Role &role) -> bool {
                 for (const StatementOccurrence &occurrence : statement->declarations) {
@@ -556,7 +558,7 @@ void TestCppParserInvalidation::test_cross_boundary_declaration_definition_file_
             qInfo() << "verify initial";
             verify();
 
-            CppParser::parseFileBlocking(mParser, main, "");
+            parseFileBlockingForTest(mParser, main, "");
             qInfo() << "verify stable reparse";
             verify();
 
@@ -576,7 +578,7 @@ void TestCppParserInvalidation::test_cross_boundary_declaration_definition_file_
                 QVERIFY(definitionInfo->statements().contains("cross"));
             }
             QVERIFY(!mParser->findFileInfo(roles[declarationRole].fileName));
-            CppParser::parseFileBlocking(mParser, main, "");
+            parseFileBlockingForTest(mParser, main, "");
             qInfo() << "verify declaration recovery";
             verify();
 
@@ -598,7 +600,7 @@ void TestCppParserInvalidation::test_cross_boundary_declaration_definition_file_
                 QVERIFY(declarationInfo->statements().contains("cross"));
             }
             QVERIFY(!mParser->findFileInfo(roles[definitionRole].fileName));
-            CppParser::parseFileBlocking(mParser, main, "");
+            parseFileBlockingForTest(mParser, main, "");
             qInfo() << "verify definition recovery";
             verify();
         }
@@ -620,13 +622,13 @@ void TestCppParserInvalidation::test_user_header_change_invalidates_dependent_ro
     mParser->addProjectFile(main);
     mParser->addProjectFile(middle);
     mParser->addProjectFile(leaf);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     QVERIFY(mParser->findStatement("leaf_old"));
 
     QVERIFY(writeLines(leaf, {"int leaf_new;"}));
     mParser->invalidateFileAndDependents(leaf);
     QVERIFY(!mParser->findStatement("leaf_old"));
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     QVERIFY(mParser->findStatement("leaf_new"));
     QVERIFY(mParser->findStatement("middle_value"));
     QVERIFY(mParser->findStatement("main_value"));
@@ -647,14 +649,14 @@ void TestCppParserInvalidation::test_shared_internal_header_change_invalidates_b
 
     mParser->addIncludePath(tmp.path());
     mParser->addProjectFile(main);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     QVERIFY(mParser->findStatement("shared_old"));
     int oldCount = mParser->statementList().count();
 
     QVERIFY(writeLines(inner, {"#pragma once", "int shared_new;"}));
     mParser->invalidateFileAndDependents(inner);
     QVERIFY(!mParser->findStatement("shared_old"));
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     QVERIFY(mParser->findStatement("shared_new"));
     QVERIFY(mParser->findStatement("a_value"));
     QVERIFY(mParser->findStatement("b_value"));
@@ -676,15 +678,15 @@ void TestCppParserInvalidation::test_root_switch_with_macro_change_removes_stale
     mParser->addIncludePath(tmp.path());
     mParser->addProjectFile(a);
     mParser->addProjectFile(b);
-    CppParser::parseFileBlocking(mParser, a, "");
+    parseFileBlockingForTest(mParser, a, "");
     QVERIFY(mParser->findStatement("mode_enabled"));
 
-    CppParser::parseFileBlocking(mParser, b, "");
+    parseFileBlockingForTest(mParser, b, "");
     QVERIFY(mParser->findStatementOf(b, "mode_disabled", 0, 0));
     QVERIFY(!mParser->findStatementOf(b, "mode_enabled", 0, 0));
     QVERIFY(!mParser->findStatement("mode_enabled"));
 
-    CppParser::parseFileBlocking(mParser, a, "");
+    parseFileBlockingForTest(mParser, a, "");
     QVERIFY(mParser->findStatementOf(a, "mode_enabled", 0, 0));
     QVERIFY(!mParser->findStatementOf(a, "mode_disabled", 0, 0));
     QVERIFY(!mParser->findStatement("mode_disabled"));
@@ -707,15 +709,15 @@ void TestCppParserInvalidation::test_root_switch_with_include_order_change_remov
     mParser->addIncludePath(tmp.path());
     mParser->addProjectFile(ab);
     mParser->addProjectFile(ba);
-    CppParser::parseFileBlocking(mParser, ab, "");
+    parseFileBlockingForTest(mParser, ab, "");
     QVERIFY(mParser->findStatement("second_after_first"));
 
-    CppParser::parseFileBlocking(mParser, ba, "");
+    parseFileBlockingForTest(mParser, ba, "");
     QVERIFY(mParser->findStatementOf(ba, "second_alone", 0, 0));
     QVERIFY(!mParser->findStatementOf(ba, "second_after_first", 0, 0));
     QVERIFY(!mParser->findStatement("second_after_first"));
 
-    CppParser::parseFileBlocking(mParser, ab, "");
+    parseFileBlockingForTest(mParser, ab, "");
     QVERIFY(mParser->findStatementOf(ab, "second_after_first", 0, 0));
     QVERIFY(!mParser->findStatementOf(ab, "second_alone", 0, 0));
     QVERIFY(!mParser->findStatement("second_alone"));
@@ -734,11 +736,11 @@ void TestCppParserInvalidation::test_internal_header_disk_change_removes_stale_s
 
     mParser->addIncludePath(tmp.path());
     mParser->addProjectFile(main);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     QVERIFY(mParser->findStatement("inner_old"));
 
     QVERIFY(writeLines(inner, {"int inner_new;", "int inner_new_extra;"}));
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     QCOMPARE(mParser->preprocessorEventCountsForTest(outer).scan, 2);
     QVERIFY(mParser->findStatement("inner_new"));
     QVERIFY(mParser->findStatement("inner_new_extra"));
@@ -758,14 +760,14 @@ void TestCppParserInvalidation::test_bits_stdcpp_not_rescanned_when_switching_ro
     QString bitsStdcpp = includeDir + "/bits/stdc++.h";
     mParser->addIncludePath(includeDir);
 
-    CppParser::parseFileBlocking(mParser, a, "");
+    parseFileBlockingForTest(mParser, a, "");
     QCOMPARE(mParser->preprocessorEventCountsForTest(bitsStdcpp).scan, 1);
     int statementCount = mParser->statementList().count();
 
     for (int i = 0; i < 2; ++i) {
-        CppParser::parseFileBlocking(mParser, b, "");
+        parseFileBlockingForTest(mParser, b, "");
         QCOMPARE(mParser->preprocessorEventCountsForTest(bitsStdcpp).scan, 1);
-        CppParser::parseFileBlocking(mParser, a, "");
+        parseFileBlockingForTest(mParser, a, "");
         QCOMPARE(mParser->preprocessorEventCountsForTest(bitsStdcpp).scan, 1);
     }
     QVERIFY(mParser->preprocessorEventCountsForTest(bitsStdcpp).replay >= 4);
@@ -782,7 +784,7 @@ void TestCppParserInvalidation::test_reset_parser_clears_registry_and_statements
     QVERIFY(writeLines(main, {"#include \"value.h\"", "namespace MainNamespace {}", "int main_value;"}));
     mParser->addIncludePath(tmp.path());
     mParser->addProjectFile(main);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     QVERIFY(mParser->findStatement("header_value"));
     QCOMPARE(mParser->findNamespace("MainNamespace")->count(), 1);
 
@@ -797,7 +799,7 @@ void TestCppParserInvalidation::test_reset_parser_clears_registry_and_statements
 
     mParser->addIncludePath(tmp.path());
     mParser->addProjectFile(main);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     QVERIFY(mParser->findStatement("header_value"));
     QVERIFY(mParser->findStatement("main_value"));
 }
@@ -814,12 +816,12 @@ void TestCppParserInvalidation::test_auto_invalidation_preserves_definition_afte
     QVERIFY(writeLines(main, {"#include \"declaration.h\"", "#include \"definition.h\""}));
     mParser->addIncludePath(tmp.path());
     mParser->addProjectFile(main);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     PStatement statement = mParser->findStatement("declared_function");
     QVERIFY(statement && statementHasDefinition(statement));
 
     QVERIFY(writeLines(declaration, {"int declared_function();", "int declaration_marker;"}));
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     statement = mParser->findStatement("declared_function");
     QVERIFY(statement && statementHasDefinition(statement));
     QCOMPARE(statement->declarations.value(declaration).boundaryAncestor, declaration);
@@ -845,7 +847,7 @@ void TestCppParserInvalidation::test_replay_applies_undefines_before_following_b
 
     mParser->addIncludePath(tmp.path());
     mParser->addProjectFile(main);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     PStatement fresh = mParser->findStatement("fresh_value");
     QVERIFY(fresh);
     QVERIFY(!mParser->findStatement("stale_value"));
@@ -853,8 +855,8 @@ void TestCppParserInvalidation::test_replay_applies_undefines_before_following_b
     QString other = tmp.filePath("other.cpp");
     QVERIFY(writeLines(other, {"// unrelated translation unit"}));
 
-    CppParser::parseFileBlocking(mParser, other, "");
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, other, "");
+    parseFileBlockingForTest(mParser, main, "");
     QCOMPARE(mParser->findStatement("fresh_value"), fresh);
     QVERIFY(!mParser->findStatement("stale_value"));
     QCOMPARE(mParser->statementList().count(), statementCount);
@@ -882,7 +884,7 @@ void TestCppParserInvalidation::test_replay_redefine_after_undef_replaces_undef_
 
     mParser->addIncludePath(tmp.path());
     mParser->addProjectFile(main);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     PStatement fresh = mParser->findStatement("fresh_value");
     QVERIFY(fresh);
     QVERIFY(!mParser->findStatement("stale_value"));
@@ -890,8 +892,8 @@ void TestCppParserInvalidation::test_replay_redefine_after_undef_replaces_undef_
     QString other = tmp.filePath("other.cpp");
     QVERIFY(writeLines(other, {"// unrelated translation unit"}));
 
-    CppParser::parseFileBlocking(mParser, other, "");
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, other, "");
+    parseFileBlockingForTest(mParser, main, "");
     QCOMPARE(mParser->findStatement("fresh_value"), fresh);
     QVERIFY(!mParser->findStatement("stale_value"));
     QCOMPARE(mParser->statementList().count(), statementCount);
@@ -911,11 +913,11 @@ void TestCppParserInvalidation::test_user_header_reparse_does_not_duplicate_stat
     QVERIFY(writeLines(header, {"int user_value;"}));
     QVERIFY(writeLines(main, {"#include \"user.h\"", "int root_value;"}));
     mParser->addProjectFile(main);
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     QVERIFY(mParser->findStatement("user_value"));
     int statementCount = mParser->statementList().count();
 
-    CppParser::parseFileBlocking(mParser, main, "");
+    parseFileBlockingForTest(mParser, main, "");
     QVERIFY(mParser->findStatement("user_value"));
     QCOMPARE(mParser->statementList().count(), statementCount);
 }
@@ -931,9 +933,9 @@ void TestCppParserInvalidation::test_parse_switches_unchanged_translation_units(
     mParser->addProjectFile(a);
     mParser->addProjectFile(b);
 
-    CppParser::parseFileBlocking(mParser, a, "");
-    CppParser::parseFileBlocking(mParser, b, "");
-    CppParser::parseFileBlocking(mParser, a, "");
+    parseFileBlockingForTest(mParser, a, "");
+    parseFileBlockingForTest(mParser, b, "");
+    parseFileBlockingForTest(mParser, a, "");
 
     QCOMPARE(mParser->preprocessorEventCountsForTest(a).scan, 2);
     QCOMPARE(mParser->preprocessorEventCountsForTest(b).scan, 1);
@@ -956,15 +958,15 @@ void TestCppParserInvalidation::test_parse_restores_project_header_macro_context
     mParser->addProjectFile(a);
     mParser->addProjectFile(b);
 
-    CppParser::parseFileBlocking(mParser, a, "");
+    parseFileBlockingForTest(mParser, a, "");
     QVERIFY(mParser->findStatement("mode_enabled"));
 
     mParser->invalidateFileAndDependents(a);
-    CppParser::parseFileBlocking(mParser, b, "");
+    parseFileBlockingForTest(mParser, b, "");
     QVERIFY(mParser->findStatementOf(b, "mode_disabled", 0, 0));
     QVERIFY(!mParser->findStatement("mode_enabled"));
 
-    CppParser::parseFileBlocking(mParser, a, "");
+    parseFileBlockingForTest(mParser, a, "");
     QVERIFY(mParser->findStatementOf(a, "mode_enabled", 1, 0));
     QVERIFY(!mParser->findStatement("mode_disabled"));
 }
@@ -997,13 +999,13 @@ void TestCppParserInvalidation::test_project_header_switch_does_not_duplicate_st
         return count;
     };
 
-    CppParser::parseFileBlocking(mParser, a, "");
+    parseFileBlockingForTest(mParser, a, "");
     QCOMPARE(enumeratorCount(), 1);
-    CppParser::parseFileBlocking(mParser, b, "");
+    parseFileBlockingForTest(mParser, b, "");
     QCOMPARE(enumeratorCount(), 1);
     int statementCount = mParser->statementList().count();
 
-    CppParser::parseFileBlocking(mParser, a, "");
+    parseFileBlockingForTest(mParser, a, "");
     QCOMPARE(enumeratorCount(), 1);
     QCOMPARE(mParser->statementList().count(), statementCount);
 }
@@ -1023,8 +1025,8 @@ void TestCppParserInvalidation::test_close_root_invalidates_its_old_include_clos
     for (const QString &file : {inner, shared, a, b})
         mParser->addProjectFile(file);
 
-    CppParser::parseFileBlocking(mParser, a, "");
-    CppParser::parseFileBlocking(mParser, b, "");
+    parseFileBlockingForTest(mParser, a, "");
+    parseFileBlockingForTest(mParser, b, "");
     QVERIFY(mParser->findStatement("a_value"));
     QVERIFY(mParser->findStatement("b_value"));
 
@@ -1036,7 +1038,7 @@ void TestCppParserInvalidation::test_close_root_invalidates_its_old_include_clos
     QVERIFY(!mParser->findStatement("a_value"));
     QVERIFY(!mParser->findStatement("shared_value"));
 
-    CppParser::parseFileBlocking(mParser, b, "");
+    parseFileBlockingForTest(mParser, b, "");
     QVERIFY(mParser->findStatement("shared_value"));
     QVERIFY(mParser->findStatement("inner_value"));
     QVERIFY(mParser->findStatement("b_value"));
@@ -1087,7 +1089,14 @@ void TestCppParserInvalidation::test_member_parse_file_blocking_waits_for_busy_p
 
     PCppParser parser = mParser;
     worker = std::thread([parser, doneFlag, okFlag] {
-        okFlag->store(parser->parseFileBlocking("target.cpp", "", true));
+        const quint64 token = parser->freezeBlocking();
+        Q_ASSERT(token != 0);
+        if (token == 0) {
+            doneFlag->store(true);
+            return;
+        }
+        okFlag->store(parser->parseFileBlocking(token, "target.cpp", "", true));
+        parser->unFreezeBlocking(token);
         doneFlag->store(true);
     });
 
@@ -1135,7 +1144,14 @@ void TestCppParserInvalidation::test_member_parse_file_blocking_with_queued_nonb
 
     PCppParser parser = mParser;
     worker = std::thread([parser, doneFlag, okFlag] {
-        okFlag->store(parser->parseFileBlocking("blocking_target.cpp", "", true));
+        const quint64 token = parser->freezeBlocking();
+        Q_ASSERT(token != 0);
+        if (token == 0) {
+            doneFlag->store(true);
+            return;
+        }
+        okFlag->store(parser->parseFileBlocking(token, "blocking_target.cpp", "", true));
+        parser->unFreezeBlocking(token);
         doneFlag->store(true);
     });
 
@@ -1196,7 +1212,7 @@ void TestCppParserInvalidation::test_static_parse_file_blocking_does_not_drop_to
         }
     } cleanup{mParser.get(), releaseHelper, allowHook};
 
-    CppParser::parseFileBlocking(mParser, "target.cpp", "", false);
+    parseFileBlockingForTest(mParser, "target.cpp", "", false);
     allowHook->store(false);
 
     // While the competing helper still holds mParsing (and is parked in its stream
@@ -1276,8 +1292,17 @@ void TestCppParserInvalidation::test_parse_file_blocking_priority_over_new_nonbl
         }
     });
 
-    blocker = std::thread([parser, blockerDone, blockerOk] {
-        blockerOk->store(parser->parseFileBlocking("priority_target.cpp", "", false));
+    auto blockerToken = std::make_shared<std::atomic<quintptr>>(0);
+    blocker = std::thread([parser, blockerDone, blockerOk, blockerToken] {
+        const quint64 token = parser->freezeBlocking();
+        blockerToken->store(token);
+        Q_ASSERT(token != 0);
+        if (token == 0) {
+            blockerDone->store(true);
+            return;
+        }
+        blockerOk->store(parser->parseFileBlocking(token, "priority_target.cpp", "", false));
+        parser->unFreezeBlocking(token);
         blockerDone->store(true);
     });
 
@@ -1289,14 +1314,226 @@ void TestCppParserInvalidation::test_parse_file_blocking_priority_over_new_nonbl
     QTRY_VERIFY_WITH_TIMEOUT(!mParser->parsing(), 5000);
     QCOMPARE(mParser->blockingWaiterCountForTest(), 1);
 
-    // A new nonblocking parse arriving while a blocking request waits must not claim mParsing.
-    const bool challengerRan = mParser->parseFileDirectForTest("challenger.cpp", "");
-    QCOMPARE(challengerRan, false);
+    // A nonblocking request arriving while a blocking request waits must not start parsing.
+    CppParser::parseFileNonBlocking(mParser, "challenger.cpp", "");
+    QThread::msleep(50);
     QCOMPARE(challengerReads->load(), 0);
+    QVERIFY(blockerToken->load() != 0);
 
     resumeBlocker->release();
     QTRY_VERIFY_WITH_TIMEOUT(blockerDone->load(), 10000);
     blocker.join();
     QVERIFY(blockerOk->load());
     QVERIFY(targetReads->load() == 1);
+}
+
+void TestCppParserInvalidation::test_nonblocking_overwrites_pending_and_lets_running_parse_finish()
+{
+    for (const QString &name : {QString("running.cpp"), QString("old_pending.cpp"),
+                                QString("new_pending.cpp")})
+        mParser->addProjectFile(name);
+
+    auto runningEntered = std::make_shared<QSemaphore>();
+    auto releaseRunning = std::make_shared<QSemaphore>();
+    auto oldPendingReads = std::make_shared<std::atomic_int>(0);
+    auto newPendingReads = std::make_shared<std::atomic_int>(0);
+    struct ReleaseGuard {
+        std::shared_ptr<QSemaphore> release;
+        CppParser *parser;
+        ~ReleaseGuard() {
+            release->release(4);
+            for (int i = 0; i < 500 && parser->parsing(); ++i)
+                QThread::msleep(10);
+        }
+    } guard{releaseRunning, mParser.get()};
+
+    mParser->setOnGetFileStream([runningEntered, releaseRunning, oldPendingReads, newPendingReads](const QString &filename, QStringList &buffer, int &) {
+        if (filename == "running.cpp") {
+            runningEntered->release();
+            releaseRunning->acquire();
+            buffer = QStringList{"int running_value;"};
+            return true;
+        }
+        if (filename == "old_pending.cpp") {
+            oldPendingReads->fetch_add(1);
+            buffer = QStringList{"int old_pending_value;"};
+            return true;
+        }
+        if (filename == "new_pending.cpp") {
+            newPendingReads->fetch_add(1);
+            buffer = QStringList{"int new_pending_value;"};
+            return true;
+        }
+        return false;
+    }, [](const QString &) { return 1; });
+
+    CppParser::parseFileNonBlocking(mParser, "running.cpp", "");
+    QVERIFY(runningEntered->tryAcquire(1, 5000));
+    CppParser::parseFileNonBlocking(mParser, "old_pending.cpp", "");
+    CppParser::parseFileNonBlocking(mParser, "new_pending.cpp", "");
+    QVERIFY(mParser->hasPendingParseFileCommandForTest());
+
+    QThread::msleep(50);
+    QVERIFY(mParser->parsing());
+    QCOMPARE(oldPendingReads->load(), 0);
+    QCOMPARE(newPendingReads->load(), 0);
+
+    releaseRunning->release();
+    QTRY_VERIFY_WITH_TIMEOUT(!mParser->parsing() && !mParser->hasPendingParseFileCommandForTest(), 5000);
+    QThread::msleep(100);
+    QCoreApplication::processEvents();
+
+    QCOMPARE(oldPendingReads->load(), 0);
+    QCOMPARE(newPendingReads->load(), 1);
+    QVERIFY(mParser->findStatement("running_value"));
+    QVERIFY(mParser->findStatement("new_pending_value"));
+    QVERIFY(!mParser->findStatement("old_pending_value"));
+}
+
+void TestCppParserInvalidation::test_blocking_token_protects_results_and_validates_credential()
+{
+    auto ignoredReads = std::make_shared<std::atomic_int>(0);
+    mParser->setOnGetFileStream([ignoredReads](const QString &filename, QStringList &buffer, int &) {
+        if (filename == "frozen.cpp") {
+            buffer = QStringList{"int frozen_value;"};
+            return true;
+        }
+        if (filename == "ignored_nonblock.cpp") {
+            ignoredReads->fetch_add(1);
+            buffer = QStringList{"int ignored_value;"};
+            return true;
+        }
+        if (filename == "wrong_token.cpp") {
+            ignoredReads->fetch_add(1);
+            buffer = QStringList{"int wrong_token_value;"};
+            return true;
+        }
+        return false;
+    }, [](const QString &) { return 1; });
+
+    QVERIFY(mParser->freeze());
+    QCOMPARE(mParser->freezeBlocking(), quint64(0));
+    mParser->unFreeze();
+
+    const quint64 token = mParser->freezeBlocking();
+    QVERIFY(token != 0);
+    QCOMPARE(mParser->freezeBlocking(), quint64(0));
+
+    QVERIFY(!mParser->parseFileBlocking(0, "wrong_token.cpp", "", false));
+    QVERIFY(!mParser->parseFileBlocking(token + 1, "wrong_token.cpp", "", false));
+
+    mParser->unFreezeBlocking(0);
+    mParser->unFreezeBlocking(token + 1);
+
+    for (int i = 0; i < 5; ++i)
+        CppParser::parseFileNonBlocking(mParser, "ignored_nonblock.cpp", "");
+    QVERIFY(!mParser->hasPendingParseFileCommandForTest());
+
+    QVERIFY(mParser->parseFileBlocking(token, "frozen.cpp", "", false));
+    QVERIFY(mParser->findStatement("frozen_value"));
+
+    QThread::msleep(50);
+    QCoreApplication::processEvents();
+    QCOMPARE(ignoredReads->load(), 0);
+    QVERIFY(mParser->findStatement("frozen_value"));
+
+    mParser->unFreezeBlocking(token);
+    QThread::msleep(50);
+    QCoreApplication::processEvents();
+    QCOMPARE(ignoredReads->load(), 0);
+
+    const quint64 reacquired = mParser->freezeBlocking();
+    QVERIFY(reacquired != 0);
+    QVERIFY(reacquired != token);
+    mParser->unFreezeBlocking(reacquired);
+}
+
+void TestCppParserInvalidation::test_parse_file_blocking_discards_old_pending_nonblocking()
+{
+    for (const QString &name : {QString("holder.cpp"), QString("queued_old.cpp"),
+                                QString("blocking_target.cpp")})
+        mParser->addProjectFile(name);
+
+    auto holderEntered = std::make_shared<QSemaphore>();
+    auto releaseHolder = std::make_shared<QSemaphore>();
+    auto queuedOldReads = std::make_shared<std::atomic_int>(0);
+    mParser->setOnGetFileStream([holderEntered, releaseHolder, queuedOldReads](const QString &filename, QStringList &buffer, int &) {
+        if (filename == "holder.cpp") {
+            holderEntered->release();
+            releaseHolder->acquire();
+            buffer = QStringList{"int holder_value;"};
+            return true;
+        }
+        if (filename == "queued_old.cpp") {
+            queuedOldReads->fetch_add(1);
+            buffer = QStringList{"int queued_old_value;"};
+            return true;
+        }
+        if (filename == "blocking_target.cpp") {
+            buffer = QStringList{"int blocking_value;"};
+            return true;
+        }
+        return false;
+    }, [](const QString &) { return 1; });
+
+    CppParser::parseFileNonBlocking(mParser, "holder.cpp", "");
+    QVERIFY(holderEntered->tryAcquire(1, 5000));
+    CppParser::parseFileNonBlocking(mParser, "queued_old.cpp", "");
+    QTRY_VERIFY_WITH_TIMEOUT(mParser->hasPendingParseFileCommandForTest(), 2000);
+
+    PCppParser parser = mParser;
+    std::thread worker;
+    auto blockerDone = std::make_shared<std::atomic_bool>(false);
+    auto blockerOk = std::make_shared<std::atomic_bool>(false);
+    ParseThreadJoinGuard guard{releaseHolder, worker, mParser.get()};
+    worker = std::thread([parser, blockerDone, blockerOk] {
+        const quint64 token = parser->freezeBlocking();
+        Q_ASSERT(token != 0);
+        if (token == 0) {
+            blockerDone->store(true);
+            return;
+        }
+        blockerOk->store(parser->parseFileBlocking(token, "blocking_target.cpp", "", false));
+        parser->unFreezeBlocking(token);
+        blockerDone->store(true);
+    });
+
+    QTRY_VERIFY_WITH_TIMEOUT(mParser->blockingWaiterCountForTest() == 1, 5000);
+    releaseHolder->release();
+    QTRY_VERIFY_WITH_TIMEOUT(blockerDone->load(), 5000);
+    worker.join();
+
+    QVERIFY(blockerOk->load());
+    QThread::msleep(100);
+    QCoreApplication::processEvents();
+    QCOMPARE(queuedOldReads->load(), 0);
+    QVERIFY(!mParser->hasPendingParseFileCommandForTest());
+    QVERIFY(!mParser->parsing());
+    QVERIFY(mParser->findStatement("blocking_value"));
+}
+
+void TestCppParserInvalidation::test_nonblocking_worker_serializes_requests_without_concurrency()
+{
+    auto activeInRead = std::make_shared<std::atomic_int>(0);
+    auto maxConcurrentInRead = std::make_shared<std::atomic_int>(0);
+    mParser->setOnGetFileStream([activeInRead, maxConcurrentInRead](const QString &filename, QStringList &buffer, int &) {
+        const int current = activeInRead->fetch_add(1) + 1;
+        int prevMax = maxConcurrentInRead->load();
+        while (current > prevMax && !maxConcurrentInRead->compare_exchange_weak(prevMax, current)) {
+        }
+        QThread::msleep(2);
+        activeInRead->fetch_sub(1);
+        buffer = QStringList{"int " + filename + "_value;"};
+        return true;
+    }, [](const QString &) { return 1; });
+
+    for (int i = 0; i < 30; ++i)
+        CppParser::parseFileNonBlocking(mParser, QString("burst_%1.cpp").arg(i), "");
+
+    QTRY_VERIFY_WITH_TIMEOUT(!mParser->parsing() && !mParser->hasPendingParseFileCommandForTest(), 10000);
+    QThread::msleep(100);
+    QCoreApplication::processEvents();
+    QVERIFY(!mParser->parsing());
+    QVERIFY(!mParser->hasPendingParseFileCommandForTest());
+    QCOMPARE(maxConcurrentInRead->load(), 1);
 }

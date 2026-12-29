@@ -467,28 +467,6 @@ void CppParser::invalidateFile(const QString &fileName)
     }
 }
 
-bool CppParser::parseFile(const QString &fileName, const QString &contextFilename, bool updateView)
-{
-    if (!mEnabled || sApplicationExiting.load())
-        return false;
-    {
-        QMutexLocker locker(&mMutex);
-        if (mParsing || mBlockingWaiters > 0) {
-            mLastParseFileCommand = std::make_unique<ParseFileCommand>();
-            mLastParseFileCommand->fileName = fileName;
-            mLastParseFileCommand->contextFilename = contextFilename;
-            mLastParseFileCommand->updateView = updateView;
-            return false;
-        }
-        if (mLockCount > 0)
-            return false;
-        mStopParsing.store(false);
-        mParsing = true;
-        updateSerialId();
-    }
-    return doParseFile(fileName, contextFilename, updateView);
-}
-
 bool CppParser::doParseFile(const QString &fileName, const QString &contextFilename,
                             bool updateView)
 {
@@ -544,13 +522,6 @@ bool CppParser::doParseFile(const QString &fileName, const QString &contextFilen
     }
     return true;
 }
-
-CppParser::PParseFileCommand CppParser::retrievePendingParseFileCommand()
-{
-    QMutexLocker locker(&mMutex);
-    return std::move(mLastParseFileCommand);
-}
-
 
 QList<PStatement> CppParser::getListOfFunctions(const QString &fileName,
                                                 const QString &phrase, int line, int ch) const
@@ -1138,6 +1109,8 @@ void CppParser::resetForReuse()
     }
     auto action = finally([this] {
         QMutexLocker locker(&mMutex);
+        mLastParseFileCommand.reset();
+        mBlockingToken = 0;
         mParsing = false;
         mStopParsing = false;
     });
@@ -1781,12 +1754,33 @@ void CppParser::updateSerialId()
     mSerialId = QString("%1:%2").arg(mParserId).arg(++mSerialCount);
 }
 
-bool CppParser::parseFileBlocking(const QString &fileName,
+quint64 CppParser::freezeBlocking()
+{
+    QMutexLocker locker(&mMutex);
+    if (!mEnabled || sApplicationExiting.load() || mBlockingToken != 0 || mLockCount > 0)
+        return 0;
+    ++mNextBlockingToken;
+    if (mNextBlockingToken == 0)
+        ++mNextBlockingToken;
+    mBlockingToken = mNextBlockingToken;
+    mLastParseFileCommand.reset();
+    return mBlockingToken;
+}
+
+void CppParser::unFreezeBlocking(quint64 token)
+{
+    QMutexLocker locker(&mMutex);
+    if (token != 0 && token == mBlockingToken)
+        mBlockingToken = 0;
+}
+
+bool CppParser::parseFileBlocking(quint64 token, const QString &fileName,
                                  const QString &contextFilename, bool updateView)
 {
     {
         QMutexLocker locker(&mMutex);
-        if (!mEnabled || sApplicationExiting.load())
+        if (token == 0 || token != mBlockingToken || !mEnabled || sApplicationExiting.load()
+                || mLockCount > 0)
             return false;
         ++mBlockingWaiters;
     }
@@ -1797,9 +1791,7 @@ bool CppParser::parseFileBlocking(const QString &fileName,
     while (true) {
         {
             QMutexLocker locker(&mMutex);
-            if (!mEnabled || sApplicationExiting.load())
-                return false;
-            if (mLockCount > 0)
+            if (!mEnabled || sApplicationExiting.load() || token != mBlockingToken)
                 return false;
             if (!mParsing) {
                 mStopParsing.store(false);
@@ -1818,28 +1810,61 @@ bool CppParser::parseFileBlocking(const QString &fileName,
     return doParseFile(fileName, contextFilename, updateView);
 }
 
-void CppParser::parseFileBlocking(PCppParser parser, const QString &fileName,
-                                  const QString &contextFilename, bool updateView)
+bool CppParser::parseFileBlocking(PCppParser parser, quint64 token, const QString &fileName,
+                                 const QString &contextFilename, bool updateView)
 {
-    if (parser)
-        parser->parseFileBlocking(fileName, contextFilename, updateView);
+    if (!parser)
+        return false;
+    return parser->parseFileBlocking(token, fileName, contextFilename, updateView);
 }
 
 void CppParser::parseFileNonBlocking(PCppParser parser, const QString &fileName,
                                      const QString &contextFilename, bool updateView)
 {
-    if (!parser || !parser->enabled())
+    if (!parser)
         return;
-    CppFileParserThread *thread = new CppFileParserThread(
-                parser, fileName, contextFilename, updateView);
-    thread->start();
+    QMutexLocker locker(&parser->mMutex);
+    if (!parser->mEnabled || sApplicationExiting.load() || parser->mLockCount > 0
+            || parser->mBlockingToken != 0)
+        return;
+    parser->mLastParseFileCommand = std::make_unique<ParseFileCommand>();
+    parser->mLastParseFileCommand->fileName = fileName;
+    parser->mLastParseFileCommand->contextFilename = contextFilename;
+    parser->mLastParseFileCommand->updateView = updateView;
+    if (!parser->mNonBlockingThread) {
+        auto *thread = new CppFileParserThread(parser);
+        parser->mNonBlockingThread = thread;
+        thread->start();
+    }
 }
 
-CppFileParserThread::CppFileParserThread(PCppParser parser, const QString &fileName,
-                                         const QString &contextFilename, bool updateView,
-                                         QObject *parent)
-    : QThread(parent), mParser(parser), mFileName(fileName),
-      mContextFilename(contextFilename), mUpdateView(updateView)
+void CppParser::runNonBlockingParseLoop()
+{
+    while (true) {
+        std::unique_ptr<ParseFileCommand> command;
+        {
+            QMutexLocker locker(&mMutex);
+            if (!mEnabled || sApplicationExiting.load() || !mLastParseFileCommand) {
+                mNonBlockingThread = nullptr;
+                return;
+            }
+            if (!mParsing && mBlockingWaiters == 0 && mLockCount == 0 && mBlockingToken == 0) {
+                command = std::move(mLastParseFileCommand);
+                mStopParsing.store(false);
+                mParsing = true;
+                updateSerialId();
+            }
+        }
+        if (!command) {
+            QThread::msleep(10);
+            continue;
+        }
+        doParseFile(command->fileName, command->contextFilename, command->updateView);
+    }
+}
+
+CppFileParserThread::CppFileParserThread(PCppParser parser, QObject *parent)
+    : QThread(parent), mParser(parser)
 {
     connect(this, &QThread::finished, this, &QObject::deleteLater);
 }
@@ -1848,14 +1873,6 @@ CppFileParserThread::~CppFileParserThread() = default;
 
 void CppFileParserThread::run()
 {
-    if (!mParser)
-        return;
-    if (mParser->parseFile(mFileName, mContextFilename, mUpdateView)) {
-        CppParser::PParseFileCommand command;
-        while ((command = mParser->retrievePendingParseFileCommand()) != nullptr) {
-            if (!mParser->parseFile(command->fileName, command->contextFilename,
-                                    command->updateView))
-                break;
-        }
-    }
+    if (mParser)
+        mParser->runNonBlockingParseLoop();
 }

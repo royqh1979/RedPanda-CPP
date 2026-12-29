@@ -17,6 +17,24 @@
 #ifndef TEST_PARSER_UTILS_H
 #define TEST_PARSER_UTILS_H
 
+#include <QTest>
+#include "src/parser/cppparser.h"
+
+inline bool parseFileBlockingForTest(const PCppParser &parser, const QString &fileName,
+                                     const QString &contextFilename, bool updateView = true)
+{
+    if (!parser)
+        return false;
+    const quint64 token = parser->freezeBlocking();
+    Q_ASSERT_X(token != 0, "parseFileBlockingForTest",
+               "unexpected concurrent blocking session");
+    if (token == 0)
+        return false;
+    const bool ok = parser->parseFileBlocking(token, fileName, contextFilename, updateView);
+    parser->unFreezeBlocking(token);
+    return ok;
+}
+
 #if defined(REDPANDA_PARSER_STDLIB_TEST) || defined(REDPANDA_PARSER_PUBLIC_API_BASELINE_TEST)
 #include <QDir>
 #include <QProcess>

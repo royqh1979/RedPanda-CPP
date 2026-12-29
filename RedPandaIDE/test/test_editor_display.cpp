@@ -557,7 +557,7 @@ void TestEditorDisplay::test_semantic_highlight_terminal_members()
         buffer = lines;
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(parser, "main.cpp", "");
+    parseFileBlockingForTest(parser, "main.cpp", "");
     mEditor->setFilename("main.cpp");
     mEditor->loadContent(lines);
     mEditor->setCppParser(parser);
@@ -629,7 +629,7 @@ void TestEditorDisplay::test_stl_paint_profile()
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
         QCOMPARE(file.write(scenario.lines.join('\n').toUtf8()), qint64(scenario.lines.join('\n').toUtf8().size()));
         file.close();
-        CppParser::parseFileBlocking(parser, fileName, "");
+        parseFileBlockingForTest(parser, fileName, "");
 
         mEditor->setFilename(fileName);
         mEditor->loadContent(scenario.lines);
