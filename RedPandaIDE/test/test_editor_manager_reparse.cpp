@@ -12,6 +12,8 @@
 #include <qsynedit/syntaxer/cpp.h>
 #include <qsynedit/formatter/cppformatter.h>
 
+extern QVector<CppParser *> g_reconfiguredParsersForTest;
+
 namespace {
 bool writeTestSource(const QString &path, const QStringList &lines)
 {
@@ -738,6 +740,84 @@ void TestEditorManagerReparse::test_open_file_activation_and_single_file_reparse
     QCOMPARE(started.count(), 2);
     QVERIFY(shared->findStatement("act_b_sym"));
     QCOMPARE(mLeftTabs.currentWidget(), b);
+}
+
+void TestEditorManagerReparse::test_refresh_non_project_parsers_reset_and_show_reparse()
+{
+    pSettings->codeCompletion().setShareParser(false);
+    pSettings->codeCompletion().setEnabled(true);
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QStringList files;
+    for (int i = 1; i <= 3; ++i) {
+        const QString f = tmp.filePath(QString("nonproj%1.cpp").arg(i));
+        QVERIFY(writeTestSource(f, {QString("int np_%1_sym;").arg(i)}));
+        files.append(f);
+    }
+
+    mLeftTabs.resize(800, 600);
+    mLeftTabs.show();
+    QCoreApplication::processEvents();
+
+    Editor *a = mManager->newEditor(files[0], "UTF-8", FileType::CppSource, QString(), true, &mLeftTabs);
+    Editor *b = mManager->newEditor(files[1], "UTF-8", FileType::CppSource, QString(), true, &mLeftTabs);
+    Editor *c = mManager->newEditor(files[2], "UTF-8", FileType::CppSource, QString(), true, &mLeftTabs);
+    QVERIFY(a && b && c);
+    mLeftTabs.setCurrentWidget(a);
+    QCoreApplication::processEvents();
+    QVERIFY(a->isVisible());
+    QVERIFY(!b->isVisible() && !c->isVisible());
+    QVERIFY(!a->inProject() && !b->inProject() && !c->inProject());
+
+    PCppParser pa = a->parser();
+    PCppParser pb = b->parser();
+    PCppParser pc = c->parser();
+    QVERIFY(pa && pb && pc && pa != pb && pb != pc);
+
+    PCppParser poolShared = mManager->sharedParser(ParserLanguage::CPlusPlus, mManager->leftPageWidget());
+    QSignalSpy sharedStarted(poolShared.get(), &CppParser::parseStarted);
+    QSignalSpy aStarted(pa.get(), &CppParser::parseStarted);
+    QSignalSpy bStarted(pb.get(), &CppParser::parseStarted);
+    QSignalSpy cStarted(pc.get(), &CppParser::parseStarted);
+
+    g_reconfiguredParsersForTest.clear();
+    pSettings->codeCompletion().setShareParser(true);
+    mManager->refreshNonProjectParsers();
+
+    auto reconfigCount = [](CppParser *p) {
+        int count = 0;
+        for (CppParser *recorded : g_reconfiguredParsersForTest)
+            if (recorded == p)
+                ++count;
+        return count;
+    };
+    QCOMPARE(reconfigCount(pa.get()), 1);
+    QCOMPARE(reconfigCount(pb.get()), 1);
+    QCOMPARE(reconfigCount(pc.get()), 1);
+    QCOMPARE(reconfigCount(poolShared.get()), 1);
+    QSet<CppParser *> uniqueReset;
+    for (CppParser *recorded : g_reconfiguredParsersForTest)
+        uniqueReset.insert(recorded);
+    QCOMPARE(uniqueReset.size(), g_reconfiguredParsersForTest.size());
+
+    QCOMPARE(a->parser(), poolShared);
+    QCOMPARE(b->parser(), poolShared);
+    QCOMPARE(c->parser(), poolShared);
+    QCOMPARE(aStarted.count(), 0);
+    QCOMPARE(bStarted.count(), 0);
+    QCOMPARE(cStarted.count(), 0);
+    QTRY_COMPARE(sharedStarted.count(), 1);
+    QTRY_VERIFY(!poolShared->parsing());
+
+    mLeftTabs.setCurrentWidget(b);
+    QCoreApplication::processEvents();
+    QTRY_COMPARE(sharedStarted.count(), 2);
+    QTRY_VERIFY(!poolShared->parsing());
+    QThread::msleep(40);
+    QCoreApplication::processEvents();
+    QCOMPARE(sharedStarted.count(), 2);
+
+    QVERIFY(a->autoReparseEnabled() && b->autoReparseEnabled() && c->autoReparseEnabled());
 }
 
 void TestEditorManagerReparse::test_open_file_hidden_panel_parses_when_shown()

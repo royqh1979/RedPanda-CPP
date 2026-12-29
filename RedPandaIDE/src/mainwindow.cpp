@@ -2146,16 +2146,7 @@ void MainWindow::changeOptions(const QString &widgetName, const QString &groupNa
     if (mProject) {
         reparseActiveProject();
     }
-    reparseNonProjectEditors();
-
-//    Editor *e = mEditorList->getEditor();
-//    if (mProject && !e) {
-//        reparseActiveProject();
-//    } else if (mProject && e && e->inProject()) {
-//        reparseActiveProject();
-//    } else if (e) {
-//        reparseNonProjectEditors();
-//    }
+    mEditorManager->refreshNonProjectParsers();
 
 }
 
@@ -6177,7 +6168,7 @@ void MainWindow::onCompilerSetChanged(int index)
         if (mCompilerSet->currentIndex() != index)
             return;
         pSettings->compilerSets().refreshSet(index);
-        reparseNonProjectEditors();
+        mEditorManager->refreshNonProjectParsers();
     });
 
     validateCompilerSet(index);
@@ -8056,30 +8047,6 @@ void MainWindow::doFilesViewRemoveFile(const QModelIndex &index)
 void MainWindow::setProjectViewCurrentUnit(std::shared_ptr<ProjectUnit> unit) {
     if (unit) {
         setProjectViewCurrentNode(unit->node());
-    }
-}
-
-void MainWindow::reparseNonProjectEditors()
-{
-    if (pSettings->codeCompletion().shareParser()) {
-        mEditorManager->resetSharedParsers();
-    } else {
-        for (int i=0;i<mEditorManager->pageCount();i++) {
-            Editor* e=(*mEditorManager)[i];
-            if (!e->inProject()) {
-                if (!pSettings->codeCompletion().shareParser()) {
-                    reconfigureCppParser(e->parser(), {});
-                }
-            }
-        }
-    }
-    for (int i=0;i<mEditorManager->pageCount();i++) {
-        Editor* e=(*mEditorManager)[i];
-        if (!e->inProject()) {
-            if (e->isVisible()) {
-                e->reparse();
-            }
-        }
     }
 }
 

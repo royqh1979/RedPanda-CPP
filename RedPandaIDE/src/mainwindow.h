@@ -342,7 +342,6 @@ private:
     void setProjectViewCurrentNode(std::shared_ptr<ProjectModelNode> node);
     void setProjectViewCurrentUnit(std::shared_ptr<ProjectUnit> unit);
 
-    void reparseNonProjectEditors();
     QString switchHeaderSourceTarget(Editor *editor);
 
     void modifyBreakpointCondition(int index);

@@ -5,6 +5,8 @@
 #include "src/debugger/debugger.h"
 #include "src/reformatter/astyleformatter.h"
 #include "src/utils/parser.h"
+#include "src/parser/cppparser.h"
+#include <QVector>
 
 MainWindow *pMainWindow = nullptr;
 Settings *pSettings = nullptr;
@@ -26,7 +28,15 @@ std::shared_ptr<BreakpointModel> Debugger::breakpointModel()
     return {};
 }
 
-void reconfigureCppParser(std::shared_ptr<CppParser>, const QStringList &, int) {}
+QVector<CppParser *> g_reconfiguredParsersForTest;
+
+void reconfigureCppParser(std::shared_ptr<CppParser> parser, const QStringList &, int)
+{
+    if (parser) {
+        g_reconfiguredParsersForTest.append(parser.get());
+        parser->resetForReuse();
+    }
+}
 
 SettingsPersistor &stubPersistor()
 {

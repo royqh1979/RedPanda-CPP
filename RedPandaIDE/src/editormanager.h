@@ -142,7 +142,7 @@ public:
     QTabWidget *rightPageWidget() const;
 
     PCppParser sharedParser(ParserLanguage language, const QTabWidget *widget);
-    void resetSharedParsers();
+    void refreshNonProjectParsers();
 
     PCppParser createParserForEditor(Editor *editor);
 
@@ -164,7 +164,6 @@ signals:
 private:
     void doAutoSave(Editor *editor);
     PCppParser sharedParser(QHash<ParserLanguage,std::weak_ptr<CppParser>> & sharedParsers, ParserLanguage language);
-    void resetSharedParsers(QHash<ParserLanguage,std::weak_ptr<CppParser>> & sharedParsers);
 
     QTabWidget* getNewEditorPageControl() const;
     QTabWidget* getFocusedPageControl() const;

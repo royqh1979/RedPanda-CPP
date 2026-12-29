@@ -446,6 +446,8 @@ bool EditorManager::isProjectFile(const Editor *e) const
 {
     if (!e || !findPageControlForEditor(const_cast<Editor*>(e)))
         return false;
+    if (!pMainWindow)
+        return false;
     auto project = pMainWindow->project();
     return project && project->inProject(e->filename());
 }
@@ -744,13 +746,6 @@ PCppParser EditorManager::sharedParser(QHash<ParserLanguage,std::weak_ptr<CppPar
     return parser;
 }
 
-void EditorManager::resetSharedParsers(QHash<ParserLanguage, std::weak_ptr<CppParser> > &sharedParsers)
-{
-    foreach(std::weak_ptr<CppParser> parser, sharedParsers) {
-        reconfigureCppParser(parser.lock(), {});
-    }
-}
-
 
 PCppParser EditorManager::sharedParser(ParserLanguage language, const QTabWidget *widget)
 {
@@ -762,11 +757,47 @@ PCppParser EditorManager::sharedParser(ParserLanguage language, const QTabWidget
         return sharedParser(mSharedParsers, language);
 }
 
-void EditorManager::resetSharedParsers()
+void EditorManager::refreshNonProjectParsers()
 {
-    resetSharedParsers(mSharedParsers);
-    resetSharedParsers(mSharedParsersForLeft);
-    resetSharedParsers(mSharedParsersForRight);
+    std::shared_ptr<Project> project = pMainWindow ? pMainWindow->project() : nullptr;
+    PCppParser projectParser = project ? project->cppParser() : PCppParser();
+    QSet<const CppParser *> resetSet;
+    QVector<PCppParser> toReset;
+    auto collectReset = [&](const PCppParser &p) {
+        if (!p || (projectParser && p == projectParser) || resetSet.contains(p.get()))
+            return;
+        resetSet.insert(p.get());
+        toReset.append(p);
+    };
+    for (auto *map : {&mSharedParsers, &mSharedParsersForLeft, &mSharedParsersForRight}) {
+        for (auto it = map->constBegin(); it != map->constEnd(); ++it)
+            collectReset(it.value().lock());
+    }
+    for (int i = 0; i < pageCount(); ++i) {
+        Editor *e = (*this)[i];
+        if (e && !e->inProject())
+            collectReset(e->parser());
+    }
+    for (const PCppParser &p : toReset)
+        reconfigureCppParser(p, {});
+
+    for (int i = 0; i < pageCount(); ++i) {
+        Editor *e = (*this)[i];
+        if (e && !e->inProject())
+            e->setCppParser(createParserForEditor(e));
+    }
+
+    QSet<const CppParser *> reparsed;
+    for (int i = 0; i < pageCount(); ++i) {
+        Editor *e = (*this)[i];
+        if (!e || !e->isVisible() || e->inProject())
+            continue;
+        PCppParser p = e->parser();
+        if (!p || reparsed.contains(p.get()))
+            continue;
+        reparsed.insert(p.get());
+        e->reparse();
+    }
 }
 
 
