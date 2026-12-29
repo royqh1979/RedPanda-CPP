@@ -619,6 +619,84 @@ void TestEditorManagerReparse::test_open_files_requests_already_open_and_default
     QVERIFY(shared->findStatement("ctx_b_sym_0"));
 }
 
+void TestEditorManagerReparse::test_open_files_requests_split_panels_readonly_and_parse_once()
+{
+    pSettings->codeCompletion().setShareParser(true);
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QStringList files;
+    const QStringList tags = {"l1", "l2", "r1", "r2"};
+    for (const QString &tag : tags) {
+        const QString f = tmp.filePath(tag + ".cpp");
+        QStringList lines;
+        for (int k = 0; k < 10; ++k)
+            lines << QString("int sp_%1_sym_%2;").arg(tag).arg(k);
+        QVERIFY(writeTestSource(f, lines));
+        files.append(f);
+    }
+
+    mLeftTabs.resize(500, 600);
+    mRightTabs.resize(500, 600);
+    mLeftTabs.show();
+    mRightTabs.show();
+    QCoreApplication::processEvents();
+    PCppParser leftShared = mManager->sharedParser(ParserLanguage::CPlusPlus, mManager->leftPageWidget());
+    PCppParser rightShared = mManager->sharedParser(ParserLanguage::CPlusPlus, mManager->rightPageWidget());
+    QVERIFY(leftShared != rightShared);
+    QSignalSpy leftStarted(leftShared.get(), &CppParser::parseStarted);
+    QSignalSpy rightStarted(rightShared.get(), &CppParser::parseStarted);
+
+    QList<EditorOpenRequest> requests;
+    for (int i = 0; i < 4; ++i) {
+        EditorOpenRequest req;
+        req.filename = files[i];
+        req.page = i < 2 ? mManager->leftPageWidget() : mManager->rightPageWidget();
+        req.encoding = "UTF-8";
+        req.readOnly = (i == 2) ? 1 : 0;
+        req.applyLayout = true;
+        req.caretY = 2 + i;
+        req.caretX = 2;
+        req.wordWrap = (i == 0) ? 1 : 0;
+        req.focused = (i == 3);
+        requests.append(req);
+    }
+
+    mManager->openFiles(requests, true);
+
+    QCOMPARE(mLeftTabs.count(), 2);
+    QCOMPARE(mRightTabs.count(), 2);
+    Editor *focused = mManager->getEditor();
+    QVERIFY(focused);
+    QCOMPARE(focused->filename(), files[3]);
+    QCOMPARE(mRightTabs.currentWidget(), focused);
+    Editor *leftCurrent = qobject_cast<Editor *>(mLeftTabs.currentWidget());
+    QVERIFY(leftCurrent);
+    QCOMPARE(leftCurrent->filename(), files[0]);
+
+    QTRY_COMPARE(leftStarted.count(), 1);
+    QTRY_COMPARE(rightStarted.count(), 1);
+    QTRY_VERIFY(!leftShared->parsing());
+    QTRY_VERIFY(!rightShared->parsing());
+    QThread::msleep(50);
+    QCoreApplication::processEvents();
+    QCOMPARE(leftStarted.count(), 1);
+    QCOMPARE(rightStarted.count(), 1);
+    QVERIFY(leftShared->findStatement("sp_l1_sym_0"));
+    QVERIFY(!leftShared->findStatement("sp_l2_sym_0"));
+    QVERIFY(rightShared->findStatement("sp_r2_sym_0"));
+    QVERIFY(!rightShared->findStatement("sp_r1_sym_0"));
+
+    for (int i = 0; i < 4; ++i) {
+        Editor *e = mManager->getOpenedEditor(files[i]);
+        QVERIFY(e);
+        QCOMPARE(e->readOnly(), i == 2);
+        QCOMPARE(e->caretLine(), 2 + i);
+        QCOMPARE(e->caretCh(), 2);
+        QCOMPARE(e->wordWrap(), i == 0);
+        QVERIFY(e->autoReparseEnabled());
+    }
+}
+
 void TestEditorManagerReparse::test_open_file_activation_and_single_file_reparse_counts()
 {
     pSettings->codeCompletion().setShareParser(true);

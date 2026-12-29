@@ -33,8 +33,11 @@ class Project;
 
 struct EditorOpenRequest {
     QString filename;
+    QByteArray encoding;
+    QTabWidget *page = nullptr;
     FileType fileType = FileType::None;
     QString contextFile;
+    int readOnly = -1;
     bool applyLayout = false;
     int caretX = 0;
     int caretY = 0;
@@ -65,9 +68,10 @@ public:
                      QTabWidget* page=nullptr);
 
     Editor* openFile(QString filename, bool activate=true, FileType fileType=FileType::None,
-                     const QString &contextFile = QString());
+                     const QString &contextFile = QString(),
+                     const QByteArray &encoding = QByteArray(), QTabWidget *page = nullptr);
     void openFiles(const QStringList &files);
-    void openFiles(const QList<EditorOpenRequest> &requests);
+    void openFiles(const QList<EditorOpenRequest> &requests, bool restoreSplitVisibleTabs = false);
 
     Editor* getEditor(int index=-1, QTabWidget* tabsWidget=nullptr) const;
 

@@ -3731,103 +3731,56 @@ void MainWindow::loadLastOpens()
         openProject(projectFilename, false);
     }
     QJsonArray filesArray = rootObj["files"].toArray();
-    Editor *  focusedEditor = nullptr;
-    {
-    mEditorManager->beginUpdate();
-    auto endBatch = finally([this] {
-        mEditorManager->endUpdate();
-    });
-    for (int i=0;i<filesArray.count();i++) {
+    QList<EditorOpenRequest> requests;
+    QString focusedFilename;
+    for (int i = 0; i < filesArray.count(); ++i) {
         QJsonObject fileObj = filesArray[i].toObject();
         QString editorFilename = fileObj["filename"].toString("");
         if (!fileExists(editorFilename))
             continue;
-        bool onLeft = fileObj["onLeft"].toBool();
-        QSynedit::CharPos pos;
-        pos.ch = fileObj["caretX"].toInt(1);
-        pos.line = fileObj["caretY"].toInt(1);
-        QByteArray encoding;
+        EditorOpenRequest req;
+        req.filename = editorFilename;
         if (fileObj.contains("encodingOption"))
-            encoding = fileObj["encodingOption"].toString().toLatin1();
-        QString contextFile;
+            req.encoding = fileObj["encodingOption"].toString().toLatin1();
         if (fileObj.contains("contextFile"))
-            contextFile = fileObj["contextFile"].toString();
-        FileType fileType{FileType::None};
-        if (fileObj.contains("fileType"))
-            fileType = nameToFileType(fileObj["fileType"].toString());
-        else
-            fileType = getFileType(editorFilename);
-        QTabWidget* page;
-        if (onLeft)
-            page = mEditorManager->leftPageWidget();
-        else
-            page = mEditorManager->rightPageWidget();
-        PProjectUnit unit;
-        if (mProject) {
-            unit = mProject->findUnit(editorFilename);
-        }
-        bool inProject = (mProject && unit);
-        if (encoding.isEmpty()) {
-            encoding = unit ? unit->encoding() :
-                                         (pSettings->editor().autoDetectFileEncoding()? QByteArray(ENCODING_AUTO_DETECT) : pSettings->editor().defaultEncoding());
-        }
-        if (inProject && encoding==ENCODING_PROJECT)
-            encoding=mProject->options().encoding;
-        Editor * editor = mEditorManager->newEditor(editorFilename, encoding, fileType, contextFile, false,page);
-        if (inProject && editor) {
-            mProject->loadUnitLayout(editor);
-        }
-//        if (mProject) {
-//            mProject->associateEditorToUnit(editor,unit);
-//        }
-        if (!editor)
-            continue;
-        bool isReadOnly = fileObj["readonly"].toBool();
-        if (isReadOnly!=editor->readOnly()) {
-            editor->setReadOnly(isReadOnly);
-        }
-        pos = editor->ensureCharPosValid(pos);
-        editor->setCaretPos(pos);
+            req.contextFile = fileObj["contextFile"].toString();
+        req.fileType = fileObj.contains("fileType")
+                ? nameToFileType(fileObj["fileType"].toString())
+                : getFileType(editorFilename);
+        req.page = fileObj["onLeft"].toBool()
+                ? mEditorManager->leftPageWidget()
+                : mEditorManager->rightPageWidget();
+        req.readOnly = fileObj["readonly"].toBool() ? 1 : 0;
+        req.applyLayout = true;
+        req.caretX = fileObj["caretX"].toInt(1);
+        req.caretY = fileObj["caretY"].toInt(1);
         if (fileObj.contains("wordWrap"))
-            editor->setWordWrap(fileObj["wordWrap"].toBool());
-        editor->setTopLineSegment(
-                    fileObj["topLine"].toInt(0),
-                    fileObj["topSegment"].toInt(0)
-                    );
-        editor->setLeftPos(
-                    fileObj["left"].toInt(1)
-                    );
-        if (fileObj["focused"].toBool(false))
-            focusedEditor = editor;
-        //mVisitHistoryManager->removeFile(editorFilename);
+            req.wordWrap = fileObj["wordWrap"].toBool() ? 1 : 0;
+        req.topLine = fileObj["topLine"].toInt(0);
+        req.topSegment = fileObj["topSegment"].toInt(0);
+        req.left = fileObj["left"].toInt(1);
+        req.focused = fileObj["focused"].toBool(false);
+        if (req.focused)
+            focusedFilename = editorFilename;
+        requests.append(req);
     }
-    if (mProject && mEditorManager->pageCount()==0) {
-        mEditorManager->openFiles(
-            makeProjectLayoutOpenRequests(mProject->collectAutoOpenLayouts()));
+    if (mProject && requests.isEmpty() && mEditorManager->pageCount() == 0) {
+        requests += makeProjectLayoutOpenRequests(mProject->collectAutoOpenLayouts());
         mEditorManager->updateEditorBookmarks();
         mEditorManager->updateEditorBreakpoints();
     }
-    // Restore the active tab before selecting the visible editors to parse.
-    // Focus events may arrive after startup, so bind Structure here.
+
+    mEditorManager->openFiles(requests, true);
+
+    Editor *focusedEditor = focusedFilename.isEmpty()
+            ? nullptr : mEditorManager->getOpenedEditor(focusedFilename);
     if (!focusedEditor)
         focusedEditor = mEditorManager->getEditor();
     if (focusedEditor) {
-        mEditorManager->activeEditor(focusedEditor, true);
         updateClassBrowserForEditor(focusedEditor);
-    }
-    }
-    Editor *e = mEditorManager->getEditor(-1, mEditorManager->leftPageWidget());
-    if (e)
-        e->reparse();
-    e = mEditorManager->getEditor(-1, mEditorManager->rightPageWidget());
-    if (e)
-        e->reparse();
-    if (focusedEditor) {
         updateEditorActions(focusedEditor);
         updateForEncodingInfo(focusedEditor);
         updateForLineEndingInfo(focusedEditor);
-        focusedEditor->checkSyntaxInBack();
-        focusedEditor->reparseTodo();
     }
 }
 

@@ -202,7 +202,9 @@ Editor* EditorManager::newEditor(const QString& filename, const QByteArray& enco
     return e;
 }
 
-Editor* EditorManager::openFile(QString filename, bool activate, FileType fileType, const QString& contextFile)
+Editor* EditorManager::openFile(QString filename, bool activate, FileType fileType,
+                                const QString& contextFile,
+                                const QByteArray& encoding, QTabWidget* page)
 {
     QFileInfo info = QFileInfo(filename);
     if (info.isDir())
@@ -233,11 +235,15 @@ Editor* EditorManager::openFile(QString filename, bool activate, FileType fileTy
         if (project)
             unit = project->findUnit(filename);
         bool inProject = (project && unit);
-        QByteArray encoding = unit ? unit->encoding() :
-                                     (pSettings->editor().autoDetectFileEncoding() ? QByteArray(ENCODING_AUTO_DETECT) : pSettings->editor().defaultEncoding());
-        if (inProject && encoding == ENCODING_PROJECT)
-            encoding = project->options().encoding;
-        editor = newEditor(filename, encoding, fileType, contextFile, false, nullptr);
+        QByteArray resolvedEncoding = encoding;
+        if (resolvedEncoding.isEmpty())
+            resolvedEncoding = unit ? unit->encoding() :
+                    (pSettings->editor().autoDetectFileEncoding()
+                     ? QByteArray(ENCODING_AUTO_DETECT)
+                     : pSettings->editor().defaultEncoding());
+        if (inProject && resolvedEncoding == ENCODING_PROJECT)
+            resolvedEncoding = project->options().encoding;
+        editor = newEditor(filename, resolvedEncoding, fileType, contextFile, false, page);
         if (activate)
             activeEditor(editor, true);
         if (pageCount() > 1 && oldEditor)
@@ -262,29 +268,50 @@ void EditorManager::openFiles(const QStringList &files)
     openFiles(requests);
 }
 
-void EditorManager::openFiles(const QList<EditorOpenRequest> &requests)
+void EditorManager::openFiles(const QList<EditorOpenRequest> &requests,
+                              bool restoreSplitVisibleTabs)
 {
     Editor *preferred = nullptr;
     Editor *lastOpened = nullptr;
     beginUpdate();
-    auto end = finally([this, &preferred, &lastOpened] {
+    auto end = finally([this, restoreSplitVisibleTabs, &preferred, &lastOpened] {
         endUpdate();
-        Editor *active = preferred ? preferred : (lastOpened ? lastOpened : getEditor());
-        if (active) {
-            active->refreshAnalysis();
-            activeEditor(active, true);
+        if (!restoreSplitVisibleTabs) {
+            Editor *active = preferred ? preferred : (lastOpened ? lastOpened : getEditor());
+            if (active) {
+                active->refreshAnalysis();
+                activeEditor(active, true);
+            }
+            return;
+        }
+        Editor *focus = preferred ? preferred : getEditor();
+        QVector<Editor*> currentTabs;
+        for (QTabWidget *page : {mLeftPageWidget, mRightPageWidget}) {
+            Editor *e = getEditor(-1, page);
+            if (e && !currentTabs.contains(e))
+                currentTabs.append(e);
+        }
+        if (focus && !currentTabs.contains(focus))
+            currentTabs.append(focus);
+        for (Editor *e : currentTabs)
+            e->reparse();
+        if (focus) {
+            focus->checkSyntaxInBack();
+            focus->reparseTodo();
         }
     });
     for (const EditorOpenRequest &req : requests) {
         Editor *editor = getOpenedEditor(req.filename);
         if (!editor)
-            editor = openFile(req.filename, false, req.fileType, req.contextFile);
+            editor = openFile(req.filename, false, req.fileType, req.contextFile,
+                              req.encoding, req.page);
         if (!editor)
             continue;
         lastOpened = editor;
+        if (req.readOnly >= 0 && editor->readOnly() != (req.readOnly != 0))
+            editor->setReadOnly(req.readOnly != 0);
         if (req.applyLayout) {
-            editor->setCaretLine(req.caretY);
-            editor->setCaretCh(req.caretX);
+            editor->setCaretPos(editor->ensureCharPosValid(QSynedit::CharPos{req.caretX, req.caretY}));
             if (req.wordWrap >= 0)
                 editor->setWordWrap(req.wordWrap != 0);
             editor->setTopLineSegment(req.topLine, req.topSegment);
