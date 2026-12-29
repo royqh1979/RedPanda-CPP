@@ -406,14 +406,14 @@ Editor* Project::openUnit(PProjectUnit& unit, bool forceOpen) {
 
 Editor *Project::unitEditor(const PProjectUnit &unit) const
 {
-    if (!unit)
+    if (!unit || !mEditorManager)
         return nullptr;
     return mEditorManager->getOpenedEditor(unit->fileName());
 }
 
 Editor *Project::unitEditor(const ProjectUnit *unit) const
 {
-    if (!unit)
+    if (!unit || !mEditorManager)
         return nullptr;
     return mEditorManager->getOpenedEditor(unit->fileName());
 }
@@ -680,7 +680,7 @@ void Project::renameUnit(PProjectUnit& unit, const QString &newFileName)
         editor->rename(newFileName);
     }
     if (mParser)
-        CppParser::parseFileNonBlocking(mParser,newFileName, editor->contextFile());
+        CppParser::parseFileNonBlocking(mParser,newFileName, editor ? editor->contextFile() : QString());
 
     internalRemoveUnit(unit,false,true);
 

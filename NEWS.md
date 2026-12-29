@@ -1,6 +1,7 @@
 Red Panda C++ Version 4.0
 
   - fix: Resolve parameter-list positions to their enclosing function scope so typing a parameter name does not trigger unwanted completion popups, and scope lookup for prototypes or lambda parameters maps to the owning function.
+  - fix: Avoid crashing when renaming a project file that is not currently open in any editor.
   - fix: Remove the declaration range post-pass so a function prototype cannot absorb a following standalone block into its body, and keep body ranges and control-statement ranges consistent.
   - enhancement: Store parser scope indexes in append-only nodes with binary-searched child lists so scope handles stay stable, lookups fall back cleanly over expired nodes, and scope registration avoids quadratic array maintenance.
   - fix: Rename parameters reliably from either the parameter declaration or body usages without touching same-named variables in sibling functions, and keep `if` init variables visible in `else` blocks.

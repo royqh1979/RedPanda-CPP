@@ -1,5 +1,6 @@
 #include <QTest>
 #include <QSignalSpy>
+#include <QFileInfo>
 #include "test_parser_utils.h"
 #include <QFileSystemWatcher>
 #include <QDir>
@@ -1316,6 +1317,40 @@ void TestCppRefactor::test_rename_local_lambda_and_structured_binding()
     QCOMPARE(editor->content().at(0), "int value;");
     QCOMPARE(editor->content().at(3),
              "void f(){auto [x,y]=pair; int local=1; auto l=[&local]{return local+x;};}");
+}
+
+void TestCppRefactor::test_rename_unit_unopened_editor_safe()
+{
+    QVERIFY(QDir().mkpath("tmp"));
+    const QString oldFile = QDir::current().absoluteFilePath("tmp/rename_unopened_old.cpp");
+    const QString newFile = QDir::current().absoluteFilePath("tmp/rename_unopened_new.cpp");
+    QFile::remove(oldFile);
+    QFile::remove(newFile);
+    {
+        QFile out(oldFile);
+        QVERIFY(out.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        out.write("int rename_unopened_sym;\n");
+    }
+    mProject = Project::load(QDir::current().absoluteFilePath("tmp/rename_unopened.dev"),
+                             nullptr, mIconsManager.get(), new QFileSystemWatcher);
+    QVERIFY(mProject);
+    PProjectUnit unit = mProject->addUnit(oldFile, mProject->rootNode());
+    if (!unit)
+        unit = mProject->findUnit(oldFile);
+    QVERIFY(unit);
+    QVERIFY(mProject->findUnit(oldFile) == unit);
+    QVERIFY(!mProject->unitEditor(unit));
+
+    mProject->renameUnit(unit, newFile);
+
+    QVERIFY(QFileInfo::exists(newFile));
+    QVERIFY(!QFileInfo::exists(oldFile));
+    QVERIFY(!mProject->findUnit(oldFile));
+    QVERIFY(mProject->findUnit(newFile));
+    QFile input(newFile);
+    QVERIFY(input.open(QIODevice::ReadOnly));
+    QVERIFY(QString::fromUtf8(input.readAll()).contains("rename_unopened_sym"));
+    mProject.reset();
 }
 
 void TestCppRefactor::test_rename_switch_suppresses_reparse()

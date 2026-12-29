@@ -73,6 +73,7 @@ private slots:
     void test_rename_undo_redo();
     void test_rename_scope_boundary_and_prototype_cases();
     void test_rename_switch_suppresses_reparse();
+    void test_rename_unit_unopened_editor_safe();
 
 private:
     std::shared_ptr<Editor> makeEditor(const QString &fileName);
