@@ -2694,8 +2694,8 @@ p, li { white-space: pre-wrap; }
     </message>
     <message>
         <location filename="../src/settingsdialog/editorgeneralwidget.cpp"/>
-        <source>Line Start Only</source>
-        <translation>僅行首</translation>
+        <source>Follow Previous Non-blank Line Start</source>
+        <translation>沿用上一個非空行行首</translation>
     </message>
     <message>
         <location filename="../src/settingsdialog/editorgeneralwidget.cpp"/>

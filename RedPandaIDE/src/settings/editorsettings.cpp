@@ -1080,7 +1080,7 @@ void EditorSettings::doLoad()
     mFillIndents = boolValue("fill_indents", false);
     mBlankLineIndentGuideMode = static_cast<QSynedit::BlankLineIndentGuideMode>(
                 intValue("blank_line_indent_guides",
-                         static_cast<int>(QSynedit::BlankLineIndentGuideMode::LineStart)));
+                         static_cast<int>(QSynedit::BlankLineIndentGuideMode::FollowNonBlankLineStart)));
     mRainbowIndentGuides = boolValue("rainbow_indent_guides", true);
     mRainbowIndents = boolValue("rainbow_indents", true);
 

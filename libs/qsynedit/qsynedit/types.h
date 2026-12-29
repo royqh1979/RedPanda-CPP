@@ -74,7 +74,7 @@ enum class CodeBlockKind {
 
 enum class BlankLineIndentGuideMode {
     PreviousNonBlank = 0,
-    LineStart = 1,
+    FollowNonBlankLineStart = 1,
     OwnIndent = 2,
     Hide = 3
 };

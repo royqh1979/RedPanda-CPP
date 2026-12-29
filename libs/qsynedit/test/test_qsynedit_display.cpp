@@ -3783,7 +3783,7 @@ void TestQSyneditDisplay::test_blank_line_indent_guide_modes()
     cf.rainbowIndents = false;
     cf.fillIndents = false;
     cf.indentGuidesColor = guideColor;
-    cf.blankLineIndentGuideMode = BlankLineIndentGuideMode::LineStart;
+    cf.blankLineIndentGuideMode = BlankLineIndentGuideMode::FollowNonBlankLineStart;
 
     const QStringList lines{
         QString(),                   // 0: top blank line
@@ -3832,17 +3832,19 @@ void TestQSyneditDisplay::test_blank_line_indent_guide_modes()
     const QList<int> firstOnly{refXs[0]};
     const QList<int> firstTwo{refXs[0], refXs[1]};
 
-    // Default is LineStart
-    QCOMPARE(cf.blankLineIndentGuideMode, BlankLineIndentGuideMode::LineStart);
-    QCOMPARE(guideXsAtRow(initialImage, 0), firstOnly);
+    // Default draws only the line-start guide if previous non-blank line has one
+    QCOMPARE(cf.blankLineIndentGuideMode, BlankLineIndentGuideMode::FollowNonBlankLineStart);
+    QCOMPARE(guideXsAtRow(initialImage, 0), none);
     QCOMPARE(guideXsAtRow(initialImage, 1), firstTwo);
     QCOMPARE(guideXsAtRow(initialImage, 2), firstOnly);
     QCOMPARE(guideXsAtRow(initialImage, 3), firstOnly);
     QCOMPARE(guideXsAtRow(initialImage, 4), firstOnly);
     QCOMPARE(guideXsAtRow(initialImage, 5), firstOnly);
+    QCOMPARE(guideXsAtRow(initialImage, 6), firstOnly);
+    QCOMPARE(guideXsAtRow(initialImage, 7), firstOnly);
     QCOMPARE(guideXsAtRow(initialImage, 8), none);
-    QCOMPARE(guideXsAtRow(initialImage, 9), firstOnly);
-    QCOMPARE(guideXsAtRow(initialImage, 10), firstOnly);
+    QCOMPARE(guideXsAtRow(initialImage, 9), none);
+    QCOMPARE(guideXsAtRow(initialImage, 10), none);
 
     cf.blankLineIndentGuideMode = BlankLineIndentGuideMode::OwnIndent;
     QImage img = render();
@@ -3877,7 +3879,7 @@ void TestQSyneditDisplay::test_blank_line_indent_guide_modes()
     // Global indentGuides switch still gates vertical guides in every mode
     cf.indentGuides = false;
     for (BlankLineIndentGuideMode mode : {BlankLineIndentGuideMode::PreviousNonBlank,
-                                         BlankLineIndentGuideMode::LineStart,
+                                         BlankLineIndentGuideMode::FollowNonBlankLineStart,
                                          BlankLineIndentGuideMode::OwnIndent}) {
         cf.blankLineIndentGuideMode = mode;
         img = render();
@@ -3934,6 +3936,11 @@ void TestQSyneditDisplay::test_blank_line_indent_guide_modes()
     foldEditor.viewport()->render(&foldImage);
     const QList<int> blankAfterFoldXs = guideXsAtY(foldImage, 2, foldRowHeight - 1);
     QCOMPARE(blankAfterFoldXs, headerXs);
+
+    fcf.blankLineIndentGuideMode = BlankLineIndentGuideMode::FollowNonBlankLineStart;
+    foldEditor.setTopLineSegment(3, 0);
+    foldEditor.viewport()->render(&foldImage);
+    QCOMPARE(guideXsAtY(foldImage, 2, foldRowHeight - 1), headerXs);
 }
 
 void TestQSyneditDisplay::test_batched_highlight_preparation()

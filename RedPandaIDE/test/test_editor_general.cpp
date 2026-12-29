@@ -1434,12 +1434,12 @@ void TestEditorGeneral::test_blank_line_indent_guide_settings()
         SettingsPersistor persistor(iniPath);
         EditorSettings settings(&persistor);
         settings.load();
-        QCOMPARE(settings.blankLineIndentGuideMode(), BlankLineIndentGuideMode::LineStart);
+        QCOMPARE(settings.blankLineIndentGuideMode(), BlankLineIndentGuideMode::FollowNonBlankLineStart);
     }
 
     const QList<BlankLineIndentGuideMode> modes{
         BlankLineIndentGuideMode::PreviousNonBlank,
-        BlankLineIndentGuideMode::LineStart,
+        BlankLineIndentGuideMode::FollowNonBlankLineStart,
         BlankLineIndentGuideMode::OwnIndent,
         BlankLineIndentGuideMode::Hide
     };
@@ -1461,7 +1461,7 @@ void TestEditorGeneral::test_blank_line_indent_guide_settings()
             QCOMPARE(mEditor->codeFolding().blankLineIndentGuideMode, mode);
         }
     }
-    mEditorSettings->setBlankLineIndentGuideMode(BlankLineIndentGuideMode::LineStart);
+    mEditorSettings->setBlankLineIndentGuideMode(BlankLineIndentGuideMode::FollowNonBlankLineStart);
     mEditor->applySettings();
 }
 

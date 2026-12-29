@@ -35,7 +35,7 @@ EditorGeneralWidget::EditorGeneralWidget(const QString& name, const QString& gro
     ui->cbCaretForOverwrite->addItems(caretTypes);
     QStringList blankLineIndentModes;
     blankLineIndentModes.append(tr("Follow Previous Non-blank Line"));
-    blankLineIndentModes.append(tr("Line Start Only"));
+    blankLineIndentModes.append(tr("Follow Previous Non-blank Line Start"));
     blankLineIndentModes.append(tr("Own Indent"));
     blankLineIndentModes.append(tr("Hide"));
     ui->cbBlankLineIndentGuides->addItems(blankLineIndentModes);
@@ -107,7 +107,7 @@ void EditorGeneralWidget::doSave()
     pSettings->editor().setFillIndents(ui->chkFillIndents->isChecked());
     int blankMode = ui->cbBlankLineIndentGuides->currentIndex();
     if (blankMode < 0)
-        blankMode = static_cast<int>(QSynedit::BlankLineIndentGuideMode::LineStart);
+        blankMode = static_cast<int>(QSynedit::BlankLineIndentGuideMode::FollowNonBlankLineStart);
     pSettings->editor().setBlankLineIndentGuideMode(
                 static_cast<QSynedit::BlankLineIndentGuideMode>(blankMode));
 

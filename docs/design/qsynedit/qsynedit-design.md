@@ -609,13 +609,16 @@ insert-before"的早退（0 基迁移期的防御性绕过，80170a75），它�
 ### 5.5 纯空行缩进线（blankLineIndentGuideMode）
 
 `CodeFoldingOptions::blankLineIndentGuideMode`（`BlankLineIndentGuideMode`）控制纯空行（只含空格/Tab 的行，
-含完全空行 `""`）的缩进线绘制，默认 `LineStart`；非空行不受该选项影响：
+含完全空行 `""`）的缩进线绘制，默认 `FollowNonBlankLineStart`（枚举整数值仍为 1）；非空行不受该选项影响：
 
 - `PreviousNonBlank`：纯空行沿用上方最近一个**可见且非空**行的缩进宽度（折叠隐藏行跳过，找不到则按 0 不画）。
   `paintFoldAttributes` 在可见行循环前从起始文档行向上扫描一次求缓存初值，循环内遇到非空行更新缓存、
   遇到纯空行直接使用缓存，不做逐空行回扫。
-- `LineStart`（默认）：纯空行只画第 0 列行首位置的一条缩进线（实现上将该行的有效缩进宽度设为 1，
-  使现有 `while (tabSteps < lineIndent)` 循环只执行 `tabSteps = 0` 一次）。
+- `FollowNonBlankLineStart`（默认，界面文案 `Follow Previous Non-blank Line Start` /「沿用上一个非空行行首」，
+  原 `LineStart`/`仅行首` 的位置与配置值 1）：看上方最近一个可见非空行的行首是否画行首缩进线——
+  该非空行 `getLineIndent > 0`（`tabSteps=0` 引导线存在）时纯空行画行首这一条引导线（有效缩进设为 1），
+  `getLineIndent == 0` 或上方无非空行时不画（有效缩进设为 0）。预扫描和循环内缓存逻辑与 `PreviousNonBlank`
+  共用（同样跳过折叠隐藏行，不在连续纯空行之间更新缓存）。
 - `OwnIndent`：按纯空行自身 `getLineIndent` 宽度画（`""` 宽度 0 不画）。
 - `Hide`：纯空行不画缩进线，也不做 `fillIndents` 填充。
 

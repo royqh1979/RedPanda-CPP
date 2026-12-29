@@ -1061,7 +1061,8 @@ void QSynEditPainter::paintFoldAttributes()
         seekFromAnchor(mFirstRow, line, segment);
         const BlankLineIndentGuideMode blankGuideMode = mEdit->mCodeFolding.blankLineIndentGuideMode;
         int prevNonBlankIndent = 0;
-        if (blankGuideMode == BlankLineIndentGuideMode::PreviousNonBlank) {
+        if (blankGuideMode == BlankLineIndentGuideMode::PreviousNonBlank
+                || blankGuideMode == BlankLineIndentGuideMode::FollowNonBlankLineStart) {
             for (int i = line - 1; i >= 0; --i) {
                 if (!mEdit->lineVisibleForWrap(i))
                     continue;
@@ -1088,8 +1089,10 @@ void QSynEditPainter::paintFoldAttributes()
             int lineIndent = mEdit->getLineIndent(lineText);
             if (blankGuideMode != BlankLineIndentGuideMode::OwnIndent && isBlankLineText(lineText)) {
                 switch (blankGuideMode) {
-                case BlankLineIndentGuideMode::LineStart:
-                    lineIndent = 1;
+                case BlankLineIndentGuideMode::FollowNonBlankLineStart:
+                    // Draw the column-0 line-start guide only when the previous visible
+                    // non-blank line itself has one (lineIndent > 0), otherwise none.
+                    lineIndent = prevNonBlankIndent > 0 ? 1 : 0;
                     break;
                 case BlankLineIndentGuideMode::Hide:
                     lineIndent = 0;
@@ -1100,7 +1103,8 @@ void QSynEditPainter::paintFoldAttributes()
                 case BlankLineIndentGuideMode::OwnIndent:
                     break;
                 }
-            } else if (blankGuideMode == BlankLineIndentGuideMode::PreviousNonBlank) {
+            } else if (blankGuideMode == BlankLineIndentGuideMode::PreviousNonBlank
+                || blankGuideMode == BlankLineIndentGuideMode::FollowNonBlankLineStart) {
                 prevNonBlankIndent = lineIndent;
             }
             int indentLevel = 0 ;
