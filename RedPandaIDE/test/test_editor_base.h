@@ -19,6 +19,7 @@ public:
     ~TestEditorBase() override;
 protected:
     void init_editor();
+    void cleanupParser();
 
 protected:
     std::shared_ptr<Editor> mEditor;

@@ -169,7 +169,6 @@ MainWindow::MainWindow(QWidget *parent)
       mSearchInFilesDialog{nullptr},
       mSearchDialog{nullptr},
       mQuitting{false},
-      mOpeningFiles{false},
       mOpeningProject{false},
       mClosingProject{false},
       mParsingCount{0},
@@ -1968,98 +1967,21 @@ void MainWindow::setProjectCurrentFile(const QString &filename)
 
 void MainWindow::openFiles(const QStringList &files)
 {
-    mOpeningFiles=true;
-    mEditorManager->beginUpdate();
-    auto end = finally([this] {
-        this->mEditorManager->endUpdate();
-        mOpeningFiles=false;
-        Editor* e=mEditorManager->getEditor();
-        if (e) {
-            e->reparse();
-            e->checkSyntaxInBack();
-            e->reparseTodo();
-            mEditorManager->activeEditor(e,true);
-        }
-    });
-    //Check if there is a project file in the list and open it
     for (const QString& file:files) {
         if (getFileType(file)==FileType::Project) {
             openProject(file);
             return;
         }
     }
-    //Didn't find a project? Open all files
-    for (int i=0;i<files.length()-1;i++) {
-        openFile(files[i],false);
-    }
-    if (files.length()>0) {
-        openFile(files.last(),true);
-    }
+    mEditorManager->openFiles(files);
 }
 
 Editor* MainWindow::openFile(QString filename, bool activate, FileType fileType, const QString& contextFile)
 {
-    QFileInfo info=QFileInfo(filename);
-    if (info.isDir())
-        return nullptr;
-
-    if (info.isAbsolute())
-        filename = info.absoluteFilePath();
-
-    Editor* editor = mEditorManager->getOpenedEditor(filename);
-    if (editor!=nullptr) {
-        editor->setContextFile(contextFile);
-        if (fileType != FileType::None)
-            editor->setFileType(fileType);
-        if (activate) {
-            Editor *currentEditor = mEditorManager->getEditor();
-            bool currentFileChanged = !currentEditor
-                    || currentEditor->filename().compare(editor->filename(), PATH_SENSITIVITY) != 0;
-            mEditorManager->activeEditor(editor,true);
-            if (currentFileChanged && !openingFiles() && !openingProject())
-                editor->reparse();
-        }
-        return editor;
-    }
-    if (!fileExists(filename))
-        return nullptr;
-    try {
-        Editor* oldEditor=nullptr;
-        if (mEditorManager->pageCount()==1) {
-            oldEditor = mEditorManager->getEditor(0);
-            if (!oldEditor->isNew() || oldEditor->modified()) {
-                oldEditor = nullptr;
-            }
-        }
-        //mVisitHistoryManager->removeFile(filename);
-        PProjectUnit unit;
-        if (mProject) {
-            unit = mProject->findUnit(filename);
-        }
-        bool inProject = (mProject && unit);
-        QByteArray encoding = unit ? unit->encoding() :
-                                     (pSettings->editor().autoDetectFileEncoding() ? QByteArray(ENCODING_AUTO_DETECT) : pSettings->editor().defaultEncoding());
-        if (inProject && encoding==ENCODING_PROJECT)
-            encoding=mProject->options().encoding;
-        editor = mEditorManager->newEditor(filename,encoding,
-                                        fileType, contextFile,
-                                        false, nullptr);
-
-        if (activate) {
-            mEditorManager->activeEditor(editor,true);
-            if (!openingFiles() && !openingProject())
-                editor->reparse();
-        } else {
-            updateEditorActions();
-        }
-        if (mEditorManager->pageCount()>1 && oldEditor)
-            mEditorManager->closeEditor(oldEditor);
-//        editor->activate();
-        return editor;
-    } catch (FileError e) {
-        QMessageBox::critical(this,tr("Error"),e.reason());
-    }
-    return nullptr;
+    Editor* editor = mEditorManager->openFile(filename, activate, fileType, contextFile);
+    if (!activate)
+        updateEditorActions();
+    return editor;
 }
 
 void MainWindow::openProject(QString filename, bool openFiles)
@@ -3737,10 +3659,6 @@ bool MainWindow::saveLastOpens()
 
 void MainWindow::loadLastOpens()
 {
-    mOpeningFiles=true;
-    auto action=finally([this]{
-        mOpeningFiles=false;
-    });
     QString filename = includeTrailingPathDelimiter(pSettings->dirs().config()) + DEV_LASTOPENS_FILE;
     if (!fileExists(filename))
         return;
@@ -3772,6 +3690,11 @@ void MainWindow::loadLastOpens()
     }
     QJsonArray filesArray = rootObj["files"].toArray();
     Editor *  focusedEditor = nullptr;
+    {
+    mEditorManager->beginUpdate();
+    auto endBatch = finally([this] {
+        mEditorManager->endUpdate();
+    });
     for (int i=0;i<filesArray.count();i++) {
         QJsonObject fileObj = filesArray[i].toObject();
         QString editorFilename = fileObj["filename"].toString("");
@@ -3848,6 +3771,7 @@ void MainWindow::loadLastOpens()
     if (focusedEditor) {
         mEditorManager->activeEditor(focusedEditor, true);
         updateClassBrowserForEditor(focusedEditor);
+    }
     }
     Editor *e = mEditorManager->getEditor(-1, mEditorManager->leftPageWidget());
     if (e)
@@ -5724,6 +5648,12 @@ void MainWindow::closeProject(bool refreshEditor)
         mVisitHistoryManager->addProject(mProject->filename());
 
         mEditorManager->beginUpdate();
+        if (mProject && mProject->cppParser()) {
+            if (mQuitting)
+                mProject->cppParser()->stopParsing();
+            else
+                mProject->cppParser()->resetForReuse();
+        }
         mProject.reset();
 
         if (!mQuitting && refreshEditor) {
@@ -10904,11 +10834,6 @@ void MainWindow::on_actionTurtle_Graphics_Manual_triggered()
 bool MainWindow::openingProject() const
 {
     return mOpeningProject;
-}
-
-bool MainWindow::openingFiles() const
-{
-    return mOpeningFiles;
 }
 
 

@@ -205,7 +205,10 @@ public:
             const PStatement &statement, const QSynedit::CharPos &pos);
     QString getParserHint(const QStringList& expression, const QSynedit::CharPos& p);
     void reparse();
+    void refreshAnalysis();
     void reparseTodo();
+    bool autoReparseEnabled() const { return mAutoReparseEnabled; }
+    void setAutoReparseEnabled(bool enabled) { mAutoReparseEnabled = enabled; }
     void insertString(const QString& value, bool moveCursor);
     void insertCodeSnippet(const QString& code);
     void print();
@@ -501,6 +504,7 @@ private:
     bool mWordWrap = false;
 
     bool mCodeCompletionEnabled;
+    bool mAutoReparseEnabled = true;
 
 
     QMap<int,PSyntaxIssueList> mSyntaxIssues;

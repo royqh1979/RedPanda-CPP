@@ -7,6 +7,7 @@ class TestEditorGeneral : public TestEditorBase
 {
     Q_OBJECT
 private slots:
+    void cleanup();
     void test_syntax_check_target_editor();
     void test_hard_define_statement_visibility_and_hint();
     void test_predefined_func_hint();

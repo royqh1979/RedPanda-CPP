@@ -937,7 +937,6 @@ private:
     SearchInFileDialog *mSearchInFilesDialog;
     SearchDialog *mSearchDialog;
     bool mQuitting;
-    bool mOpeningFiles;
     bool mOpeningProject;
     bool mClosingProject;
     QElapsedTimer mParserTimer;
@@ -1097,7 +1096,6 @@ public:
     bool isQuitting() const;
     const std::shared_ptr<VisitHistoryManager> &visitHistoryManager() const;
     bool closingProject() const;
-    bool openingFiles() const;
     bool openingProject() const;
 
     OJProblemSetModel *getOJProblemSetModel() const;

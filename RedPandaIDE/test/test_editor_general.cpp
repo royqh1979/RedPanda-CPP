@@ -1254,7 +1254,7 @@ void TestEditorGeneral::test_completion_usage_count_increments_persistent_value(
         "void testFunc() { targetSymbol(1); }"
     };
     PCppParser parser = std::make_shared<CppParser>();
-    parser->setOnGetFileStream([&lines](const QString &, QStringList &buffer, int &) {
+    parser->setOnGetFileStream([lines](const QString &, QStringList &buffer, int &) {
         buffer = lines;
         return true;
     }, [](const QString &) { return 1; });
@@ -1301,7 +1301,7 @@ void TestEditorGeneral::test_completion_usage_count_increments_persistent_value(
 
     // Simulate new AST state from reparse: fresh parser and fresh popup candidates with same fullName
     PCppParser parser2 = std::make_shared<CppParser>();
-    parser2->setOnGetFileStream([&lines](const QString &, QStringList &buffer, int &) {
+    parser2->setOnGetFileStream([lines](const QString &, QStringList &buffer, int &) {
         buffer = lines;
         return true;
     }, [](const QString &) { return 1; });
@@ -1463,4 +1463,9 @@ void TestEditorGeneral::test_blank_line_indent_guide_settings()
     }
     mEditorSettings->setBlankLineIndentGuideMode(BlankLineIndentGuideMode::LineStart);
     mEditor->applySettings();
+}
+
+void TestEditorGeneral::cleanup()
+{
+    cleanupParser();
 }

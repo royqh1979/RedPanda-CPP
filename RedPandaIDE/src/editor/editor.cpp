@@ -1742,7 +1742,7 @@ Editor::PSyntaxIssue Editor::getSyntaxIssueAtPosition(const CharPos &pos)
 
 void Editor::onStatusChanged(QSynedit::StatusChanges changes)
 {
-    if (!changes.testFlag(QSynedit::StatusChange::FileLoaded)
+    if (mAutoReparseEnabled && !changes.testFlag(QSynedit::StatusChange::FileLoaded)
             && ((!changes.testFlag(QSynedit::StatusChange::ReadOnlyChanged)
                  && !changes.testFlag(QSynedit::StatusChange::InsertMode)
                  && (lineCount()!=mLineCount)
@@ -3078,6 +3078,13 @@ void Editor::reparse()
     if (!mParser->enabled())
         return;
     CppParser::parseFileNonBlocking(mParser, mFilename, mContextFile);
+}
+
+void Editor::refreshAnalysis()
+{
+    reparse();
+    checkSyntaxInBack();
+    reparseTodo();
 }
 
 void Editor::reparseTodo()

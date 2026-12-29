@@ -2841,3 +2841,8 @@ void TestEditorSymbolCompletion::test_input_after_cpp_comment()
     QCOMPARE(mEditor->content(),text2);
 
 }
+
+void TestEditorSymbolCompletion::cleanup()
+{
+    cleanupParser();
+}

@@ -96,6 +96,7 @@ EditorColorSchemeWidget::EditorColorSchemeWidget(ColorManager *colorManager, con
         return ui->editDemo->document()->contentVersion();
     });
     parser->setEnabled(true);
+    ui->editDemo->setAutoReparseEnabled(false);
     ui->editDemo->setCppParser(parser);
     ui->editDemo->replaceContent(
             "#include <iostream>\n"
@@ -127,8 +128,11 @@ EditorColorSchemeWidget::EditorColorSchemeWidget(ColorManager *colorManager, con
     ui->editDemo->setActiveBreakpoint(9);
     ui->editDemo->setCaretPos(QSynedit::CharPos{0,0});
 
-    //ui->editDemo->reparseDocument();
-    //ui->editDemo->invalidate();
+    const quint64 token = parser->freezeBlocking();
+    if (token != 0) {
+        parser->parseFileBlocking(token, ui->editDemo->filename(), QString());
+        parser->unFreezeBlocking(token);
+    }
     onItemSelectionChanged();
 }
 

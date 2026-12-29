@@ -5,6 +5,7 @@
 #include "src/colorscheme.h"
 #include "src/systemconsts.h"
 #include "src/editor/editor.h"
+#include "src/parser/cppparser.h"
 #include "test_editor_base.h"
 #include <QLocale>
 #include <qt_utils/charsetinfo.h>
@@ -42,4 +43,20 @@ void TestEditorBase::init_editor()
             return PCppParser();
         return editor->parser();
     });
+}
+
+void TestEditorBase::cleanupParser()
+{
+    if (!mEditor)
+        return;
+    PCppParser parser = mEditor->parser();
+    mEditor->setCppParser(nullptr);
+    mEditor->setCompletionPopup(nullptr);
+    mEditor->setCodeCompletionSettings(nullptr);
+    mEditor->setSymbolUsageManager(nullptr);
+    if (parser) {
+        parser->stopParsing();
+        parser->resetForReuse();
+        parser->setOnGetFileStream(nullptr, nullptr);
+    }
 }

@@ -15,6 +15,7 @@ private slots:
     void test_semantic_highlight_terminal_members();
     void test_open_miniaudio();
     void test_stl_paint_profile();
+    void cleanup();
 };
 
 #endif // TEST_EDITOR_DISPLAY_H

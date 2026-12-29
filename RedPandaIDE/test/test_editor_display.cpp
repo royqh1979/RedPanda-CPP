@@ -742,3 +742,8 @@ void TestEditorDisplay::test_stl_paint_profile()
     }
 #endif
 }
+
+void TestEditorDisplay::cleanup()
+{
+    cleanupParser();
+}

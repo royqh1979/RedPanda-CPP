@@ -55,106 +55,112 @@ Editor* EditorManager::newEditor(const QString& filename, const QByteArray& enco
                               FileType fileType, const QString& contextFile,
                               bool newFile,
                               QTabWidget* page) {
+    MainWindow *mw = pMainWindow;
     QTabWidget * parentPageControl = nullptr;
     if (page == nullptr)
         parentPageControl = getNewEditorPageControl();
     else
         parentPageControl = page;
-    if (fileExists(filename)) {
-        pMainWindow->fileSystemWatcher()->addPath(filename);
+    if (fileExists(filename) && mw && mw->fileSystemWatcher()) {
+        mw->fileSystemWatcher()->addPath(filename);
     }
 
     // parentPageControl takes the owner ship
     Editor * e = new Editor(parentPageControl);
-    e->setEditorSettings(&pSettings->editor());
-    e->setCodeCompletionSettings(&pSettings->codeCompletion());
-    e->setColorManager(pMainWindow->colorManager());
-    e->setIconsManager(pMainWindow->iconsManager());
-//    e->setGetSharedParserFunc(std::bind(&EditorManager::sharedParser,this,std::placeholders::_1));
-    e->setGetOpennedFunc(std::bind(&EditorManager::getOpenedEditor,this,std::placeholders::_1));
-    e->setGetFileStreamCallBack(std::bind(
-                                    &EditorManager::getContentFromOpenedEditor,this,
-                                    std::placeholders::_1, std::placeholders::_2,
-                                    std::placeholders::_3));
-    e->setCanShowEvalTipFunc(std::bind(&EditorManager::debuggerReadyForEvalTip,this));
-    e->setRequestEvalTipFunc(std::bind(&EditorManager::requestEvalTip,this,
-                                       std::placeholders::_1, std::placeholders::_2));
-    e->setEvalTipReadyCallback(std::bind(&EditorManager::onEditorTipEvalValueReady,
-                                         this, std::placeholders::_1));
-    e->setGetReformatterFunc(std::bind(&EditorManager::createReformatterForEditor,
-                                       this, std::placeholders::_1));
-    e->setGetMacroVarsFunc(std::bind(&MainWindow::macroVariables,
-                                     pMainWindow));
-    e->setGetCppParserFunc(std::bind(&EditorManager::createParserForEditor,
-                                     this, std::placeholders::_1));
-    e->setInProjectQueryFunc(std::bind(&EditorManager::isProjectFile,
-                                       this, std::placeholders::_1));
-#ifdef ENABLE_SDCC
-    e->setGetCompilerTypeForEditorFunc(std::bind(
-                                           &EditorManager::getCompilerTypeForEditor,
+    if (mUpdateCount > 0) {
+        mSavedAutoReparseStates.insert(e, e->autoReparseEnabled());
+        e->setAutoReparseEnabled(false);
+    }
+    {
+        const bool oldAutoReparse = e->autoReparseEnabled();
+        e->setAutoReparseEnabled(false);
+        auto restoreAutoReparse = finally([e, oldAutoReparse] {
+            e->setAutoReparseEnabled(oldAutoReparse);
+        });
+        e->setEditorSettings(&pSettings->editor());
+        e->setCodeCompletionSettings(&pSettings->codeCompletion());
+        e->setColorManager(mw ? mw->colorManager() : nullptr);
+        e->setIconsManager(mw ? mw->iconsManager() : nullptr);
+        e->setGetOpennedFunc(std::bind(&EditorManager::getOpenedEditor,this,std::placeholders::_1));
+        e->setGetFileStreamCallBack(std::bind(
+                                        &EditorManager::getContentFromOpenedEditor,this,
+                                        std::placeholders::_1, std::placeholders::_2,
+                                        std::placeholders::_3));
+        e->setCanShowEvalTipFunc(std::bind(&EditorManager::debuggerReadyForEvalTip,this));
+        e->setRequestEvalTipFunc(std::bind(&EditorManager::requestEvalTip,this,
+                                           std::placeholders::_1, std::placeholders::_2));
+        e->setEvalTipReadyCallback(std::bind(&EditorManager::onEditorTipEvalValueReady,
+                                             this, std::placeholders::_1));
+        e->setGetReformatterFunc(std::bind(&EditorManager::createReformatterForEditor,
                                            this, std::placeholders::_1));
+        e->setGetMacroVarsFunc(std::bind(&MainWindow::macroVariables,
+                                         mw));
+        e->setInProjectQueryFunc(std::bind(&EditorManager::isProjectFile,
+                                           this, std::placeholders::_1));
+#ifdef ENABLE_SDCC
+        e->setGetCompilerTypeForEditorFunc(std::bind(
+                                               &EditorManager::getCompilerTypeForEditor,
+                                               this, std::placeholders::_1));
 #endif
-    e->setCodeSnippetsManager(pMainWindow->codeSnippetManager());
-    e->setFileSystemWatcher(pMainWindow->fileSystemWatcher());
-    e->applySettings();
-    e->setEditorEncoding(encoding);
-    e->setFilename(filename);
-    e->setFileType(fileType, false);
-    e->setContextFile(contextFile, false);
-    e->setCppParser();
-    if (!newFile) {
-        e->loadFile(filename, false);
-        e->checkSyntaxInBack();
-        e->reparseTodo();
-    }
-    //e->reparse();
-
-    if (!newFile) {
-        e->resetBookmarks(pMainWindow->bookmarkModel());
-        e->resetBreakpoints(pMainWindow->debugger()->breakpointModel().get());
-    }
-    e->setStatementColors(pMainWindow->statementColors());
-    if (newFile) {
-        const QString defaultNewline = pSettings->editor().defaultNewlineType();
-        NewlineType newlineType = NewlineType::Unix;
-        if (defaultNewline == QLatin1String("CRLF"))
-            newlineType = NewlineType::Windows;
-        else if (defaultNewline == QLatin1String("CR"))
-            newlineType = NewlineType::MacOld;
-        e->setNewlineType(newlineType);
-
-        QString fileTemplate;
-        switch (e->fileType()) {
-        case FileType::CSource:
-            fileTemplate = pMainWindow->codeSnippetManager()->newCFileTemplate();
-            break;
-        case FileType::CppSource:
-            fileTemplate = pMainWindow->codeSnippetManager()->newCppFileTemplate();
-            break;
-        case FileType::ATTASM:
-            fileTemplate = pMainWindow->codeSnippetManager()->newGASFileTemplate();
-            break;
-        default:
-            break;
+        e->setCodeSnippetsManager(mw ? mw->codeSnippetManager() : nullptr);
+        e->setFileSystemWatcher(mw ? mw->fileSystemWatcher() : nullptr);
+        e->applySettings();
+        e->setEditorEncoding(encoding);
+        e->setFilename(filename);
+        e->setFileType(fileType, false);
+        e->setContextFile(contextFile, false);
+        if (!newFile) {
+            e->loadFile(filename, false);
+            if (mw) {
+                if (mw->bookmarkModel())
+                    e->resetBookmarks(mw->bookmarkModel());
+                if (mw->debugger())
+                    e->resetBreakpoints(mw->debugger()->breakpointModel().get());
+            }
         }
-        if (!fileTemplate.isEmpty()) {
-            e->insertCodeSnippet(fileTemplate);
-            e->setCaretPosition(e->fileBegin());
-            e->setModified(false);
+        if (mw)
+            e->setStatementColors(mw->statementColors());
+        if (newFile) {
+            const QString defaultNewline = pSettings->editor().defaultNewlineType();
+            NewlineType newlineType = NewlineType::Unix;
+            if (defaultNewline == QLatin1String("CRLF"))
+                newlineType = NewlineType::Windows;
+            else if (defaultNewline == QLatin1String("CR"))
+                newlineType = NewlineType::MacOld;
+            e->setNewlineType(newlineType);
+
+            CodeSnippetsManager *snippets = mw ? mw->codeSnippetManager() : nullptr;
+            QString fileTemplate;
+            if (snippets) {
+                switch (e->fileType()) {
+                case FileType::CSource:
+                    fileTemplate = snippets->newCFileTemplate();
+                    break;
+                case FileType::CppSource:
+                    fileTemplate = snippets->newCppFileTemplate();
+                    break;
+                case FileType::ATTASM:
+                    fileTemplate = snippets->newGASFileTemplate();
+                    break;
+                default:
+                    break;
+                }
+            }
+            if (!fileTemplate.isEmpty()) {
+                e->insertCodeSnippet(fileTemplate);
+                e->setCaretPosition(e->fileBegin());
+                e->setModified(false);
+            }
         }
     }
     e->setAutoBackupEnabled(true);
-    parentPageControl->addTab(e, e->caption());
-    updateEditorTabCaption(e);
-    updateLayout();
-    e->setFunctionTooltip(pMainWindow->functionTip());
-    e->setCompletionPopup(pMainWindow->completionPopup());
-    e->setHeaderCompletionPopup(pMainWindow->headerCompletionPopup());
+    e->setFunctionTooltip(mw ? mw->functionTip() : nullptr);
+    e->setCompletionPopup(mw ? mw->completionPopup() : nullptr);
+    e->setHeaderCompletionPopup(mw ? mw->headerCompletionPopup() : nullptr);
 
     connect(e, &Editor::breakpointAdded, this, &EditorManager::onBreakpointAdded);
     connect(e, &Editor::breakpointRemoved, this, &EditorManager::onBreakpointRemoved);
     connect(e, &Editor::breakpointsCleared, this, &EditorManager::onBreakpointsCleared);
-    connect(e, &Editor::showOccured, this, &EditorManager::onEditorShown);
     connect(e, &Editor::fileSaving, this, &EditorManager::onFileSaving);
     connect(e, &Editor::fileSaved, this, &EditorManager::onFileSaved);
     connect(e, &Editor::fileSaveAsed, this, &EditorManager::onFileSaveAsed);
@@ -166,31 +172,98 @@ Editor* EditorManager::newEditor(const QString& filename, const QByteArray& enco
     connect(e, &Editor::editorEncodingChanged, this, &EditorManager::onEditorEncodingChanged);
     connect(e, &Editor::fileTypeChanged, this, &EditorManager::onEditorFileTypeChanged);
 
-    connect(e, &Editor::syntaxCheckRequested, pMainWindow, &MainWindow::checkSyntaxInBack);
-    connect(e, &Editor::parseTodoRequested, pMainWindow->todoParser().get(), &TodoParser::parseFile);
-    connect(e, &Editor::fileEncodingChanged, pMainWindow, &MainWindow::updateForEncodingInfo);
-    connect(e, &Editor::editorEncodingChanged, pMainWindow, &MainWindow::updateForEncodingInfo);
-    connect(e, &Editor::newlineTypeChanged, pMainWindow, [guard = QPointer<Editor>(e)]() {
-        if (guard)
-            pMainWindow->updateForLineEndingInfo(guard);
-    });
-    connect(e, &Editor::focusInOccured, pMainWindow, &MainWindow::refreshInfosForEditor);
-    connect(e, &Editor::closeOccured, pMainWindow, &MainWindow::removeInfosForEditor);
-    connect(e, &Editor::hideOccured, pMainWindow, &MainWindow::removeInfosForEditor);
-    connect(e, &QWidget::customContextMenuRequested, pMainWindow, &MainWindow::onEditorContextMenu);
-    connect(e, &Editor::openFileRequested, pMainWindow, &MainWindow::openFileWithContext);
-    e->setSymbolUsageManager(pMainWindow->symbolUsageManager());
-    connect(e, &Editor::symbolChoosed, pMainWindow->symbolUsageManager(), &SymbolUsageManager::updateUsage);
-
-    if (!pMainWindow->openingFiles()
-            && !pMainWindow->openingProject()) {
-        if (e->inProject()) {
-            e->reparse();
-            e->reparseTodo();
-        }
-        //checkSyntaxInBack();
+    if (mw) {
+        connect(e, &Editor::syntaxCheckRequested, mw, &MainWindow::checkSyntaxInBack);
+        connect(e, &Editor::parseTodoRequested, mw->todoParser().get(), &TodoParser::parseFile);
+        connect(e, &Editor::fileEncodingChanged, mw, &MainWindow::updateForEncodingInfo);
+        connect(e, &Editor::editorEncodingChanged, mw, &MainWindow::updateForEncodingInfo);
+        connect(e, &Editor::newlineTypeChanged, mw, [mw, guard = QPointer<Editor>(e)]() {
+            if (guard)
+                mw->updateForLineEndingInfo(guard);
+        });
+        connect(e, &Editor::focusInOccured, mw, &MainWindow::refreshInfosForEditor);
+        connect(e, &Editor::closeOccured, mw, &MainWindow::removeInfosForEditor);
+        connect(e, &Editor::hideOccured, mw, &MainWindow::removeInfosForEditor);
+        connect(e, &QWidget::customContextMenuRequested, mw, &MainWindow::onEditorContextMenu);
+        connect(e, &Editor::openFileRequested, mw, &MainWindow::openFileWithContext);
+        e->setSymbolUsageManager(mw->symbolUsageManager());
+        connect(e, &Editor::symbolChoosed, mw->symbolUsageManager(), &SymbolUsageManager::updateUsage);
     }
+
+    parentPageControl->addTab(e, e->caption());
+    e->setGetCppParserFunc(std::bind(&EditorManager::createParserForEditor,
+                                     this, std::placeholders::_1));
+    e->setCppParser();
+    connect(e, &Editor::showOccured, this, &EditorManager::onEditorShown);
+    updateEditorTabCaption(e);
+    updateLayout();
+    if (e->isVisible())
+        onEditorShown(e);
     return e;
+}
+
+Editor* EditorManager::openFile(QString filename, bool activate, FileType fileType, const QString& contextFile)
+{
+    QFileInfo info = QFileInfo(filename);
+    if (info.isDir())
+        return nullptr;
+    if (info.isAbsolute())
+        filename = info.absoluteFilePath();
+
+    Editor* editor = getOpenedEditor(filename);
+    if (editor != nullptr) {
+        editor->setContextFile(contextFile);
+        if (fileType != FileType::None)
+            editor->setFileType(fileType);
+        if (activate)
+            activeEditor(editor, true);
+        return editor;
+    }
+    if (!fileExists(filename))
+        return nullptr;
+    try {
+        Editor* oldEditor = nullptr;
+        if (pageCount() == 1) {
+            oldEditor = getEditor(0);
+            if (!oldEditor->isNew() || oldEditor->modified())
+                oldEditor = nullptr;
+        }
+        std::shared_ptr<Project> project = pMainWindow ? pMainWindow->project() : nullptr;
+        PProjectUnit unit;
+        if (project)
+            unit = project->findUnit(filename);
+        bool inProject = (project && unit);
+        QByteArray encoding = unit ? unit->encoding() :
+                                     (pSettings->editor().autoDetectFileEncoding() ? QByteArray(ENCODING_AUTO_DETECT) : pSettings->editor().defaultEncoding());
+        if (inProject && encoding == ENCODING_PROJECT)
+            encoding = project->options().encoding;
+        editor = newEditor(filename, encoding, fileType, contextFile, false, nullptr);
+        if (activate)
+            activeEditor(editor, true);
+        if (pageCount() > 1 && oldEditor)
+            closeEditor(oldEditor);
+        return editor;
+    } catch (FileError e) {
+        QMessageBox::critical(mPanel, tr("Error"), e.reason());
+    }
+    return nullptr;
+}
+
+void EditorManager::openFiles(const QStringList &files)
+{
+    beginUpdate();
+    auto end = finally([this] {
+        endUpdate();
+        Editor* active = getEditor();
+        if (active) {
+            active->refreshAnalysis();
+            activeEditor(active, true);
+        }
+    });
+    for (int i = 0; i < files.length() - 1; ++i)
+        openFile(files[i], false);
+    if (!files.isEmpty())
+        openFile(files.last(), true);
 }
 
 QTabWidget*  EditorManager::getNewEditorPageControl() const {
@@ -402,7 +475,7 @@ void EditorManager::reparseEditor(Editor *editor)
     if (!editor || mUpdateCount > 0)
         return;
     if (pMainWindow && (pMainWindow->isClosingAll() || pMainWindow->isQuitting()
-                        || pMainWindow->openingFiles() || pMainWindow->openingProject()))
+                        || pMainWindow->openingProject()))
         return;
     editor->reparse();
 }
@@ -410,22 +483,22 @@ void EditorManager::reparseEditor(Editor *editor)
 void EditorManager::onEditorShown(Editor *e)
 {
     Q_ASSERT(e!=nullptr);
-    reparseEditor(e);
-    pMainWindow->debugger()->setIsForProject(e->inProject());
-    pMainWindow->bookmarkModel()->setIsForProject(e->inProject());
-    pMainWindow->todoModel()->setIsForProject(e->inProject());
-
-    if (!pMainWindow->isClosingAll()
-                && !pMainWindow->isQuitting()
-            && !pMainWindow->openingFiles()
-            && !pMainWindow->openingProject()) {
-        if (!e->inProject() || !pMainWindow->closingProject()) {
-            e->checkSyntaxInBack();
-            e->reparseTodo();
-        }
+    if (mUpdateCount == 0
+            && (!pMainWindow || (!pMainWindow->isClosingAll() && !pMainWindow->isQuitting()
+                                 && !pMainWindow->openingProject()
+                                 && (!e->inProject() || !pMainWindow->closingProject())))) {
+        e->refreshAnalysis();
     }
-    if (e->inProject() && !pMainWindow->closingProject()) {
-        pMainWindow->setProjectCurrentFile(e->filename());
+    if (pMainWindow) {
+        if (pMainWindow->debugger())
+            pMainWindow->debugger()->setIsForProject(e->inProject());
+        if (pMainWindow->bookmarkModel())
+            pMainWindow->bookmarkModel()->setIsForProject(e->inProject());
+        if (pMainWindow->todoModel())
+            pMainWindow->todoModel()->setIsForProject(e->inProject());
+        if (e->inProject() && !pMainWindow->closingProject()) {
+            pMainWindow->setProjectCurrentFile(e->filename());
+        }
     }
 }
 
@@ -987,7 +1060,15 @@ void EditorManager::clearProjectEditorsModified()
 
 void EditorManager::beginUpdate() {
     if (mUpdateCount==0) {
-        mPanel->setUpdatesEnabled(false);
+        if (mPanel)
+            mPanel->setUpdatesEnabled(false);
+        for (int i = 0; i < pageCount(); ++i) {
+            Editor *e = (*this)[i];
+            if (e) {
+                mSavedAutoReparseStates.insert(e, e->autoReparseEnabled());
+                e->setAutoReparseEnabled(false);
+            }
+        }
     }
     mUpdateCount++;
 }
@@ -995,8 +1076,15 @@ void EditorManager::beginUpdate() {
 void EditorManager::endUpdate() {
     mUpdateCount--;
     if (mUpdateCount==0) {
-        mPanel->setUpdatesEnabled(true);
-        mPanel->update();
+        for (auto it = mSavedAutoReparseStates.constBegin(); it != mSavedAutoReparseStates.constEnd(); ++it) {
+            if (it.key() && findPageControlForEditor(it.key()))
+                it.key()->setAutoReparseEnabled(it.value());
+        }
+        mSavedAutoReparseStates.clear();
+        if (mPanel) {
+            mPanel->setUpdatesEnabled(true);
+            mPanel->update();
+        }
     }
 }
 

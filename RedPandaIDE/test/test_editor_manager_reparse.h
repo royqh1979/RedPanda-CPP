@@ -19,6 +19,13 @@ private slots:
     void test_shared_parser_switches_editors();
     void test_split_panels_use_their_own_parsers();
     void test_batch_update_reparses_only_final_editor();
+    void test_auto_reparse_switch_gates_only_automatic();
+    void test_begin_update_restores_saved_auto_reparse_states();
+    void test_new_editor_assigns_panel_shared_parser();
+    void test_open_files_parses_only_final_editor_once();
+    void test_open_file_activation_and_single_file_reparse_counts();
+    void test_open_file_hidden_panel_parses_when_shown();
+    void test_refresh_analysis_respects_individual_toggles();
 
 private:
     Editor *addEditor(const QString &fileName, const QStringList &content,
@@ -32,6 +39,8 @@ private:
     QWidget mPanel;
     EditorManager *mManager = nullptr;
     CodeCompletionSettings *mCompletionSettings = nullptr;
+    bool mSavedStubShareParser = false;
+    bool mSavedStubCompletionEnabled = false;
 };
 
 #endif // TEST_EDITOR_MANAGER_REPARSE_H

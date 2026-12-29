@@ -99,7 +99,6 @@ CaretList &MainWindow::caretList()
 
 bool MainWindow::isClosingAll() const { return false; }
 bool MainWindow::isQuitting() const { return false; }
-bool MainWindow::openingFiles() const { return false; }
 bool MainWindow::openingProject() const { return false; }
 bool MainWindow::closingProject() const { return false; }
 void MainWindow::updateStatusbarForLineCol(const Editor *) {}
@@ -155,6 +154,23 @@ bool Project::inProject(const Editor *) const
 PProjectUnit Project::findUnit(const Editor *) const
 {
     return {};
+}
+
+PProjectUnit Project::findUnit(const QString &) const
+{
+    return {};
+}
+
+const QByteArray &ProjectUnit::encoding() const
+{
+    static const QByteArray empty;
+    return empty;
+}
+
+ProjectOptions &Project::options()
+{
+    alignas(ProjectOptions) static unsigned char storage[sizeof(ProjectOptions)];
+    return *reinterpret_cast<ProjectOptions *>(storage);
 }
 
 void Project::closeUnit(PProjectUnit &) {}

@@ -81,6 +81,7 @@ private slots:
     void test_doxygen_header_editing_areas_data();
     void test_doxygen_header_editing_areas();
     void test_input_after_cpp_comment();
+    void cleanup();
 
 private:
     static void addIndentationCases();

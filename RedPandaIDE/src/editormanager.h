@@ -50,6 +50,10 @@ public:
                      bool newFile,
                      QTabWidget* page=nullptr);
 
+    Editor* openFile(QString filename, bool activate=true, FileType fileType=FileType::None,
+                     const QString &contextFile = QString());
+    void openFiles(const QStringList &files);
+
     Editor* getEditor(int index=-1, QTabWidget* tabsWidget=nullptr) const;
 
     // true if the editor is managed (currently in a panel) and its file
@@ -186,6 +190,7 @@ private:
     QSplitter *mSplitter;
     QWidget *mPanel;
     int mUpdateCount;
+    QHash<Editor *, bool> mSavedAutoReparseStates;
     QHash<const QSynedit::Document*, Editor*> mStructuralWired;
     QHash<ParserLanguage,std::weak_ptr<CppParser>> mSharedParsers;
     QHash<ParserLanguage,std::weak_ptr<CppParser>> mSharedParsersForRight;

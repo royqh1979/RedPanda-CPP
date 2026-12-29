@@ -138,11 +138,11 @@ CppParser 有两个独立原子标志：
 
 Editor 隐藏时调用实例级停止接口，不等待后台线程结束；显示后调用 `reparse()`，由 Parser 判断是否能跳过。若隐藏后很快重新显示，沿用 pending command 处理显示请求。
 
-`MainWindow::openFile()` 激活已打开 Editor 时按文件名判断当前文件是否变化。Goto、ClassBrowser、搜索、书签、断点和调试堆栈等同文件导航只切换视图、焦点和 caret，不显式发起 reparse，因而不触发 ClassBrowser 重建或重排；跨文件和新文件激活保留解析流程。同一文件在 split view 间切换也按同文件处理。fileType/contextFile 的实际变化仍由各 setter 的既有解析逻辑处理，外部文件变更继续使用独立 loadFile 流程。
+普通文件的 `openFile()` / `openFiles()` 由 `EditorManager` 实现，`MainWindow` 只做薄壳转发（工程文件分流留在 `MainWindow::openFiles()`），不再使用 `mOpeningFiles` 全局标志。`openFile()` 激活已打开或新建 Editor 时只调用 `activeEditor()` 切换视图/焦点，不额外显式 `reparse()`：Editor 从不可见变可见时由 `showEvent` → `EditorManager::onEditorShown()` 触发一次 `Editor::refreshAnalysis()`（`reparse()`、`checkSyntaxInBack()`、`reparseTodo()`）。Goto、ClassBrowser、搜索、书签、断点和调试堆栈等同文件导航只切换视图、焦点和 caret，不显式发起 reparse。非激活（`activate=false`）或所在面板容器不可见时打开的新 Editor 不在打开瞬间解析，等首次显示时解析一次。fileType/contextFile 的实际变化仍由各 setter 的既有解析逻辑处理，外部文件变更继续使用独立 loadFile 流程。
 
-批量打开和关闭复用 EditorManager 的嵌套 `beginUpdate()` / `endUpdate()`：
+`Editor::autoReparseEnabled`（默认 true）只门禁 `onStatusChanged` 里的自动 reparse 分支，不影响显式调用 `reparse()` / `refreshAnalysis()`。`beginUpdate()` / `endUpdate()` 在最外层批量开始时保存所有现有 Editor 的原 `autoReparseEnabled` 并置 false（批量中新建的 Editor 同样纳入），结束时按原值恢复且不主动发解析。批量打开和关闭复用 EditorManager 的嵌套 `beginUpdate()` / `endUpdate()`：
 
-- 批量打开期间，中间 Editor 的 show 不发起解析，结束时只解析最终 active Editor；
+- 批量打开期间，中间 Editor 的 show 和自动 reparse 被抑制，结束时恢复开关并对最终 active Editor 执行一次 `refreshAnalysis()` 和激活；`loadLastOpens()` 在批量恢复后沿用对左右面板当前 Editor 各一次 `reparse()` 的收尾；
 - 批量关闭内层只停止并失效被关闭文件，最外层结束后只解析仍存在的 active Editor；
 - Close All 成功后没有 active Editor，不再解析；
 - 应用退出、Close All 和项目关闭期间不启动新解析。
@@ -162,7 +162,7 @@ Editor 隐藏时调用实例级停止接口，不等待后台线程结束；显�
 
 最后一个有效所有者释放后，Parser 自然析构。后台任务仍持有 Parser 时，析构延迟到任务结束，这是安全要求。
 
-Close All 不等于 closeProject。项目 Parser 由 Project 持有，项目关闭由 `closeProject()` 负责。
+Close All 不等于 closeProject。项目 Parser 由 Project 持有（ClassBrowserModel 等也可能持有引用），`closeProject()` 在 `mProject.reset()` 前先停掉其后台解析队列（非退出路径用 `resetForReuse()`，退出路径仅 `stopParsing()`），避免关闭工程后 worker 继续消费旧工程任务。颜色方案预览 `editDemo` 的独立 Parser 由 `EditorColorSchemeWidget` 自管：永久关闭 `editDemo` 的 `autoReparseEnabled`，初始化填完内容后在构造函数内用 blocking token 同步解析一次，析构前不再有任何后台解析读写其流回调。
 
 保存确认函数由单个关闭、Close All 和应用退出复用：Yes 保存失败返回 false；No 放弃修改并清除 modified；Cancel 返回 false 并保留 Editor。
 
