@@ -742,6 +742,79 @@ void TestEditorManagerReparse::test_open_file_activation_and_single_file_reparse
     QCOMPARE(mLeftTabs.currentWidget(), b);
 }
 
+void TestEditorManagerReparse::test_set_file_type_swaps_parser_via_manager_once()
+{
+    pSettings->codeCompletion().setShareParser(false);
+    pSettings->codeCompletion().setEnabled(true);
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString path = tmp.filePath("typeswitch.cpp");
+    QVERIFY(writeTestSource(path, {"int ts_sym_0;", "int ts_sym_1;"}));
+
+    mLeftTabs.show();
+    QCoreApplication::processEvents();
+    g_reconfiguredParsersForTest.clear();
+    Editor *e = mManager->newEditor(path, "UTF-8", FileType::CppSource, QString(), true, &mLeftTabs);
+    QVERIFY(e && e->parser());
+    QCOMPARE(g_reconfiguredParsersForTest.size(), 1);
+    QVERIFY(!e->parser()->sharedByFiles());
+
+    e->setFileType(FileType::Text, true);
+    QVERIFY(!e->parser());
+
+    pSettings->codeCompletion().setShareParser(true);
+    PCppParser pool = mManager->sharedParser(ParserLanguage::CPlusPlus, mManager->leftPageWidget());
+    QSignalSpy started(pool.get(), &CppParser::parseStarted);
+    e->setFileType(FileType::CppSource, true);
+    QCOMPARE(e->parser(), pool);
+    QTRY_COMPARE(started.count(), 1);
+    QTRY_VERIFY(!pool->parsing());
+    QThread::msleep(30);
+    QCoreApplication::processEvents();
+    QCOMPARE(started.count(), 1);
+}
+
+void TestEditorManagerReparse::test_update_parser_for_editor_only_on_change()
+{
+    pSettings->codeCompletion().setShareParser(true);
+    pSettings->codeCompletion().setEnabled(true);
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString fMain = tmp.filePath("uf_main.cpp");
+    const QString fCtx = tmp.filePath("uf_ctx.cpp");
+    QVERIFY(writeTestSource(fMain, {"int uf_main_sym;"}));
+    QVERIFY(writeTestSource(fCtx, {"int uf_ctx_sym;"}));
+
+    mLeftTabs.show();
+    mRightTabs.show();
+    QCoreApplication::processEvents();
+    Editor *e = mManager->newEditor(fMain, "UTF-8", FileType::CppSource, QString(), true, &mLeftTabs);
+    Editor *ctxE = mManager->newEditor(fCtx, "UTF-8", FileType::CppSource, QString(), true, &mRightTabs);
+    QVERIFY(e && ctxE && e->parser() && ctxE->parser());
+    PCppParser p0 = e->parser();
+    PCppParser pCtx = ctxE->parser();
+    QVERIFY(p0 != pCtx);
+    QThread::msleep(60);
+    QCoreApplication::processEvents();
+    QTRY_VERIFY(!p0->parsing());
+    QTRY_VERIFY(!pCtx->parsing());
+
+    e->setContextFile(ctxE->filename(), false);
+    QSignalSpy ctxStarted(pCtx.get(), &CppParser::parseStarted);
+    QSignalSpy oldStarted(p0.get(), &CppParser::parseStarted);
+
+    mManager->updateParserForEditor(e);
+    QCOMPARE(e->parser(), pCtx);
+    QTRY_COMPARE(ctxStarted.count(), 1);
+    QTRY_VERIFY(!pCtx->parsing());
+    QCOMPARE(oldStarted.count(), 0);
+
+    mManager->updateParserForEditor(e);
+    QThread::msleep(40);
+    QCoreApplication::processEvents();
+    QCOMPARE(ctxStarted.count(), 1);
+}
+
 void TestEditorManagerReparse::test_refresh_non_project_parsers_reset_and_show_reparse()
 {
     pSettings->codeCompletion().setShareParser(false);

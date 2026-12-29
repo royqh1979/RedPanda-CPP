@@ -70,6 +70,8 @@ void EditorManager::forceCloseEditor(Editor *)
 {
 }
 
+void EditorManager::updateParserForEditor(Editor *) {}
+
 void EditorManager::activeEditor(Editor *, bool)
 {
 }

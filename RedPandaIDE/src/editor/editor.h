@@ -69,7 +69,6 @@ using RequestEvalTipFunc = std::function<bool (Editor *, const QString &)>;
 using EvalTipReadyCallback = std::function<void (Editor *)>;
 using GetCompilerTypeForEditorFunc = std::function<CompilerType (const Editor *)>;
 using GetReformatterFunc = std::function<std::unique_ptr<BaseReformatter>(Editor *)>;
-using GetCppParserFunc = std::function<PCppParser (Editor *)>;
 // answers "is this editor's file in the current project"; injected by
 // EditorManager at creation - unset means never in-project (tests)
 using InProjectQueryFunc = std::function<bool (const Editor *)>;
@@ -266,10 +265,6 @@ public:
     void selectToFileStart() { processCommand(QSynedit::EditCommand::SelFileStart); }
     void selectToFileEnd() { processCommand(QSynedit::EditCommand::SelFileEnd); }
 
-    // re-evaluate the parser after the file's project membership changed
-    // (project opened/closed, unit added/removed); membership itself is
-    // derived on demand - see inProject()
-    void refreshProjectMembership();
     const std::shared_ptr<QHash<StatementKind, std::shared_ptr<ColorSchemeItem> > > &statementColors() const;
     void setStatementColors(const std::shared_ptr<QHash<StatementKind, std::shared_ptr<ColorSchemeItem> > > &newStatementColors);
 
@@ -290,8 +285,9 @@ public:
     void setContextFile(const QString &newContextFile, bool parse = true);
     Editor *syntaxCheckTargetEditor();
     ParserLanguage calcParserLanguage() const;
+    // Parser is injected by the owner (EditorManager for managed tabs, widget for previews).
+    // Editor only decides when to reparse and never pulls a parser by itself.
     void setCppParser(PCppParser parser);
-    void setCppParser();
 
     bool autoBackupEnabled() const;
     void setAutoBackupEnabled(bool newEnableAutoBackup);
@@ -581,7 +577,6 @@ private:
     EvalTipReadyCallback mEvalTipReadyCallback;
     GetReformatterFunc mGetReformatterFunc;
     GetMacroVarsFunc mGetMacroVarsFunc;
-    GetCppParserFunc mGetCppParserFunc;
     InProjectQueryFunc mInProjectQueryFunc;
 #ifdef ENABLE_SDCC
     GetCompilerTypeForEditorFunc mGetCompilerTypeForEditorFunc;
@@ -624,9 +619,6 @@ public:
     bool event(QEvent *event) override;
 
     bool codeCompletionEnabled() const;
-
-    const GetCppParserFunc &getCppParserFunc() const;
-    void setGetCppParserFunc(const GetCppParserFunc &newGetCppParserFunc);
 
     void setInProjectQueryFunc(const InProjectQueryFunc &newInProjectQueryFunc);
 

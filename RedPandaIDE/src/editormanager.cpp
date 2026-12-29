@@ -191,9 +191,7 @@ Editor* EditorManager::newEditor(const QString& filename, const QByteArray& enco
     }
 
     parentPageControl->addTab(e, e->caption());
-    e->setGetCppParserFunc(std::bind(&EditorManager::createParserForEditor,
-                                     this, std::placeholders::_1));
-    e->setCppParser();
+    e->setCppParser(createParserForEditor(e));
     connect(e, &Editor::showOccured, this, &EditorManager::onEditorShown);
     updateEditorTabCaption(e);
     updateLayout();
@@ -214,9 +212,13 @@ Editor* EditorManager::openFile(QString filename, bool activate, FileType fileTy
 
     Editor* editor = getOpenedEditor(filename);
     if (editor != nullptr) {
-        editor->setContextFile(contextFile);
+        ParserLanguage oldLanguage = editor->calcParserLanguage();
+        editor->setContextFile(contextFile, false);
         if (fileType != FileType::None)
-            editor->setFileType(fileType);
+            editor->setFileType(fileType, false);
+        editor->setCppParser(createParserForEditor(editor));
+        if (oldLanguage != editor->calcParserLanguage())
+            editor->refreshAnalysis();
         if (activate)
             activeEditor(editor, true);
         return editor;
@@ -717,6 +719,19 @@ void EditorManager::onEditorFileTypeChanged(Editor *e)
 {
     if (Editor *peer = peerOf(e))
         peer->syncFileTypeFromPeer(e->fileType());
+    if (e && findPageControlForEditor(e))
+        e->setCppParser(createParserForEditor(e));
+}
+
+void EditorManager::updateParserForEditor(Editor *e)
+{
+    if (!e)
+        return;
+    PCppParser newParser = createParserForEditor(e);
+    if (newParser != e->parser()) {
+        e->setCppParser(newParser);
+        e->reparse();
+    }
 }
 
 QTabWidget *EditorManager::rightPageWidget() const
@@ -972,7 +987,7 @@ bool EditorManager::swapEditor(Editor *editor)
         updateEditorTabCaption(editor);
     }
     if (!editor->inProject() && pSettings->codeCompletion().shareParser()) {
-        editor->setCppParser();
+        editor->setCppParser(createParserForEditor(editor));
         editor->reparse();
     }
     updateLayout();

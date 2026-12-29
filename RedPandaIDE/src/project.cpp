@@ -792,12 +792,13 @@ void Project::associateEditor(Editor *editor)
 void Project::associateEditorToUnit(Editor *editor, PProjectUnit unit)
 {
     if (!unit) {
-        if (editor)
-            editor->refreshProjectMembership();
+        if (editor && mEditorManager)
+            mEditorManager->updateParserForEditor(editor);
         return;
     }
     if (editor) {
-        editor->refreshProjectMembership();
+        if (mEditorManager)
+            mEditorManager->updateParserForEditor(editor);
         if (unit->encoding()==ENCODING_PROJECT) {
             if (editor->editorEncoding()!=mOptions.encoding)
                 unit->setEncoding(editor->editorEncoding());

@@ -251,8 +251,9 @@ item 在两栈间原样往返（不经字段拷贝），`perLineLeftChars` 因�
     `EditorManager::newEditor` 创建时注入 `isProjectFile`（editor 在面板中
     且 `project->inProject(filename)`），未注入者（测试、非管理 editor）恒为
     false；peers 由同一 filename 派生，结构性一致。成员关系转移的副作用
-    （切 parser + reparse）由转移点显式调 `Editor::refreshProjectMembership()`
-    （仅 parser 实际切换时才 reparse）。关闭途中/析构中的 unmark 调用全部
+    （切 parser + reparse）由 `Project::associateEditorToUnit` 调
+    `EditorManager::updateParserForEditor()` 完成（仅 parser 实际切换时才 reparse；
+    `Editor::refreshProjectMembership()` 已删除）。关闭途中/析构中的 unmark 调用全部
     删除（派生后无必要）。`EditorManager::newEditor` 的 `inProject` 参数随之
     删除。
 - **IDE 侧拆分视图（RedPandaIDE）**：Window 主菜单与编辑器正文右键菜单的

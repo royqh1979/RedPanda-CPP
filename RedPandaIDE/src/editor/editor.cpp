@@ -238,7 +238,6 @@ Editor::Editor(QWidget *parent):
     mEvalTipReadyCallback = nullptr;
     mGetReformatterFunc = nullptr;
     mGetMacroVarsFunc = nullptr;
-    mGetCppParserFunc = nullptr;
 #ifdef ENABLE_SDCC
     mGetCompilerTypeForEditorFunc = nullptr;
 #endif
@@ -350,7 +349,6 @@ void Editor::loadFile(QString filename, bool parse) {
     setStatusChanged(QSynedit::StatusChange::Custom0);
 
     if (parse) {
-        setCppParser();
         reparse();
         reparseTodo();
         checkSyntaxInBack();
@@ -2096,12 +2094,6 @@ void Editor::onParseFinished()
     mIdCache.clear();
     invalidateAllNonTempLineWidth();
     invalidate();
-}
-
-void Editor::setCppParser()
-{
-    if (mGetCppParserFunc)
-        setCppParser(mGetCppParserFunc(this));
 }
 
 void Editor::setCppParser(PCppParser parser)
@@ -4601,19 +4593,13 @@ void Editor::setFileType(FileType newFileType, bool parse)
     setUseCodeFolding(syntaxer()->supportFolding());
     applyColorScheme(mEditorSettings->colorScheme());
     ParserLanguage newLanguage = calcParserLanguage();
-    if (newLanguage == ParserLanguage::None)
-        setCppParser(nullptr);
-    if (oldLanguage != newLanguage) {
-        if (newLanguage != ParserLanguage::None)
-            setCppParser();
-        if (parse)
-            reparse();
-    }
+    emit fileTypeChanged(this);
+    if (parse && oldLanguage != newLanguage)
+        reparse();
     if (parse && syntaxer()->language() != oldSyntaxer->language()) {
         reparseTodo();
         checkSyntaxInBack();
     }
-    emit fileTypeChanged(this);
     emit statusChanged(QSynedit::StatusChange::Custom0);
 }
 
@@ -4710,16 +4696,6 @@ ColorManager *Editor::colorManager() const
 void Editor::setColorManager(ColorManager *newColorManager)
 {
     mColorManager = newColorManager;
-}
-
-const GetCppParserFunc &Editor::getCppParserFunc() const
-{
-    return mGetCppParserFunc;
-}
-
-void Editor::setGetCppParserFunc(const GetCppParserFunc &newGetCppParserFunc)
-{
-    mGetCppParserFunc = newGetCppParserFunc;
 }
 
 void Editor::setInProjectQueryFunc(const InProjectQueryFunc &newInProjectQueryFunc)
@@ -4918,10 +4894,8 @@ void Editor::setContextFile(const QString &newContextFile, bool parse)
         return;
     ParserLanguage oldLanguage = calcParserLanguage();
     mContextFile = s;
-    if (parse && oldLanguage!=calcParserLanguage()) {
-        setCppParser();
+    if (parse && oldLanguage!=calcParserLanguage())
         reparse();
-    }
 }
 
 Editor *Editor::syntaxCheckTargetEditor()
@@ -4978,18 +4952,6 @@ const std::shared_ptr<QHash<StatementKind, std::shared_ptr<ColorSchemeItem> > > 
 void Editor::setStatementColors(const std::shared_ptr<QHash<StatementKind, std::shared_ptr<ColorSchemeItem> > > &newStatementColors)
 {
     mStatementColors = newStatementColors;
-}
-
-void Editor::refreshProjectMembership()
-{
-    // membership is derived (see inProject()); only the parser switch and
-    // the reparse are real side effects. Reparse only when the parser
-    // actually switched - association calls that change nothing (e.g.
-    // clicking an already-associated unit) must not churn.
-    PCppParser oldParser = mParser;
-    setCppParser();
-    if (mParser != oldParser)
-        reparse();
 }
 
 void Editor::gotoDeclaration(const CharPos &pos)

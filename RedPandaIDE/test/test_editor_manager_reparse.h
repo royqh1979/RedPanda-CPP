@@ -32,6 +32,8 @@ private slots:
     void test_open_file_activation_and_single_file_reparse_counts();
     void test_open_file_hidden_panel_parses_when_shown();
     void test_refresh_non_project_parsers_reset_and_show_reparse();
+    void test_set_file_type_swaps_parser_via_manager_once();
+    void test_update_parser_for_editor_only_on_change();
     void test_refresh_analysis_respects_individual_toggles();
 
 private:

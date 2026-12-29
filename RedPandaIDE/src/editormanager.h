@@ -145,6 +145,7 @@ public:
     void refreshNonProjectParsers();
 
     PCppParser createParserForEditor(Editor *editor);
+    void updateParserForEditor(Editor *editor);
 
     std::unique_ptr<BaseReformatter> createReformatterForEditor(Editor *);
 

@@ -38,11 +38,6 @@ void TestEditorBase::init_editor()
     mEditor->setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
     mEditor->setFormatter(std::make_shared<QSynedit::CppFormatter>());
     mEditor->applySettings();
-    mEditor->setGetCppParserFunc([](Editor *editor) {
-        if (editor->syntaxer()->language() != QSynedit::ProgrammingLanguage::CPP)
-            return PCppParser();
-        return editor->parser();
-    });
 }
 
 void TestEditorBase::cleanupParser()
