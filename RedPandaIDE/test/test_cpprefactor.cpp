@@ -18,6 +18,7 @@ void TestCppRefactor::initTestCase()
     pSettings = mSettings.get();
     pSettings->dirs().load();
     pSettings->ui().load();
+    pSettings->editor().load();
     mColorManager = std::make_unique<ColorManager>(&pSettings->dirs());
     mIconsManager = std::make_shared<IconsManager>(&pSettings->dirs(), "en_US");
 }
