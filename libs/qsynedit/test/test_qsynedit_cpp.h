@@ -198,6 +198,10 @@ private slots:
     void test_shared_document_caret_shift();
     void test_shared_document_close_first_view();
     void test_shared_document_modified_sync();
+    void test_indent_style_editing_cross_width_data();
+    void test_indent_style_editing_cross_width();
+    void test_convert_indentation();
+    void test_shared_document_indent_style();
 };
 
 }

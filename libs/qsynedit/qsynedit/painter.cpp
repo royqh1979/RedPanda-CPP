@@ -1111,7 +1111,7 @@ void QSynEditPainter::paintFoldAttributes()
             int tabSteps = 0;
             while (tabSteps < lineIndent) {
                 x = tabSteps * mEdit->spaceWidth() + mEdit->textOffset() - segmentStartX - 1;
-                tabSteps+=mEdit->tabSize();
+                tabSteps+=mEdit->indentStepWidth();
                 indentLevel++ ;
                 if (mEdit->mCodeFolding.rainbowIndentGuides) {
                     PTokenAttribute attr = mEdit->mSyntaxer->symbolAttribute();

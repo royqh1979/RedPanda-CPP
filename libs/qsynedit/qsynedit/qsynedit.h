@@ -79,7 +79,6 @@ enum class EditorOption {
     InvertMouseScroll =     0x00008000, //Shows the special Characters
 //  SpecialLineDefaultFg = 0x00010000, //disables the foreground text color override when using the OnSpecialLineColor event
     TabIndent =             0x00020000, //When active <Tab> and <Shift><Tab> act as block indent, unindent when text is selected
-    TabsToSpaces =          0x00040000, //Converts a tab character to a specified number of space characters
     ShowRainbowColor    =   0x00080000,
     SelectWordByDblClick =  0x00100000,
     ShowLeadingSpaces =     0x00200000,
@@ -570,6 +569,12 @@ public:
     NewlineType getNewlineType() const;
     void setNewlineType(NewlineType type);
 
+    IndentStyleType indentType() const;
+    int indentWidth() const;
+    void setIndentStyle(IndentStyleType type, int width);
+    int indentStepWidth() const;
+    void convertIndentation(IndentStyleType type, int width);
+
     EditorOptions getOptions() const;
     void setOptions(const EditorOptions &value);
 
@@ -659,6 +664,7 @@ signals:
     void gutterClicked(Qt::MouseButton button, int x, int y, int line);
     void statusChanged(QSynedit::StatusChanges changes);
     void newlineTypeChanged();
+    void indentStyleChanged();
 #ifdef QSYNEDIT_TEST
     void foldsRescaned(); // for test
     void linesReparesd(int start, int count);
@@ -920,6 +926,7 @@ private slots:
                                   bool fullContentReplacement);
     void onDocumentSyntaxerChanged();
     void onDocumentLinesReparsed(int startLine, int endLine);
+    void onDocumentIndentStyleChanged();
     //void onRedoAdded();
     void onScrollTimeout();
     void onDraggingScrollTimeout();

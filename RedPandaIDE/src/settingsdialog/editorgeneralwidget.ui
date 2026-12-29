@@ -43,13 +43,6 @@
        </widget>
       </item>
       <item>
-       <widget class="QCheckBox" name="chkTabToSpaces">
-        <property name="text">
-         <string>Replace tab with spaces</string>
-        </property>
-       </widget>
-      </item>
-      <item>
        <widget class="QWidget" name="widget_2" native="true">
         <layout class="QHBoxLayout" name="horizontalLayout">
          <property name="spacing">
@@ -613,7 +606,6 @@
  </customwidgets>
  <tabstops>
   <tabstop>chkAutoIndent</tabstop>
-  <tabstop>chkTabToSpaces</tabstop>
   <tabstop>spTabWidth</tabstop>
   <tabstop>chkShowIndentLines</tabstop>
   <tabstop>chkFillIndents</tabstop>

@@ -150,6 +150,7 @@ item 在两栈间原样往返（不经字段拷贝），`perLineLeftChars` 因�
    Move 的 seq 随行走、缓存自然有效。**Document 不再持有字体/字号/tabSize
    等任何度量状态**（构造函数不再接收 `QFont`），也不再提供像素 API。
 4. **文件 I/O 与编码**：`loadFromFile`/`saveToFile`、UTF-16/32 BOM 处理（`loadUTF16BOMFile` 等，`document.cpp`）、编码探测（`tryLoadFileByEncoding`）、换行风格（`NewlineType`/`lineBreak`）、`appendNewLineAtEOF`。
+   - **缩进风格现状**：`mIndentType`（`QSynedit::IndentStyleType`，枚举值 `Tab` / `Spaces`，定义在 `types.h`；注意与 `syntaxer/syntaxer.h` 中已有的块语法枚举 `IndentType` 不同名）构造默认 `Tab`，`mIndentWidth`（Spaces 宽度 `x`，合法范围 `1..16`）构造默认 `4`。`getIndentType`/`getIndentWidth`/`setIndentStyle` 只读写该元数据：钳制宽度、同值幂等不通知、出锁后发 `indentStyleChanged()` 信号，不改行文本、不置 `mModified`、不触发重解析。`loadFromFile` 在内部 `loadFromFileImpl` 成功返回后调用 `detectIndentStyle` 自动检测（异常退出不检测；检测不到证据时保持原值，便于上层预置全局默认）；`setText`/`loadContent` 不检测。规则详见 `qsynedit-indent-tab-design.md`。
    - **换行风格现状**：`mNewlineType` 构造默认 `Windows`（CRLF），`Document::setNewlineType`/`getNewlineType` 与视图侧 `QSynEdit::getNewlineType`/`setNewlineType` 只改该保存行尾类型（类型变化时 `QSynEdit` 发 `newlineTypeChanged` 信号，`Editor` 直接继承这两个接口），不改行内文本；`saveToFile` 每行统一拼 `lineBreak()` 写出。行尾格式为 `\r\n` / `\n` / `\r`（`Unix` / `Windows` / `MacOld`），检测规则取**首个换行序列**，文件中无换行符时保持原值不变。加载各路径覆盖：`ENCODING_AUTO_DETECT` 的 UTF-8/ASCII 分支直接检查首行原始字节；UTF-16/32 BOM（`loadUTF16BOMFile`/`loadUTF32BOMFile`）与非自动编码分支（解码后的完整 `QString`）经 `updateNewlineTypeFromText`（持 `mMutex` 锁内调用）在解码后统一检测；`tryLoadFileByEncoding` 回退路径首行剥行尾前按原始字节行尾判定。
 5. **线程同步**：`QRecursiveMutex mMutex` 横切保护上述全部职责。线程访问约定（多视图共享后同样成立）：
    - **文本内容/语法状态**：后台线程会读文档，现有两条路径：(a) CppParser 解析线程经 `EditorManager::getContentFromOpenedEditor`（`editormanager.cpp`，由 `CppFileParserThread` 触发）读全文；(b) 编译器线程构建命令行时取 `WORDXY` 宏（`compiler.cpp` → `macroVariables` → `wordAtCursor` → `tokenAt` → `getTokenAttr`，`qsynedit.cpp`），后者**克隆局部 syntaxer 扫描**、只经锁读 Document。因此文档读写都必须过 `mMutex`，且 syntaxer 指针本身的读取也要加锁（`setSyntaxer` 在 GUI 线程写）；
@@ -322,7 +323,7 @@ item 在两栈间原样往返（不经字段拷贝），`perLineLeftChars` 因�
 
 undo/redo 两侧约定一致、信息完整往返，故属风格问题而非误用；但 C 类项的正确性另需块级快照兜底（见 1.5）。改进方向是拆分类型（如独立 `ScrollPos`）或加注释，而非改行为。
 
-### 3.5 逻辑列、视觉制表位与 TabsToSpaces
+### 3.5 逻辑列、视觉制表位与文档缩进风格
 
 除缓冲区字符索引和像素 X 外，Tab 相关编辑还需要**逻辑列**：它是与字体无关的显示单元位置，不是 UTF-16 单元数，也不是 glyph 序号或像素位置。空格和普通半角字符占 1 列，CJK 全角字符及常见 emoji 占 2 列，组合附加符号不额外占列；East Asian Ambiguous 字符固定按 1 列，避免编辑结果随系统区域设置变化。字素簇划分与逻辑列宽度是两个独立步骤，不能按 `QString::length()` 推算列数。
 
@@ -335,13 +336,15 @@ Tab 本身同时具有两种展开方式：
 
 等宽字体下两种结果一致；非等宽字体下允许不同。Tab 是可伸缩视觉空白，空格是固定字形，替换后不要求像素位置相同。多视图可用不同字体显示同一 Tab，但任何视图中的编辑都必须产生相同文本。
 
-`TabsToSpaces` 开启时，正文 Tab 插入数量只由逻辑列决定：
+文档 `indentType()` 为 `Spaces`（宽度 `x = indentWidth()`）时，Tab 键（非块缩进）按逻辑列补到下一个 `x` 边界：
 
 ```cpp
-count = tabSize - logicalColumn % tabSize;
+count = x - logicalColumn % x;
 ```
 
-光标已经位于制表边界时插入完整 `tabSize` 个空格，而不是 0 个；插入的每个空格占 1 逻辑列。行首 indent/unindent 是独立的按缩进层级操作，不根据 caret 当前列换算。**仅在 `TabsToSpaces` 开启时**，Backspace/Delete 才在逻辑制表边界分别删除至前/后一边界，连续空格不足一级时删光；非边界或 `TabsToSpaces` 关闭时仍按单个 glyph 删除。上述编辑规则均不得读取 `charToGlyphLeft()`、`tabWidth()` 或字体像素度量。
+光标已经位于制表边界时插入完整 `x` 个空格，而不是 0 个；插入的每个空格占 1 逻辑列。`indentType()` 为 `Tab` 时 Tab 键插入一个 `\t`（有块缩进条件时优先块缩进）。行首 indent/unindent 是独立的按缩进层级操作，不根据 caret 当前列换算。**仅在 `Spaces` 类型时**，Backspace/Delete 才在逻辑列 `x` 边界分别删除至前/后一边界（每次最多 `x` 个连续空格，不足一级时删光）；非边界或 `Tab` 类型时仍按单个 glyph 删除。`calcLogicalColumn` 中已有 Tab 的逻辑宽度仍按 `tabSize()`（`T`）展开。上述编辑规则均不得读取 `charToGlyphLeft()`、`tabWidth()` 或字体像素度量。
+
+`QSynEdit::indentStepWidth()` 提供统一的缩进层级步长：`Spaces` 返回 `x`，`Tab` 返回 `tabSize()`（Tab 类型一级就是一个显示宽 `T` 的 `\t`）。Tab 字符的像素显示宽度完全由 `tabSize()` 决定，不随 `indentType`/`indentWidth` 改变，因此缩进风格切换不需要使任何 glyph 布局缓存失效，视图只需 `viewport()->update()` 重绘引导线。
 
 ### 3.6 改进方向
 
@@ -623,6 +626,9 @@ insert-before"的早退（0 基迁移期的防御性绕过，80170a75），它�
 - `Hide`：纯空行不画缩进线，也不做 `fillIndents` 填充。
 
 竖线与 `fillIndents` 仍由 `paintFoldAttributes` 中的同一个循环绘制，总开关仍是 `indentGuides`。
+引导线循环步长为 `mEdit->indentStepWidth()`（`Spaces` 为 `x`，`Tab` 为 `tabSize()`），因此 3 空格文件的
+参考线落在 0、3、6 列网格上；`getLineIndent` 中 `' '` 计 1、`'\t'` 计 `tabSize()` 不变。`FollowNonBlankLineStart`
+把纯空行有效 `lineIndent` 设为 `1` 时，因 `tabSteps=0` 画一根列 0 线后 `tabSteps += step` 必使循环结束，恒只画列 0 一根。
 
 ## 6. 信号机制
 
@@ -794,6 +800,9 @@ pending；无内容变化批次兑现后锚点、`topPos`、滚动条 value 和�
   并在最外层 `changed` 做批量收尾（gutter autosize、pending 视图意图、滚动条、
   状态通知与重绘）。注意：编辑被 `beginEditing/endEditing` 包裹后，编辑期间该信号
   **每次编辑一次**，不再是逐原语 N 次；只有这个最终边界可做跨字段一致性收尾。
+- `indentStyleChanged()`：文档缩进类型或 Spaces 宽度实际变化时（出锁后）发出。各视图在构造函数与
+  `setDocument` 中挂接它（`onDocumentIndentStyleChanged`），收到后重绘 viewport 并转发视图级
+  `QSynEdit::indentStyleChanged()` 信号；IDE 侧 `EditorManager` 监听后者刷新状态栏与菜单勾选。
 - `syntaxerChanged()`：文档语法器更换且全量重解析完成后发出；非发起视图据此
   换自己的语法器实例（默认配色）、重扫折叠、重绘（见 4.1）。
 - `linesReparsed(startLine, endLine)`：编辑原语内建的重解析（或 `reparseAll`）更新

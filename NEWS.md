@@ -1,5 +1,7 @@
 Red Panda C++ Version 4.0
 
+  - enhancement: Store indent style (Tab, or Spaces with a width that defaults to 4) per document, auto-detect it when opening disk files with fallback to the global default for new or unindented files, and show it in a status bar indicator and Edit menu that can also convert existing leading indentation after confirmation.
+  - enhancement: Use the document indent style for autoindent, Tab/Shift+Tab block indent/unindent, Backspace/Delete space group deletion and indent guide spacing (replacing the global TabsToSpaces option, with legacy settings migrated), while Tab glyph display width remains controlled by Tab Width; global default indent setting (default Tab) lives in Editor Misc settings.
   - fix: Resolve parameter-list positions to their enclosing function scope so typing a parameter name does not trigger unwanted completion popups, and scope lookup for prototypes or lambda parameters maps to the owning function.
   - fix: Avoid crashing when renaming a project file that is not currently open in any editor.
   - fix: Remove the declaration range post-pass so a function prototype cannot absorb a following standalone block into its body, and keep body ranges and control-statement ranges consistent.

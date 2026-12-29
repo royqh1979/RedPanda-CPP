@@ -25,6 +25,8 @@
 #include <stdexcept>
 #include <QMessageBox>
 #include <optional>
+#include <algorithm>
+#include <numeric>
 #include "qt_utils/charsetinfo.h"
 #include <QDateTime>
 #include <QDebug>
@@ -37,6 +39,8 @@ Document::Document(QObject *parent):
 {
     mAppendNewLineAtEOF = true;
     mNewlineType = NewlineType::Windows;
+    mIndentType = IndentStyleType::Tab;
+    mIndentWidth = 4;
     mUpdateCount = 0;
     mUndoList = std::make_shared<UndoList>();
     mRedoList = std::make_shared<RedoList>();
@@ -901,6 +905,19 @@ QList<int> Document::getGlyphStartCharListForTest(int line) const
 #endif
 void Document::loadFromFile(const QString& filename, const QByteArray& encoding, QByteArray& realEncoding)
 {
+    loadFromFileImpl(filename, encoding, realEncoding);
+    IndentStyleType type;
+    int width;
+    {
+        QMutexLocker locker(&mMutex);
+        if (!detectIndentStyle(type, width))
+            return;
+    }
+    setIndentStyle(type, width);
+}
+
+void Document::loadFromFileImpl(const QString& filename, const QByteArray& encoding, QByteArray& realEncoding)
+{
     QMutexLocker locker(&mMutex);
     QFile file(filename);
     if (!file.open(QFile::ReadOnly))
@@ -1235,6 +1252,105 @@ void Document::setNewlineType(const NewlineType &fileEndingType)
 {
     QMutexLocker locker(&mMutex);
     mNewlineType = fileEndingType;
+}
+
+IndentStyleType Document::getIndentType() const
+{
+    QMutexLocker locker(&mMutex);
+    return mIndentType;
+}
+
+int Document::getIndentWidth() const
+{
+    QMutexLocker locker(&mMutex);
+    return mIndentWidth;
+}
+
+void Document::setIndentStyle(IndentStyleType type, int width)
+{
+    width = qBound(1, width, 16);
+    {
+        QMutexLocker locker(&mMutex);
+        if (mIndentType == type && mIndentWidth == width)
+            return;
+        mIndentType = type;
+        mIndentWidth = width;
+    }
+    emit indentStyleChanged();
+}
+
+bool Document::detectIndentStyle(IndentStyleType &type, int &width) const
+{
+    // Caller holds mMutex. Samples at most 200 non-blank code lines; comment and
+    // whitespace-only lines are skipped using the document syntaxer's tokens.
+    int tabLines = 0;
+    int spaceLines = 0;
+    QVector<int> spaceIndents;
+    QMap<int, int> diffFreq;
+    bool hasLastSpaceIndent = false;
+    int lastSpaceIndent = 0;
+    int sampled = 0;
+    PSyntaxer syntaxer = mSyntaxer->createInstance();
+    for (int i = 0; i < mLines.count() && sampled < 200; ++i) {
+        const QString line = mLines.at(i)->lineText();
+        int prefixLen = 0;
+        while (prefixLen < line.size()
+               && (line.at(prefixLen) == QLatin1Char(' ') || line.at(prefixLen) == QLatin1Char('\t')))
+            ++prefixLen;
+        if (prefixLen == line.size())
+            continue;
+        if (i == 0)
+            syntaxer->resetState();
+        else
+            syntaxer->setState(mLines.at(i - 1)->syntaxState());
+        syntaxer->setLine(i, line, mLines.at(i)->lineSeq());
+        while (syntaxer->getTokenType() == TokenType::Space && !syntaxer->eol())
+            syntaxer->next();
+        if (syntaxer->eol() || syntaxer->getTokenType() == TokenType::Comment)
+            continue;
+        ++sampled;
+        if (line.at(0) == QLatin1Char('\t')) {
+            ++tabLines;
+        } else if (prefixLen > 0) {
+            int spaces = 0;
+            while (spaces < prefixLen && line.at(spaces) == QLatin1Char(' '))
+                ++spaces;
+            ++spaceLines;
+            spaceIndents.append(spaces);
+            if (hasLastSpaceIndent) {
+                const int diff = qAbs(spaces - lastSpaceIndent);
+                if (diff >= 2 && diff <= 8)
+                    diffFreq[diff]++;
+            }
+            lastSpaceIndent = spaces;
+            hasLastSpaceIndent = true;
+        }
+    }
+    if (tabLines > spaceLines && tabLines > 0) {
+        type = IndentStyleType::Tab;
+        width = 4;
+        return true;
+    }
+    if (spaceLines > tabLines && spaceLines > 0) {
+        type = IndentStyleType::Spaces;
+        int bestCount = 0;
+        int chosen = 0;
+        for (auto it = diffFreq.begin(); it != diffFreq.end(); ++it) {
+            if (it.value() > bestCount) {
+                bestCount = it.value();
+                chosen = it.key();
+            }
+        }
+        if (chosen == 0) {
+            int g = spaceIndents.first();
+            for (int v : spaceIndents)
+                g = std::gcd(g, v);
+            chosen = (g >= 2 && g <= 8) ? g : 4;
+        }
+        width = chosen;
+        return true;
+    }
+    return false;
 }
 
 bool Document::empty() const

@@ -79,6 +79,11 @@ enum class BlankLineIndentGuideMode {
     Hide = 3
 };
 
+enum class IndentStyleType {
+    Tab,
+    Spaces
+};
+
 enum class ProgrammingLanguage {
     DecideBySuffix,
     Composition,

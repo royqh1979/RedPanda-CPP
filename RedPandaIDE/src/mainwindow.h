@@ -16,6 +16,7 @@
  */
 #ifndef MAINWINDOW_H
 #define MAINWINDOW_H
+#include "qsynedit/types.h"
 
 #include "qt_utils/utils.h"
 #include <QFileSystemWatcher>
@@ -127,6 +128,7 @@ public:
 
     void updateForEncodingInfo(const Editor* editor);
     void updateForLineEndingInfo(const Editor* editor);
+    void updateForIndentInfo(const Editor* editor);
     void updateStatusbarForLineCol(const Editor* editor);
     void updateForStatusbarModeInfo(const Editor* editor);
     void updateStatusbarMessage(const QString& s);
@@ -305,6 +307,7 @@ private:
     void buildContextMenus();
     void buildEncodingMenu();
     void buildNewlineMenu();
+    void buildIndentMenu();
     void maximizeEditor();
     QStringList getBinDirsForCurrentEditor();
     QStringList getDefaultCompilerSetBinDirs();
@@ -380,6 +383,7 @@ private slots:
     void onDebugConsoleContextMenu(const QPoint& pos);
     void onFileEncodingContextMenu(const QPoint& pos);
     void onLineEndingContextMenu(const QPoint& pos);
+    void onIndentContextMenu(const QPoint& pos);
     void onFilesViewContextMenu(const QPoint& pos);
     void onLstProblemSetContextMenu(const QPoint& pos);
     void onTableProblemCasesContextMenu(const QPoint& pos);
@@ -906,15 +910,18 @@ private slots:
 
 private:
     void applyNewlineTypeToCurrentEditor(NewlineType type);
+    void applyIndentStyleToCurrentEditor(QSynedit::IndentStyleType type, int width);
     Ui::MainWindow *ui;
     bool mFullInitialized;
     EditorManager *mEditorManager;
     QLabel *mFileInfoStatus;
     LabelWithMenu *mFileEncodingStatus;
     LabelWithMenu *mLineEndingStatus;
+    LabelWithMenu *mIndentStatus = nullptr;
     QLabel *mFileModeStatus;
     QMenu *mMenuEncoding;
     QMenu *mMenuNewline;
+    QMenu *mMenuIndent = nullptr;
     QMenu *mMenuExport;
     QMenu *mMenuEncodingList;
     QMenu *mMenuRecentFiles;

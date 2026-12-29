@@ -105,6 +105,8 @@ Editor* EditorManager::newEditor(const QString& filename, const QByteArray& enco
         e->setCodeSnippetsManager(mw ? mw->codeSnippetManager() : nullptr);
         e->setFileSystemWatcher(mw ? mw->fileSystemWatcher() : nullptr);
         e->applySettings();
+        e->setIndentStyle(pSettings->editor().defaultIndentType(),
+                          pSettings->editor().defaultIndentWidth());
         e->setEditorEncoding(encoding);
         e->setFilename(filename);
         e->setFileType(fileType, false);
@@ -180,6 +182,10 @@ Editor* EditorManager::newEditor(const QString& filename, const QByteArray& enco
         connect(e, &Editor::newlineTypeChanged, mw, [mw, guard = QPointer<Editor>(e)]() {
             if (guard)
                 mw->updateForLineEndingInfo(guard);
+        });
+        connect(e, &Editor::indentStyleChanged, mw, [mw, guard = QPointer<Editor>(e)]() {
+            if (guard)
+                mw->updateForIndentInfo(guard);
         });
         connect(e, &Editor::focusInOccured, mw, &MainWindow::refreshInfosForEditor);
         connect(e, &Editor::closeOccured, mw, &MainWindow::removeInfosForEditor);

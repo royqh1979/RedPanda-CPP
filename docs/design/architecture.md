@@ -35,7 +35,7 @@
 - `qsynedit/qsynedit-reparse-loop-design.md` — 重解析内循环与内外接口分层。
 - `qsynedit/qsynedit-semantic-highlight-plan.md` — 语义高亮计划。
 - `qsynedit/qsynedit-exporter-design.md` — HTML/RTF 导出、带格式复制的测试与兼容性约定。
-- `qsynedit/qsynedit-indent-tab-design.md`、`qsynedit-indent-tab-size-plan.md`、`qsynedit-indent-always-use-spaces-plan.md` — 缩进与 Tab 设计留痕。
+- `qsynedit/qsynedit-indent-tab-design.md` — 现行缩进与 Tab 设计（按文档缩进类型与宽度，含自动检测与手动切换）；`qsynedit-indent-tab-size-plan.md`、`qsynedit-indent-always-use-spaces-plan.md` 为未实施留痕备选方案；本次按文档缩进风格方案的归档见 `qsynedit/history/qsynedit-indent-style-design-2026-12-29.md`。
 
 ### Editor 生命周期、自动保存、提示与补全
 

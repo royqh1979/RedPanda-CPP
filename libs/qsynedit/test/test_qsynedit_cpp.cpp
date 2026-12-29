@@ -50,6 +50,7 @@ void TestQSyneditCpp::cleanup()
     mEdit->setInsertMode(true);
     mEdit->setReadOnly(false);
     mEdit->setActiveSelectionMode(SelectionMode::Normal);
+    mEdit->setIndentStyle(IndentStyleType::Tab, 4);
 }
 
 void TestQSyneditCpp::loadDemoFile()
@@ -12704,7 +12705,7 @@ void TestQSyneditCpp::test_tab_input_variants()
     mEdit->setTabSize(tabSize);
     EditorOptions options = mDefaultOptions;
     options.setFlag(EditorOption::TabIndent, false);
-    options.setFlag(EditorOption::TabsToSpaces, tabsToSpaces);
+    mEdit->setIndentStyle(tabsToSpaces ? IndentStyleType::Spaces : IndentStyleType::Tab, tabSize);
     mEdit->setOptions(options);
     mEdit->loadContent(prefix + "z");
     mEdit->setCaretPos(CharPos{(int)prefix.length(), 0});
@@ -12764,7 +12765,7 @@ void TestQSyneditCpp::test_block_indent_variants()
     clearContent();
     mEdit->setTabSize(tabSize);
     EditorOptions options = mDefaultOptions;
-    options.setFlag(EditorOption::TabsToSpaces, tabsToSpaces);
+    mEdit->setIndentStyle(tabsToSpaces ? IndentStyleType::Spaces : IndentStyleType::Tab, tabSize);
     mEdit->setOptions(options);
     mEdit->loadContent(original);
     if (multiLine) {
@@ -12839,7 +12840,7 @@ void TestQSyneditCpp::test_block_unindent_variants()
     clearContent();
     mEdit->setTabSize(tabSize);
     EditorOptions options = mDefaultOptions;
-    options.setFlag(EditorOption::TabsToSpaces, tabsToSpaces);
+    mEdit->setIndentStyle(tabsToSpaces ? IndentStyleType::Spaces : IndentStyleType::Tab, tabSize);
     mEdit->setOptions(options);
     mEdit->loadContent(original);
     if (multiLine) {
@@ -12928,7 +12929,7 @@ void TestQSyneditCpp::test_backspace_tab_boundaries()
     clearContent();
     mEdit->setTabSize(tabSize);
     EditorOptions options = mDefaultOptions;
-    options.setFlag(EditorOption::TabsToSpaces, tabsToSpaces);
+    mEdit->setIndentStyle(tabsToSpaces ? IndentStyleType::Spaces : IndentStyleType::Tab, tabSize);
     mEdit->setOptions(options);
     mEdit->loadContent(initial);
     mEdit->setCaretPos(CharPos{caretCh, 0});
@@ -12999,7 +13000,7 @@ void TestQSyneditCpp::test_delete_tab_boundaries()
     clearContent();
     mEdit->setTabSize(tabSize);
     EditorOptions options = mDefaultOptions;
-    options.setFlag(EditorOption::TabsToSpaces, tabsToSpaces);
+    mEdit->setIndentStyle(tabsToSpaces ? IndentStyleType::Spaces : IndentStyleType::Tab, tabSize);
     mEdit->setOptions(options);
     mEdit->loadContent(initial);
     mEdit->setCaretPos(CharPos{caretCh, 0});
@@ -13071,7 +13072,7 @@ void TestQSyneditCpp::test_tab_input_unicode()
         mEdit->setFont(font);
         EditorOptions options = mDefaultOptions;
         options.setFlag(EditorOption::TabIndent, false);
-        options.setFlag(EditorOption::TabsToSpaces, true);
+        mEdit->setIndentStyle(IndentStyleType::Spaces, tabSize);
         mEdit->setOptions(options);
         mEdit->loadContent(prefix + "z");
         mEdit->setCaretPos(CharPos{(int)prefix.length(), 0});
@@ -13100,10 +13101,10 @@ void TestQSyneditCpp::test_tab_boundaries_font_independent()
         font.setPointSize(14);
         mEdit->setFont(font);
         EditorOptions options = mDefaultOptions;
-        options.setFlag(EditorOption::TabsToSpaces, true);
         mEdit->setOptions(options);
         for (int tabSize : {4, 8}) {
             mEdit->setTabSize(tabSize);
+            mEdit->setIndentStyle(IndentStyleType::Spaces, tabSize);
             for (const auto &prefix : prefixes) {
                 if (prefix.second >= tabSize)
                     continue;
@@ -13128,6 +13129,238 @@ void TestQSyneditCpp::test_tab_boundaries_font_independent()
             }
         }
     }
+}
+
+
+void TestQSyneditCpp::test_indent_style_editing_cross_width_data()
+{
+    QTest::addColumn<int>("tabSizeValue");
+    QTest::addColumn<int>("indentTypeValue");
+    QTest::addColumn<int>("indentWidthValue");
+
+    QTest::newRow("spaces3_T4") << 4 << int(IndentStyleType::Spaces) << 3;
+    QTest::newRow("spaces2_T4") << 4 << int(IndentStyleType::Spaces) << 2;
+    QTest::newRow("spaces3_T8") << 8 << int(IndentStyleType::Spaces) << 3;
+    QTest::newRow("tab_T4") << 4 << int(IndentStyleType::Tab) << 3;
+    QTest::newRow("tab_T8") << 8 << int(IndentStyleType::Tab) << 5;
+}
+
+void TestQSyneditCpp::test_indent_style_editing_cross_width()
+{
+    QFETCH(int, tabSizeValue);
+    QFETCH(int, indentTypeValue);
+    QFETCH(int, indentWidthValue);
+
+    const IndentStyleType type = static_cast<IndentStyleType>(indentTypeValue);
+    const int width = indentWidthValue;
+    auto levelStr = [&](int levels) {
+        if (type == IndentStyleType::Spaces)
+            return QString(levels * width, ' ');
+        QString result;
+        for (int i = 0; i < levels; ++i)
+            result += QLatin1Char('\t');
+        return result;
+    };
+
+    // 1) Autoindent on Return uses document indent style
+    {
+        clearContent();
+        mEdit->setTabSize(tabSizeValue);
+        mEdit->setIndentStyle(type, width);
+        EditorOptions options = mDefaultOptions;
+        options.setFlag(EditorOption::AutoIndent, true);
+        options.setFlag(EditorOption::TabIndent, true);
+        mEdit->setOptions(options);
+
+        const QStringList initial{"if (a) {", levelStr(1) + "if (b) {", "}"};
+        mEdit->loadContent(initial);
+        mEdit->setCaretPos(CharPos{int(QString("if (a) {").length()), 0});
+        QTest::keyPress(mEdit.get(), Qt::Key_Return);
+        QCOMPARE(mEdit->lineText(1), levelStr(1));
+        mEdit->undo();
+        QCOMPARE(mEdit->content(), initial);
+
+        mEdit->setCaretPos(CharPos{int(mEdit->lineText(1).length()), 1});
+        QTest::keyPress(mEdit.get(), Qt::Key_Return);
+        QCOMPARE(mEdit->lineText(2), levelStr(2));
+        mEdit->undo();
+        QCOMPARE(mEdit->content(), initial);
+    }
+
+    // 2) Tab key in body (canDoBlockIndent false): Spaces(x) completes to x column, Tab writes '\t'
+    {
+        clearContent();
+        mEdit->setTabSize(tabSizeValue);
+        mEdit->setIndentStyle(type, width);
+        EditorOptions options = mDefaultOptions;
+        options.setFlag(EditorOption::TabIndent, true);
+        mEdit->setOptions(options);
+
+        const QString prefix = QString::fromUtf8("\xe4\xb8\xad") + "a"; // logical column 3
+        mEdit->loadContent(prefix + "z");
+        mEdit->setCaretPos(CharPos{int(prefix.length()), 0});
+        mEdit->processCommand(EditCommand::Tab);
+        if (type == IndentStyleType::Spaces) {
+            const int expectedSpaces = width - (3 % width);
+            QCOMPARE(mEdit->lineText(0), prefix + QString(expectedSpaces, ' ') + "z");
+            QCOMPARE(mEdit->caretPos().ch, int(prefix.length()) + expectedSpaces);
+        } else {
+            QCOMPARE(mEdit->lineText(0), prefix + "\t" + "z");
+        }
+        mEdit->undo();
+        QCOMPARE(mEdit->lineText(0), prefix + "z");
+    }
+
+    // 3) Tab / ShiftTab block indent & unindent roundtrip with selection
+    {
+        clearContent();
+        mEdit->setTabSize(tabSizeValue);
+        mEdit->setIndentStyle(type, width);
+        EditorOptions options = mDefaultOptions;
+        options.setFlag(EditorOption::TabIndent, true);
+        mEdit->setOptions(options);
+        const QStringList original{"a", "b"};
+        mEdit->loadContent(original);
+        mEdit->setCaretAndSelection(CharPos{1, 1}, CharPos{0, 0}, CharPos{1, 1});
+        mEdit->processCommand(EditCommand::Tab);
+        QCOMPARE(mEdit->lineText(0), levelStr(1) + "a");
+        QCOMPARE(mEdit->lineText(1), levelStr(1) + "b");
+        mEdit->processCommand(EditCommand::ShiftTab);
+        QCOMPARE(mEdit->content(), original);
+    }
+
+    // 4) Tab pixel display width stays governed by tabSize regardless of indent style
+    {
+        clearContent();
+        mEdit->setTabSize(4);
+        mEdit->setIndentStyle(IndentStyleType::Spaces, 3);
+        mEdit->loadContent("\tfoo");
+        const int glyphLeftBefore = mEdit->charToGlyphLeft(0, 1);
+        mEdit->setIndentStyle(IndentStyleType::Tab, 3);
+        QCOMPARE(mEdit->charToGlyphLeft(0, 1), glyphLeftBefore);
+        mEdit->setTabSize(8);
+        QVERIFY(mEdit->charToGlyphLeft(0, 1) != glyphLeftBefore);
+        mEdit->setTabSize(4);
+        QCOMPARE(mEdit->charToGlyphLeft(0, 1), glyphLeftBefore);
+    }
+
+    // 5) Backspace group deletion uses Spaces width x (Tab style deletes one space)
+    {
+        clearContent();
+        mEdit->setTabSize(4);
+        mEdit->setIndentStyle(IndentStyleType::Spaces, 3);
+        const QString sixSpaces = QString(6, ' ');
+        mEdit->loadContent(sixSpaces + "z");
+        mEdit->setCaretPos(CharPos{6, 0});
+        mEdit->processCommand(EditCommand::DeleteLastChar);
+        QCOMPARE(mEdit->lineText(0), QString(3, ' ') + "z");
+
+        mEdit->setIndentStyle(IndentStyleType::Tab, 3);
+        mEdit->loadContent(sixSpaces + "z");
+        mEdit->setCaretPos(CharPos{6, 0});
+        mEdit->processCommand(EditCommand::DeleteLastChar);
+        QCOMPARE(mEdit->lineText(0), QString(5, ' ') + "z");
+    }
+}
+
+void TestQSyneditCpp::test_convert_indentation()
+{
+    auto runCase = [&](const QStringList &initial, IndentStyleType oldType, int oldWidth,
+                      IndentStyleType newType, int newWidth, int tabSizeValue,
+                      const QStringList &expected) {
+        clearContent();
+        mEdit->setReadOnly(false);
+        mEdit->setTabSize(tabSizeValue);
+        mEdit->setIndentStyle(oldType, oldWidth);
+        mEdit->loadContent(initial);
+        mEdit->setModified(false);
+        mEdit->convertIndentation(newType, newWidth);
+        QCOMPARE(mEdit->content(), expected);
+        QCOMPARE(mEdit->indentType(), newType);
+        QCOMPARE(mEdit->indentWidth(), newWidth);
+        mEdit->undo();
+        QCOMPARE(mEdit->content(), initial);
+        mEdit->redo();
+        QCOMPARE(mEdit->content(), expected);
+        mEdit->setModified(false);
+    };
+
+    runCase({"if (a) {", "   f();", "      g();", "", "   ", "}"},
+            IndentStyleType::Spaces, 3, IndentStyleType::Spaces, 4, 4,
+            {"if (a) {", "    f();", "        g();", "", "   ", "}"});
+
+    runCase({QString(4, ' ') + "a", QString(14, ' ') + "b"},
+            IndentStyleType::Spaces, 4, IndentStyleType::Spaces, 2, 4,
+            {QString(2, ' ') + "a", QString(8, ' ') + "b"});
+
+    runCase({"\tfoo", "\t\tbar"},
+            IndentStyleType::Tab, 4, IndentStyleType::Spaces, 3, 4,
+            {QString(3, ' ') + "foo", QString(6, ' ') + "bar"});
+
+    runCase({"    foo", "        bar"},
+            IndentStyleType::Spaces, 4, IndentStyleType::Tab, 4, 4,
+            {"\tfoo", "\t\tbar"});
+
+    runCase({"    foo", "        bar"},
+            IndentStyleType::Spaces, 4, IndentStyleType::Tab, 4, 8,
+            {"\tfoo", "\t\tbar"});
+
+    // No text change (all top-level lines): no modification, no extra undo item
+    {
+        clearContent();
+        mEdit->loadContent({"a", "b"});
+        mEdit->setIndentStyle(IndentStyleType::Spaces, 4);
+        mEdit->setModified(false);
+        const bool canUndoBefore = mEdit->canUndo();
+        mEdit->convertIndentation(IndentStyleType::Spaces, 3);
+        QCOMPARE(mEdit->content(), QStringList({"a", "b"}));
+        QVERIFY(!mEdit->modified());
+        QCOMPARE(mEdit->canUndo(), canUndoBefore);
+        QCOMPARE(mEdit->indentWidth(), 3);
+    }
+
+    // CRLF newline type and read-only behavior
+    {
+        clearContent();
+        mEdit->setTabSize(4);
+        mEdit->setNewlineType(NewlineType::Windows);
+        mEdit->loadContent("    a\r\n        b");
+        mEdit->setIndentStyle(IndentStyleType::Spaces, 4);
+        mEdit->setModified(false);
+        mEdit->setReadOnly(true);
+        mEdit->convertIndentation(IndentStyleType::Tab, 4);
+        QCOMPARE(mEdit->content(), QStringList({"    a", "        b"}));
+        QVERIFY(!mEdit->modified());
+        mEdit->setReadOnly(false);
+        mEdit->convertIndentation(IndentStyleType::Tab, 4);
+        QCOMPARE(mEdit->getNewlineType(), NewlineType::Windows);
+        QCOMPARE(mEdit->content(), QStringList({"\ta", "\t\tb"}));
+        QVERIFY(mEdit->modified());
+    }
+}
+
+void TestQSyneditCpp::test_shared_document_indent_style()
+{
+    PDocument doc = std::make_shared<Document>();
+    QSynEdit view1;
+    QSynEdit view2;
+    view1.setDocument(doc);
+    view2.setDocument(doc);
+    view2.setTabSize(8);
+    QSignalSpy spy1(&view1, &QSynEdit::indentStyleChanged);
+    QSignalSpy spy2(&view2, &QSynEdit::indentStyleChanged);
+
+    view1.setIndentStyle(IndentStyleType::Spaces, 3);
+    QCOMPARE(view2.indentType(), IndentStyleType::Spaces);
+    QCOMPARE(view2.indentWidth(), 3);
+    QVERIFY(spy1.count() >= 1);
+    QVERIFY(spy2.count() >= 1);
+    QCOMPARE(view2.indentStepWidth(), 3);
+    QCOMPARE(view2.tabSize(), 8);
+
+    view2.setIndentStyle(IndentStyleType::Tab, 2);
+    QCOMPARE(view1.indentType(), IndentStyleType::Tab);
+    QCOMPARE(view1.indentStepWidth(), 4);
 }
 
 }

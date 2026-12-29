@@ -1468,4 +1468,158 @@ void TestDocument::test_code_block_delta_lexical_context()
     QCOMPARE(mDoc->blockEnded(5), 1);
 }
 
+
+void TestDocument::test_indent_style_default_and_setter()
+{
+    QCOMPARE(mDoc->getIndentType(), IndentStyleType::Tab);
+    QCOMPARE(mDoc->getIndentWidth(), 4);
+    QVERIFY(!mDoc->modified());
+
+    QSignalSpy spy(mDoc.get(), &Document::indentStyleChanged);
+    mDoc->setIndentStyle(IndentStyleType::Spaces, 3);
+    QCOMPARE(mDoc->getIndentType(), IndentStyleType::Spaces);
+    QCOMPARE(mDoc->getIndentWidth(), 3);
+    QCOMPARE(spy.count(), 1);
+    QVERIFY(!mDoc->modified());
+
+    mDoc->setIndentStyle(IndentStyleType::Spaces, 3);
+    QCOMPARE(spy.count(), 1);
+
+    mDoc->setIndentStyle(IndentStyleType::Spaces, 0);
+    QCOMPARE(mDoc->getIndentWidth(), 1);
+    mDoc->setIndentStyle(IndentStyleType::Spaces, 99);
+    QCOMPARE(mDoc->getIndentWidth(), 16);
+    QVERIFY(!mDoc->modified());
+}
+
+void TestDocument::test_indent_style_detection()
+{
+    mDoc->setSyntaxer(std::make_shared<CppSyntaxer>());
+    QByteArray realEncoding;
+    auto loadText = [&](const QString &name, const QString &text) {
+        const QString path = writeFixture(name, text.toUtf8());
+        mDoc->loadFromFile(path, ENCODING_AUTO_DETECT, realEncoding);
+    };
+
+    loadText("indent_tabs.txt", "int f() {\n\tif (a) {\n\t\treturn 1;\n\t}\n\treturn 0;\n}\n");
+    QCOMPARE(mDoc->getIndentType(), IndentStyleType::Tab);
+    QVERIFY(!mDoc->modified());
+
+    loadText("indent_sp3.txt", "if (a) {\n   f();\n   if (b) {\n      g();\n   }\n}\n");
+    QCOMPARE(mDoc->getIndentType(), IndentStyleType::Spaces);
+    QCOMPARE(mDoc->getIndentWidth(), 3);
+    QVERIFY(!mDoc->modified());
+
+    loadText("indent_sp2.txt", "if (a) {\n  f();\n  if (b) {\n    g();\n  }\n}\n");
+    QCOMPARE(mDoc->getIndentType(), IndentStyleType::Spaces);
+    QCOMPARE(mDoc->getIndentWidth(), 2);
+
+    loadText("indent_sp8.txt", "if (a) {\n        f();\n        if (b) {\n                g();\n        }\n}\n");
+    QCOMPARE(mDoc->getIndentType(), IndentStyleType::Spaces);
+    QCOMPARE(mDoc->getIndentWidth(), 8);
+
+    const QString sp4 = QString(4, ' ');
+    const QString align17 = QString(17, ' ');
+    loadText("indent_sp4_align.txt", "void f() {\n" + sp4 + "a(\n" + align17 + "x);\n" + sp4 + "b();\n}\n");
+    QCOMPARE(mDoc->getIndentType(), IndentStyleType::Spaces);
+    QCOMPARE(mDoc->getIndentWidth(), 4);
+
+    loadText("indent_sp3_single_level.txt", "int f() {\n   return 1;\n}\n");
+    QCOMPARE(mDoc->getIndentType(), IndentStyleType::Spaces);
+    QCOMPARE(mDoc->getIndentWidth(), 3);
+
+    // No leading indentation anywhere -> keep pre-existing style
+    mDoc->setIndentStyle(IndentStyleType::Spaces, 2);
+    loadText("indent_flat.txt", "int a = 1;\nint b = 2;\n");
+    QCOMPARE(mDoc->getIndentType(), IndentStyleType::Spaces);
+    QCOMPARE(mDoc->getIndentWidth(), 2);
+
+    // Tie between Tab and Spaces -> undetectable, keep pre-existing style
+    mDoc->setIndentStyle(IndentStyleType::Spaces, 6);
+    loadText("indent_tie.txt", "\tfoo\n  bar\n");
+    QCOMPARE(mDoc->getIndentType(), IndentStyleType::Spaces);
+    QCOMPARE(mDoc->getIndentWidth(), 6);
+
+    // Pure 1-space indentation -> fallback width 4
+    loadText("indent_one_noise.txt", "x {\n a();\n b();\n}\n");
+    QCOMPARE(mDoc->getIndentType(), IndentStyleType::Spaces);
+    QCOMPARE(mDoc->getIndentWidth(), 4);
+
+    // Block comment lines (with or without leading '*') mixed with 3-space code -> Spaces(3)
+    loadText("indent_sp3_with_star_comments.txt",
+             "/*\n * 1\n * 2\n */\nvoid f() {\n   /*\n    * 3\n    */\n   if (type == 1) {\n      printf(\"x\");\n   }\n}\n");
+    QCOMPARE(mDoc->getIndentType(), IndentStyleType::Spaces);
+    QCOMPARE(mDoc->getIndentWidth(), 3);
+
+    // Non-'*' block comment bodies, '/*' lines, and tabs inside block comments are all skipped
+    loadText("indent_sp3_nonstar_comments.txt",
+             "/* top header\n  two spaces comment text\n\tcomment tab line\n      six spaces text\n*/\n"
+             "int f() {\n   /* one-line block comment with arbitrary text */\n   if (a) {\n"
+             "\t\t/* leading tab inside comment line */\n      plain_value = 2;\n   }\n   // // not block /*\n   return 1;\n}\n");
+    QCOMPARE(mDoc->getIndentType(), IndentStyleType::Spaces);
+    QCOMPARE(mDoc->getIndentWidth(), 3);
+
+    // Empty file -> keep pre-existing style
+    mDoc->setIndentStyle(IndentStyleType::Tab, 4);
+    const QString emptyPath = writeFixture("indent_empty.txt", QByteArray());
+    mDoc->loadFromFile(emptyPath, ENCODING_AUTO_DETECT, realEncoding);
+    QCOMPARE(mDoc->getIndentType(), IndentStyleType::Tab);
+
+    // Whitespace-only lines do not consume the 200 non-blank sample budget
+    QString blanksThenSpaces;
+    for (int i = 0; i < 250; ++i)
+        blanksThenSpaces += "\n";
+    blanksThenSpaces += "   a();\n      b();\n";
+    loadText("indent_blanks_budget.txt", blanksThenSpaces);
+    QCOMPARE(mDoc->getIndentType(), IndentStyleType::Spaces);
+    QCOMPARE(mDoc->getIndentWidth(), 3);
+
+    // Nonexistent file throws and leaves indent style unchanged
+    mDoc->setIndentStyle(IndentStyleType::Spaces, 7);
+    QVERIFY_EXCEPTION_THROWN(
+                mDoc->loadFromFile(fixturePath("no_such_indent_file.txt"), ENCODING_AUTO_DETECT, realEncoding),
+                FileError);
+    QCOMPARE(mDoc->getIndentType(), IndentStyleType::Spaces);
+    QCOMPARE(mDoc->getIndentWidth(), 7);
+}
+
+void TestDocument::test_indent_style_load_encodings()
+{
+    mDoc->setSyntaxer(std::make_shared<CppSyntaxer>());
+    QByteArray encoding;
+    const QString utf16Path = writeFixture("indent_utf16.txt",
+        QByteArray("\xFF\xFE", 2) + utf16LeBytes("if (a) {\n   f();\n      g();\n}\n"));
+    mDoc->loadFromFile(utf16Path, ENCODING_AUTO_DETECT, encoding);
+    QCOMPARE(encoding, ENCODING_UTF16_BOM);
+    QCOMPARE(mDoc->getIndentType(), IndentStyleType::Spaces);
+    QCOMPARE(mDoc->getIndentWidth(), 3);
+
+    const QString utf32Path = writeFixture("indent_utf32.txt",
+        QByteArray("\xFF\xFE\x00\x00", 4) + utf32LeBytes("if (a) {\n  f();\n    g();\n}\n"));
+    mDoc->loadFromFile(utf32Path, ENCODING_AUTO_DETECT, encoding);
+    QCOMPARE(encoding, ENCODING_UTF32_BOM);
+    QCOMPARE(mDoc->getIndentType(), IndentStyleType::Spaces);
+    QCOMPARE(mDoc->getIndentWidth(), 2);
+
+    const QString explicitUtf8 = writeFixture("indent_explicit_utf8.txt",
+        QString("if (a) {\n\tf();\n\t\tg();\n}\n").toUtf8());
+    mDoc->loadFromFile(explicitUtf8, ENCODING_UTF8, encoding);
+    QCOMPARE(mDoc->getIndentType(), IndentStyleType::Tab);
+
+    if (gbkCodecAvailable()) {
+        TextEncoder encoder("GBK");
+        const QString gbkPath = writeFixture("indent_gbk.txt",
+            encoder.encodeUnchecked("中文测试 {\n   值();\n}\n"));
+        mDoc->loadFromFile(gbkPath, "GBK", encoding);
+        QCOMPARE(mDoc->getIndentType(), IndentStyleType::Spaces);
+        QCOMPARE(mDoc->getIndentWidth(), 3);
+    }
+
+    // loadContent / setText do not auto-detect indent style
+    mDoc->setIndentStyle(IndentStyleType::Spaces, 3);
+    mDoc->setText("\tfoo\n\t\tbar");
+    QCOMPARE(mDoc->getIndentType(), IndentStyleType::Spaces);
+    QCOMPARE(mDoc->getIndentWidth(), 3);
+}
+
 }

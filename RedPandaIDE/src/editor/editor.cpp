@@ -5528,7 +5528,6 @@ void Editor::applySettings()
     options.setFlag(QSynedit::EditorOption::WordWrap, mWordWrap);
 
     options.setFlag(QSynedit::EditorOption::AutoIndent,mEditorSettings->autoIndent());
-    options.setFlag(QSynedit::EditorOption::TabsToSpaces,mEditorSettings->tabToSpaces());
 
     options.setFlag(QSynedit::EditorOption::KeepCaretX,mEditorSettings->keepCaretX());
     options.setFlag(QSynedit::EditorOption::EnhanceHomeKey,mEditorSettings->enhanceHomeKey());

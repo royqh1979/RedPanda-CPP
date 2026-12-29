@@ -208,16 +208,19 @@ MainWindow::MainWindow(QWidget *parent)
     mFileInfoStatus=new QLabel(this);
     mFileEncodingStatus = new LabelWithMenu(this);
     mLineEndingStatus = new LabelWithMenu(this);
+    mIndentStatus = new LabelWithMenu(this);
     mFileModeStatus = new QLabel(this);
 
     mFileInfoStatus->setStyleSheet("margin-left:5px; margin-right:5px");
     mFileEncodingStatus->setStyleSheet("margin-left:5px; margin-right:5px");
     mLineEndingStatus->setStyleSheet("margin-left:5px; margin-right:5px");
+    mIndentStatus->setStyleSheet("margin-left:5px; margin-right:5px");
     mFileModeStatus->setStyleSheet("margin-left:5px; margin-right:5px");
     prepareTabInfosData();
     prepareTabMessagesData();
     ui->statusbar->insertPermanentWidget(0,mFileModeStatus);
     ui->statusbar->insertPermanentWidget(0,mLineEndingStatus);
+    ui->statusbar->insertPermanentWidget(1,mIndentStatus);
     ui->statusbar->insertPermanentWidget(0,mFileEncodingStatus);
     ui->statusbar->insertPermanentWidget(0,mFileInfoStatus);
     mEditorManager = new EditorManager(ui->EditorTabsLeft,
@@ -332,6 +335,7 @@ MainWindow::MainWindow(QWidget *parent)
 
     buildEncodingMenu();
     buildNewlineMenu();
+    buildIndentMenu();
 
     mMenuRecentProjects = new QMenu();
     mMenuRecentProjects->setTitle(tr("Recent Projects"));
@@ -662,6 +666,70 @@ void MainWindow::applyNewlineTypeToCurrentEditor(NewlineType type)
         return;
     editor->setNewlineType(type);
     editor->setModified(true);
+}
+
+void MainWindow::updateForIndentInfo(const Editor *editor)
+{
+    if (mQuitting || mMenuIndent == nullptr || mIndentStatus == nullptr)
+        return;
+    const QList<QAction*> actions = mMenuIndent->actions();
+    if (editor != nullptr && editor->isVisible()) {
+        const QSynedit::IndentStyleType type = editor->indentType();
+        const int width = editor->indentWidth();
+        if (type == QSynedit::IndentStyleType::Spaces)
+            mIndentStatus->setText(QString(" Spaces: %1 ").arg(width));
+        else
+            mIndentStatus->setText(QStringLiteral(" Tab "));
+        for (QAction *action : actions) {
+            if (!action->isCheckable())
+                continue;
+            const bool matchesType = (action->data().toInt() == static_cast<int>(type));
+            const bool matchesWidth = (type == QSynedit::IndentStyleType::Tab)
+                    || (action->property("indentWidth").toInt() == width);
+            action->setChecked(matchesType && matchesWidth);
+        }
+        mMenuIndent->setEnabled(true);
+    } else {
+        mIndentStatus->setText(QString());
+        for (QAction *action : actions) {
+            if (action->isCheckable())
+                action->setChecked(false);
+        }
+        mMenuIndent->setEnabled(false);
+    }
+}
+
+void MainWindow::applyIndentStyleToCurrentEditor(QSynedit::IndentStyleType type, int width)
+{
+    Editor *editor = mEditorManager->getEditor();
+    if (editor == nullptr)
+        return;
+    if (editor->indentType() == type
+            && (type == QSynedit::IndentStyleType::Tab || editor->indentWidth() == qBound(1, width, 16))) {
+        updateForIndentInfo(editor);
+        return;
+    }
+    if (editor->readOnly()) {
+        editor->setIndentStyle(type, width);
+        updateForIndentInfo(editor);
+        return;
+    }
+
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Question);
+    box.setWindowTitle(tr("Indentation Style"));
+    box.setText(tr("Convert existing indentation to the new indent style?"));
+    box.setInformativeText(tr("Yes: replace leading indentation in all lines and switch to the new style.\nNo: switch the style only for future edits."));
+    box.setStandardButtons(QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel);
+    box.setDefaultButton(QMessageBox::No);
+    const int choice = box.exec();
+
+    if (choice == QMessageBox::Yes) {
+        editor->convertIndentation(type, width);
+    } else if (choice == QMessageBox::No) {
+        editor->setIndentStyle(type, width);
+    }
+    updateForIndentInfo(editor);
 }
 
 void MainWindow::updateEditorSettings()
@@ -1242,6 +1310,7 @@ void MainWindow::applySettings()
     //fix for qstatusbar bug
     mFileEncodingStatus->setPalette(appTheme->palette());
     mLineEndingStatus->setPalette(appTheme->palette());
+    mIndentStatus->setPalette(appTheme->palette());
     mFileModeStatus->setPalette(appTheme->palette());
     mFileInfoStatus->setPalette(appTheme->palette());
     ui->EditorTabsLeft->tabBar()->setPalette(appTheme->palette());
@@ -1471,6 +1540,7 @@ void MainWindow::refreshInfosForEditor(Editor *e)
     updateEditorActions(e);
     updateForEncodingInfo(e);
     updateForLineEndingInfo(e);
+    updateForIndentInfo(e);
     updateStatusbarForLineCol(e);
     updateForStatusbarModeInfo(e);
 }
@@ -1479,6 +1549,7 @@ void MainWindow::removeInfosForEditor()
 {
     updateForEncodingInfo(nullptr);
     updateForLineEndingInfo(nullptr);
+    updateForIndentInfo(nullptr);
     updateStatusbarForLineCol(nullptr);
     updateForStatusbarModeInfo(nullptr);
 }
@@ -3772,6 +3843,7 @@ void MainWindow::loadLastOpens()
         updateEditorActions(focusedEditor);
         updateForEncodingInfo(focusedEditor);
         updateForLineEndingInfo(focusedEditor);
+        updateForIndentInfo(focusedEditor);
     }
 }
 
@@ -3914,6 +3986,9 @@ void MainWindow::buildContextMenus()
     mLineEndingStatus->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(mLineEndingStatus,&QWidget::customContextMenuRequested,
              this, &MainWindow::onLineEndingContextMenu);
+    mIndentStatus->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(mIndentStatus,&QWidget::customContextMenuRequested,
+             this, &MainWindow::onIndentContextMenu);
 
     //menu for files view
     ui->treeFiles->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -4025,6 +4100,55 @@ void MainWindow::buildNewlineMenu()
     addItem(tr("Windows (CR/LF)"), NewlineType::Windows);
 
     ui->menuEdit->insertMenu(ui->actionFoldAll, mMenuNewline);
+}
+
+void MainWindow::buildIndentMenu()
+{
+    mMenuIndent = new QMenu(this);
+    mMenuIndent->setTitle(tr("Indentation"));
+
+    QActionGroup *group = new QActionGroup(mMenuIndent);
+    group->setExclusive(true);
+
+    QAction *tabAction = new QAction(tr("Tab"), mMenuIndent);
+    tabAction->setCheckable(true);
+    tabAction->setData(static_cast<int>(QSynedit::IndentStyleType::Tab));
+    group->addAction(tabAction);
+    mMenuIndent->addAction(tabAction);
+    connect(tabAction, &QAction::triggered, this, [this]() {
+        applyIndentStyleToCurrentEditor(QSynedit::IndentStyleType::Tab, 4);
+    });
+
+    const QList<int> widths{2, 3, 4, 8};
+    for (int w : widths) {
+        QAction *action = new QAction(tr("Spaces: %1").arg(w), mMenuIndent);
+        action->setCheckable(true);
+        action->setData(static_cast<int>(QSynedit::IndentStyleType::Spaces));
+        action->setProperty("indentWidth", w);
+        group->addAction(action);
+        mMenuIndent->addAction(action);
+        connect(action, &QAction::triggered, this, [this, w]() {
+            applyIndentStyleToCurrentEditor(QSynedit::IndentStyleType::Spaces, w);
+        });
+    }
+
+    mMenuIndent->addSeparator();
+    QAction *customAction = mMenuIndent->addAction(tr("Custom Spaces..."));
+    connect(customAction, &QAction::triggered, this, [this]() {
+        Editor *editor = mEditorManager->getEditor();
+        if (editor == nullptr)
+            return;
+        const int current = editor->indentType() == QSynedit::IndentStyleType::Spaces
+                ? editor->indentWidth() : 4;
+        bool ok = false;
+        const int value = QInputDialog::getInt(this, tr("Indent Width"),
+                                               tr("Spaces per indent level:"),
+                                               current, 1, 16, 1, &ok);
+        if (ok)
+            applyIndentStyleToCurrentEditor(QSynedit::IndentStyleType::Spaces, value);
+    });
+
+    ui->menuEdit->insertMenu(ui->actionFoldAll, mMenuIndent);
 }
 
 void MainWindow::maximizeEditor()
@@ -4328,6 +4452,12 @@ void MainWindow::onLineEndingContextMenu(const QPoint &pos)
 {
     if (mMenuNewline->isEnabled())
         mMenuNewline->exec(mLineEndingStatus->mapToGlobal(pos));
+}
+
+void MainWindow::onIndentContextMenu(const QPoint &pos)
+{
+    if (mMenuIndent != nullptr && mMenuIndent->isEnabled())
+        mMenuIndent->exec(mIndentStatus->mapToGlobal(pos));
 }
 
 void MainWindow::onFilesViewContextMenu(const QPoint &pos)
@@ -9692,12 +9822,6 @@ void MainWindow::on_actionNew_Header_triggered()
         }
         QString header_macro = QFileInfo(dialog.headerName()).baseName().toUpper()+"_H";
         QStringList header;
-        QString indents;
-        if (pSettings->editor().tabToSpaces()) {
-            indents = QString(pSettings->editor().tabWidth(),' ');
-        } else {
-            indents = "\t";
-        }
         header.append(QString("#ifndef %1").arg(header_macro));
         header.append(QString("#define %1").arg(header_macro));
         header.append("");
@@ -9746,12 +9870,6 @@ void MainWindow::on_actionNew_Class_triggered()
         }
         QString header_macro = dialog.className().toUpper()+"_H";
         QStringList header;
-        QString indents;
-        if (pSettings->editor().tabToSpaces()) {
-            indents = QString(pSettings->editor().tabWidth(),' ');
-        } else {
-            indents = "\t";
-        }
         header.append(QString("#ifndef %1").arg(header_macro));
         header.append(QString("#define %1").arg(header_macro));
         header.append("");

@@ -43,6 +43,9 @@ private slots:
     void test_load_from_file2();
     void test_load_from_empty_file();
     void test_load_utf8_bom();
+    void test_indent_style_default_and_setter();
+    void test_indent_style_detection();
+    void test_indent_style_load_encodings();
     void test_load_utf16_bom();
     void test_load_utf32_bom();
     void test_load_newline_unix();

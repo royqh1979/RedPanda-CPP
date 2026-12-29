@@ -1465,6 +1465,108 @@ void TestEditorGeneral::test_blank_line_indent_guide_settings()
     mEditor->applySettings();
 }
 
+void TestEditorGeneral::test_default_indent_style_settings()
+{
+    using QSynedit::IndentStyleType;
+    QTemporaryDir temporaryDir;
+    QVERIFY(temporaryDir.isValid());
+
+    // 1. Default is Tab, width 4; roundtrip persistence and width clamping
+    const QString iniPath = temporaryDir.filePath("editor.ini");
+    {
+        SettingsPersistor persistor(iniPath);
+        EditorSettings settings(&persistor);
+        settings.load();
+        QCOMPARE(settings.defaultIndentType(), IndentStyleType::Tab);
+        QCOMPARE(settings.defaultIndentWidth(), 4);
+
+        settings.setDefaultIndentType(IndentStyleType::Spaces);
+        settings.setDefaultIndentWidth(3);
+        settings.save();
+    }
+    {
+        SettingsPersistor persistor(iniPath);
+        EditorSettings settings(&persistor);
+        settings.load();
+        QCOMPARE(settings.defaultIndentType(), IndentStyleType::Spaces);
+        QCOMPARE(settings.defaultIndentWidth(), 3);
+
+        settings.setDefaultIndentWidth(0);
+        QCOMPARE(settings.defaultIndentWidth(), 1);
+        settings.setDefaultIndentWidth(99);
+        QCOMPARE(settings.defaultIndentWidth(), 16);
+    }
+
+    // 2. Legacy tab_to_spaces migration when new key is absent; new key takes precedence
+    const QString legacyIni = temporaryDir.filePath("legacy.ini");
+    {
+        SettingsPersistor persistor(legacyIni);
+        persistor.beginGroup(SETTING_EDITOR);
+        persistor.saveValue("tab_to_spaces", true);
+        persistor.endGroup();
+        persistor.sync();
+    }
+    {
+        SettingsPersistor persistor(legacyIni);
+        EditorSettings settings(&persistor);
+        settings.load();
+        QCOMPARE(settings.defaultIndentType(), IndentStyleType::Spaces);
+        QCOMPARE(settings.defaultIndentWidth(), 4);
+
+        // Saving writes new key; legacy true is then ignored even if left on disk
+        settings.setDefaultIndentType(IndentStyleType::Tab);
+        settings.save();
+    }
+    {
+        SettingsPersistor persistor(legacyIni);
+        EditorSettings settings(&persistor);
+        settings.load();
+        QCOMPARE(settings.defaultIndentType(), IndentStyleType::Tab);
+    }
+
+    // 3. Editor::applySettings never clobbers document indent style; tabSize follows tab_width
+    mEditor->setIndentStyle(IndentStyleType::Spaces, 3);
+    mEditorSettings->setDefaultIndentType(IndentStyleType::Tab);
+    mEditorSettings->setDefaultIndentWidth(4);
+    mEditorSettings->setTabWidth(8);
+    mEditor->applySettings();
+    QCOMPARE(mEditor->indentType(), IndentStyleType::Spaces);
+    QCOMPARE(mEditor->indentWidth(), 3);
+    QCOMPARE(mEditor->tabSize(), 8);
+
+    // 4. Opening a 3-space disk file via loadFromFile auto-detects Spaces(3) without marking modified
+    const QString cppPath = temporaryDir.filePath("sp3.cpp");
+    {
+        QFile f(cppPath);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write("void f() {\n   int a = 1;\n      a++;\n   if (a) {\n      a += 2;\n   }\n}\n");
+        f.close();
+    }
+    QByteArray realEncoding;
+    mEditor->loadFromFile(cppPath, ENCODING_AUTO_DETECT, realEncoding);
+    QCOMPARE(mEditor->indentType(), IndentStyleType::Spaces);
+    QCOMPARE(mEditor->indentWidth(), 3);
+    QVERIFY(!mEditor->modified());
+
+    // 5. convertIndentation on Editor converts text and marks modified, single undo restores
+    const QStringList before = mEditor->content();
+    mEditor->convertIndentation(IndentStyleType::Spaces, 4);
+    QCOMPARE(mEditor->indentWidth(), 4);
+    QCOMPARE(mEditor->lineText(1), QString(4, ' ') + "int a = 1;");
+    QVERIFY(mEditor->modified());
+    mEditor->undo();
+    QCOMPARE(mEditor->content(), before);
+
+    // Restore shared fixture defaults so later tests are unaffected
+    mEditor->setIndentStyle(IndentStyleType::Tab, 4);
+    mEditorSettings->setDefaultIndentType(IndentStyleType::Tab);
+    mEditorSettings->setDefaultIndentWidth(4);
+    mEditorSettings->setTabWidth(4);
+    mEditor->applySettings();
+    mEditor->loadContent(QString());
+    mEditor->setModified(false);
+}
+
 void TestEditorGeneral::cleanup()
 {
     cleanupParser();

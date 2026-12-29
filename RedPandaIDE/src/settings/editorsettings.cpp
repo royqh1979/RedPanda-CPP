@@ -938,7 +938,9 @@ void EditorSettings::doSave()
 
     // indents
     saveValue("auto_indent", mAutoIndent);
-    saveValue("tab_to_spaces", mTabToSpaces);
+    saveValue("default_indent_type", mDefaultIndentType == QSynedit::IndentStyleType::Spaces
+              ? QStringLiteral("Spaces") : QStringLiteral("Tab"));
+    saveValue("default_indent_width", mDefaultIndentWidth);
     saveValue("tab_width", mTabWidth);
     saveValue("show_indent_lines", mShowIndentLines);
     saveValue("fill_indents",mFillIndents);
@@ -1074,7 +1076,17 @@ void EditorSettings::doLoad()
 
     // indents
     mAutoIndent = boolValue("auto_indent", true);
-    mTabToSpaces = boolValue("tab_to_spaces",false);
+    const QString defaultIndentTypeStr = stringValue("default_indent_type", QString());
+    if (defaultIndentTypeStr == QLatin1String("Spaces")) {
+        mDefaultIndentType = QSynedit::IndentStyleType::Spaces;
+    } else if (defaultIndentTypeStr == QLatin1String("Tab")) {
+        mDefaultIndentType = QSynedit::IndentStyleType::Tab;
+    } else {
+        // Migration from legacy global "Replace tab with spaces" option
+        mDefaultIndentType = boolValue("tab_to_spaces", false)
+                ? QSynedit::IndentStyleType::Spaces : QSynedit::IndentStyleType::Tab;
+    }
+    mDefaultIndentWidth = qBound(1, intValue("default_indent_width", 4), 16);
     mTabWidth = intValue("tab_width",4);
     mShowIndentLines = boolValue("show_indent_lines",true);
     mFillIndents = boolValue("fill_indents", false);
@@ -1297,12 +1309,22 @@ void EditorSettings::setTabWidth(int tabWidth)
     mTabWidth = tabWidth;
 }
 
-bool EditorSettings::tabToSpaces() const
+QSynedit::IndentStyleType EditorSettings::defaultIndentType() const
 {
-    return mTabToSpaces;
+    return mDefaultIndentType;
 }
 
-void EditorSettings::setTabToSpaces(bool tabToSpaces)
+void EditorSettings::setDefaultIndentType(QSynedit::IndentStyleType type)
 {
-    mTabToSpaces = tabToSpaces;
+    mDefaultIndentType = type;
+}
+
+int EditorSettings::defaultIndentWidth() const
+{
+    return mDefaultIndentWidth;
+}
+
+void EditorSettings::setDefaultIndentWidth(int width)
+{
+    mDefaultIndentWidth = qBound(1, width, 16);
 }

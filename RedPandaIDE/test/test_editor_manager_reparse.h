@@ -36,6 +36,8 @@ private slots:
     void test_update_parser_for_editor_only_on_change();
     void test_refresh_analysis_respects_individual_toggles();
 
+    void test_new_editor_default_indent_style();
+
 private:
     Editor *addEditor(const QString &fileName, const QStringList &content,
                       QTabWidget *page, const PCppParser &parser);

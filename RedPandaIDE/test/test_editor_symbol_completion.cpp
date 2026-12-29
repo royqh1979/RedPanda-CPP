@@ -34,8 +34,9 @@ void TestEditorSymbolCompletion::configureIndentation(bool autoIndent, bool tabs
     mEditor->setTabSize(4);
     mEditor->setAutoIndent(autoIndent);
     QSynedit::EditorOptions options = mEditor->getOptions();
-    options.setFlag(QSynedit::EditorOption::TabsToSpaces, tabsToSpaces);
     mEditor->setOptions(options);
+    mEditor->setIndentStyle(tabsToSpaces ? QSynedit::IndentStyleType::Spaces
+                                        : QSynedit::IndentStyleType::Tab, 4);
 }
 
 void TestEditorSymbolCompletion::assertEditingArea(int line, int begin, int end)

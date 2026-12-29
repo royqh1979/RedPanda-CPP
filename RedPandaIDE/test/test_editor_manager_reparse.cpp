@@ -467,6 +467,42 @@ void TestEditorManagerReparse::test_begin_update_restores_saved_auto_reparse_sta
     QVERIFY(created->autoReparseEnabled());
 }
 
+void TestEditorManagerReparse::test_new_editor_default_indent_style()
+{
+    using QSynedit::IndentStyleType;
+    const IndentStyleType savedType = pSettings->editor().defaultIndentType();
+    const int savedWidth = pSettings->editor().defaultIndentWidth();
+
+    pSettings->editor().setDefaultIndentType(IndentStyleType::Spaces);
+    pSettings->editor().setDefaultIndentWidth(3);
+    Editor *newFileEditor = mManager->newEditor("indent_default_new_file.cpp", "UTF-8",
+                                                FileType::CppSource, QString(), true, &mLeftTabs);
+    QVERIFY(newFileEditor != nullptr);
+    QCOMPARE(newFileEditor->indentType(), IndentStyleType::Spaces);
+    QCOMPARE(newFileEditor->indentWidth(), 3);
+
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString diskPath = tmp.filePath("sp4.cpp");
+    QVERIFY(writeTestSource(diskPath, {"void f() {", "    int a = 1;", "        a++;", "}"}));
+    Editor *loadedEditor = mManager->newEditor(diskPath, "UTF-8",
+                                               FileType::CppSource, QString(), false, &mLeftTabs);
+    QVERIFY(loadedEditor != nullptr);
+    QCOMPARE(loadedEditor->indentType(), IndentStyleType::Spaces);
+    QCOMPARE(loadedEditor->indentWidth(), 4);
+    QVERIFY(!loadedEditor->modified());
+
+    pSettings->editor().setDefaultIndentType(IndentStyleType::Tab);
+    pSettings->editor().setDefaultIndentWidth(4);
+    Editor *tabDefaultEditor = mManager->newEditor("indent_tab_new_file.cpp", "UTF-8",
+                                                   FileType::CppSource, QString(), true, &mLeftTabs);
+    QVERIFY(tabDefaultEditor != nullptr);
+    QCOMPARE(tabDefaultEditor->indentType(), IndentStyleType::Tab);
+
+    pSettings->editor().setDefaultIndentType(savedType);
+    pSettings->editor().setDefaultIndentWidth(savedWidth);
+}
+
 void TestEditorManagerReparse::test_new_editor_assigns_panel_shared_parser()
 {
     pSettings->codeCompletion().setShareParser(true);

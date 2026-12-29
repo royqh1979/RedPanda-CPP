@@ -470,6 +470,9 @@ public:
 
     NewlineType getNewlineType() const;
     void setNewlineType(const NewlineType &fileEndingType);
+    IndentStyleType getIndentType() const;
+    int getIndentWidth() const;
+    void setIndentStyle(IndentStyleType type, int width);
 
     bool empty() const;
 
@@ -516,6 +519,11 @@ signals:
      * repaint until after the fold rescan in the contentChanged slot.
      */
     void linesReparsed(int startLine, int endLine);
+    /**
+     * @brief emitted after the document's indent style (type or Spaces width)
+     * actually changes. Only style metadata changes; line text is untouched.
+     */
+    void indentStyleChanged();
 protected:
     QString getTextStr() const;
     void insertItem(int line, const QString& s);
@@ -523,6 +531,8 @@ protected:
     void internalClear();
 private:
     void ensureHasLine();
+    void loadFromFileImpl(const QString &filename, const QByteArray &encoding, QByteArray &realEncoding);
+    bool detectIndentStyle(IndentStyleType &type, int &width) const;
     QString doGetLine(int line) const;
     size_t doGetLineSeq(int line) const;
     PSyntaxState doGetSyntaxState(int line) const;
@@ -558,6 +568,8 @@ private:
     QMap<size_t,PDocumentLine> mLineSeqIndice;
 
     NewlineType mNewlineType;
+    IndentStyleType mIndentType;
+    int mIndentWidth;
     bool mAppendNewLineAtEOF;
     // atomic: also read by background wrap-layout workers
     std::atomic<int> mUpdateCount;

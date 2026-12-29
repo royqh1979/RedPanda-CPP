@@ -41,6 +41,7 @@ private slots:
     void test_semantic_export_profile();
     void test_load_file_skips_duplicate_reparse();
     void test_blank_line_indent_guide_settings();
+    void test_default_indent_style_settings();
 };
 
 #endif // TEST_EDITOR_GENERAL_H

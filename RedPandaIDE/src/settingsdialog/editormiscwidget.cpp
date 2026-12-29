@@ -27,6 +27,10 @@ EditorMiscWidget::EditorMiscWidget(const QString& name, const QString& group,
     ui(new Ui::EditorMiscWidget)
 {
     ui->setupUi(this);
+    connect(ui->rbIndentSpaces, &QRadioButton::toggled,
+            ui->spIndentWidth, &QWidget::setEnabled);
+    connect(ui->rbIndentSpaces, &QRadioButton::toggled,
+            ui->lbIndentWidth, &QWidget::setEnabled);
 }
 
 EditorMiscWidget::~EditorMiscWidget()
@@ -80,6 +84,14 @@ void EditorMiscWidget::doLoad()
         ui->rbNewlineWindows->setChecked(true);
     else
         ui->rbNewlineUnix->setChecked(true);
+
+    if (pSettings->editor().defaultIndentType() == QSynedit::IndentStyleType::Spaces)
+        ui->rbIndentSpaces->setChecked(true);
+    else
+        ui->rbIndentTab->setChecked(true);
+    ui->spIndentWidth->setValue(pSettings->editor().defaultIndentWidth());
+    ui->spIndentWidth->setEnabled(ui->rbIndentSpaces->isChecked());
+    ui->lbIndentWidth->setEnabled(ui->rbIndentSpaces->isChecked());
 }
 
 void EditorMiscWidget::doSave()
@@ -103,6 +115,9 @@ void EditorMiscWidget::doSave()
         pSettings->editor().setDefaultNewlineType(QStringLiteral("CR"));
     else
         pSettings->editor().setDefaultNewlineType(QStringLiteral("LF"));
+    pSettings->editor().setDefaultIndentType(ui->rbIndentSpaces->isChecked()
+            ? QSynedit::IndentStyleType::Spaces : QSynedit::IndentStyleType::Tab);
+    pSettings->editor().setDefaultIndentWidth(ui->spIndentWidth->value());
 
 
     pSettings->editor().save();

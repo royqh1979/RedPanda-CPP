@@ -101,6 +101,8 @@ QSynEdit::QSynEdit(QWidget *parent) : QAbstractScrollArea(parent),
             this, &QSynEdit::onDocumentSyntaxerChanged);
     connect(mDocument.get(), &Document::linesReparsed,
             this, &QSynEdit::onDocumentLinesReparsed);
+    connect(mDocument.get(), &Document::indentStyleChanged,
+            this, &QSynEdit::onDocumentIndentStyleChanged);
 
     mGutterWidth = 0;
 
@@ -1240,7 +1242,7 @@ int QSynEdit::leftSpaces(const QString &lineText) const
 
 QString QSynEdit::genSpaces(int charCount) const
 {
-    if (!mOptions.testFlag(EditorOption::TabsToSpaces) && tabSize()>0) {
+    if (indentType() == IndentStyleType::Tab && tabSize() > 0) {
         return QString(charCount / tabSize(),'\t') + QString(charCount % tabSize(),' ');
     } else {
         return QString(charCount,' ');
@@ -2863,12 +2865,13 @@ void QSynEdit::doDeletePrevChar()
         Q_ASSERT(glyphIndex>0);
         int oldCaretX = mCaretCh;
         int newCaretX = mDocument->glyphStartChar(mCaretLine, glyphIndex-1);
-        if (mOptions.testFlag(EditorOption::TabsToSpaces)
+        const int indentWidthCols = indentWidth();
+        if (indentType() == IndentStyleType::Spaces
                 && tempStr[mCaretCh - 1] == ' ') {
             int column = calcLogicalColumn(tempStr, mCaretCh, tabSize());
-            if (column > 0 && column % tabSize() == 0) {
+            if (column > 0 && column % indentWidthCols == 0) {
                 int spaceCount = 0;
-                while (spaceCount < tabSize()
+                while (spaceCount < indentWidthCols
                        && mCaretCh - spaceCount - 1 >= 0
                        && tempStr[mCaretCh - spaceCount - 1] == ' ') {
                     ++spaceCount;
@@ -2955,11 +2958,12 @@ void QSynEdit::doDeleteCurrentChar()
 
             beginEditing();
             QString deletedGlyph = mDocument->glyphAt(mCaretLine, mCaretCh);
-            if (mOptions.testFlag(EditorOption::TabsToSpaces)
+            const int indentWidthCols = indentWidth();
+            if (indentType() == IndentStyleType::Spaces
                     && tempStr[mCaretCh] == ' '
-                    && calcLogicalColumn(tempStr, mCaretCh, tabSize()) % tabSize() == 0) {
+                    && calcLogicalColumn(tempStr, mCaretCh, tabSize()) % indentWidthCols == 0) {
                 int spaceCount = 0;
-                while (spaceCount < tabSize()
+                while (spaceCount < indentWidthCols
                        && mCaretCh + spaceCount < tempStrLen
                        && tempStr[mCaretCh + spaceCount] == ' ') {
                     ++spaceCount;
@@ -3492,9 +3496,10 @@ void QSynEdit::doTabKey()
         doDeleteSelection();
     }
     QString spaces;
-    if (mOptions.testFlag(EditorOption::TabsToSpaces)) {
+    if (indentType() == IndentStyleType::Spaces) {
+        const int width = qMax(1, indentWidth());
         int column = calcLogicalColumn(getDisplayStringAtLine(mCaretLine), mCaretCh, tabSize());
-        spaces = QString(tabSize() - column % tabSize(), ' ');
+        spaces = QString(width - column % width, ' ');
     } else {
         spaces = '\t';
     }
@@ -3638,22 +3643,19 @@ void QSynEdit::doBlockIndent()
         blockEnd = caretPos();
     }
     // build text to insert
+    if (indentType() == IndentStyleType::Spaces) {
+        spaces = QString(qMax(1, indentWidth()),' ') ;
+    } else {
+        spaces = "\t";
+    }
     if (blockEnd.ch == 0 && blockEnd.line != blockBegin.line) {
         endLine = blockEnd.line - 1;
         newCaretX = 0;
     } else {
         endLine = blockEnd.line;
-        if (mOptions.testFlag(EditorOption::TabsToSpaces))
-            newCaretX = caretCh() + tabSize();
-        else
-          newCaretX = caretCh() + 1;
+        newCaretX = caretCh() + spaces.length();
     }
     endLine = std::min(endLine, mDocument->count()-1);
-    if (mOptions.testFlag(EditorOption::TabsToSpaces)) {
-        spaces = QString(tabSize(),' ') ;
-    } else {
-        spaces = "\t";
-    }
     beginEditing();
     for (int i = blockBegin.line; i<=endLine;i++) {
         QString lineText=mDocument->getLine(i);
@@ -3708,6 +3710,7 @@ void QSynEdit::doBlockUnindent()
     if (blockEnd.ch == 0 && blockEnd.line != blockBegin.line)
         endLine = blockEnd.line - 1;
     // build string to delete
+    const int indentStep = qMax(1, indentStepWidth());
     for (int i = blockBegin.line; i<= endLine;i++) {
         QString lineText = mDocument->getLine(i);
         if (lineText.isEmpty())
@@ -3716,7 +3719,7 @@ void QSynEdit::doBlockUnindent()
         if (lineText[0]=='\t') {
             charsToDelete = 1;
         } else {
-            while (charsToDelete < tabSize() &&
+            while (charsToDelete < indentStep &&
                    charsToDelete < lineText.length() &&
                    lineText[charsToDelete] == ' ')
                 charsToDelete++;
@@ -3746,6 +3749,52 @@ void QSynEdit::doBlockUnindent()
     setActiveSelectionMode(SelectionMode::Normal);
     setCaretAndSelection(oldCaretPos, blockBegin, blockEnd);
     endEditing();
+}
+
+void QSynEdit::convertIndentation(IndentStyleType type, int width)
+{
+    if (mReadOnly)
+        return;
+    const IndentStyleType oldType = indentType();
+    const int oldWidth = indentWidth();
+    const int tabCols = qMax(1, tabSize());
+    const int stepOld = (oldType == IndentStyleType::Spaces) ? qMax(1, oldWidth) : tabCols;
+    const int newWidth = qBound(1, width, 16);
+    const int stepNew = (type == IndentStyleType::Spaces) ? newWidth : tabCols;
+
+    setIndentStyle(type, newWidth);
+
+    const QStringList lines = mDocument->content();
+    QStringList newLines;
+    newLines.reserve(lines.size());
+    for (const QString &line : lines) {
+        int prefixLen = 0;
+        while (prefixLen < line.size()
+               && (line.at(prefixLen) == QLatin1Char(' ') || line.at(prefixLen) == QLatin1Char('\t')))
+            ++prefixLen;
+        if (prefixLen == 0 || prefixLen == line.size()) {
+            newLines.append(line);
+            continue;
+        }
+        int col = 0;
+        for (int i = 0; i < prefixLen; ++i) {
+            if (line.at(i) == QLatin1Char('\t'))
+                col += tabCols - (col % tabCols);
+            else
+                ++col;
+        }
+        const int newCol = (col / stepOld) * stepNew + (col % stepOld);
+        QString newPrefix;
+        if (type == IndentStyleType::Spaces) {
+            newPrefix = QString(newCol, ' ');
+        } else {
+            newPrefix = QString(newCol / tabCols, '\t') + QString(newCol % tabCols, ' ');
+        }
+        newLines.append(newPrefix + line.mid(prefixLen));
+    }
+    const QString converted = newLines.join(mDocument->lineBreak());
+    if (converted != text())
+        replaceContent(converted);
 }
 
 void QSynEdit::internalInputStr(const QString& inputStr)
@@ -6191,6 +6240,26 @@ void QSynEdit::setNewlineType(NewlineType type)
     emit newlineTypeChanged();
 }
 
+IndentStyleType QSynEdit::indentType() const
+{
+    return mDocument->getIndentType();
+}
+
+int QSynEdit::indentWidth() const
+{
+    return mDocument->getIndentWidth();
+}
+
+void QSynEdit::setIndentStyle(IndentStyleType type, int width)
+{
+    mDocument->setIndentStyle(type, width);
+}
+
+int QSynEdit::indentStepWidth() const
+{
+    return indentType() == IndentStyleType::Spaces ? indentWidth() : tabSize();
+}
+
 bool QSynEdit::useCodeFolding() const
 {
     return mUseCodeFolding && mSyntaxer->supportFolding();
@@ -6271,6 +6340,12 @@ void QSynEdit::setSyntaxer(const PSyntaxer &syntaxer)
     invalidate();
 }
 
+void QSynEdit::onDocumentIndentStyleChanged()
+{
+    viewport()->update();
+    emit indentStyleChanged();
+}
+
 void QSynEdit::onDocumentSyntaxerChanged()
 {
     if (mSyntaxer->language() != mDocument->syntaxerLanguage()) {
@@ -6316,6 +6391,8 @@ void QSynEdit::setDocument(const PDocument &document)
             this, &QSynEdit::onDocumentSyntaxerChanged);
     connect(mDocument.get(), &Document::linesReparsed,
             this, &QSynEdit::onDocumentLinesReparsed);
+    connect(mDocument.get(), &Document::indentStyleChanged,
+            this, &QSynEdit::onDocumentIndentStyleChanged);
     connect(mUndoList.get(), &UndoList::addedUndo, this, &QSynEdit::onUndoAdded);
     // reset per-view state; the caret/scroll reset must not be recorded
     // into the shared undo stacks

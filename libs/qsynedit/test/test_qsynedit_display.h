@@ -121,6 +121,7 @@ private slots:
     void test_rainbow_brace_colors();
     void test_rainbow_indent_guides();
     void test_blank_line_indent_guide_modes();
+    void test_indent_guide_step_follows_indent_width();
     void test_batched_highlight_preparation();
 };
 

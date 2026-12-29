@@ -34,8 +34,10 @@ public:
     bool addIndent() const;
     void setAddIndent(bool addIndent);
 
-    bool tabToSpaces() const;
-    void setTabToSpaces(bool tabToSpaces);
+    QSynedit::IndentStyleType defaultIndentType() const;
+    void setDefaultIndentType(QSynedit::IndentStyleType type);
+    int defaultIndentWidth() const;
+    void setDefaultIndentWidth(int width);
 
     int tabWidth() const;
     void setTabWidth(int tabWidth);
@@ -321,7 +323,8 @@ private:
     //General
     // indents
     bool mAutoIndent;
-    bool mTabToSpaces;
+    QSynedit::IndentStyleType mDefaultIndentType = QSynedit::IndentStyleType::Tab;
+    int mDefaultIndentWidth = 4;
     int mTabWidth;
     bool mShowIndentLines;
     bool mFillIndents;

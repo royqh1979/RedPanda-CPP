@@ -143,7 +143,7 @@ namespace QSynedit {
                         IndentInfo info =  rangeAfterFirstToken->indents[rangeAfterFirstToken->indents.count()-2];                        
                         QString infoLineText;
                         if (editor->findLineTextBySeq(info.lineSeq,infoLineText)) {
-                            indentSpaces = editor->leftSpaces(infoLineText)+editor->tabSize();
+                            indentSpaces = editor->leftSpaces(infoLineText)+editor->indentStepWidth();
                         }
                     } else
                         indentSpaces = 0;
@@ -154,7 +154,7 @@ namespace QSynedit {
                             IndentInfo info =  rangeAfterFirstToken->indents[rangeAfterFirstToken->indents.count()-2];
                             QString infoLineText;
                             if (editor->findLineTextBySeq(info.lineSeq, infoLineText)) {
-                                indentSpaces = editor->leftSpaces(infoLineText)+editor->tabSize();
+                                indentSpaces = editor->leftSpaces(infoLineText)+editor->indentStepWidth();
                             }
                         } else {
                             indentSpaces = 0;
@@ -164,7 +164,7 @@ namespace QSynedit {
                     IndentInfo matchingIndents = rangePreceeding->getLastIndent();
                     QString matchingLineText;
                     if (editor->findLineTextBySeq(matchingIndents.lineSeq, matchingLineText)) {
-                        indentSpaces = editor->leftSpaces(matchingLineText)+editor->tabSize();
+                        indentSpaces = editor->leftSpaces(matchingLineText)+editor->indentStepWidth();
                     }
                 } else {
                     indentSpaces = 0;
