@@ -315,3 +315,33 @@ Statement 比第 2 节净增 15 项已逐项核对：`numeric_limits<unsigned __
 `STDLIB_TEST_STATEMENTS` 为 **62,435**（第 16 节为 62,441，净少 6 个 Statement）。函数原型参数作用域只写入 `CppScopes` 查询结构，不额外创建 Statement；数量净变化来自非花括号普通 `else` 以 `Expression` 子语句挂在所属 if Block 下而不再由外层块循环拆成独立的顶层节点，以及函数原型不再把后续独立块并入自身。
 
 回归与测试：Qt 5.15 Release 与 Debug 均 `all-test-targets` 构建成功且 `ctest --output-on-failure` **7/7** 通过；另在本地独立部署的 MSYS2 官方 Qt 6.12.1-3 运行库/头文件构建下完整运行 `test-cppparser`（16 个套件）、`test-editor`（6 个套件）、`test-refactor`、`test-widgets` 全部 0 失败，原 CI 失败场景 `test_completion_after_type_is_suppressed` 在去掉测试侧 `freeze()` 后连跑 30 次全部通过。新增覆盖槽包括 `TestCppStatementBuilder` 的 `test_scope_ranges_contract_and_prototype_blocks`、`test_scope_lookup_position_matrix`、`test_scope_control_bodies_brace_variants`、`test_cpp_scopes_invariants_and_nonmonotonic_handles`、`test_scope_parameter_positions_and_shadowing`、`test_scope_large_sibling_and_nested_blocks`、`TestCppParser::test_find_scope_statement_cross_file_and_boundaries` 与 `TestCppRefactor::test_rename_scope_boundary_and_prototype_cases`。
+
+## 18. 2026-12-29 reparse 职责与批量调度重构验收
+
+- 分支 `refactor/editor-reparse-ownership`（基线提交 `d62de6c5` 之后 11 个线性提交）。测试入口：`TestCppParserStandardLibrary::test_standard_library_parse_baseline`（`<bits/stdc++.h>` + `std::vector<std::string>` 使用）。
+- 编译器/标准库：`D:/MinGW` GCC 15.3.0 + libstdc++，C++17，Qt 5.15 静态 Release，`REDPANDA_PARSER_STDLIB_TEST=ON`、`REDPANDA_PARSER_STDLIB_MINGW_ROOT=D:/MinGW`。直接运行 Release `test-cppparser.exe`，不在 gdb 下计时，未开启 `REDPANDA_PARSER_PROFILE`，`LC_ALL=C`。Tokenize 已并入 Preprocess（故 Tokenize 为 0）。
+- **完整门禁（先 Release 后 Debug）**：两者均 `all-test-targets` 构建成功并执行全量 `ctest --output-on-failure`（无筛选），Release **7/7 通过**（53.08s），Debug **7/7 通过**（138.27s），覆盖 `test-editor`、`test-widgets`、`test-problemset`、`test-file-search`、`test-refactor`、`test-cppparser`（含标准库测试）、`test-qsynedit`。
+
+当前 HEAD 单独连跑 5 次无插桩完整 Parse 结果：
+
+| 指标 | 5 次原始值 | 中位数 | 第 17 节参考（编译器目录 `E:/.../mingw64-15.3`） |
+| --- | --- | ---: | ---: |
+| Preprocess (ms) | 213, 219, 209, 221, 221 | 219 | 196 |
+| Tokenize (ms) | 0, 0, 0, 0, 0 | 0 | 0 |
+| Parse declarations (ms) | 98.28, 96.57, 95.15, 100.74, 99.69 | 98.28 | 91.24 |
+| Build statements (ms) | 137.99, 140.99, 135.85, 144.32, 143.29 | 140.99 | 131.09 |
+| 完整 Parse completeParseMs (ms) | 466, 474, 458, 483, 482 | 474（区间 458–483） | 433（区间 426–437） |
+| Statement 数 | 62,435 × 5 | 62,435 | 62,435 |
+
+第 17 节测量使用的是另一编译器目录 `E:/workspaces/contributes/mingw/mingw64-15.3`，本节为 `D:/MinGW`，跨目录/跨场次中位数偏高不作为回退证据（同 `D:/MinGW` 的第 15 节基线为 464 ms、区间 456–491，与本场重叠）。为判定代码本身是否引起 Parse 变化，另做同机同选项相邻 A/B：用 `git worktree` 构建 `d62de6c5` 基线 `test-cppparser`（同一 `D:/MinGW`、同一 Qt5 静态 Release 配置），与当前 HEAD 各自在自身构建目录下交错运行 **9 轮**，去前 2 轮预热取后 7 轮中位数，两边测试均 0 失败：
+
+| 指标 | 基线 `d62de6c5` 中位数（区间） | 当前 HEAD 中位数（区间） | 差值 |
+| --- | ---: | ---: | ---: |
+| Preprocess (ms) | 211（203–220） | 207（202–214） | −4.00 |
+| Tokenize (ms) | 0 | 0 | 0 |
+| Parse declarations (ms) | 96.30（93.52–98.91） | 97.04（94.84–98.58） | +0.74 |
+| Build statements (ms) | 139.10（135.56–142.06） | 140.70（136.86–141.37） | +1.60 |
+| 完整 Parse completeParseMs (ms) | 464（452–470） | 463（456–471） | −1.00 |
+| Statement 数 | 62,435 | 62,435 | 0 |
+
+全 9 轮（不去预热）的 `completeParseMs` 中位数为 461 → 463 ms（+2 ms），同样区间重叠。结论：本次 reparse/调度/开关重构与重构起点相比标准库完整 Parse **基本持平、无性能回退**，Statement 数量完全一致；A/B 的原始日志与测量目录为一次性临时产物，临时 worktree 与基线构建目录测量后已清理，本节表格保留全部原始样本与中位数可复核计算。
