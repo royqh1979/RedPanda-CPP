@@ -306,6 +306,7 @@ public:
 
 private:
     friend class CppParser;
+    friend class CppStatementBuilder;
     friend class TypeOperationRegistry;
     friend class TestCppTypeResolver;
     friend class TestCppParserStandardLibrary;
@@ -449,6 +450,9 @@ private:
     bool isAbstractTrivialityClass(const PStatement &clsDecl, const PStatement &context,
                                    const PTemplateBindingFrame &classBindings,
                                    EvaluationContext &evaluation) const;
+    bool isFinalType(const TypeInfo &type, const PStatement &context,
+                     const PTemplateBindingFrame &bindings,
+                     EvaluationContext &evaluation) const;
     ArgumentConversion parameterConversionForTriviality(
             const TypeInfo &parameter, const TypeInfo &argument,
             const PTemplateBindingFrame &bindings, const PStatement &context,

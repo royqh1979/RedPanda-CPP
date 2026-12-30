@@ -345,3 +345,32 @@ Statement 比第 2 节净增 15 项已逐项核对：`numeric_limits<unsigned __
 | Statement 数 | 62,435 | 62,435 | 0 |
 
 全 9 轮（不去预热）的 `completeParseMs` 中位数为 461 → 463 ms（+2 ms），同样区间重叠。结论：本次 reparse/调度/开关重构与重构起点相比标准库完整 Parse **基本持平、无性能回退**，Statement 数量完全一致；A/B 的原始日志与测量目录为一次性临时产物，临时 worktree 与基线构建目录测量后已清理，本节表格保留全部原始样本与中位数可复核计算。
+
+## 19. 2026-12-30 语义虚函数属性与 `is_final` 修正 Parse profile
+
+- 工具链/标准库：`D:/mingw` GCC 15.3 + libstdc++（标准库验收固定根目录，测试内 `configureStandardLibraryParser` 配置 C++17），Qt 5.15.18 静态 Release（编译器 GCC 8.1.0），`REDPANDA_PARSER_STDLIB_TEST=ON`、`REDPANDA_PARSER_STDLIB_MINGW_ROOT=D:/mingw`。Tokenize 已并入 Preprocess（故 Tokenize 为 0）。
+- 方法：测试入口 `TestCppParserStandardLibrary::test_standard_library_parse_baseline`（输入 `<bits/stdc++.h>` + `std::vector<std::string>`）；修改前源码构建的基线二进制先连跑 5 次（第 1 次含冷启动 IO 预热），实现修改后同一构建目录原地重编再连跑 5 次。直接运行 `test-cppparser.exe` 不开 gdb，不设 `REDPANDA_PARSER_PROFILE`，环境 `LC_ALL=C QT_FORCE_STDERR_LOGGING=1 QT_QPA_PLATFORM=offscreen`。
+
+修改前 5 次原始样本（Run 1 为冷启动）：
+
+| 指标 | Run 1 | Run 2 | Run 3 | Run 4 | Run 5 | 5 次中位数 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Preprocess (ms) | 4402 | 199 | 198 | 197 | 192 | 198 |
+| Tokenize (ms) | 0 | 0 | 0 | 0 | 0 | 0 |
+| Parse declarations (ms) | 93.49 | 93.73 | 93.81 | 91.67 | 90.11 | 93.49 |
+| Build statements (ms) | 131.52 | 138.55 | 133.32 | 130.12 | 129.00 | 131.52 |
+| Declaration 合计 (ms) | 240 | 247 | 243 | 238 | 234 | 240 |
+| 完整 Parse completeParseMs (ms) | 4643 | 448 | 442 | 435 | 427 | 442 |
+
+修改后 5 次原始样本：
+
+| 指标 | Run 1 | Run 2 | Run 3 | Run 4 | Run 5 | 5 次中位数 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Preprocess (ms) | 199 | 194 | 210 | 205 | 196 | 199 |
+| Tokenize (ms) | 0 | 0 | 0 | 0 | 0 | 0 |
+| Parse declarations (ms) | 91.08 | 90.46 | 91.51 | 94.76 | 92.26 | 91.51 |
+| Build statements (ms) | 135.34 | 135.06 | 135.73 | 139.85 | 132.95 | 135.34 |
+| Declaration 合计 (ms) | 242 | 241 | 242 | 250 | 240 | 242 |
+| 完整 Parse completeParseMs (ms) | 442 | 436 | 453 | 456 | 437 | 442 |
+
+结论：修改前后完整 Parse 的 5 次中位数均为 **442 ms**，热运行区间重叠（修改前 427–448 ms、修改后 436–456 ms），Build statements 中位数 131.52 → 135.34 ms 在运行波动内，Statement 数两次测量均为 **62,435** 完全一致，标准库 Parse 无性能回退。

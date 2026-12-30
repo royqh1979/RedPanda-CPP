@@ -3234,3 +3234,146 @@ void TestCppTypeResolver::test_family_statement_function_typedef_and_pointer_res
     QVERIFY(model.childrenStatements(fnPtr).isEmpty());
     QVERIFY(!isFunctionStatement(fnPtr) && !isFunctionStatement(fpVar));
 }
+
+
+void TestCppTypeResolver::test_type_resolver_virtual_destructor_and_abstract_traits()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "struct PlainDtor {};\n"
+                "struct VirtDtorBase { virtual ~VirtDtorBase() = default; };\n"
+                "struct OverrideOnlyDtor : VirtDtorBase { ~OverrideOnlyDtor() override = default; };\n"
+                "struct ImplicitVirtDtor : VirtDtorBase { ~ImplicitVirtDtor() = default; };\n"
+                "struct NonVirtBase { ~NonVirtBase() = default; };\n"
+                "struct NonVirtChild : NonVirtBase { ~NonVirtChild() = default; };\n"
+                "template<typename T> struct is_trivially_destructible {};\n"
+                "template<typename T, typename U> struct is_assignable {};\n"
+                "struct PlainAssignable { int x; };\n"
+                "struct AbsBase { virtual void f(int) = 0; };\n"
+                "struct AbsOverloadTrap : AbsBase { void f(double); };\n"
+                "struct AbsConstTrap : AbsBase { void f(int) const; };\n"
+                "struct AbsStaticTrap : AbsBase { static void f(int); };\n"
+                "struct AbsTemplateTrap : AbsBase { template<typename T> void f(T); };\n"
+                "struct AbsImpl : AbsBase { void f(int); };\n"
+                "struct AbsImplMid : AbsBase {};\n"
+                "struct AbsImplLeaf : AbsImplMid { void f(int) override; };\n"
+                "struct MultiA { virtual void a() = 0; };\n"
+                "struct MultiB { virtual void b() = 0; };\n"
+                "struct MultiPartial : MultiA, MultiB { void a() override; };\n"
+                "struct MultiFull : MultiA, MultiB { void a() override; void b() override; };\n"
+                "struct OutPure { virtual void f() = 0; };\n"
+                "void OutPure::f() {}\n",
+                declarations));
+    StatementModel model;
+    CppStatementBuilder builder(model, mTokenizer);
+    StatementBuildContext context;
+    context.fileName = "/tmp/virtual_abstract_traits.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+    CppTypeResolver resolver(model, nullptr, {CppCompilerType::GCC, CppVersion::Cpp17});
+
+    const struct {
+        const char *expression;
+        bool expected;
+    } cases[] = {
+        {"is_trivially_destructible<PlainDtor>::value", true},
+        {"is_trivially_destructible<NonVirtChild>::value", true},
+        {"is_trivially_destructible<VirtDtorBase>::value", false},
+        {"is_trivially_destructible<OverrideOnlyDtor>::value", false},
+        {"is_trivially_destructible<ImplicitVirtDtor>::value", false},
+        {"__is_assignable(PlainAssignable&, const PlainAssignable&)", true},
+        {"is_assignable<PlainAssignable&, const PlainAssignable&>::value", true},
+        {"__is_assignable(AbsBase&, const AbsBase&)", false},
+        {"__is_assignable(AbsOverloadTrap&, const AbsOverloadTrap&)", false},
+        {"is_assignable<AbsOverloadTrap&, const AbsOverloadTrap&>::value", false},
+        {"__is_assignable(AbsConstTrap&, const AbsConstTrap&)", false},
+        {"__is_assignable(AbsStaticTrap&, const AbsStaticTrap&)", false},
+        {"__is_assignable(AbsTemplateTrap&, const AbsTemplateTrap&)", false},
+        {"__is_assignable(AbsImplMid&, const AbsImplMid&)", false},
+        {"__is_assignable(MultiPartial&, const MultiPartial&)", false},
+        {"__is_assignable(OutPure&, const OutPure&)", false},
+        {"__is_assignable(AbsImpl&, const AbsImpl&)", true},
+        {"is_assignable<AbsImpl&, const AbsImpl&>::value", true},
+        {"__is_assignable(AbsImplLeaf&, const AbsImplLeaf&)", true},
+        {"__is_assignable(MultiFull&, const MultiFull&)", true}
+    };
+    QStringList failures;
+    for (const auto &test : cases) {
+        CppTypeResolver::EvaluationContext evaluation;
+        const QString actual = resolver.evaluateConstantValue(
+                QString::fromUtf8(test.expression), {}, {}, evaluation);
+        const QString expected = test.expected ? QStringLiteral("true") : QStringLiteral("false");
+        if (actual != expected)
+            failures.append(QString(test.expression) + " -> " + actual
+                            + " expected " + expected);
+    }
+    QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QChar(10))));
+}
+
+void TestCppTypeResolver::test_type_resolver_is_final_builtin_and_trait()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "struct Plain {};\n"
+                "struct FwdPlain;\n"
+                "struct FinalCls final { int x; };\n"
+                "class FwdFinalCls;\n"
+                "class FwdFinalCls final { public: int x; };\n"
+                "template<typename T> struct TplF {};\n"
+                "template<typename T> struct TplFF final {};\n"
+                "enum EF { EF0 };\n"
+                "template<typename T> struct is_final {};\n"
+                "template<typename T> inline constexpr bool is_final_v = __is_final(T);\n",
+                declarations));
+    StatementModel model;
+    CppStatementBuilder builder(model, mTokenizer);
+    StatementBuildContext context;
+    context.fileName = "/tmp/is_final_traits.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+
+    const struct {
+        const char *expression;
+        bool expected;
+    } cases[] = {
+        {"__is_final(FinalCls)", true},
+        {"__is_final(const FinalCls)", true},
+        {"__is_final(volatile FinalCls)", true},
+        {"__is_final(FwdFinalCls)", true},
+        {"__is_final(FinalCls*)", false},
+        {"__is_final(const FinalCls*)", false},
+        {"__is_final(FinalCls&)", false},
+        {"__is_final(FinalCls&&)", false},
+        {"__is_final(FinalCls[2])", false},
+        {"__is_final(Plain)", false},
+        {"__is_final(const Plain)", false},
+        {"__is_final(FwdPlain)", false},
+        {"__is_final(void)", false},
+        {"__is_final(int)", false},
+        {"__is_final(EF)", false},
+        {"__is_final(TplFF<int>)", true},
+        {"__is_final(TplF<int>)", false},
+        {"is_final<FinalCls>::value", true},
+        {"is_final<Plain>::value", false},
+        {"is_final<FinalCls*>::value", false},
+        {"is_final<const FinalCls>::value", true},
+        {"is_final_v<FinalCls>", true},
+        {"is_final_v<Plain>", false}
+    };
+    for (CppCompilerType compiler : {CppCompilerType::GCC, CppCompilerType::Clang}) {
+        CppTypeResolver resolver(model, nullptr, {compiler, CppVersion::Cpp17});
+        QStringList failures;
+        for (const auto &test : cases) {
+            CppTypeResolver::EvaluationContext evaluation;
+            const QString actual = resolver.evaluateConstantValue(
+                    QString::fromUtf8(test.expression), {}, {}, evaluation);
+            const QString expected = test.expected ? QStringLiteral("true") : QStringLiteral("false");
+            if (actual != expected)
+                failures.append(QString(test.expression) + " -> " + actual
+                                + " expected " + expected);
+        }
+        QVERIFY2(failures.isEmpty(),
+                 qPrintable(QString(compiler == CppCompilerType::Clang ? "Clang: " : "GCC: ")
+                            + failures.join(QChar(10))));
+    }
+}

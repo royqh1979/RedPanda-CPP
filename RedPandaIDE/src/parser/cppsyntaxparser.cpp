@@ -221,7 +221,7 @@ bool CppSyntaxParser::parseClass(DeclarationInfo &result)
     declarator.position = mCursor.current().position;
     mDeclarationParser.parseTemplatePattern(declarator, nameStart, nameEnd);
     result.declarators.append(declarator);
-    mCursor.consume("final");
+    result.specifiers.properties.setFlag(DeclSpecifierProperty::Final, mCursor.consume("final"));
     if (mCursor.consume(":"))
         result.baseClasses = readBaseClasses();
     if (mCursor.consume(";"))

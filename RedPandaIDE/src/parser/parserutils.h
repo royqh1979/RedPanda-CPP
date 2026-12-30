@@ -189,7 +189,8 @@ enum class StatementProperty {
     Variadic =            0x8000,
     PureVirtual =         0x10000,
     HasDefaultInitializer = 0x20000,
-    FunctionType          = 0x40000 // bare function type typedef (e.g. typedef void Fn(int)), not a pointer
+    FunctionType          = 0x40000, // bare function type typedef (e.g. typedef void Fn(int)), not a pointer
+    Final                 = 0x80000
 };
 
 Q_DECLARE_FLAGS(StatementProperties, StatementProperty)
@@ -395,6 +396,8 @@ inline void setStatementInSystemHeader(const PStatement &statement, bool on) {
 inline bool statementIsStatic(const PStatement &statement) {
     return statement->properties.testFlag(StatementProperty::Static);
 }
+
+bool isSameVirtualSignature(const PStatement &left, const PStatement &right);
 
 inline void setStatementIsStatic(const PStatement &statement, bool on) {
     statement->properties.setFlag(StatementProperty::Static, on);

@@ -215,7 +215,7 @@ void TestCppPreprocessor::test_replace_macros_in_constant_expression_1()
              "__is_pointer", "__is_reference", "__is_const", "__is_volatile",
              "__is_function", "__is_object", "__is_convertible", "__decay", "__array_rank",
              "__is_member_pointer", "__is_member_object_pointer", "__is_member_function_pointer",
-             "__type_pack_element"}) {
+             "__type_pack_element", "__is_final"}) {
         QVERIFY(evalCondition(preprocessor, QString("__has_builtin(%1)").arg(valueBuiltin)));
     }
     CppPreprocessor wrapped;
@@ -229,6 +229,7 @@ void TestCppPreprocessor::test_replace_macros_in_constant_expression_1()
                 "!defined(offsetof) || (__has_feature(modules) && !__building_module(_Builtin_stddef))"));
     QVERIFY(evalCondition(preprocessor, "__has_builtin(__is_trivially_destructible)"));
     QVERIFY(evalCondition(preprocessor, "__has_builtin(__add_lvalue_reference)"));
+    QVERIFY(evalCondition(preprocessor, "__has_builtin(__is_final)"));
     QVERIFY(!evalCondition(preprocessor, "__has_builtin(__unknown_builtin)"));
 }
 

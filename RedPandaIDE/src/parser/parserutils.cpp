@@ -474,6 +474,32 @@ bool isSystemHeaderFile(const QString &fileName, const QSet<QString> &includePat
     return false;
 }
 
+bool isSameVirtualSignature(const PStatement &left, const PStatement &right)
+{
+    if (!left || !right)
+        return false;
+    if (left->kind == StatementKind::Destructor || right->kind == StatementKind::Destructor)
+        return left->kind == StatementKind::Destructor && right->kind == StatementKind::Destructor;
+    if ((left->kind != StatementKind::Function && left->kind != StatementKind::OverloadedOperator)
+            || (right->kind != StatementKind::Function && right->kind != StatementKind::OverloadedOperator))
+        return false;
+    if (left->command != right->command)
+        return false;
+    const auto *leftNormal = static_cast<const Statement *>(left.get());
+    const auto *rightNormal = static_cast<const Statement *>(right.get());
+    if (leftNormal->normalizedArgs != rightNormal->normalizedArgs)
+        return false;
+    static const StatementProperty flags[] = {
+        StatementProperty::Const, StatementProperty::Volatile,
+        StatementProperty::LvalueReference, StatementProperty::RvalueReference
+    };
+    for (StatementProperty flag : flags) {
+        if (left->properties.testFlag(flag) != right->properties.testFlag(flag))
+            return false;
+    }
+    return true;
+}
+
 bool isCppKeyword(const QString &word)
 {
     const CppKeyword kw = lookupCppKeyword(hashIdentifierText(word), word);

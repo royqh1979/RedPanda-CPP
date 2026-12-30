@@ -1080,6 +1080,7 @@ bool CppDeclarationParser::parseFunctionSuffix(TypeDerivation &function)
         else if (mCursor.consume("override")) {
             function.functionProperties.setFlag(FunctionProperty::Override);
         } else if (mCursor.consume("final")) {
+            function.functionProperties.setFlag(FunctionProperty::Final);
         } else {
             break;
         }

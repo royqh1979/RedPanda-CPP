@@ -495,6 +495,9 @@ PStatement CppStatementBuilder::doFindDeclarationToMerge(
     for (const PStatement &existing : candidates) {
         if (existing->fullName != candidate->fullName || existing->kind != candidate->kind)
             continue;
+        if (existing->declSpecifierProperties.testFlag(DeclSpecifierProperty::Friend)
+                != candidate->declSpecifierProperties.testFlag(DeclSpecifierProperty::Friend))
+            continue;
         if (candidate->kind != StatementKind::Namespace
                 && candidate->kind != StatementKind::InlineAlias) {
             const auto *existingNormal = static_cast<const Statement *>(existing.get());
@@ -561,6 +564,12 @@ PStatement CppStatementBuilder::mergeDeclaration(const PStatement &candidate,
     }
     if (candidateStatement->properties.testFlag(StatementProperty::PureVirtual))
         existingStatement->properties.setFlag(StatementProperty::PureVirtual);
+    if (candidateStatement->properties.testFlag(StatementProperty::Virtual))
+        existingStatement->properties.setFlag(StatementProperty::Virtual);
+    if (candidateStatement->properties.testFlag(StatementProperty::Override))
+        existingStatement->properties.setFlag(StatementProperty::Override);
+    if (candidateStatement->properties.testFlag(StatementProperty::Final))
+        existingStatement->properties.setFlag(StatementProperty::Final);
     if (candidateStatement->properties.testFlag(StatementProperty::HasDefaultInitializer))
         existingStatement->properties.setFlag(StatementProperty::HasDefaultInitializer);
 
@@ -1013,8 +1022,12 @@ PStatement CppStatementBuilder::createStatement(const DeclarationInfo &declarati
     normalStatement->declSpecifierProperties = declaration.specifiers.properties;
     if (fnStatement)
         fnStatement->definitionKind = declarator.definitionKind;
-    if (kind == StatementKind::Class)
+    if (kind == StatementKind::Class) {
         static_cast<ClassStatement *>(statement.get())->baseClasses = declaration.baseClasses;
+        statement->properties.setFlag(
+                    StatementProperty::Final,
+                    declaration.specifiers.properties.testFlag(DeclSpecifierProperty::Final));
+    }
     normalStatement->typeInfo = declaration.specifiers.type;
     normalStatement->typeInfo.derivations += declarator.derivations;
     if (isFunction(declarator)) {
@@ -1035,6 +1048,8 @@ PStatement CppStatementBuilder::createStatement(const DeclarationInfo &declarati
         }
         statement->properties.setFlag(StatementProperty::Override,
                                       function.functionProperties.testFlag(FunctionProperty::Override));
+        statement->properties.setFlag(StatementProperty::Final,
+                                      function.functionProperties.testFlag(FunctionProperty::Final));
         statement->properties.setFlag(StatementProperty::Variadic,
                                       function.functionProperties.testFlag(FunctionProperty::Variadic));
         statement->properties.setFlag(StatementProperty::Const,
@@ -1174,7 +1189,90 @@ PStatement CppStatementBuilder::createStatement(const DeclarationInfo &declarati
         normalStatement->value = declaration.specifiers.type.toString();
     if (kind == StatementKind::OverloadedOperator || kind == StatementKind::LiteralOperator)
         statement->properties.setFlag(StatementProperty::OperatorOverloading);
+    applyVirtualProperties(statement, context);
     return statement;
+}
+
+namespace {
+
+bool isVirtualPropertyCandidate(const PStatement &statement)
+{
+    if (!statement)
+        return false;
+    if (statement->kind != StatementKind::Function
+            && statement->kind != StatementKind::OverloadedOperator
+            && statement->kind != StatementKind::Destructor)
+        return false;
+    if (statementIsStatic(statement)
+            || statement->declSpecifierProperties.testFlag(DeclSpecifierProperty::Static)
+            || statement->declSpecifierProperties.testFlag(DeclSpecifierProperty::Friend))
+        return false;
+    const auto *normal = static_cast<const Statement *>(statement.get());
+    return normal->functionTemplateParameterCount <= 0;
+}
+
+} // namespace
+
+bool CppStatementBuilder::overridesBaseVirtual(
+        const PStatement &clsScope, const PStatement &function,
+        QSet<const AbstractStatement *> &visited) const
+{
+    if (!clsScope || clsScope->kind != StatementKind::Class)
+        return false;
+    const QStringList &bases = static_cast<const ClassStatement *>(clsScope.get())->baseClasses;
+    for (const QString &baseText : bases) {
+        StatementAccessibility inheritance = StatementAccessibility::None;
+        PStatement base = mTypeResolver.baseClass(clsScope, baseText, inheritance);
+        if (!base || visited.contains(base.get()))
+            continue;
+        visited.insert(base.get());
+        const StatementMap &baseChildren = mModel.childrenStatements(base);
+        if (function->kind == StatementKind::Destructor) {
+            for (auto it = baseChildren.constBegin(); it != baseChildren.constEnd(); ++it) {
+                const PStatement &candidate = it.value();
+                if (candidate && candidate->kind == StatementKind::Destructor
+                        && candidate->properties.testFlag(StatementProperty::Virtual))
+                    return true;
+            }
+        } else {
+            const auto range = baseChildren.equal_range(function->command);
+            for (auto it = range.first; it != range.second; ++it) {
+                const PStatement &candidate = it.value();
+                if (isVirtualPropertyCandidate(candidate)
+                        && candidate->properties.testFlag(StatementProperty::Virtual)
+                        && isSameVirtualSignature(candidate, function))
+                    return true;
+            }
+        }
+        if (overridesBaseVirtual(base, function, visited))
+            return true;
+    }
+    return false;
+}
+
+void CppStatementBuilder::applyVirtualProperties(
+        const PStatement &statement, const StatementBuildContext &context) const
+{
+    if (!isVirtualPropertyCandidate(statement)) {
+        statement->properties.setFlag(StatementProperty::Virtual, false);
+        statement->properties.setFlag(StatementProperty::Override, false);
+        return;
+    }
+    const bool explicitVirtual = statement->properties.testFlag(StatementProperty::Virtual)
+            || statement->properties.testFlag(StatementProperty::Override)
+            || statement->properties.testFlag(StatementProperty::PureVirtual)
+            || statement->properties.testFlag(StatementProperty::Final);
+    bool overridesBase = false;
+    PStatement parentClass = context.parentScope;
+    if (parentClass && parentClass->kind == StatementKind::Class
+            && !static_cast<const ClassStatement *>(parentClass.get())->baseClasses.isEmpty()) {
+        QSet<const AbstractStatement *> visited;
+        overridesBase = overridesBaseVirtual(parentClass, statement, visited);
+    }
+    statement->properties.setFlag(StatementProperty::Virtual, explicitVirtual || overridesBase);
+    statement->properties.setFlag(
+                StatementProperty::Override,
+                statement->properties.testFlag(StatementProperty::Override) || overridesBase);
 }
 
 PStatement CppStatementBuilder::createParameter(const ParameterInfo &parameter,

@@ -64,6 +64,10 @@ private:
                                         const StatementBuildContext &context) const;
     PStatement mergeDeclaration(const PStatement &candidate,
                                 const StatementBuildContext &context) const;
+    void applyVirtualProperties(const PStatement &statement,
+                                const StatementBuildContext &context) const;
+    bool overridesBaseVirtual(const PStatement &clsScope, const PStatement &function,
+                              QSet<const AbstractStatement *> &visited) const;
     StatementKind declaratorKind(const DeclarationInfo &declaration,
                                  const DeclaratorInfo &declarator,
                                  const StatementBuildContext &context) const;

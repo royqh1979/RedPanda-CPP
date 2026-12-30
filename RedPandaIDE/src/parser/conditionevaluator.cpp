@@ -36,7 +36,7 @@ bool ConditionEvaluator::isBuiltinSupportedInHasBuiltin(CppCompilerType type, QS
         "__is_array", "__is_trivially_destructible", "__is_trivially_constructible",
         "__is_trivially_assignable", "__is_trivially_copyable", "__add_lvalue_reference",
         "__add_rvalue_reference", "__add_pointer", "__remove_extent", "__remove_reference_t",
-        "__remove_cv", "__remove_cv_t", "__is_aggregate",
+        "__remove_cv", "__remove_cv_t", "__is_aggregate", "__is_final",
         "__has_unique_object_representations", "__builtin_launder"
     };
     static const char *const gccSupported[] = {
@@ -45,7 +45,7 @@ bool ConditionEvaluator::isBuiltinSupportedInHasBuiltin(CppCompilerType type, QS
         "__remove_extent", "__remove_reference", "__remove_cv", "__remove_cvref",
         "__remove_pointer", "__remove_all_extents", "__decay",
         "__is_pointer", "__is_reference", "__is_const", "__is_volatile",
-        "__is_function", "__is_object", "__is_convertible", "__array_rank",
+        "__is_function", "__is_object", "__is_convertible", "__array_rank", "__is_final",
         "__is_member_pointer", "__is_member_object_pointer", "__is_member_function_pointer",
         "__type_pack_element"
     };

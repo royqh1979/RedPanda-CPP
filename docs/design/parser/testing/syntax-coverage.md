@@ -44,12 +44,13 @@
 | --- | --- | --- | --- |
 | class/struct、嵌套类型和成员声明 | 支持 | 包括嵌套类型变量、elaborated type、自引用成员，以及 C/C++ 同名 typedef、独立前置 typedef 和 `Node, *PNode` 多 declarator | `classes.cpp`、StatementBuilder typedef 场景、补全与 Rename 测试 |
 | 构造函数、析构函数和成员运算符 | 支持 | 包括类内外定义、构造初始化和 `operator()` | `test_parse_operator_declaration`、类语法及导航测试 |
-| public/protected/private 和虚函数 | 支持 | 访问控制、override 和继承可见性分别验证 | `TestWidgets`、Resolver 成员测试 |
+| public/protected/private 和虚函数 | 支持 | 访问控制、override 和继承可见性分别验证；`Virtual`/`Override` 覆盖显式 `virtual`/`override`、纯虚 `= 0`（含无 `virtual` 关键字）、隐式 override、隐式虚析构、`~D() override`，排除 const/volatile/ref 不匹配、非虚 overload、static、friend、函数模板；抽象类纯虚槽按虚槽签名判定 | `TestWidgets`、`test_virtual_override_and_final_properties`、`test_type_resolver_virtual_destructor_and_abstract_traits`、Resolver 成员测试 |
+| 类与函数的 `final` / `is_final` | 支持 | 类头 `final`（后随 `:` 或 `{`）、函数 `final` 记录 `StatementProperty::Final` 并在声明合并保留；`__is_final`、`is_final<T>::value`、`is_final_v<T>`、`__has_builtin(__is_final)` 支持（`class Foo final;` 按语法是名为 `final` 的变量声明） | `test_virtual_override_and_final_properties`、`test_type_resolver_is_final_builtin_and_trait`、`test_replace_macros_in_constant_expression_1` |
 | 单级/多级继承和 using 引入基类成员 | 支持 | 按需查找，不复制基类 children | `classes.cpp`、继承成员测试 |
 | 成员函数模板和成员类模板 | 支持 | 包括类内外模板前缀和默认实参 | `MemberTemplates::f`、模板组件测试 |
 | bit-field 及带默认初始化的 bit-field | 支持 | 声明结构可解析 | `structured_bindings.cpp` 的 `BitFields` |
 | union | 部分支持 | 已有匿名 union 的 Class Browser 场景；命名 union、成员和导航覆盖不足 | `test_widgets.cpp` 的匿名类型场景；待补完整测试 |
-| friend 声明 | 部分支持 | 已有友元运算符参与 Eval 的场景；类/函数友元的声明和可见性覆盖不足 | `test_cpptyperesolver.cpp` 的友元 `operator+`；待补完整测试 |
+| friend 声明 | 部分支持 | 已有友元运算符参与 Eval 的场景；类内 friend 函数不与同名同参成员函数错误合并、不标虚函数属性；类/函数友元的完整可见性覆盖仍不足 | `test_cpptyperesolver.cpp` 的友元 `operator+`、`test_virtual_override_and_final_properties`；待补完整测试 |
 
 ## 4. enum 与 namespace
 

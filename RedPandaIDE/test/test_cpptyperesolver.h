@@ -58,6 +58,8 @@ private slots:
     void test_type_resolver_template_pack_pattern_expansion();
     void test_type_resolver_assignable_and_unnamed_templates();
     void test_type_resolver_triviality_standard_traits();
+    void test_type_resolver_virtual_destructor_and_abstract_traits();
+    void test_type_resolver_is_final_builtin_and_trait();
     void test_type_resolver_internal_member_interfaces();
     void test_type_resolver_internal_binding_interfaces();
     void test_type_resolver_ranks_partial_function_candidates();

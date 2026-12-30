@@ -25,6 +25,7 @@ private slots:
     void test_statement_builder_names_anonymous_variable_type();
     void test_statement_builder_names_anonymous_enum_types();
     void test_statement_builder_preserves_function_and_access_properties();
+    void test_virtual_override_and_final_properties();
     void test_statement_builder_preserves_scopes_positions_and_ancestors();
     void test_statement_builder_assigns_out_of_line_special_members_to_class();
     void test_statement_builder_merges_forward_class_with_definition();

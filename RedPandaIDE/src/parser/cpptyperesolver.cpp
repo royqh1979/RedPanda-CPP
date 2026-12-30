@@ -448,7 +448,7 @@ const QStringList &constantBuiltinsForCompiler(CppCompilerType compilerType)
 const QSet<QString> &constantTraitsForCompiler(CppCompilerType compilerType)
 {
     static const QSet<QString> gcc{
-        "integral_constant", "is_array", "is_void", "is_reference",
+        "integral_constant", "is_array", "is_void", "is_reference", "is_final",
         "is_lvalue_reference", "is_rvalue_reference", "is_convertible",
         "is_trivially_destructible", "is_trivially_constructible",
         "is_trivially_default_constructible", "is_trivially_copy_constructible",
@@ -459,7 +459,7 @@ const QSet<QString> &constantTraitsForCompiler(CppCompilerType compilerType)
         "__is_fast_hash", "__all"
     };
     static const QSet<QString> clang{
-        "integral_constant", "is_array", "is_void", "is_reference",
+        "integral_constant", "is_array", "is_void", "is_reference", "is_final",
         "is_lvalue_reference", "is_rvalue_reference", "is_convertible", "__has_iterator_typedefs",
         "is_trivially_destructible", "is_trivially_constructible",
         "is_trivially_default_constructible", "is_trivially_copy_constructible",
@@ -5013,8 +5013,7 @@ bool CppTypeResolver::fillTrivialityClassParts(
         } else if (child->kind == StatementKind::Function
                    || child->kind == StatementKind::OverloadedOperator
                    || isConstructorOrDestructorKind(child->kind)) {
-            if (child->properties.testFlag(StatementProperty::Virtual)
-                    || child->properties.testFlag(StatementProperty::Override))
+            if (child->properties.testFlag(StatementProperty::Virtual))
                 parts.hasVirtualFunctions = true;
         }
     }
@@ -5051,8 +5050,7 @@ bool CppTypeResolver::fillTrivialityClassParts(
                     if (c && (c->kind == StatementKind::Function
                               || c->kind == StatementKind::OverloadedOperator
                               || c->kind == StatementKind::Destructor)
-                            && (c->properties.testFlag(StatementProperty::Virtual)
-                                || c->properties.testFlag(StatementProperty::Override)))
+                            && c->properties.testFlag(StatementProperty::Virtual))
                         return true;
                 }
                 for (const QString &bt : ds->baseClasses) {
@@ -5094,47 +5092,80 @@ bool CppTypeResolver::isAbstractTrivialityClass(
         const PTemplateBindingFrame &classBindings, EvaluationContext &evaluation) const
 {
     QSet<const AbstractStatement *> visited;
-    std::function<QSet<QString>(const PStatement &)> pureNames =
-            [&](const PStatement &decl) -> QSet<QString> {
-        QSet<QString> result;
+    std::function<QVector<PStatement>(const PStatement &)> remainingPureSlots =
+            [&](const PStatement &decl) -> QVector<PStatement> {
+        QVector<PStatement> result;
         if (!decl || visited.contains(decl.get()))
             return result;
         visited.insert(decl.get());
-        const auto *normal = decl && decl->kind == StatementKind::Class
+        const auto *cls = decl->kind == StatementKind::Class
                 ? static_cast<const ClassStatement *>(decl.get()) : nullptr;
-        QSet<QString> overriddenHere;
-        if (normal) {
-            for (const PStatement &c : normal->children) {
-                if (!c || (c->kind != StatementKind::Function
-                           && c->kind != StatementKind::OverloadedOperator))
-                    continue;
-                if (c->properties.testFlag(StatementProperty::PureVirtual))
-                    result.insert(c->command);
-                else
-                    overriddenHere.insert(c->command);
+        if (cls) {
+            for (const PStatement &c : cls->children) {
+                if (c && c->properties.testFlag(StatementProperty::PureVirtual))
+                    result.append(c);
             }
-        }
-        for (const QString &name : overriddenHere)
-            result.remove(name);
-        if (normal) {
-            for (const QString &bt : normal->baseClasses) {
+            for (const QString &bt : cls->baseClasses) {
                 bool vb = false;
                 TypeInfo bType = parseTypeText(cleanBaseSpecifierText(bt, vb), evaluation);
                 bType = resolveType(bType, classBindings, context, evaluation);
                 PStatement bDecl = bType.declaration.lock();
                 if (!bDecl && !bType.qualifiedName.isEmpty())
                     bDecl = findDeclaration(bType.qualifiedName, context, true);
-                const QSet<QString> basePure = pureNames(bDecl);
-                for (const QString &name : basePure) {
-                    if (!overriddenHere.contains(name))
-                        result.insert(name);
+                const QVector<PStatement> basePure = remainingPureSlots(bDecl);
+                for (const PStatement &slot : basePure) {
+                    bool implemented = false;
+                    for (const PStatement &candidate : cls->children) {
+                        if (candidate
+                                && candidate->properties.testFlag(StatementProperty::Virtual)
+                                && !candidate->properties.testFlag(StatementProperty::PureVirtual)
+                                && isSameVirtualSignature(candidate, slot)) {
+                            implemented = true;
+                            break;
+                        }
+                    }
+                    if (!implemented)
+                        result.append(slot);
                 }
             }
         }
         visited.remove(decl.get());
         return result;
     };
-    return !pureNames(clsDecl).isEmpty();
+    return !remainingPureSlots(clsDecl).isEmpty();
+}
+
+bool CppTypeResolver::isFinalType(const TypeInfo &type, const PStatement &context,
+                                  const PTemplateBindingFrame &bindings,
+                                  EvaluationContext &evaluation) const
+{
+    TypeInfo resolved = resolveType(type, bindings, context, evaluation);
+    if (resolved.qualifiedName.isEmpty())
+        return false;
+    if (!resolved.derivations.isEmpty()) {
+        const TypeDerivationKind outer = resolved.derivations.first().kind;
+        if (outer == TypeDerivationKind::Pointer || outer == TypeDerivationKind::MemberPointer
+                || outer == TypeDerivationKind::LvalueReference
+                || outer == TypeDerivationKind::RvalueReference
+                || outer == TypeDerivationKind::Array
+                || outer == TypeDerivationKind::Function)
+            return false;
+    }
+    if (resolved.qualifiedName == QLatin1String("void"))
+        return false;
+    PTemplateBindingFrame classBindings;
+    PStatement clsDecl = trivialityClassDeclaration(resolved, context, bindings,
+                                                    classBindings, evaluation);
+    if (!clsDecl) {
+        PStatement decl = resolved.declaration.lock();
+        if (!decl)
+            decl = findDeclaration(resolved.qualifiedName, context, true);
+        while (decl && decl->kind == StatementKind::InlineAlias)
+            decl = static_cast<InlineAliasStatement *>(decl.get())->target.lock();
+        if (decl && decl->kind == StatementKind::Class)
+            clsDecl = decl;
+    }
+    return clsDecl && clsDecl->properties.testFlag(StatementProperty::Final);
 }
 
 bool CppTypeResolver::hasTrivialDestructorProperty(
@@ -6830,6 +6861,25 @@ QString CppTypeResolver::evaluateConstantValue(
         }
     }
 
+    static constexpr char isFinalBuiltinPrefix[] = "__is_final(";
+    constexpr int isFinalBuiltinPrefixLen = int(sizeof(isFinalBuiltinPrefix)) - 1;
+    if (expression.startsWith(QLatin1String(isFinalBuiltinPrefix))
+            && expression.endsWith(QLatin1Char(')'))) {
+        TypeInfo argument = parseTypeText(
+                    expression.mid(isFinalBuiltinPrefixLen,
+                                   expression.size() - isFinalBuiltinPrefixLen - 1).trimmed(),
+                    evaluation);
+        argument = resolveType(argument, bindings, context, evaluation);
+        if (argument.qualifiedName.isEmpty())
+            return {};
+        if (argument.derivations.isEmpty() && !argument.declaration.lock()
+                && !isBuiltinType(argument)
+                && !findDeclaration(argument.qualifiedName, context, true))
+            return {};
+        return isFinalType(argument, context, bindings, evaluation)
+                ? QStringLiteral("true") : QStringLiteral("false");
+    }
+
     if (mOptions.compilerType != CppCompilerType::Clang) {
         static constexpr char convertiblePrefix[] = "__is_convertible(";
         constexpr int convertibleLen = int(sizeof(convertiblePrefix)) - 1;
@@ -7304,6 +7354,9 @@ QString CppTypeResolver::resolveConstantExpression(
     if (traitName == "is_void")
         return argument.qualifiedName == "void" && argument.derivations.isEmpty()
                 ? "true" : "false";
+    if (traitName == "is_final")
+        return isFinalType(argument, logicalContext, logicalBindings, evaluation)
+                ? QStringLiteral("true") : QStringLiteral("false");
     if (traitName == "is_reference" || traitName == "is_lvalue_reference"
             || traitName == "is_rvalue_reference") {
         bool lvalue = !argument.derivations.isEmpty()

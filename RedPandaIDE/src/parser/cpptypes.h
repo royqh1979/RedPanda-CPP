@@ -166,7 +166,8 @@ enum class ReferenceQualifier {
 enum class FunctionProperty {
     None = 0x0,
     Variadic = 0x1,
-    Override = 0x2
+    Override = 0x2,
+    Final = 0x4
 };
 Q_DECLARE_FLAGS(FunctionProperties, FunctionProperty)
 Q_DECLARE_OPERATORS_FOR_FLAGS(FunctionProperties)
@@ -309,7 +310,8 @@ enum class DeclSpecifierProperty {
     Consteval = 0x200,
     Constinit = 0x400,
     Explicit = 0x800,
-    Typedef = 0x1000
+    Typedef = 0x1000,
+    Final = 0x2000
 };
 Q_DECLARE_FLAGS(DeclSpecifierProperties, DeclSpecifierProperty)
 Q_DECLARE_OPERATORS_FOR_FLAGS(DeclSpecifierProperties)

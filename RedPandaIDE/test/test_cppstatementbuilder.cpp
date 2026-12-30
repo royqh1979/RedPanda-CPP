@@ -2542,3 +2542,203 @@ void TestCppStatementBuilder::test_scope_large_sibling_and_nested_blocks()
         QVERIFY(outerOfBottom && outerOfBottom->kind == StatementKind::Block);
     }
 }
+
+
+void TestCppStatementBuilder::test_virtual_override_and_final_properties()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "struct Base {\n"
+                "    virtual void a();\n"
+                "    virtual void pure() = 0;\n"
+                "    void pureNoKw() = 0;\n"
+                "    virtual void cov() = 0;\n"
+                "    virtual void cvm() const;\n"
+                "    virtual void refm() &;\n"
+                "    virtual void volm() volatile;\n"
+                "    virtual void ov(int);\n"
+                "    virtual void ta(int);\n"
+                "    void hid();\n"
+                "    static void st();\n"
+                "};\n"
+                "struct Derived : Base {\n"
+                "    void a();\n"
+                "    void pure() override;\n"
+                "    void pureNoKw() = 0;\n"
+                "    Derived* cov() override;\n"
+                "    void cvm();\n"
+                "    void refm() &&;\n"
+                "    void volm();\n"
+                "    void ov(double);\n"
+                "    template<typename T> void ta(T);\n"
+                "    void hid();\n"
+                "    static void st();\n"
+                "    friend void a();\n"
+                "};\n"
+                "template<typename T> struct TmplDerived : Base {\n"
+                "    void a() override;\n"
+                "};\n"
+                "struct CovBase { virtual CovBase* make(); };\n"
+                "struct CovDerived : CovBase { CovDerived* make() override; };\n"
+                "struct DBase { virtual ~DBase(); };\n"
+                "struct DMid : DBase { ~DMid() = default; };\n"
+                "struct DLeaf : DMid { ~DLeaf() override; };\n"
+                "struct DNonVirt { ~DNonVirt() = default; };\n"
+                "struct FinalBase { virtual void g(); virtual void h(); };\n"
+                "struct FinalDerived : FinalBase { void g() final; void h() override final; };\n"
+                "struct PlainFinal final { int x; };\n"
+                "struct PlainBase { int b; };\n"
+                "struct DerivedFinal final : PlainBase { int y; };\n"
+                "struct FwdFinal;\n"
+                "struct FwdFinal final { int v; };\n"
+                "struct MergeV : Base { void a() override; };\n"
+                "void MergeV::a() {}\n"
+                "struct MergeDef { void f() = default; void g() = delete; };\n"
+                "struct DelVirtBase { virtual void v(); };\n"
+                "struct DelVirtDerived : DelVirtBase { void v() override = delete; };\n"
+                "struct MergeDelFwd { void h() = delete; void h2() = default; };\n",
+                declarations));
+
+    StatementModel model;
+    CppStatementBuilder builder(model, mTokenizer);
+    StatementBuildContext context;
+    context.fileName = "/tmp/virtual_final_props.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+
+    auto member = [&model](const PStatement &scope, const QString &name,
+                           bool friendFn = false) -> PStatement {
+        for (const PStatement &child : model.childrenStatements(scope).values(name)) {
+            if (child && bool(child->declSpecifierProperties.testFlag(
+                            DeclSpecifierProperty::Friend)) == friendFn)
+                return child;
+        }
+        return nullptr;
+    };
+    auto hasProp = [](const PStatement &st, StatementProperty flag) {
+        return st && st->properties.testFlag(flag);
+    };
+    auto checkVirtual = [&](const PStatement &scope, const QString &name,
+                            bool isVirtual, bool isOverride) {
+        PStatement st = member(scope, name);
+        QVERIFY2(st, qPrintable("missing member " + name));
+        QVERIFY2(hasProp(st, StatementProperty::Virtual) == isVirtual,
+                 qPrintable(name + " Virtual mismatch"));
+        QVERIFY2(hasProp(st, StatementProperty::Override) == isOverride,
+                 qPrintable(name + " Override mismatch"));
+        QVERIFY2(!hasProp(st, StatementProperty::Final), qPrintable(name + " unexpected Final"));
+    };
+
+    PStatement base = findStatement(model.childrenStatements(), "Base");
+    PStatement derived = findStatement(model.childrenStatements(), "Derived");
+    QVERIFY(base && derived);
+    checkVirtual(base, "a", true, false);
+    checkVirtual(base, "pure", true, false);
+    checkVirtual(base, "pureNoKw", true, false);
+    QVERIFY(hasProp(member(base, "pureNoKw"), StatementProperty::PureVirtual));
+    checkVirtual(base, "hid", false, false);
+
+    checkVirtual(derived, "a", true, true);
+    checkVirtual(derived, "pure", true, true);
+    checkVirtual(derived, "pureNoKw", true, true);
+    checkVirtual(derived, "cov", true, true);
+    checkVirtual(derived, "cvm", false, false);
+    checkVirtual(derived, "refm", false, false);
+    checkVirtual(derived, "volm", false, false);
+    checkVirtual(derived, "ov", false, false);
+    checkVirtual(derived, "ta", false, false);
+    checkVirtual(derived, "hid", false, false);
+    checkVirtual(derived, "st", false, false);
+    PStatement friendA = member(derived, "a", true);
+    QVERIFY(friendA);
+    QVERIFY(!hasProp(friendA, StatementProperty::Virtual));
+    QVERIFY(!hasProp(friendA, StatementProperty::Override));
+
+    const QList<PStatement> tmplDeriveds = model.childrenStatements().values("TmplDerived");
+    QVERIFY(!tmplDeriveds.isEmpty());
+    PStatement tmplDerived = tmplDeriveds.first();
+    QVERIFY(tmplDerived->kind == StatementKind::Class);
+    checkVirtual(tmplDerived, "a", true, true);
+
+    PStatement covDerived = findStatement(model.childrenStatements(), "CovDerived");
+    QVERIFY(covDerived);
+    checkVirtual(covDerived, "make", true, true);
+
+    PStatement dMid = findStatement(model.childrenStatements(), "DMid");
+    PStatement dLeaf = findStatement(model.childrenStatements(), "DLeaf");
+    PStatement dNonVirt = findStatement(model.childrenStatements(), "DNonVirt");
+    QVERIFY(dMid && dLeaf && dNonVirt);
+    auto dtorOf = [&model](const PStatement &scope) -> PStatement {
+        const StatementMap &children = model.childrenStatements(scope);
+        for (auto it = children.constBegin(); it != children.constEnd(); ++it) {
+            if (it.value() && it.value()->kind == StatementKind::Destructor)
+                return it.value();
+        }
+        return nullptr;
+    };
+    PStatement dMidDtor = dtorOf(dMid);
+    PStatement dLeafDtor = dtorOf(dLeaf);
+    PStatement dNonVirtDtor = dtorOf(dNonVirt);
+    QVERIFY(dMidDtor && dLeafDtor && dNonVirtDtor);
+    QVERIFY(hasProp(dMidDtor, StatementProperty::Virtual));
+    QVERIFY(hasProp(dMidDtor, StatementProperty::Override));
+    QVERIFY(!hasProp(dMidDtor, StatementProperty::Final));
+    QVERIFY(hasProp(dLeafDtor, StatementProperty::Virtual));
+    QVERIFY(hasProp(dLeafDtor, StatementProperty::Override));
+    QVERIFY(!hasProp(dNonVirtDtor, StatementProperty::Virtual));
+    QVERIFY(!hasProp(dNonVirtDtor, StatementProperty::Override));
+
+    PStatement finalDerived = findStatement(model.childrenStatements(), "FinalDerived");
+    QVERIFY(finalDerived);
+    for (const QString &fnName : {QStringLiteral("g"), QStringLiteral("h")}) {
+        PStatement fn = member(finalDerived, fnName);
+        QVERIFY(fn);
+        QVERIFY(hasProp(fn, StatementProperty::Final));
+        QVERIFY(hasProp(fn, StatementProperty::Virtual));
+        QVERIFY(hasProp(fn, StatementProperty::Override));
+    }
+
+    PStatement plainFinal = findStatement(model.childrenStatements(), "PlainFinal");
+    PStatement derivedFinal = findStatement(model.childrenStatements(), "DerivedFinal");
+    PStatement fwdFinal = findStatement(model.childrenStatements(), "FwdFinal");
+    QVERIFY(plainFinal && derivedFinal && fwdFinal);
+    QVERIFY(hasProp(plainFinal, StatementProperty::Final));
+    QVERIFY(hasProp(derivedFinal, StatementProperty::Final));
+    QVERIFY(hasProp(fwdFinal, StatementProperty::Final));
+    QCOMPARE(static_cast<ClassStatement *>(derivedFinal.get())->baseClasses, QStringList{"PlainBase"});
+    QVERIFY(!hasProp(base, StatementProperty::Final));
+    QVERIFY(!hasProp(derived, StatementProperty::Final));
+
+    PStatement mergeV = findStatement(model.childrenStatements(), "MergeV");
+    QVERIFY(mergeV);
+    QCOMPARE(model.childrenStatements(mergeV).values("a").size(), 1);
+    checkVirtual(mergeV, "a", true, true);
+
+    PStatement mergeDef = findStatement(model.childrenStatements(), "MergeDef");
+    QVERIFY(mergeDef);
+    PStatement mf = member(mergeDef, "f");
+    PStatement mg = member(mergeDef, "g");
+    QVERIFY(mf && mg);
+    QCOMPARE(model.childrenStatements(mergeDef).values("f").size(), 1);
+    auto fnKind = [](const PStatement &st) {
+        return std::dynamic_pointer_cast<FunctionStatement>(st)->definitionKind;
+    };
+    QCOMPARE(fnKind(mf), DeclaratorDefinitionKind::Defaulted);
+    QCOMPARE(fnKind(mg), DeclaratorDefinitionKind::Deleted);
+
+    PStatement delVirtDerived = findStatement(model.childrenStatements(), "DelVirtDerived");
+    QVERIFY(delVirtDerived);
+    PStatement delV = member(delVirtDerived, "v");
+    QVERIFY(delV);
+    QCOMPARE(fnKind(delV), DeclaratorDefinitionKind::Deleted);
+    QVERIFY(hasProp(delV, StatementProperty::Virtual));
+    QVERIFY(hasProp(delV, StatementProperty::Override));
+
+    PStatement mergeDelFwd = findStatement(model.childrenStatements(), "MergeDelFwd");
+    QVERIFY(mergeDelFwd);
+    PStatement mh = member(mergeDelFwd, "h");
+    PStatement mh2 = member(mergeDelFwd, "h2");
+    QVERIFY(mh && mh2);
+    QCOMPARE(fnKind(mh), DeclaratorDefinitionKind::Deleted);
+    QCOMPARE(fnKind(mh2), DeclaratorDefinitionKind::Defaulted);
+}
