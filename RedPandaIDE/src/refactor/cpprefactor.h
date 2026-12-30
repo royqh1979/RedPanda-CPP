@@ -66,6 +66,16 @@ struct SymbolReferenceResults {
     int count() const;
 };
 
+struct SymbolCursorInfo {
+    bool cursorInvalid = true;
+    bool found = false;
+    bool undefinedLocal = false;
+    bool isLocalScope = false;
+    bool isVirtual = false;
+    QString name;
+    QVector<PStatement> overloads;
+};
+
 enum class RenameResult {
     Success,
     NoSelection,
@@ -96,7 +106,8 @@ public:
     bool findOccurrences(
             Editor *editor,
             const QSynedit::CharPos &pos,
-            SymbolReferenceResults &results);
+            SymbolReferenceResults &results,
+            bool includeVirtualChain = false);
     bool findOccurrences(
             Editor *editor,
             const QString &keyword,
@@ -105,6 +116,7 @@ public:
             SymbolReferenceResults &results);
 
     QVector<PStatement> overloadsOf(Editor *editor, const QSynedit::CharPos &pos);
+    SymbolCursorInfo symbolAtCursor(Editor *editor, const QSynedit::CharPos &pos);
     RenameResult prepareRename(
             Editor *editor,
             const QSynedit::CharPos &pos,
@@ -128,14 +140,23 @@ public:
 private:
     bool doFindOccurrences(
             Editor *editor,
+            quint64 token,
             const PStatement &statement,
             const QVector<PStatement> &targets,
             SymbolReferenceScope scope,
             SymbolReferenceResults &results);
     bool findOccurrencesInProject(
             Editor *editor,
+            quint64 token,
             const QVector<PStatement> &targets,
             SymbolReferenceResults &results);
+    PStatement resolveCursorStatement(
+            const PCppParser &parser,
+            Editor *editor,
+            const QSynedit::CharPos &pos) const;
+    SymbolReferenceScope occurrenceScopeForStatement(
+            Editor *editor,
+            const PStatement &statement) const;
     QVector<PStatement> overloadsOf(
             const PCppParser &parser,
             const PStatement &statement) const;

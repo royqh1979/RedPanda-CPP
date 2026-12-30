@@ -1,8 +1,8 @@
 # Parser 虚函数/覆盖属性修正与 Find/Rename 引用查找复用方案
 
-> 状态：已确认方案，分两步顺序实施（先步骤 A 修 parser，再步骤 B 做 CppRefactor 与 MainWindow 复用）。
-> **步骤 A 已于 2026-12-30 完成实施**：语义 `Virtual`/`Override`/`PureVirtual`/`Final` 标志、friend 不合并与合并 OR 规则、`isAbstractTrivialityClass` 与 triviality 消费点、`__is_final`/`is_final`/`is_final_v`/`__has_builtin(__is_final)` 支持的已核实现状已并入 `../cppparser-design.md`、`../cpptype-evaluation-design.md`、`../statement-design.md` 和 `../testing/syntax-coverage.md`，Parse profile 记录见 `../../../profile/parser/bits-stdcpp-parse-baseline.md` 第 19 节；本文件第 2–3 节仅作步骤 A 实施依据留存。
-> 步骤 B（第 1、4 节）尚待实施，待步骤 B 完成后再把其规则并入 `../../search/search-replace-design.md` 等核心文档并将本方案移入 `../history/`。
+> 状态：已完成（2026-12-30），归档留存实施依据。
+> **步骤 A 于 2026-12-30 完成实施**：语义 `Virtual`/`Override`/`PureVirtual`/`Final` 标志、friend 不合并与合并 OR 规则、`isAbstractTrivialityClass` 与 triviality 消费点、`__is_final`/`is_final`/`is_final_v`/`__has_builtin(__is_final)` 支持的核实现状已并入 `../cppparser-design.md`、`../cpptype-evaluation-design.md`、`../statement-design.md` 和 `../testing/syntax-coverage.md`，Parse profile 记录见 `../../../profile/parser/bits-stdcpp-parse-baseline.md` 第 19 节。
+> **步骤 B 于 2026-12-30 完成实施**：`CppRefactor` Find/Rename 目标集合矩阵（类族、非虚 overload 全集、虚链 `includeVirtualChain` 与 Rename 虚链展开、非虚隐藏不联动）、`BlockingTokenGuard` blocking token 屏障与快照一致性（含 guard 构造先 `parseFileBlocking` 屏障等待后台 worker 的规则）、`selectedOverloads` 当前快照重映射、`symbolAtCursor`/`SymbolCursorInfo`、internal linkage 按共享 occurrence 跨 TU 匹配及 MainWindow 入口收敛的核实现状已并入 `../../search/search-replace-design.md` 与 `../cppparser-design.md`。当前规则以上述核心设计文档为准，下文仅作历史实施依据。
 
 ## 1. 背景与用户已确认决策
 

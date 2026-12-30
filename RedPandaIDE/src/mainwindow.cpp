@@ -7421,8 +7421,25 @@ void MainWindow::on_actionFind_references_triggered()
         return;
     CppRefactor refactor(mProject, openedEditorContentProvider(this),
                                      openedEditorProvider(this));
+    const SymbolCursorInfo cursorInfo = refactor.symbolAtCursor(editor, editor->caretPos());
+    bool includeVirtualChain = false;
+    if (cursorInfo.found && cursorInfo.isVirtual) {
+        QMessageBox box(editor);
+        box.setWindowTitle(tr("Find References"));
+        box.setText(tr("Find references to this virtual function only or to its override chain?"));
+        QPushButton *currentButton = box.addButton(
+                    tr("Current Virtual Function"), QMessageBox::AcceptRole);
+        QPushButton *chainButton = box.addButton(
+                    tr("Virtual Override Chain"), QMessageBox::AcceptRole);
+        box.addButton(QMessageBox::Cancel);
+        box.exec();
+        QAbstractButton *clicked = box.clickedButton();
+        if (clicked != currentButton && clicked != chainButton)
+            return;
+        includeVirtualChain = (clicked == chainButton);
+    }
     SymbolReferenceResults references;
-    if (refactor.findOccurrences(editor, editor->caretPos(), references)) {
+    if (refactor.findOccurrences(editor, editor->caretPos(), references, includeVirtualChain)) {
         addSymbolReferenceResults(references);
         showSearchPanel(false);
     }
@@ -8641,61 +8658,29 @@ void MainWindow::on_actionRename_Symbol_triggered()
         editor->setCursor(oldCursor);
     });
 
-    QStringList expression = CppExpressionExtractor::extract(
-                editor, editor->syntaxer(), oldCaret);
-    if (expression.isEmpty() && oldCaret.ch > 0) {
-        expression = CppExpressionExtractor::extract(
-                    editor, editor->syntaxer(),
-                    QSynedit::CharPos{oldCaret.ch - 1, oldCaret.line});
-    }
-    if (expression.isEmpty())
+    CppRefactor refactor(mProject, openedEditorContentProvider(this),
+                                     openedEditorProvider(this));
+    const SymbolCursorInfo cursorInfo = refactor.symbolAtCursor(editor, oldCaret);
+    if (cursorInfo.cursorInvalid || (!cursorInfo.found && !cursorInfo.undefinedLocal))
         return;
-    PStatement oldStatement;
-    {
-        const PCppParser parser = editor->parser();
-        const quint64 token = parser->freezeBlocking();
-        Q_ASSERT_X(token != 0, "on_actionRename_Symbol_triggered",
-                   "unexpected concurrent blocking session");
-        if (token == 0)
-            return;
-        auto unfreezeToken = finally([&parser, token] {
-            parser->unFreezeBlocking(token);
-        });
-        if (editor->modified()) {
-            parser->parseFileBlocking(token, editor->filename(), editor->contextFile(), false);
-        }
-        oldStatement = parser->findStatementOf(
-                    editor->filename(), expression, oldCaret.line, oldCaret.ch);
-        if (!oldStatement) {
-            if (PStatement functionScope = parser->findFunctionAt(
-                        editor->filename(), oldCaret.line))
-                oldStatement = parser->findStatementOf(
-                            editor->filename(), expression, functionScope);
-        }
-    }
-    bool isUndefinedLocalVar = !oldStatement;
-    if (isUndefinedLocalVar && expression.size() != 1)
-        return;
-    QString word = oldStatement ? oldStatement->command : expression.constFirst();
+    const QString word = cursorInfo.name;
     if (word.isEmpty() || isCppKeyword(word))
         return;
 
     bool ok;
     QString newWord = QInputDialog::getText(editor,
-                                            tr("Rename Symbol"),
-                                            tr("New Name"),
-                                            QLineEdit::Normal, word, &ok);
+                                           tr("Rename Symbol"),
+                                           tr("New Name"),
+                                           QLineEdit::Normal, word, &ok);
     if (!ok || word == newWord)
         return;
 
-    CppRefactor refactor(mProject, openedEditorContentProvider(this),
-                                     openedEditorProvider(this));
     RenameResult result;
-    if (isUndefinedLocalVar) {
+    if (cursorInfo.undefinedLocal) {
         result = refactor.renameUndefinedLocalVariable(editor, oldCaret, newWord);
     } else {
         std::optional<QVector<PStatement>> selectedOverloads;
-        QVector<PStatement> overloads = refactor.overloadsOf(editor, oldCaret);
+        QVector<PStatement> overloads = cursorInfo.overloads;
         if (overloads.size() > 1) {
             QDialog dialog(editor);
             dialog.setWindowTitle(tr("Rename Symbol"));
@@ -8729,7 +8714,7 @@ void MainWindow::on_actionRename_Symbol_triggered()
         result = refactor.prepareRename(editor, oldCaret, newWord,
                                         selectedOverloads, *references);
         if (result == RenameResult::Success
-                && oldStatement->scope != StatementScope::Local) {
+                && !cursorInfo.isLocalScope) {
             clearRenamePreview();
             mPendingRenameReferences = references;
             mPendingRenameResults = addSymbolReferenceResults(*references);

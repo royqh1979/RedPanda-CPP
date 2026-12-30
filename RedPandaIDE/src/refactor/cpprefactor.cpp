@@ -28,6 +28,49 @@
 
 using QSynedit::CharPos;
 
+namespace {
+
+class BlockingTokenGuard
+{
+public:
+    BlockingTokenGuard(const PCppParser &parser, const Editor *editor)
+        : mParser(parser), mToken(parser ? parser->freezeBlocking() : 0)
+    {
+        if (mToken && editor) {
+            mRestoreFile = editor->filename();
+            mRestoreContext = editor->contextFile();
+            if (!mRestoreFile.isEmpty())
+                mParser->parseFileBlocking(mToken, mRestoreFile, mRestoreContext, false);
+        }
+    }
+    ~BlockingTokenGuard()
+    {
+        if (!mToken)
+            return;
+        if (mRestoreCurrent)
+            mParser->parseFileBlocking(mToken, mRestoreFile, mRestoreContext, false);
+        mParser->unFreezeBlocking(mToken);
+    }
+
+    quint64 token() const { return mToken; }
+
+    void setRestoreCurrent(const Editor *editor)
+    {
+        mRestoreCurrent = editor != nullptr;
+    }
+
+private:
+    PCppParser mParser;
+    quint64 mToken = 0;
+    bool mRestoreCurrent = false;
+    QString mRestoreFile;
+    QString mRestoreContext;
+};
+
+} // namespace
+
+static bool isFunction(const PStatement &statement);
+
 int SymbolReferenceResults::count() const
 {
     int result = 0;
@@ -256,39 +299,95 @@ static QStringList completeCallExpression(
     return {};
 }
 
+static bool cursorExpressionText(
+        Editor *editor, const CharPos &pos, CharPos &expressionPos, QStringList &expression)
+{
+    if (pos.line < 0 || pos.line >= editor->lineCount()
+            || !identifierCursorPos(editor->lineText(pos.line), pos, expressionPos))
+        return false;
+    expression = CppExpressionExtractor::extract(
+                editor, editor->syntaxer(), expressionPos);
+    expression = completeCallExpression(editor, expression, expressionPos);
+    return true;
+}
+
+static PStatement statementAtExpression(
+        const PCppParser &parser, Editor *editor, const CharPos &expressionPos,
+        const QStringList &expression)
+{
+    PStatement statement = findStatementAtTokenScope(
+                parser, editor->filename(), editor->filename(),
+                editor->lineText(expressionPos.line), expression,
+                expressionPos.line, expressionPos.ch);
+    while (statement && statement->kind == StatementKind::InlineAlias)
+        statement = static_cast<InlineAliasStatement *>(statement.get())->target.lock();
+    return statement;
+}
+
+PStatement CppRefactor::resolveCursorStatement(
+        const PCppParser &parser, Editor *editor, const CharPos &pos) const
+{
+    CharPos expressionPos;
+    QStringList expression;
+    if (!cursorExpressionText(editor, pos, expressionPos, expression) || expression.isEmpty())
+        return nullptr;
+    return statementAtExpression(parser, editor, expressionPos, expression);
+}
+
+SymbolReferenceScope CppRefactor::occurrenceScopeForStatement(
+        Editor *editor, const PStatement &statement) const
+{
+    if (!statement || statement->scope == StatementScope::Local
+            || !editor->inProject() || !mProject)
+        return SymbolReferenceScope::CurrentFile;
+    return SymbolReferenceScope::WholeProject;
+}
+
 bool CppRefactor::findOccurrences(
-        Editor *editor, const CharPos &pos, SymbolReferenceResults &results)
+        Editor *editor, const CharPos &pos, SymbolReferenceResults &results,
+        bool includeVirtualChain)
 {
     if (!editor || !editor->parser())
         return false;
-    PStatement statement;
-    SymbolReferenceScope scope;
-    {
-        if (!editor->parser()->freeze())
-            return false;
-        auto unfreeze = finally([&editor] {
-            editor->parser()->unFreeze();
-        });
-        CharPos expressionPos;
-        if (pos.line < 0 || pos.line >= editor->lineCount()
-                || !identifierCursorPos(editor->lineText(pos.line), pos, expressionPos))
-            return false;
-        QStringList expression = CppExpressionExtractor::extract(
-                    editor, editor->syntaxer(), expressionPos);
-        expression = completeCallExpression(editor, expression, expressionPos);
-        if (expression.isEmpty())
-            return false;
-        statement = findStatementAtTokenScope(
-                    editor->parser(), editor->filename(), editor->filename(),
-                    editor->lineText(pos.line), expression, pos.line, expressionPos.ch);
-        if (!statement)
-            return false;
-        scope = statement->scope == StatementScope::Local
-                || !editor->inProject() || !mProject
-                ? SymbolReferenceScope::CurrentFile
-                : SymbolReferenceScope::WholeProject;
+    const PCppParser parser = editor->parser();
+    BlockingTokenGuard guard(parser, editor);
+    if (!guard.token())
+        return false;
+    PStatement statement = resolveCursorStatement(parser, editor, pos);
+    if (!statement)
+        return false;
+    const SymbolReferenceScope scope = occurrenceScopeForStatement(editor, statement);
+
+    QVector<PStatement> targets;
+    if (statement->kind == StatementKind::Class) {
+        targets = collectClassTargets(parser, statement);
+    } else if (isConstructorOrDestructorKind(statement->kind)) {
+        PStatement cls = statement->parentScope.lock();
+        while (cls && cls->kind != StatementKind::Class)
+            cls = cls->parentScope.lock();
+        targets = collectClassTargets(parser, cls ? cls : statement);
+    } else if (statement->properties.testFlag(StatementProperty::Virtual)
+               && (statement->kind == StatementKind::Function
+                   || statement->kind == StatementKind::OverloadedOperator)) {
+        if (includeVirtualChain) {
+            QSet<PStatement> chain;
+            QSet<PStatement> visited;
+            collectOverrides(parser, statement, chain, visited);
+            targets = QVector<PStatement>::fromList(chain.values());
+        }
+        if (targets.isEmpty())
+            targets = {statement};
+    } else if (isFunction(statement)) {
+        targets = overloadsOf(parser, statement);
+        if (targets.isEmpty())
+            targets = {statement};
+    } else {
+        targets = {statement};
     }
-    return doFindOccurrences(editor, statement, {statement}, scope, results);
+
+    if (scope == SymbolReferenceScope::WholeProject)
+        guard.setRestoreCurrent(editor);
+    return doFindOccurrences(editor, guard.token(), statement, targets, scope, results);
 }
 
 bool CppRefactor::findOccurrences(
@@ -300,29 +399,28 @@ bool CppRefactor::findOccurrences(
 {
     if (!editor || !editor->parser())
         return false;
+    const PCppParser parser = editor->parser();
+    BlockingTokenGuard guard(parser, editor);
+    if (!guard.token())
+        return false;
     PStatement statement;
-    {
-        if (!editor->parser()->freeze())
+    if (!scopeFullName.isEmpty()) {
+        PStatement scopeStatement = parser->findStatement(scopeFullName);
+        if (!scopeStatement)
             return false;
-        auto unfreeze = finally([&editor] {
-            editor->parser()->unFreeze();
-        });
-        if (!scopeFullName.isEmpty()) {
-            PStatement scopeStatement = editor->parser()->findStatement(scopeFullName);
-            if (!scopeStatement)
-                return false;
-            if (isScopeStatement(scopeStatement))
-                statement = static_cast<ScopeStatement *>(scopeStatement.get())
-                        ->children.value(keyword);
-        } else {
-            statement = editor->parser()->findStatement(keyword);
-        }
-        if (!statement)
-            return false;
-        if (statement->scope == StatementScope::Local)
-            scope = SymbolReferenceScope::CurrentFile;
+        if (isScopeStatement(scopeStatement))
+            statement = static_cast<ScopeStatement *>(scopeStatement.get())
+                    ->children.value(keyword);
+    } else {
+        statement = parser->findStatement(keyword);
     }
-    return doFindOccurrences(editor, statement, {statement}, scope, results);
+    if (!statement)
+        return false;
+    if (statement->scope == StatementScope::Local)
+        scope = SymbolReferenceScope::CurrentFile;
+    if (scope == SymbolReferenceScope::WholeProject)
+        guard.setRestoreCurrent(editor);
+    return doFindOccurrences(editor, guard.token(), statement, {statement}, scope, results);
 }
 
 static QStringView baseCommand(QStringView command)
@@ -615,6 +713,7 @@ static SymbolReferenceRole referenceRole(
 
 bool CppRefactor::doFindOccurrences(
         Editor *editor,
+        quint64 token,
         const PStatement &statement,
         const QVector<PStatement> &targets,
         SymbolReferenceScope scope,
@@ -628,11 +727,6 @@ bool CppRefactor::doFindOccurrences(
     results.files.clear();
 
     if (scope == SymbolReferenceScope::CurrentFile) {
-        if (!editor->parser()->freeze())
-            return false;
-        auto unfreeze = finally([&editor] {
-            editor->parser()->unFreeze();
-        });
         bool loadError = false;
         std::shared_ptr<RefactorFileScan> scan = scanRefactorFile(
                     editor->filename(), editor->content(), mContentProvider,
@@ -646,37 +740,73 @@ bool CppRefactor::doFindOccurrences(
                 results.files.append(file);
         }
     } else if (mProject) {
-        return findOccurrencesInProject(editor, targets, results);
+        return findOccurrencesInProject(editor, token, targets, results);
     }
     return true;
 }
-
-
 
 QVector<PStatement> CppRefactor::overloadsOf(
         Editor *editor, const CharPos &pos)
 {
     if (!editor || !editor->parser())
         return {};
-    if (!editor->parser()->freeze())
+    const PCppParser parser = editor->parser();
+    BlockingTokenGuard guard(parser, editor);
+    if (!guard.token())
         return {};
-    auto unfreeze = finally([&editor] {
-        editor->parser()->unFreeze();
-    });
-    if (pos.line < 0 || pos.line >= editor->lineCount())
-        return {};
+    PStatement statement = resolveCursorStatement(parser, editor, pos);
+    return overloadsOf(parser, statement);
+}
+
+SymbolCursorInfo CppRefactor::symbolAtCursor(
+        Editor *editor, const CharPos &pos)
+{
+    SymbolCursorInfo info;
+    if (!editor || !editor->parser())
+        return info;
     CharPos expressionPos;
-    if (!identifierCursorPos(editor->lineText(pos.line), pos, expressionPos))
-        return {};
-    QStringList expression = CppExpressionExtractor::extract(
-                editor, editor->syntaxer(), expressionPos);
-    expression = completeCallExpression(editor, expression, expressionPos);
-    if (expression.isEmpty())
-        return {};
-    PStatement statement = findStatementAtTokenScope(
-                editor->parser(), editor->filename(), editor->filename(),
-                editor->lineText(pos.line), expression, pos.line, expressionPos.ch);
-    return overloadsOf(editor->parser(), statement);
+    QStringList expression;
+    if (!cursorExpressionText(editor, pos, expressionPos, expression) || expression.isEmpty())
+        return info;
+    info.cursorInvalid = false;
+
+    const PCppParser parser = editor->parser();
+    BlockingTokenGuard guard(parser, editor);
+    if (!guard.token()) {
+        info.cursorInvalid = true;
+        return info;
+    }
+
+    PStatement statement = statementAtExpression(parser, editor, expressionPos, expression);
+    if (!statement) {
+        if (expression.size() == 1) {
+            PStatement scope = parser->findScopeStatement(
+                        editor->filename(), pos.line, expressionPos.ch);
+            while (scope && scope->kind != StatementKind::Function
+                   && scope->kind != StatementKind::Constructor
+                   && scope->kind != StatementKind::Destructor
+                   && scope->kind != StatementKind::Lambda) {
+                scope = scope->parentScope.lock();
+            }
+            if (scope) {
+                info.undefinedLocal = true;
+                info.name = expression.constFirst();
+            }
+        }
+        return info;
+    }
+
+    info.name = statement->command;
+    if (info.name.isEmpty() || isCppKeyword(info.name)) {
+        info.name.clear();
+        return info;
+    }
+    info.found = true;
+    info.isLocalScope = statement->scope == StatementScope::Local;
+    info.isVirtual = statement->properties.testFlag(StatementProperty::Virtual);
+    if (isFunction(statement))
+        info.overloads = overloadsOf(parser, statement);
+    return info;
 }
 
 QVector<PStatement> CppRefactor::overloadsOf(
@@ -715,6 +845,8 @@ static bool sameFunctionSignature(
     return normalLeft->normalizedArgs == normalRight->normalizedArgs
             && left->properties.testFlag(StatementProperty::Const)
                 == right->properties.testFlag(StatementProperty::Const)
+            && left->properties.testFlag(StatementProperty::Volatile)
+                == right->properties.testFlag(StatementProperty::Volatile)
             && left->properties.testFlag(StatementProperty::LvalueReference)
                 == right->properties.testFlag(StatementProperty::LvalueReference)
             && left->properties.testFlag(StatementProperty::RvalueReference)
@@ -809,6 +941,21 @@ static bool matchesSymbolIdentity(
 {
     if (!statement || statement->kind != identity.kind)
         return false;
+    if (identity.internalLinkage) {
+        for (const StatementOccurrence &candidateOcc : statement->declarations) {
+            for (const StatementOccurrence &identityOcc : identity.occurrences) {
+                if (sameOccurrence(candidateOcc, identityOcc))
+                    return true;
+            }
+        }
+        if (statementHasDefinition(statement)) {
+            for (const StatementOccurrence &identityOcc : identity.occurrences) {
+                if (sameOccurrence(statement->definition, identityOcc))
+                    return true;
+            }
+        }
+        return false;
+    }
     if (!statement->command.startsWith("__RED_PANDA_IDE__")
             && statement->fullName != identity.fullName)
         return false;
@@ -859,23 +1006,17 @@ static QVector<PStatement> equivalentTargetsInCurrentParse(
 
 bool CppRefactor::findOccurrencesInProject(
         Editor *editor,
+        quint64 token,
         const QVector<PStatement> &targets,
         SymbolReferenceResults &results)
 {
     PCppParser parser = editor->parser();
     QVector<SymbolIdentity> identities;
-    {
-        if (!parser->freeze())
-            return false;
-        auto unfreeze = finally([&parser] {
-            parser->unFreeze();
-        });
-        for (const PStatement &target : targets) {
-            SymbolIdentity identity = symbolIdentity(target, parser->language());
-            identity.translationUnit = editor->contextFile().isEmpty()
-                    ? editor->filename() : editor->contextFile();
-            identities.append(identity);
-        }
+    for (const PStatement &target : targets) {
+        SymbolIdentity identity = symbolIdentity(target, parser->language());
+        identity.translationUnit = editor->contextFile().isEmpty()
+                ? editor->filename() : editor->contextFile();
+        identities.append(identity);
     }
 
     QStringList translationUnits;
@@ -904,18 +1045,6 @@ bool CppRefactor::findOccurrencesInProject(
         resultPosSets.append(std::move(posSet));
     }
 
-    const quint64 token = parser->freezeBlocking();
-    Q_ASSERT_X(token != 0, "findOccurrencesInProject",
-               "unexpected concurrent blocking session");
-    if (token == 0)
-        return false;
-    auto releaseToken = finally([&parser, token] {
-        parser->unFreezeBlocking(token);
-    });
-    auto restoreCurrentParse = finally([&parser, &editor, token] {
-        parser->parseFileBlocking(token, editor->filename(),
-                                  editor->contextFile(), false);
-    });
     QHash<QString, std::shared_ptr<RefactorFileScan>> scanCache;
     for (const QString &translationUnit : translationUnits) {
         parser->parseFileBlocking(token, translationUnit, "", false);
@@ -1048,10 +1177,19 @@ void CppRefactor::collectOverrides(
         return;
     visited.insert(statement);
     targets.insert(statement);
+    if (!isFunction(statement)
+            || !statement->properties.testFlag(StatementProperty::Virtual))
+        return;
     PStatement parent = statement->parentScope.lock();
     if (!parent || parent->kind != StatementKind::Class)
         return;
     auto *normalParent = static_cast<ClassStatement *>(parent.get());
+
+    auto matchesSlot = [](const PStatement &candidate, const PStatement &fn) {
+        return candidate
+                && candidate->properties.testFlag(StatementProperty::Virtual)
+                && isSameVirtualSignature(candidate, fn);
+    };
 
     for (const QString &baseName : normalParent->baseClasses) {
         PStatement base = findClass(parser, parent, normalizedBaseName(baseName));
@@ -1059,7 +1197,7 @@ void CppRefactor::collectOverrides(
             continue;
         for (const PStatement &candidate : parser->statementList().childrenStatements(base)
                  .values(statement->command)) {
-            if (sameSignature(statement, candidate))
+            if (matchesSlot(candidate, statement))
                 collectOverrides(parser, candidate, targets, visited);
         }
     }
@@ -1079,7 +1217,7 @@ void CppRefactor::collectOverrides(
         if (!inherits)
             return;
         for (const PStatement &candidate : normalDerived->children.values(statement->command)) {
-            if (sameSignature(statement, candidate))
+            if (matchesSlot(candidate, statement))
                 collectOverrides(parser, candidate, targets, visited);
         }
     });
@@ -1094,7 +1232,7 @@ QVector<PStatement> CppRefactor::collectClassTargets(
         return {};
     parser->statementList().forEachStatement([&](const PStatement &candidate) {
         if (candidate->kind == StatementKind::Class
-                && baseCommand(candidate->command) == QStringView(classStatement->command)
+                && baseCommand(candidate->command) == baseCommand(classStatement->command)
                 && parentName(candidate) == parentName(classStatement)) {
             targets.insert(candidate);
         }
@@ -1116,15 +1254,37 @@ QVector<PStatement> CppRefactor::collectRenameTargets(
     if (statement->kind == StatementKind::Class)
         return collectClassTargets(parser, statement);
     if (isConstructorOrDestructorKind(statement->kind)) {
-        return collectClassTargets(parser, statement->parentScope.lock());
+        PStatement cls = statement->parentScope.lock();
+        while (cls && cls->kind != StatementKind::Class)
+            cls = cls->parentScope.lock();
+        return collectClassTargets(parser, cls ? cls : statement);
     }
     if (!isFunction(statement))
         return {statement};
 
+    if (selectedOverloads && selectedOverloads->isEmpty())
+        return {};
+    QVector<PStatement> selected;
+    if (selectedOverloads) {
+        const QVector<PStatement> currentOverloads = overloadsOf(parser, statement);
+        for (const PStatement &sel : *selectedOverloads) {
+            if (!sel)
+                continue;
+            for (const PStatement &candidate : currentOverloads) {
+                if (candidate->command == sel->command
+                        && (sharesOccurrence(candidate, sel)
+                            || sameSignature(candidate, sel))) {
+                    selected.append(candidate);
+                    break;
+                }
+            }
+        }
+    } else {
+        selected = overloadsOf(parser, statement);
+    }
+
     QSet<PStatement> targets;
     QSet<PStatement> visited;
-    QVector<PStatement> selected = selectedOverloads
-            ? *selectedOverloads : overloadsOf(parser, statement);
     for (const PStatement &overload : selected)
         collectOverrides(parser, overload, targets, visited);
     return QVector<PStatement>::fromList(targets.values());
@@ -1192,58 +1352,49 @@ RenameResult CppRefactor::prepareRename(
         return RenameResult::InvalidInput;
     if (!editor->parser())
         return RenameResult::ParserUnavailable;
-    PStatement oldStatement;
-    QVector<PStatement> targets;
-    SymbolReferenceScope scope;
-    {
-        if (!editor->parser()->freeze())
-            return RenameResult::ParserUnavailable;
-        auto unfreeze = finally([&editor] {
-            editor->parser()->unFreeze();
-        });
-        CharPos expressionPos;
-        if (pos.line < 0 || pos.line >= editor->lineCount()
-                || !identifierCursorPos(editor->lineText(pos.line), pos, expressionPos))
-            return RenameResult::InvalidInput;
-        QStringList expression = CppExpressionExtractor::extract(
-                    editor, editor->syntaxer(), expressionPos);
-        expression = completeCallExpression(editor, expression, expressionPos);
-        if (expression.isEmpty())
-            return RenameResult::NotRenameable;
-        oldStatement = findStatementAtTokenScope(
-                    editor->parser(), editor->filename(), editor->filename(),
-                    editor->lineText(pos.line), expression, pos.line, expressionPos.ch);
-        if (!oldStatement)
-            return RenameResult::SymbolNotFound;
-        if (nonRenameableKind(oldStatement->kind))
-            return RenameResult::NotRenameable;
+    const PCppParser parser = editor->parser();
+    BlockingTokenGuard guard(parser, editor);
+    if (!guard.token())
+        return RenameResult::ParserUnavailable;
 
-        targets = collectRenameTargets(
-                    editor->parser(), oldStatement, selectedOverloads);
-        if (targets.isEmpty())
-            return RenameResult::NoSelection;
-        scope = oldStatement->scope == StatementScope::Local
-                || !editor->inProject() || !mProject
-                ? SymbolReferenceScope::CurrentFile
-                : SymbolReferenceScope::WholeProject;
-        auto allowedFile = [&](const QString &fileName) {
-            return scope == SymbolReferenceScope::CurrentFile
-                    ? fileName == editor->filename()
-                    : mProject->inProject(fileName);
-        };
-        for (const PStatement &statement : targets) {
-            for (const StatementOccurrence &declaration : statement->declarations) {
-                if (!allowedFile(declaration.fileName))
-                    return RenameResult::OutsideAllowedScope;
-            }
-            if (statementHasDefinition(statement)
-                    && !allowedFile(statement->definition.fileName))
+    CharPos expressionPos;
+    QStringList expression;
+    if (!cursorExpressionText(editor, pos, expressionPos, expression))
+        return RenameResult::InvalidInput;
+    if (expression.isEmpty())
+        return RenameResult::NotRenameable;
+    PStatement oldStatement = statementAtExpression(
+                parser, editor, expressionPos, expression);
+    if (!oldStatement)
+        return RenameResult::SymbolNotFound;
+    if (nonRenameableKind(oldStatement->kind))
+        return RenameResult::NotRenameable;
+
+    QVector<PStatement> targets = collectRenameTargets(
+                parser, oldStatement, selectedOverloads);
+    if (targets.isEmpty())
+        return RenameResult::NoSelection;
+    const SymbolReferenceScope scope = occurrenceScopeForStatement(editor, oldStatement);
+    auto allowedFile = [&](const QString &fileName) {
+        return scope == SymbolReferenceScope::CurrentFile
+                ? fileName == editor->filename()
+                : mProject->inProject(fileName);
+    };
+    for (const PStatement &statement : targets) {
+        for (const StatementOccurrence &declaration : statement->declarations) {
+            if (!allowedFile(declaration.fileName))
                 return RenameResult::OutsideAllowedScope;
         }
-        if (hasRenameNameConflict(editor->parser(), targets, newWord))
-            return RenameResult::NameConflict;
+        if (statementHasDefinition(statement)
+                && !allowedFile(statement->definition.fileName))
+            return RenameResult::OutsideAllowedScope;
     }
-    if (!doFindOccurrences(editor, oldStatement, targets, scope, results)) {
+    if (hasRenameNameConflict(parser, targets, newWord))
+        return RenameResult::NameConflict;
+
+    if (scope == SymbolReferenceScope::WholeProject)
+        guard.setRestoreCurrent(editor);
+    if (!doFindOccurrences(editor, guard.token(), oldStatement, targets, scope, results)) {
         results.files.clear();
         return RenameResult::EncodingError;
     }

@@ -5,6 +5,7 @@
 #include <QFileSystemWatcher>
 #include <QDir>
 #include <QFile>
+#include <QRegularExpression>
 #include "test_cpprefactor.h"
 #include "src/editor/editor.h"
 #include "src/syntaxermanager.h"
@@ -309,7 +310,35 @@ void TestCppRefactor::test_find_occurrences_project_overloads_and_scopes()
     });
     SymbolReferenceResults results;
     QVERIFY(refactor.findOccurrences(editor.get(), {5, 1}, results));
-    QCOMPARE(results.count(), 4);
+    QCOMPARE(results.count(), 7);
+    QMap<QString, QVector<QPair<int, int>>> byFile;
+    for (const SymbolReferenceFile &file : results.files) {
+        for (const SymbolReference &r : file.references)
+            byFile[file.fileName].append({r.line, r.ch});
+    }
+    const QString aLine = mFiles.value(a).at(2);
+    const QString bLine = mFiles.value(b).at(1);
+    for (const QPair<int, int> &p : byFile.value(header)) {
+        QVERIFY(p.first == 0 || p.first == 1);
+    }
+    QCOMPARE(byFile.value(header).size(), 2);
+    const QVector<QPair<int, int>> expectedA{
+        {1, mFiles.value(a).at(1).indexOf("f")},
+        {2, aLine.indexOf("f(1)")},
+        {2, aLine.indexOf("f(1.0)")}};
+    for (const QPair<int, int> &p : expectedA)
+        QVERIFY(byFile.value(a).contains(p));
+    QVERIFY(!byFile.value(a).contains({2, aLine.indexOf("A::f") + 3}));
+    QVERIFY(!byFile.value(a).contains({2, aLine.indexOf("c.f") + 2}));
+    QCOMPARE(byFile.value(a).size(), expectedA.size());
+    const QVector<QPair<int, int>> expectedB{
+        {1, bLine.indexOf("f(3)")},
+        {1, bLine.indexOf("f(3.0)")}};
+    for (const QPair<int, int> &p : expectedB)
+        QVERIFY(byFile.value(b).contains(p));
+    QVERIFY(!byFile.value(b).contains({1, bLine.indexOf("A::f") + 3}));
+    QVERIFY(!byFile.value(b).contains({1, bLine.indexOf("c.f") + 2}));
+    QCOMPARE(byFile.value(b).size(), expectedB.size());
 }
 
 void TestCppRefactor::test_find_occurrences_project_kind_and_linkage()
@@ -3312,4 +3341,412 @@ void TestCppRefactor::test_rename_scope_boundary_and_prototype_cases()
             }
         }
     }
+}
+namespace {
+
+QStringList sortedRefKeys(const SymbolReferenceResults &results)
+{
+    QStringList keys;
+    for (const SymbolReferenceFile &file : results.files) {
+        for (const SymbolReference &r : file.references) {
+            keys.append(QString("%1|%2|%3|%4")
+                    .arg(file.fileName).arg(r.line).arg(r.ch).arg(r.length));
+        }
+    }
+    std::sort(keys.begin(), keys.end());
+    return keys;
+}
+
+} // namespace
+
+void TestCppRefactor::test_find_occurrences_class_family_from_dtor_and_ctors()
+{
+    mMainFile = QDir::current().absoluteFilePath("tmp/find_class_family.cpp");
+    mFiles[mMainFile] = QStringList{
+        "class Widget {",                   // 0
+        "public:",                          // 1
+        "    Widget(int x);",               // 2
+        "    ~Widget();",                   // 3
+        "    int val;",                     // 4
+        "};",                               // 5
+        "Widget::Widget(int x) : val(x) {}", // 6
+        "Widget::~Widget() {}",             // 7
+        "void use(Widget *p) {",            // 8
+        "    Widget local(1);",             // 9
+        "    p->~Widget();",                // 10
+        "}"};                               // 11
+    mParser->addProjectFile(mMainFile);
+    parseFileBlockingForTest(mParser, mMainFile, "");
+    auto editor = makeEditor(mMainFile);
+    CppRefactor refactor;
+
+    QStringList expectedKeys;
+    for (int l : {0, 2, 3, 6, 7, 8, 9, 10}) {
+        int idx = mFiles[mMainFile][l].indexOf("Widget");
+        while (idx >= 0) {
+            expectedKeys.append(QString("%1|%2|%3|%4")
+                    .arg(mMainFile).arg(l).arg(idx).arg(6));
+            idx = mFiles[mMainFile][l].indexOf("Widget", idx + 6);
+        }
+    }
+    std::sort(expectedKeys.begin(), expectedKeys.end());
+
+    const QVector<QSynedit::CharPos> fromPositions{
+        {mFiles[mMainFile][0].indexOf("Widget"), 0},
+        {mFiles[mMainFile][2].indexOf("Widget") + 2, 2},
+        {mFiles[mMainFile][3].indexOf("Widget"), 3},
+        {mFiles[mMainFile][3].indexOf("~") + 1, 3},
+        {mFiles[mMainFile][6].indexOf("Widget"), 6},
+        {mFiles[mMainFile][6].lastIndexOf("Widget"), 6},
+        {mFiles[mMainFile][7].indexOf("Widget"), 7},
+        {mFiles[mMainFile][10].indexOf("Widget"), 10}};
+    for (const QSynedit::CharPos &pos : fromPositions) {
+        SymbolReferenceResults results;
+        QVERIFY2(refactor.findOccurrences(editor.get(), pos, results),
+                 qPrintable(QString("find failed at %1,%2").arg(pos.ch).arg(pos.line)));
+        QCOMPARE(sortedRefKeys(results), expectedKeys);
+    }
+
+    const QSynedit::CharPos dtorPos{mFiles[mMainFile][3].indexOf("Widget"), 3};
+    SymbolReferenceResults prep;
+    QCOMPARE(refactor.prepareRename(editor.get(), dtorPos, "Gadget", std::nullopt, prep),
+             RenameResult::NotRenameable);
+}
+
+void TestCppRefactor::test_find_occurrences_nonvirtual_overloads_at_all_sites()
+{
+    mMainFile = QDir::current().absoluteFilePath("tmp/nonvirtual_overload_find.cpp");
+    mFiles[mMainFile] = QStringList{
+        "void f(int);",                 // 0
+        "void f(double);",              // 1
+        "namespace A { void f(int); }", // 2
+        "struct C { void f(int); };",   // 3
+        "void f(int) {}",               // 4
+        "void f(double) {}",            // 5
+        "void (*pf)(int) = &f;",        // 6
+        "void use() {",                 // 7
+        "    f(1);",                    // 8
+        "    f(1.0);",                  // 9
+        "    A::f(2);",                 // 10
+        "    C c; c.f(3);",             // 11
+        "}"};                           // 12
+    mParser->addProjectFile(mMainFile);
+    parseFileBlockingForTest(mParser, mMainFile, "");
+    auto editor = makeEditor(mMainFile);
+    CppRefactor refactor;
+
+    QStringList expectedKeys;
+    for (int l : {0, 1, 4, 5, 6, 8, 9}) {
+        const QString &line = mFiles[mMainFile][l];
+        const int idx = l == 6 ? line.lastIndexOf("f") : line.indexOf("f");
+        expectedKeys.append(QString("%1|%2|%3|%4").arg(mMainFile).arg(l).arg(idx).arg(1));
+    }
+    std::sort(expectedKeys.begin(), expectedKeys.end());
+
+    for (int l : {0, 1, 6, 8, 9}) {
+        const QString &line = mFiles[mMainFile][l];
+        const int ch = l == 6 ? line.lastIndexOf("f") : line.indexOf("f");
+        SymbolReferenceResults results;
+        QVERIFY2(refactor.findOccurrences(editor.get(), {ch, l}, results),
+                 qPrintable(QString("find failed on line %1").arg(l)));
+        QCOMPARE(sortedRefKeys(results), expectedKeys);
+    }
+}
+
+void TestCppRefactor::test_rename_nonvirtual_hiding_isolated()
+{
+    mMainFile = QDir::current().absoluteFilePath("tmp/nonvirtual_hiding.cpp");
+    const QStringList lines{
+        "struct B { void f(); };",                   // 0
+        "struct D : B { void f(); };",               // 1
+        "void B::f() {}",                            // 2
+        "void D::f() {}",                            // 3
+        "void use(B *b, D *d) { b->f(); d->f(); }"}; // 4
+    const int bDeclCh = lines[0].lastIndexOf("f");
+    const int bDefCh = lines[2].indexOf("f");
+    const int bCallCh = lines[4].indexOf("b->f()") + 3;
+    const int dCallCh = lines[4].indexOf("d->f()") + 3;
+
+    mFiles[mMainFile] = lines;
+    parseFileBlockingForTest(mParser, mMainFile, "");
+    auto editor = makeEditor(mMainFile);
+    CppRefactor refactor;
+
+    const QVector<QVector<int>> bSpans{
+        {0, bDeclCh, 1}, {2, bDefCh, 1}, {4, bCallCh, 1}};
+    QCOMPARE(refactor.renameSymbol(editor.get(), {bDeclCh, 0}, "renamedB"),
+             RenameResult::Success);
+    QCOMPARE(editor->content(), replaceSpans(lines, bSpans, "renamedB"));
+
+    mFiles[mMainFile] = lines;
+    editor->loadContent(lines);
+    parseFileBlockingForTest(mParser, mMainFile, "");
+    const QVector<QVector<int>> dSpans{
+        {1, lines[1].lastIndexOf("f"), 1}, {3, lines[3].lastIndexOf("f"), 1}, {4, dCallCh, 1}};
+    QCOMPARE(refactor.renameSymbol(editor.get(), {dCallCh, 4}, "renamedD"),
+             RenameResult::Success);
+    QCOMPARE(editor->content(), replaceSpans(lines, dSpans, "renamedD"));
+}
+
+void TestCppRefactor::test_internal_linkage_shared_header_across_tus()
+{
+    const QString header = QDir::current().absoluteFilePath("tmp/il_shared.h");
+    const QString a = QDir::current().absoluteFilePath("tmp/il_a.cpp");
+    const QString b = QDir::current().absoluteFilePath("tmp/il_b.cpp");
+    auto setup = [&]() {
+        mFiles[header] = QStringList{
+            "static int counter;",
+            "static void tick() {}",
+            "namespace { int hidden = 0; }",
+        };
+        mFiles[a] = QStringList{
+            "#include \"il_shared.h\"",
+            "static int localOnly = 1;",
+            "int useA(){ counter++; tick(); hidden++; return localOnly; }",
+        };
+        mFiles[b] = QStringList{
+            "#include \"il_shared.h\"",
+            "static int localOnly = 2;",
+            "int useB(){ counter++; tick(); hidden++; return localOnly; }",
+        };
+        mMainFile = a;
+        setProjectFiles({header, a, b});
+        parseFileBlockingForTest(mParser, a, "");
+    };
+    auto makeProvider = [this](const QString &fileName, QStringList &buffer) {
+        if (!mFiles.contains(fileName))
+            return false;
+        buffer = mFiles.value(fileName);
+        return true;
+    };
+
+    setup();
+    {
+        auto editor = makeEditor(a);
+        CppRefactor refactor(mProject, makeProvider);
+        const QString line = mFiles[a].at(2);
+        for (const QString &word : {QString("counter"), QString("tick"), QString("hidden")}) {
+            SymbolReferenceResults results;
+            QVERIFY(refactor.findOccurrences(editor.get(), {line.indexOf(word), 2}, results));
+            QSet<QString> filesWithHits;
+            for (const SymbolReferenceFile &file : results.files) {
+                if (!file.references.isEmpty())
+                    filesWithHits.insert(file.fileName);
+            }
+            QCOMPARE(filesWithHits, QSet<QString>({header, a, b}));
+            QCOMPARE(results.count(), 3);
+        }
+    }
+
+    for (const QString &word : {QString("counter"), QString("tick"), QString("hidden")}) {
+        init();
+        setup();
+        auto editor = makeEditor(a);
+        CppRefactor refactor(mProject, makeProvider);
+        const int useCh = mFiles[a].at(2).indexOf(word);
+        const QString newName = word + "Renamed";
+        QCOMPARE(refactor.renameSymbol(editor.get(), {useCh, 2}, newName),
+                 RenameResult::Success);
+        QFile hf(header), bf(b);
+        QVERIFY(hf.open(QIODevice::ReadOnly));
+        QVERIFY(bf.open(QIODevice::ReadOnly));
+        const QString hText = QString::fromUtf8(hf.readAll());
+        const QString aText = editor->content().join('\n');
+        const QString bText = QString::fromUtf8(bf.readAll());
+        const QRegularExpression oldWordRegex(
+                QString("\\b%1\\b").arg(QRegularExpression::escape(word)));
+        QVERIFY(hText.contains(newName));
+        QVERIFY(aText.contains(newName));
+        QVERIFY(bText.contains(newName));
+        QVERIFY(!oldWordRegex.match(hText).hasMatch());
+        QVERIFY(!oldWordRegex.match(aText).hasMatch());
+        QVERIFY(!oldWordRegex.match(bText).hasMatch());
+        QVERIFY(aText.contains("localOnly"));
+        QVERIFY(bText.contains("localOnly"));
+    }
+
+    init();
+    setup();
+    auto editor = makeEditor(a);
+    CppRefactor refactor(mProject, makeProvider);
+    const int localCh = mFiles[a].at(2).indexOf("localOnly");
+    SymbolReferenceResults localResults;
+    QVERIFY(refactor.findOccurrences(editor.get(), {localCh, 2}, localResults));
+    for (const SymbolReferenceFile &file : localResults.files)
+        QVERIFY(file.fileName != b || file.references.isEmpty());
+    QCOMPARE(refactor.renameSymbol(editor.get(), {localCh, 2}, "onlyA"),
+             RenameResult::Success);
+    QFile bf(b);
+    QVERIFY(bf.open(QIODevice::ReadOnly));
+    QVERIFY(QString::fromUtf8(bf.readAll()).contains("localOnly"));
+}
+
+void TestCppRefactor::test_refactor_parser_lock_released_on_paths()
+{
+    mMainFile = QDir::current().absoluteFilePath("tmp/lock_paths.cpp");
+    mFiles[mMainFile] = QStringList{
+        "void f(int);",
+        "void f(double);",
+        "void use(){ f(1); }",
+    };
+    setProjectFiles({mMainFile});
+    parseFileBlockingForTest(mParser, mMainFile, "");
+    auto editor = makeEditor(mMainFile);
+    CppRefactor refactor(mProject, [this](const QString &fileName, QStringList &buffer) {
+        if (!mFiles.contains(fileName))
+            return false;
+        buffer = mFiles.value(fileName);
+        return true;
+    });
+
+    auto verifyUnlocked = [this]() {
+        QVERIFY(mParser->freeze());
+        mParser->unFreeze();
+        const quint64 token = mParser->freezeBlocking();
+        QVERIFY(token != 0);
+        mParser->unFreezeBlocking(token);
+    };
+
+    SymbolReferenceResults results;
+    QVERIFY(!refactor.findOccurrences(editor.get(), {-1, 0}, results));
+    verifyUnlocked();
+    QVERIFY(!refactor.findOccurrences(editor.get(), {1, 0}, results));
+    verifyUnlocked();
+    QVERIFY(refactor.findOccurrences(editor.get(), {5, 0}, results));
+    verifyUnlocked();
+    QVERIFY(refactor.findOccurrences(editor.get(), {12, 2}, results));
+    verifyUnlocked();
+    QVERIFY(refactor.findOccurrences(editor.get(), "f", "", SymbolReferenceScope::WholeProject, results));
+    verifyUnlocked();
+    QVERIFY(!refactor.overloadsOf(editor.get(), {5, 0}).isEmpty());
+    verifyUnlocked();
+    QVERIFY(refactor.overloadsOf(editor.get(), {-5, 0}).isEmpty());
+    verifyUnlocked();
+
+    SymbolReferenceResults prep;
+    QVERIFY(refactor.prepareRename(editor.get(), {0, 0}, "1bad", std::nullopt, prep)
+            != RenameResult::Success);
+    verifyUnlocked();
+    QVERIFY(refactor.prepareRename(editor.get(), {5, 0}, "renamed", std::nullopt, prep)
+            == RenameResult::Success);
+    verifyUnlocked();
+
+    editor->loadContent(QStringList{"void freshSymbol();", "void use2(){ freshSymbol(); }"});
+    mFiles[mMainFile] = editor->content();
+    SymbolReferenceResults freshResults;
+    QVERIFY(refactor.findOccurrences(editor.get(), {5, 0}, freshResults));
+    QCOMPARE(freshResults.count(), 2);
+    verifyUnlocked();
+}
+
+void TestCppRefactor::test_symbol_at_cursor_and_virtual_chain_modes()
+{
+    mMainFile = QDir::current().absoluteFilePath("tmp/virtual_chain_find.cpp");
+    mFiles[mMainFile] = QStringList{
+        "struct Base {",                     // 0
+        "    virtual void run(int);",        // 1
+        "    virtual void run(double);",     // 2
+        "    virtual void pure() = 0;",      // 3
+        "    void plain();",                 // 4
+        "};",                                // 5
+        "struct Mid : Base {",               // 6
+        "    void run(int) override;",       // 7
+        "    void run(double) override;",    // 8
+        "    void pure() override;",         // 9
+        "};",                                // 10
+        "struct Leaf : Mid {",               // 11
+        "    void run(int);",                // 12
+        "};",                                // 13
+        "void Base::run(int) {}",            // 14
+        "void Mid::run(int) {}",             // 15
+        "void Leaf::run(int) {}",            // 16
+        "void Base::run(double) {}",         // 17
+        "void Mid::run(double) {}",          // 18
+        "void use(Base *b, Leaf *l) {",      // 19
+        "    b->run(1);",                    // 20
+        "    b->run(1.0);",                  // 21
+        "    l->run(2);",                    // 22
+        "}",                                 // 23
+        "void localFn() {",                  // 24
+        "    missingVar = 1;",               // 25
+        "}"};                                // 26
+    mParser->addProjectFile(mMainFile);
+    parseFileBlockingForTest(mParser, mMainFile, "");
+    auto editor = makeEditor(mMainFile);
+    CppRefactor refactor;
+
+    const int leafRunCh = mFiles[mMainFile][12].indexOf("run");
+    const SymbolCursorInfo leafInfo = refactor.symbolAtCursor(editor.get(), {leafRunCh, 12});
+    QVERIFY(!leafInfo.cursorInvalid && leafInfo.found);
+    QVERIFY(leafInfo.isVirtual);
+    QVERIFY(!leafInfo.isLocalScope);
+    QCOMPARE(leafInfo.name, QString("run"));
+    QCOMPARE(leafInfo.overloads.size(), 1);
+
+    const SymbolCursorInfo plainInfo = refactor.symbolAtCursor(
+                editor.get(), {mFiles[mMainFile][4].indexOf("plain"), 4});
+    QVERIFY(plainInfo.found && !plainInfo.isVirtual);
+    const SymbolCursorInfo pureInfo = refactor.symbolAtCursor(
+                editor.get(), {mFiles[mMainFile][3].indexOf("pure"), 3});
+    QVERIFY(pureInfo.found && pureInfo.isVirtual);
+    const SymbolCursorInfo kwInfo = refactor.symbolAtCursor(editor.get(), {0, 0});
+    QVERIFY(kwInfo.cursorInvalid && !kwInfo.found);
+    const SymbolCursorInfo missingInfo = refactor.symbolAtCursor(
+                editor.get(), {mFiles[mMainFile][25].indexOf("missingVar"), 25});
+    QVERIFY(!missingInfo.cursorInvalid && !missingInfo.found && missingInfo.undefinedLocal);
+    QCOMPARE(missingInfo.name, QString("missingVar"));
+
+    auto linesInRefs = [](const SymbolReferenceResults &results) {
+        QSet<int> lines;
+        for (const SymbolReferenceFile &file : results.files)
+            for (const SymbolReference &r : file.references)
+                lines.insert(r.line);
+        return lines;
+    };
+
+    SymbolReferenceResults onlyCurrent;
+    QVERIFY(refactor.findOccurrences(editor.get(), {leafRunCh, 12}, onlyCurrent, false));
+    const QSet<int> currentLines = linesInRefs(onlyCurrent);
+    QVERIFY(currentLines.contains(12));
+    QVERIFY(currentLines.contains(16));
+    for (int excluded : {1, 2, 7, 8, 14, 15, 17, 18})
+        QVERIFY(!currentLines.contains(excluded));
+
+    SymbolReferenceResults fullChain;
+    QVERIFY(refactor.findOccurrences(editor.get(), {leafRunCh, 12}, fullChain, true));
+    QCOMPARE(fullChain.targets.size(), 3);
+    const QSet<int> chainLines = linesInRefs(fullChain);
+    for (int expected : {1, 7, 12, 14, 15, 16})
+        QVERIFY2(chainLines.contains(expected), qPrintable(QString("missing line %1").arg(expected)));
+    for (int excluded : {2, 3, 4, 8, 9, 17, 18})
+        QVERIFY(!chainLines.contains(excluded));
+
+    // Stale overload selection from before a reparse maps to current statements.
+    const int baseRunCh = mFiles[mMainFile][1].indexOf("run");
+    const SymbolCursorInfo baseInfo = refactor.symbolAtCursor(editor.get(), {baseRunCh, 1});
+    QCOMPARE(baseInfo.overloads.size(), 2);
+    QVector<PStatement> selectedInt;
+    for (const PStatement &overload : baseInfo.overloads) {
+        auto fn = std::dynamic_pointer_cast<FunctionStatement>(overload);
+        if (fn && !fn->parameters.isEmpty() && fn->parameters.first().type
+                && fn->parameters.first().type->qualifiedName == "int")
+            selectedInt.append(overload);
+    }
+    QCOMPARE(selectedInt.size(), 1);
+    parseFileBlockingForTest(mParser, mMainFile, "");
+    SymbolReferenceResults prep;
+    QCOMPARE(refactor.prepareRename(editor.get(), {baseRunCh, 1}, "exec",
+                                    selectedInt, prep), RenameResult::Success);
+    QCOMPARE(refactor.applyRename(editor.get(), prep, "exec"), RenameResult::Success);
+    QVERIFY(editor->lineText(1).contains("void exec(int)"));
+    QVERIFY(editor->lineText(7).contains("void exec(int) override"));
+    QVERIFY(editor->lineText(12).contains("void exec(int)"));
+    QVERIFY(editor->lineText(2).contains("void run(double)"));
+    QVERIFY(editor->lineText(8).contains("void run(double) override"));
+
+    QVERIFY(mParser->freeze());
+    mParser->unFreeze();
+    const quint64 token = mParser->freezeBlocking();
+    QVERIFY(token != 0);
+    mParser->unFreezeBlocking(token);
 }

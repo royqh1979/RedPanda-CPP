@@ -83,7 +83,7 @@
 - `proposals/parser-incremental-performance-plan.md`：以独立 A/B 验收的计时修正、auto Token 范围复用、构造函数识别和宏展开局部优化；统一 Token 流另行设计。
 - `proposals/unified-token-stream-design.md`：统一 Token 流当前已实施设计（Session 内 `QStringView` `PreprocessedToken` 列表、`FileBoundary` 边界、`preprocess` 直接生成、Parser 用 `TokenCursor` 直接消费、仅小段持久 Token 物化、Replay/失效清理与测试快照口径）。
 - `proposals/unified-token-stream-test-migration.md`：测试先行的生产消费者审计、语义字段矩阵、旧测试到新 Token 输出断言的逐槽位映射及步骤 5 退役矩阵。
-- `proposals/virtual-override-and-reference-reuse-design.md`：已确认的两步方案（步骤 A 先修 parser 语义 `Virtual`/`Override` 属性、合并与 triviality/abstract 消费；步骤 B 再做 CppRefactor Find/Rename 目标集合统一、锁与快照一致性、internal linkage 跨 TU 身份和 MainWindow 入口收敛）。
+- `history/virtual-override-and-reference-reuse-design-2026-12-30.md`：已实施的 parser 语义 `Virtual`/`Override`/`Final` 与 `is_final` 修正，以及 CppRefactor Find/Rename 目标集合复用、blocking token 屏障、internal linkage 跨 TU 身份与 MainWindow 入口收敛方案归档。
 - `history/unified-token-stream-core-algorithms-2026-12-25.md`、`history/unified-token-stream-step1-2-interfaces-2026-12-25.md`、`history/unified-token-stream-step3-directive-macro-design-2026-12-25.md`：已实施步骤的历史算法与接口方案归档（其中侧表/Layout/Whitespace/冻结 Batch 等设想已被当前实现取代，现状见上方主设计文档）。
 - `history/macro-argument-preexpansion-reuse-2026-12-24.md`：函数宏实参在单次调用内最多预展开一次、各普通替换位置复用结果的已实施方案及性能限制。
 - `history/preprocessor-lazy-tokenization-2026-12-24.md`：普通行只扫描位置、标识符以 `fromRawData` 查宏、命中后才物化 Token 的已实施方案及验收。

@@ -74,6 +74,12 @@ private slots:
     void test_rename_scope_boundary_and_prototype_cases();
     void test_rename_switch_suppresses_reparse();
     void test_rename_unit_unopened_editor_safe();
+    void test_find_occurrences_class_family_from_dtor_and_ctors();
+    void test_find_occurrences_nonvirtual_overloads_at_all_sites();
+    void test_rename_nonvirtual_hiding_isolated();
+    void test_internal_linkage_shared_header_across_tus();
+    void test_refactor_parser_lock_released_on_paths();
+    void test_symbol_at_cursor_and_virtual_chain_modes();
 
 private:
     std::shared_ptr<Editor> makeEditor(const QString &fileName);
