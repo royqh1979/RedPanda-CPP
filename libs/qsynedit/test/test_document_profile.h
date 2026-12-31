@@ -21,6 +21,8 @@ private slots:
     void test_longline_paint_profile();
     void test_token_query_profile_data();
     void test_token_query_profile();
+    void test_code_paint_profile();
+    void test_code_query_profile();
 };
 
 }

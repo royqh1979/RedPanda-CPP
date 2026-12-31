@@ -11,8 +11,12 @@
 
 ### 1.1 目标场景
 
-1. **读多写少的超长单行 log / 数据文件**（单行数百 KB 至数 MB，标点密集碎 token 或单个超宽 token）：消除每次绘制从行首重扫整行或扫到可视右缘的词法扫描，消除行尾/深横向滚动时的每帧 O(行长) `getToken()` 字符串分配与重切，消除 `getTokenAttr` 在行尾的每次克隆 syntaxer 加从头扫描。
-2. **普通源码文件**：`getTokenAttr` 等点查询免去每次 `createInstance()`；多视图共享 Document 时共享词法切分缓存。
+1. **核心场景：常规代码文件的编辑器绘制与点查询**（普通长度行，特别是 IDE `Editor` 使用 `mPaintHighlightTokensPreparer` 的路径）：
+   - painter 不再每帧从行首跑 syntaxer 取 token，改为消费 Document 中已缓存的 token 切分与属性槽位（视图仍映射自己的颜色/字体样式）；
+   - `getTokenAttr`（补全、悬停、括号高亮、`tokenAt`/词边界、编译线程 `WORDXY`）免去每次 `createInstance()` 克隆语法器加逐 token 扫描，命中缓存后降为行内二分定位；
+   - 多视图共享同一 Document 时共享同一份词法切分结果。
+   - 预期量级须诚实对待：普通短行的 painter 纯 token 扫描只占绘制帧耗时的小头（此前微基准一屏约省 0.2–0.3 ms），核心场景最显著的收益在点查询免克隆和重复查询，以及消除重复词法扫描与括号 `getState()` 分配。验收必须优先报告普通代码场景结果，不以极端长行倍数替代。
+2. **附加收益：读多写少的超长单行 log / 数据文件**（单行数百 KB 至数百万码元）：顺带消除从行首重扫整行或扫到可视右缘的词法扫描以及行尾 `getTokenAttr` 的从头扫描。超长行只是顺带覆盖的场景，不是本阶段核心目标。
 
 ### 1.2 本阶段包含
 
@@ -418,12 +422,13 @@ PaintHighlightTokenList buildWindowTokensFromCache(
   - `libs/qsynedit/test/test_document_profile.h/.cpp`（新增两个 Qt Test slot，仅在 `QSYNEDIT_BUILD_PROFILE_TESTS` 编译，检查 `QSYNEDIT_TOKEN_PROFILE == "1"`，未设置时 `QSKIP`；同时将 `initTestCase` 的 `QSYNEDIT_EDIT_PROFILE` 整类跳过改为只按开关加载 miniaudio，把原跳过判断移入 `test_edit_matrix` 自身，保证原有用法行为完全不变）；
   - 新增脚本 `libs/qsynedit/test/resources/analyze_token_cache_profile.py`（Python 3 标准库实现，无第三方依赖；自动被 `copy_test_qsynedit_resources` 复制）。
 - 场景与日志格式（具体协议与命令全部写入 `docs/profile/qsynedit/qsynedit-token-cache-tools.md`）：
-  - `test_longline_paint_profile`：CSV 碎 token 行 1 MiB / 5 MiB 与连续 `'x'` 巨 token 行 5 MiB 三种场景，`Text` / `Cpp` 两种 syntaxer，`prepared=0/1` 两种 preparer 模式，`scrollPct ∈ {0,50,100}` 三种横向偏移（用公开 `setLeftPos` 并记录实际 `leftPx`）。计时只包 `viewport()->render(&image)`：模式 `warm`（默认 15 次，预热后连续渲染中位数）、`first_view`（默认 7 次，共享 Document 每次新建视图的首次渲染中位数）、`cold_doc`（默认 5 次、只在 `scrollPct=100` 跑，每次新 Document+新视图的冷首次渲染中位数）。输出前缀 `TOKEN_PAINT_PROFILE`，共 11 字段：`label,scenario,syntaxer,prepared,lineChars,scrollPct,leftPx,mode,samples,medianMs`（前缀后 10 个值）。
+  - `test_longline_paint_profile`：CSV 碎 token 行 1048576 / 2097152 码元与连续 `'x'` 巨 token 行 2097152 码元三种场景，`Text` / `Cpp` 两种 syntaxer。采用 `warm` 模式（默认 15 次，每个数据行预热一次 `WrapLayout` 后连续渲染取中位数，可用 `QSYNEDIT_TOKEN_PROFILE_SAMPLES` 覆盖）：CSV 场景测 `prepared=0` 在 `scrollPct ∈ {0,50,100}` 三点与 `prepared=1` 在 `scrollPct=100` 一点；blob 场景只测 `scrollPct=100` 的 `prepared=0/1`，共 20 行记录。不计冷 `WrapLayout` 的原因与横向偏移参数（公开 `setLeftPos` 并记录实际 `leftPx`）见工具文档。输出前缀 `TOKEN_PAINT_PROFILE`，共 11 字段：`label,scenario,syntaxer,prepared,lineChars,scrollPct,leftPx,mode,samples,medianMs`（前缀后 10 个值）。
   - `test_token_query_profile`：行长 1048576 / 2097152 码元的 CSV 行，行长 95% 处调用 `getTokenAttr`（`plain` 与带 `state` 两种接口）各 8 个组合。使用**固定时间预算（默认 `BUDGET_MS=1500`）+ 自适应批次大小**计时，每场景 3 轮取每轮 `avgUs` 中位数（避免慢基线固定次数耗时几十分钟或快缓存样本过少）。输出前缀 `TOKEN_QUERY_PROFILE`，共 10 字段：`label,scenario,syntaxer,queryKind,lineChars,posPct,runs,avgUs,budgetMs`（前缀后 9 个值）。
-  - 保护基线沿用现有 `TestDocumentProfile::test_edit_matrix`（`QSYNEDIT_EDIT_PROFILE=1`）与现有单屏 STL paint profile（`RedPandaIDE` `test-editor` 的 `TestEditorDisplay::test_stl_paint_profile`）。
+  - **核心场景 profile（优先报告）**：`test_code_paint_profile` 在真实普通代码 `miniaudio.h` 的 4 个 80 行窗口（起始行 10000/30000/50000/80000）测 `warm_code` 帧耗时（`prepared=0/1`）；`test_code_query_profile` 在 `miniaudio.h` 非预处理普通代码行上随机取约 2000 个字符位置批量循环 `getTokenAttr`（`plain` 与 `state` 两种接口，预算 `QSYNEDIT_CODE_PROFILE_BUDGET_MS` 默认 400 ms、5 轮取中位数 `avgUs`）。两者复用 `TOKEN_PAINT_PROFILE` / `TOKEN_QUERY_PROFILE` 前缀与列结构（普通代码绘制 `lineChars=0`、`scrollPct=0`、`mode=warm_code`；查询 `scenario=miniaudio_code_rnd`、`lineChars=0`、`posPct=0`），汇总脚本无需改动。
+  - 保护基线沿用现有 `TestDocumentProfile::test_edit_matrix`（`QSYNEDIT_EDIT_PROFILE=1`）与现有单屏 STL paint profile（`RedPandaIDE` `test-editor` 的 `TestEditorDisplay::test_stl_paint_profile`，需 `REDPANDA_PARSER_STDLIB_TEST` 构建开启时才可运行）。
 - 脚本 `analyze_token_cache_profile.py`：支持单集合汇总（位置参数 `logs`）与 `--base ... --candidate ...` 对比模式；按场景 key 对多次运行的中位数再取中位数；stdout 输出 Markdown 表（speedup 倍数与 delta 百分比），`--output` 写 CSV；仅单侧存在的场景给 stderr 警告；字段数不符报错退出。
 - 专用工具文档 `docs/profile/qsynedit/qsynedit-token-cache-tools.md` 已创建并加入 `docs/profile/README.md` 索引。
-- 基线测量与提交：Step 0 不碰任何生产文件，`qsynedit` 静态库与父提交 `623b60f6` 完全一致，因此 Step 0 的 Release 构建就是真实基线。先 Release 构建（默认 Release，`-DCMAKE_BUILD_TYPE=Release`）跑基线 3 次存原始日志（日志放仓库外临时目录，不入库，只把基线结果写进后续 `docs/profile/qsynedit/qsynedit-token-cache-baseline.md`）。
+- 基线测量与提交：Step 0 不碰任何生产文件，`qsynedit` 静态库与父提交 `623b60f6` 完全一致，因此 Step 0 的 Release 构建就是真实基线。Release 构建下各基线跑 2 次取中位数汇总，原始日志放 `R:` 临时目录不入库，基线结果写入 `docs/profile/qsynedit/qsynedit-token-cache-baseline.md`（已记录）。
 - 建议 commit（授权后）：`Add token cache and long-line profile scenarios`
 
 ### Step 1：Syntaxer 零分配元数据接口与槽位表（不接入 Document 缓存，不改绘制行为）

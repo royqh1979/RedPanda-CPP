@@ -65,7 +65,14 @@ TOKEN_PAINT_PROFILE,label,scenario,syntaxer,prepared,lineChars,scrollPct,leftPx,
 TOKEN_QUERY_PROFILE,label,scenario,syntaxer,queryKind,lineChars,posPct,runs,avgUs,budgetMs
 ```
 
-### 2.3 普通代码保护基线
+### 2.3 核心场景：普通代码绘制与查询（优先验收）
+
+超长单行只是附加场景；普通代码才是核心场景。以下两个槽复用上述 `TOKEN_PAINT_PROFILE` / `TOKEN_QUERY_PROFILE` 前缀和列结构，直接使用第 3 节汇总/对比脚本：
+
+1. `test_code_paint_profile`：读取真实 `miniaudio.h` 全文件建 Document（Cpp syntaxer），对 4 个 80 行普通代码窗口（起始行 10000/30000/50000/80000）各建视图并预热布局一次，分别在 `prepared=0/1` 下测量 15 次连续重绘中位数（`mode=warm_code`，`lineChars=0`，`scrollPct=0`，`scenario=miniaudio_w80_<startLine>`，共 8 行 `TOKEN_PAINT_PROFILE`）。
+2. `test_code_query_profile`：在 `miniaudio.h` 普通非预处理代码行上用固定种子 LCG 生成约 2000 个 `(line, ch)` 位置，复用带 Cpp 的 `QSynEdit` 循环调用 `getTokenAttr`（`plain` 与带 `state` 两种接口），自适应批次、每个接口跑 5 轮时间预算循环（预算变量 `QSYNEDIT_CODE_PROFILE_BUDGET_MS`，默认 400 ms），取 5 轮 `avgUs` 中位数。输出 2 行 `TOKEN_QUERY_PROFILE`（`scenario=miniaudio_code_rnd`，`lineChars=0`，`posPct=0`）。这直接衡量普通代码上 `getTokenAttr` 点查询的吞吐。
+
+### 2.4 普通代码保护基线
 
 - 编辑矩阵：`QSYNEDIT_EDIT_PROFILE=1 QSYNEDIT_EDIT_PROFILE_REPEAT=3 ./test-qsynedit.exe --suite=TestDocumentProfile test_edit_matrix`（输出前缀 `DOCUMENT_EDIT_PROFILE`，用现有 `analyze_edit_profile.py` 汇总）；
 - 单屏 STL 绘制基线：IDE 测试 `test-editor` 的 `TestEditorDisplay::test_stl_paint_profile`（按其现有运行条件执行）。
