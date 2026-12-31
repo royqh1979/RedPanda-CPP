@@ -15,6 +15,7 @@
 - `qsynedit/qsynedit-edit-performance-tools.md` — profile 脚本、输入输出与使用方法。
 - `qsynedit/qsynedit-token-cache-tools.md` — token 缓存与超长行绘制/查询 profile 场景、汇总脚本与运行方法。
 - `qsynedit/qsynedit-token-cache-baseline.md` — token 缓存优化前的普通代码核心场景、超长行附加场景与编辑保护基线。
+- `qsynedit/qsynedit-token-cache-result.md` — token 缓存第一阶段结果（普通代码查询/绘制核心收益、内存与编辑保护、一次性长行测量留档）。
 
 ### 导出
 

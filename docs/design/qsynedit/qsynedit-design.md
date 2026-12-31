@@ -532,7 +532,7 @@ python libs/qsynedit/tools/generate_unicodelexicalproperties.py
   - **未设 preparer**：按当前段像素裁剪 `[tokenClipLeft, tokenClipRight]` 经 `glyphStartXList` 映射到字符区间，二分切片出 `[begin, end)`（含跨左界 token，`begin=0` 或空结果时 `scanTokenLeft=0`，否则取首 token 的 `glyphStartX`），每段独立 `tokenAccu` 重绘该窗口 token；循环内按 `glyphStartXList` 累加 `tokenWidth`、到右裁剪缘停止与旧逻辑一致。
   - 缓存不可用行回退原视图 syntaxer 扫描分支；切回不可缓存行前若 `scanFromTokenCache` 为真会强制重置扫描状态。
 - **后续可选优化方向（未实施）——仅前一行状态变化时的 token 复用**：当前失效只释放 `mTokens` 指针，重切本身惰性发生（不可见/未查询的行不会重扫），因此大部分失效行的真实重切成本已是零。若后续要减少可见行在前行状态变化后的重切，可分两级评估：
-  1. **词法上下文不变即免重切（收益明确、实现小）**：把行 L 缓存校验中的 `prevState` 判据从全量 `SyntaxState::equals` 细化为仅比较影响词法切分的字段（如 `state`、C++ 的 `initialDCharSeq`/`mergeWithNextLine` 等，不含纯块级/缩进类字段）。词法上下文不变时 token 切分与属性槽位完全不变；若只是括号层级和变了，可在不跑 syntaxer 的前提下调整彩虹色（例如 `LineToken` 改存相对行首嵌套偏移、绘制时加当前行首偏移求 `%4`，或对彩虹项做 COW 刷新）。
+  1. **词法上下文不变即免重切（收益明确、实现小）**：把行 L 缓存校验中的 `prevState` 判据从全量 `SyntaxState::equals` 细化为仅比较影响词法切分的字段（如 `state`、C++ 的 `initialDCharSeq`/`mergeWithNextLine` 等，不含纯块级/缩进类字段）。词法上下文不变时 token 切分与属性槽位完全不变；若只是括号层级和变了，直接更新列表中的彩虹层级项即可，无需跑 syntaxer（因缓存列表由锁外读者以 `shared_ptr<const ...>` 并发读取，实现上拷一份现有 `LineToken` 纯数组、只改彩虹项再替换指针发布，拷贝开销远小于重扫词法）。
   2. **词法上下文真变时的后缀复用（复杂度高，需 profile 再决定）**：从行首局部重扫并与旧 token 流按 `(pos, len, attrSlot)` 对齐，在后续 token 边界与词法状态均与旧流一致处提前停止并拼接未变后缀。对普通短行收益有限，且需额外保存每 token 的词法状态才能判断后缀是否真等价。
 
 ## 5. 代码折叠
