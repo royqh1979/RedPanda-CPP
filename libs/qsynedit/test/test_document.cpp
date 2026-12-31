@@ -5,8 +5,13 @@
 #include "test_document.h"
 #include "qsynedit/document.h"
 #include "qsynedit/glyphcalculator.h"
+#include "qsynedit/syntaxer/asm.h"
 #include "qsynedit/syntaxer/cpp.h"
 #include "qsynedit/syntaxer/gas.h"
+#include "qsynedit/syntaxer/glsl.h"
+#include "qsynedit/syntaxer/lua.h"
+#include "qsynedit/syntaxer/makefile.h"
+#include "qsynedit/syntaxer/nasm.h"
 #include "qsynedit/syntaxer/textfile.h"
 
 namespace QSynedit {
@@ -1620,6 +1625,75 @@ void TestDocument::test_indent_style_load_encodings()
     mDoc->setText("\tfoo\n\t\tbar");
     QCOMPARE(mDoc->getIndentType(), IndentStyleType::Spaces);
     QCOMPARE(mDoc->getIndentWidth(), 3);
+}
+
+void TestDocument::test_token_scan_meta_contract_all_languages()
+{
+    QVector<QPair<PSyntaxer, QStringList>> cases = {
+        {std::make_shared<CppSyntaxer>(), {
+            "/* open", "comment ( [ { still } ] )", "*/ int x = 0xff + 0b101 + 0755 + 1.5f;",
+            QStringLiteral("#define M(a) ") + QChar('\\'), QStringLiteral("  ((a) + 1)"), "const char *s = " + QString(QChar(34)) + "esc" + QString(QChar(92)) + "n" + QString(QChar(34)),
+            "const char *r = R\"tag(raw ( { )\" ;", "int f() { return (x[1] * 2); }"}},
+        {std::make_shared<TextSyntaxer>(), {
+            "plain text, with: punctuation; (and) [brackets] {braces}", "second line", ""}},
+        {std::make_shared<ASMSyntaxer>(), {
+            ".text", "label:", "    mov eax, ebx", "    db 10, 0x10, 077", "; comment"}},
+        {std::make_shared<GASSyntaxer>(), {
+            ".text", ".intel_syntax noprefix", "mov rax, rbx", ".att_syntax", "pushq %rax"}},
+        {std::make_shared<NASMSyntaxer>(), {
+            "section .text", "global _start", "_start:", "    mov eax, 1", "    ret"}},
+        {std::make_shared<GLSLSyntaxer>(), {
+            "#version 330", "void main() {", "    float f = 0.5; int h = 0x10;", "    if (f > 0.0) { f = -f; }", "}"}},
+        {std::make_shared<LuaSyntaxer>(), {
+            "local x = 10 + 0xff", "-- comment ( [", "local s = \"a\\n\"", "function f(a) return (a) end"}},
+        {std::make_shared<MakefileSyntaxer>(), {
+            "VAR = 1", "target: dep", "\tcc -c x.c", "include Makefile", "# comment"}},
+    };
+
+    for (const auto &item : cases) {
+        PSyntaxer syn = item.first;
+        const QStringList &lines = item.second;
+        PSyntaxer clone = syn->createInstance();
+        PSyntaxState prevState;
+        for (int i = 0; i < lines.size(); ++i) {
+            if (i == 0 || !syn->needsLineState())
+                syn->resetState();
+            else if (prevState)
+                syn->setState(prevState);
+            syn->setLine(i, lines.at(i), size_t(i + 1));
+            while (!syn->eol()) {
+                const TokenScanMeta meta = syn->currentTokenScanMeta();
+                QVERIFY2(meta.attrSlot >= 0 && syn->hasAttributeSlot(meta.attrSlot),
+                         qPrintable(QString("unmapped attr for %1 token %2").arg(syn->languageName(), syn->getToken())));
+                QCOMPARE(syn->attributeForSlot(meta.attrSlot).get(), syn->getTokenAttribute().get());
+                QCOMPARE(meta.tokenType, syn->getTokenType());
+
+                PSyntaxState realState = syn->getState();
+                QCOMPARE(meta.lexState, realState->state);
+                QCOMPARE(meta.bracketNestingSum,
+                         realState->bracketLevel + realState->braceLevel + realState->parenthesisLevel);
+
+                PSyntaxState rebuilt = syn->makeStateFromTokenMeta(meta.lexState, meta.tokenDetail);
+                QVERIFY(rebuilt != nullptr);
+                QCOMPARE(rebuilt->state, realState->state);
+                QCOMPARE(syn->isCommentNotFinished(rebuilt), syn->isCommentNotFinished(realState));
+                QCOMPARE(syn->isStringNotFinished(rebuilt), syn->isStringNotFinished(realState));
+                QCOMPARE(syn->isDocstringNotFinished(rebuilt), syn->isDocstringNotFinished(realState));
+                if (syn->language() == ProgrammingLanguage::CPP) {
+                    const CppSyntaxer *cs = static_cast<const CppSyntaxer *>(syn.get());
+                    QCOMPARE(cs->isRawStringEnd(rebuilt), cs->isRawStringEnd(realState));
+                    QCOMPARE(cs->isRawStringStart(rebuilt), cs->isRawStringStart(realState));
+                }
+
+                QVERIFY(clone->hasAttributeSlot(meta.attrSlot));
+                QCOMPARE(clone->attributeForSlot(meta.attrSlot)->name(),
+                         syn->attributeForSlot(meta.attrSlot)->name());
+                syn->next();
+            }
+            prevState = syn->getState();
+        }
+        QVERIFY(!syn->hasAttributeSlot(-1));
+    }
 }
 
 }

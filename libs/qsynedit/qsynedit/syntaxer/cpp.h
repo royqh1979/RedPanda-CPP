@@ -280,6 +280,14 @@ public:
     void setHandleLastBackSlash(bool newHandleLastBackSlash);
     bool isSpaceChar(const QChar& ch) const override { return ch == ' ' || ch == '\t'; }
     virtual PSyntaxer createInstance() const override;
+    PSyntaxState makeStateFromTokenMeta(int lexState, uint8_t tokenDetail) const override;
+
+protected:
+    int currentSyntaxStateValue() const override { return mRange.state; }
+    uint8_t currentTokenDetailByte() const override { return static_cast<uint8_t>(mTokenId); }
+    int currentBracketNestingSum() const override {
+        return mRange.bracketLevel + mRange.braceLevel + mRange.parenthesisLevel;
+    }
 };
 
 }

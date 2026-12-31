@@ -108,6 +108,7 @@ private slots:
     void test_reparse_freeze_line_follows_edits();
     void test_edit_operations_are_batched();
     void test_content_version();
+    void test_token_scan_meta_contract_all_languages();
 
     void initSignalTest();
     void onChanged();

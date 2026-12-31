@@ -223,4 +223,41 @@ void Syntaxer::copySettingsTo(Syntaxer *target) const
     target->mWordBreakChars = mWordBreakChars;
 }
 
+const PTokenAttribute &Syntaxer::attributeForSlot(int slot) const
+{
+    if (!hasAttributeSlot(slot)) {
+        Q_ASSERT(false);
+        return mNullAttribute;
+    }
+    return mAttributeSlots.at(slot);
+}
+
+int Syntaxer::slotForAttribute(const PTokenAttribute &attr) const
+{
+    const TokenAttribute *ptr = attr.get();
+    for (int i = 0; i < mAttributeSlots.size(); ++i) {
+        if (mAttributeSlots.at(i).get() == ptr)
+            return i;
+    }
+    return -1;
+}
+
+TokenScanMeta Syntaxer::currentTokenScanMeta() const
+{
+    TokenScanMeta m;
+    m.attrSlot = slotForAttribute(getTokenAttribute());
+    m.tokenType = getTokenType();
+    m.lexState = currentSyntaxStateValue();
+    m.tokenDetail = currentTokenDetailByte();
+    m.bracketNestingSum = currentBracketNestingSum();
+    return m;
+}
+
+PSyntaxState Syntaxer::makeStateFromTokenMeta(int lexState, uint8_t /*tokenDetail*/) const
+{
+    PSyntaxState state = std::make_shared<SyntaxState>();
+    state->state = lexState;
+    return state;
+}
+
 }
