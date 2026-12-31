@@ -318,8 +318,8 @@ void Document::insertItem(int line, const QString &s)
     beginUpdate();
     PDocumentLine documentLine = std::make_shared<DocumentLine>();
     documentLine->setLineText(s);
-    clearTokenCacheFrom(line);
     mLines.insert(line,documentLine);
+    resetLineTokenCache(line + 1);
     mLineSeqIndice.insert(documentLine->lineSeq(), documentLine);
     Q_ASSERT(mLineSeqIndice.count() == mLines.count());
     recordChange(DocumentChangeKind::Insert, line, 1, 0, 0, false);
@@ -481,6 +481,9 @@ LineTokenSnapshot Document::getLineTokenSnapshot(int line) const
         list->tokens.append(t);
         scan->next();
     }
+
+    if (cacheable)
+        list->tokens.squeeze();
 
     std::shared_ptr<const LineTokenList> resultTokens;
     {
@@ -882,7 +885,7 @@ void Document::deleteLines(int index, int numLines, bool parseToEnd)
     Q_ASSERT(mLineSeqIndice.count() == mLines.count());
     recordChange(DocumentChangeKind::Delete, index, numLines, 0, 0, true);
     ensureHasLine();
-    clearTokenCacheFrom(index);
+    resetLineTokenCache(index);
     if (parseToEnd)
         reparseLines(index, index+1, true);
     endUpdate();
@@ -928,7 +931,7 @@ void Document::deleteLine(int index, bool parseToEnd)
     Q_ASSERT(mLineSeqIndice.count() == mLines.count());
     recordChange(DocumentChangeKind::Delete, index, 1, 0, 0, true);
     ensureHasLine();
-    clearTokenCacheFrom(index);
+    resetLineTokenCache(index);
     if (parseToEnd)
         reparseLines(index, index+1, true);
     endUpdate();
@@ -996,12 +999,12 @@ void Document::insertLinesDeferred(int index, int numLines)
     Q_ASSERT(numLines>0);
     beginUpdate();
     PDocumentLine line;
-    clearTokenCacheFrom(index);
     mLines.insert(index,numLines,line);
     for (int i=index;i<index+numLines;i++) {
         mLines[i] = std::make_shared<DocumentLine>();
         mLineSeqIndice.insert(mLines[i]->lineSeq(), mLines[i]);
     }
+    resetLineTokenCache(index + numLines);
     Q_ASSERT(mLineSeqIndice.count() == mLines.count());
     recordChange(DocumentChangeKind::Insert, index, numLines, 0, 0, false);
     endUpdate();
