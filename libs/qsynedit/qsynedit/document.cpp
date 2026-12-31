@@ -118,6 +118,7 @@ void Document::setSyntaxer(const PSyntaxer &syntaxer)
 void Document::reparseAll()
 {
     QMutexLocker locker(&mMutex);
+    clearTokenCacheFrom(0);
     mSyntaxer->resetState();
     for (int i = 0; i < mLines.size(); i++) {
         mSyntaxer->setLine(i, mLines[i]->lineText(), mLines[i]->lineSeq());
@@ -177,6 +178,7 @@ int Document::reparseLines(int startLine, int endLine, bool parseToEnd)
     }
     int line = startLine;
     do {
+        resetLineTokenCache(line);
         mSyntaxer->setLine(line, doGetLine(line), doGetLineSeq(line));
         mSyntaxer->nextToEol();
         PSyntaxState state = mSyntaxer->getState();
@@ -316,6 +318,7 @@ void Document::insertItem(int line, const QString &s)
     beginUpdate();
     PDocumentLine documentLine = std::make_shared<DocumentLine>();
     documentLine->setLineText(s);
+    clearTokenCacheFrom(line);
     mLines.insert(line,documentLine);
     mLineSeqIndice.insert(documentLine->lineSeq(), documentLine);
     Q_ASSERT(mLineSeqIndice.count() == mLines.count());
@@ -356,7 +359,198 @@ void Document::setSyntaxState(int line, const PSyntaxState& state)
 void Document::doSetSyntaxState(int line, const PSyntaxState& state)
 {
     Q_ASSERT(line >=0 && line < mLines.count());
+    PSyntaxState oldState = mLines[line]->syntaxState();
+    if (oldState != state && (!oldState || !state || !oldState->equals(state)))
+        resetLineTokenCache(line + 1);
     mLines[line]->setSyntaxState(state);
+}
+
+void Document::doSetLineText(int line, const QString &s)
+{
+    resetLineTokenCache(line);
+    mLines[line]->setLineText(s);
+}
+
+void Document::resetLineTokenCache(int line) const
+{
+    if (line < 0 || line >= mLines.size())
+        return;
+    PDocumentLine lineObj = mLines.at(line);
+    if (lineObj->mTokens) {
+        mCachedTokenTotal -= lineObj->mTokens->tokens.size();
+        lineObj->mTokens.reset();
+    }
+    lineObj->mTokenCacheMark = DocumentLine::TokenCacheMark::Unknown;
+    Q_ASSERT(mCachedTokenTotal >= 0);
+}
+
+void Document::clearTokenCacheFrom(int startLine) const
+{
+    for (int i = std::max(0, startLine); i < mLines.size(); ++i)
+        resetLineTokenCache(i);
+}
+
+void Document::storeLineTokenCache(int line, const std::shared_ptr<LineTokenList> &list) const
+{
+    if (line < 0 || line >= mLines.size())
+        return;
+    resetLineTokenCache(line);
+    mLines.at(line)->mTokens = list;
+    mCachedTokenTotal += list->tokens.size();
+}
+
+LineTokenSnapshot Document::getLineTokenSnapshot(int line) const
+{
+    static constexpr int kMaxCachedTokensTotal = 2'000'000;
+
+    QString textCopy;
+    size_t seq = 0;
+    ProgrammingLanguage lang = ProgrammingLanguage::Unknown;
+    PSyntaxer scan;
+    PSyntaxState prevState;
+    {
+        QMutexLocker locker(&mMutex);
+        if (line < 0 || line >= mLines.size())
+            return LineTokenSnapshot{QString(), nullptr, 0, false};
+        const PDocumentLine lineObj = mLines.at(line);
+        if (lineObj->mTokens && !inUpdate())
+            return LineTokenSnapshot{doGetLine(line), lineObj->mTokens, doGetLineSeq(line), true};
+        if (lineObj->mTokenCacheMark == DocumentLine::TokenCacheMark::Uncacheable)
+            return LineTokenSnapshot{doGetLine(line), nullptr, doGetLineSeq(line), false};
+        textCopy = doGetLine(line);
+        seq = doGetLineSeq(line);
+        lang = mSyntaxer->language();
+        scan = mSyntaxer->createInstance();
+        prevState = (line == 0) ? PSyntaxState() : doGetSyntaxState(line - 1);
+    }
+
+    if (line > 0 && !prevState)
+        return LineTokenSnapshot{textCopy, nullptr, seq, true};
+
+    auto list = std::make_shared<LineTokenList>();
+    list->language = lang;
+    list->tokens.reserve(std::min(int(textCopy.size()) / 4, 65536));
+
+    if (line == 0)
+        scan->resetState();
+    else
+        scan->setState(prevState);
+    scan->setLine(line, textCopy, seq);
+
+    bool cacheable = true;
+    while (!scan->eol()) {
+        const int pos = scan->getTokenPos();
+        const int len = scan->getTokenLen();
+        if (len == 0) {
+            scan->next();
+            continue;
+        }
+        const TokenScanMeta meta = scan->currentTokenScanMeta();
+        const bool inBounds = (len > 0 && pos >= 0 && pos + len <= textCopy.size());
+        const bool ordered = list->tokens.isEmpty()
+                || pos >= (list->tokens.constLast().pos + list->tokens.constLast().len);
+        if (!inBounds || !ordered || meta.attrSlot < 0 || meta.attrSlot > 255
+                || !scan->hasAttributeSlot(meta.attrSlot)
+                || meta.lexState < 0 || meta.lexState > 255
+                || int(meta.tokenType) < 0 || int(meta.tokenType) > 255) {
+            cacheable = false;
+            break;
+        }
+        uint8_t rainbow = 0xFF;
+        if (meta.tokenType == TokenType::Symbol && len == 1) {
+            const QChar ch = textCopy.at(pos);
+            const bool isOpen = (ch == QLatin1Char('(') || ch == QLatin1Char('[')
+                                 || ch == QLatin1Char('{'));
+            const bool isClose = (ch == QLatin1Char(')') || ch == QLatin1Char(']')
+                                  || ch == QLatin1Char('}'));
+            if (isOpen || isClose) {
+                const int sum = meta.bracketNestingSum + (isClose ? 1 : 0);
+                if (sum >= 0)
+                    rainbow = static_cast<uint8_t>(sum % 4);
+            }
+        }
+        LineToken t;
+        t.pos = pos;
+        t.len = len;
+        t.attrSlot = static_cast<uint8_t>(meta.attrSlot);
+        t.tokenType = static_cast<uint8_t>(meta.tokenType);
+        t.rainbowAttrIndex = rainbow;
+        t.lexState = static_cast<uint8_t>(meta.lexState);
+        t.tokenDetail = meta.tokenDetail;
+        t.flags = 0;
+        list->tokens.append(t);
+        scan->next();
+    }
+
+    std::shared_ptr<const LineTokenList> resultTokens;
+    {
+        QMutexLocker locker(&mMutex);
+        if (line < 0 || line >= mLines.size())
+            return LineTokenSnapshot{QString(), nullptr, 0, true};
+        const PDocumentLine lineObj = mLines.at(line);
+        const bool sameLine = doGetLineSeq(line) == seq
+                && mSyntaxer->language() == lang && doGetLine(line) == textCopy;
+        if (!sameLine)
+            return LineTokenSnapshot{doGetLine(line), nullptr, doGetLineSeq(line), true};
+        if (line > 0) {
+            PSyntaxState nowPrev = doGetSyntaxState(line - 1);
+            if (!nowPrev || !prevState || !prevState->equals(nowPrev))
+                return LineTokenSnapshot{textCopy, nullptr, seq, true};
+        }
+        if (!cacheable) {
+            if (!inUpdate())
+                lineObj->mTokenCacheMark = DocumentLine::TokenCacheMark::Uncacheable;
+            return LineTokenSnapshot{textCopy, nullptr, seq, false};
+        }
+        if (!inUpdate() && lineObj->mTokens) {
+            resultTokens = lineObj->mTokens;
+        } else {
+            if (!inUpdate() && mCachedTokenTotal + list->tokens.size() <= kMaxCachedTokensTotal)
+                storeLineTokenCache(line, list);
+            resultTokens = list;
+        }
+    }
+    return LineTokenSnapshot{textCopy, resultTokens, seq, true};
+}
+
+DocumentTokenInfo Document::getTokenInfoAt(int line, int ch, bool needState) const
+{
+    LineTokenSnapshot snap = getLineTokenSnapshot(line);
+    if (!snap.cacheable || !snap.tokens)
+        return DocumentTokenInfo{};
+
+    QMutexLocker locker(&mMutex);
+    if (line < 0 || line >= mLines.size()
+            || mSyntaxer->language() != snap.tokens->language)
+        return DocumentTokenInfo{};
+
+    const QVector<LineToken> &tokens = snap.tokens->tokens;
+    int lo = 0, hi = tokens.size();
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (tokens.at(mid).pos <= ch)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+
+    DocumentTokenInfo info;
+    info.cacheUsable = true;
+    if (lo > 0) {
+        const LineToken &t = tokens.at(lo - 1);
+        if (ch >= t.pos && ch < t.pos + t.len) {
+            info.found = true;
+            if (!mSyntaxer->hasAttributeSlot(t.attrSlot))
+                return info;
+            info.start = t.pos;
+            info.text = snap.text.mid(t.pos, t.len);
+            info.attr = mSyntaxer->attributeForSlot(t.attrSlot);
+            info.tokenType = static_cast<TokenType>(t.tokenType);
+            if (needState)
+                info.syntaxState = mSyntaxer->makeStateFromTokenMeta(t.lexState, t.tokenDetail);
+        }
+    }
+    return info;
 }
 
 QString Document::getLine(int line) const
@@ -679,6 +873,7 @@ void Document::deleteLines(int index, int numLines, bool parseToEnd)
        numLines = mLines.count() - index;
     }
     for (int i=0;i<numLines;i++) {
+        resetLineTokenCache(index+i);
         mLineSeqIndice.remove(mLines[index+i]->lineSeq());
         if (!mFoldStateDirty && lineHasCodeBlockDelta(index+i))
             mFoldStateDirty = true;
@@ -687,6 +882,7 @@ void Document::deleteLines(int index, int numLines, bool parseToEnd)
     Q_ASSERT(mLineSeqIndice.count() == mLines.count());
     recordChange(DocumentChangeKind::Delete, index, numLines, 0, 0, true);
     ensureHasLine();
+    clearTokenCacheFrom(index);
     if (parseToEnd)
         reparseLines(index, index+1, true);
     endUpdate();
@@ -726,11 +922,13 @@ void Document::deleteLine(int index, bool parseToEnd)
     beginUpdate();
     if (!mFoldStateDirty && lineHasCodeBlockDelta(index))
         mFoldStateDirty = true;
+    resetLineTokenCache(index);
     mLineSeqIndice.remove(mLines[index]->lineSeq());
     mLines.removeAt(index);
     Q_ASSERT(mLineSeqIndice.count() == mLines.count());
     recordChange(DocumentChangeKind::Delete, index, 1, 0, 0, true);
     ensureHasLine();
+    clearTokenCacheFrom(index);
     if (parseToEnd)
         reparseLines(index, index+1, true);
     endUpdate();
@@ -769,7 +967,7 @@ void Document::putLine(int index, const QString &s, bool parseToEnd) {
         }
         bool wholeLine = !oldText.isEmpty()
                 && startCh == 0 && oldEnd == oldText.length();
-        mLines[index]->setLineText(s);
+        doSetLineText(index, s);
         recordChange(DocumentChangeKind::SetLine, index, 1,
                      startCh, oldEnd, wholeLine);
     }
@@ -798,6 +996,7 @@ void Document::insertLinesDeferred(int index, int numLines)
     Q_ASSERT(numLines>0);
     beginUpdate();
     PDocumentLine line;
+    clearTokenCacheFrom(index);
     mLines.insert(index,numLines,line);
     for (int i=index;i<index+numLines;i++) {
         mLines[i] = std::make_shared<DocumentLine>();
@@ -1215,6 +1414,7 @@ void Document::internalClear()
     int oldCount = mLines.count();
     mLines.clear();
     mLineSeqIndice.clear();
+    mCachedTokenTotal = 0;
     if (oldCount > 0)
         recordChange(DocumentChangeKind::Delete, 0, oldCount, 0, 0, true);
     endUpdate();
@@ -1383,6 +1583,7 @@ QString DocumentLine::glyph(int i) const
 
 void DocumentLine::setLineText(const QString &newLineText)
 {
+    Q_ASSERT(!mTokens);
     mLineText = newLineText;
     mGlyphStartCharList = calcGlyphStartCharList(newLineText);
 }

@@ -109,6 +109,11 @@ private slots:
     void test_edit_operations_are_batched();
     void test_content_version();
     void test_token_scan_meta_contract_all_languages();
+    void test_document_token_cache_basic_equivalence();
+    void test_document_token_cache_context_invalidation();
+    void test_document_token_cache_structural_edits_and_syntaxer_switch();
+    void test_document_token_cache_special_tokens_and_fallback();
+    void test_document_token_cache_concurrent_snapshot_reads();
 
     void initSignalTest();
     void onChanged();
