@@ -415,17 +415,14 @@ PaintHighlightTokenList buildWindowTokensFromCache(
 ### Step 0：Profile 场景与分析脚本入库（不改 `qsynedit` 生产代码）
 
 - 改动文件：
-  - `libs/qsynedit/test/test_document_profile.h/.cpp`（新增两个 Qt Test slot，仅在 `QSYNEDIT_BUILD_PROFILE_TESTS` 编译，内部检查 `qEnvironmentVariableIsSet("QSYNEDIT_TOKEN_PROFILE")`，未设置时 `QSKIP` 直接跳过，保证常规 profile 构建全量测试不跑慢速压测）；
+  - `libs/qsynedit/test/test_document_profile.h/.cpp`（新增两个 Qt Test slot，仅在 `QSYNEDIT_BUILD_PROFILE_TESTS` 编译，检查 `QSYNEDIT_TOKEN_PROFILE == "1"`，未设置时 `QSKIP`；同时将 `initTestCase` 的 `QSYNEDIT_EDIT_PROFILE` 整类跳过改为只按开关加载 miniaudio，把原跳过判断移入 `test_edit_matrix` 自身，保证原有用法行为完全不变）；
   - 新增脚本 `libs/qsynedit/test/resources/analyze_token_cache_profile.py`（Python 3 标准库实现，无第三方依赖；自动被 `copy_test_qsynedit_resources` 复制）。
-- 场景与日志格式（CSV 单行以 `TOKEN_CACHE_PROFILE,` 开头，字段含：`scenario, syntaxer, fileBytes, lineLen, scrollPct, mode(cold/hot), samples, medianMs, extraMs, versionLabel`）：
-  1. `test_longline_paint_profile`：运行时合成内存字符串（不写死生成文件，脚本/参数化场景可复现），规模：
-     - CSV 密集标点行：行长 1 MiB、5 MiB 两种（内容重复 `"12345,6789.01,\"str\",\"key\":true,-42.5e2\n"` 去掉换行或按固定单元循环到目标长度）；
-     - 单个巨 token 行：5 MiB 连续非断字符 ASCII（如 `'a'`/`0x30` 模式）让 `TextSyntaxer` 产出一个超长 token；
-     - 各跑 `Textfile` 与 `CPP` 两种 syntaxer；光标和视口位置取 `scrollPct ∈ {0, 50, 100}`（`setCaretPos` + `setTopLineSegment`/水平滚动把该行放到视口尾部/指定横向偏移，横向滚动通过设置 `mLeftPos` 对应公开滚动接口或 `horizontalScrollBar()->setValue`）；每场景 `15` 轮 `QWidget::render(QImage)` 取中位数，冷模式每轮前用字体不变但 `reparseDocument` 或现有使布局/视图缓存失效的公开方式清理（不得因清理触发无关 layout 差异污染对比——冷/热定义固定写入 profile 文档；token 冷缓存可通过在视图/文档之间切换到一个新 Document 实例来测纯冷路径，另加“已建 token 缓存但清视图色/布局”的热路径）。
-  2. `test_token_query_profile`：上述文档的 50% 与 95% 行内字符位置调用 `getTokenAttr`（及带 `PSyntaxState&` 版本）各 `10,000` 次测总耗时；同时跑 `getMatchingBracket` 典型未匹配括号耗时（只作参考，不作为本阶段硬指标）。
-  3. 保护基线沿用现有 `TestDocumentProfile::test_edit_matrix`（`miniaudio.h`）与现有单屏 STL paint profile 用例（`test_stl_paint_profile` 所在 Suite，按其现有环境变量运行方式执行）。
-- 脚本 `analyze_token_cache_profile.py` 职责：读取一个或多个含 `TOKEN_CACHE_PROFILE` 的日志文件，按 `(scenario, syntaxer, lineLen, scrollPct, mode)` 分组，聚合多次运行的 `medianMs`（跨运行再取中位数）并输出 Markdown/CSV 对照表；支持 `--base <log>` 与 `--candidate <log>` 直接输出变化百分比和百分比差。
-- 专用文档 `docs/profile/qsynedit/qsynedit-token-cache-tools.md`（AGENTS 要求专门文档记录）：写清脚本用途、依赖（Python 3 标准库）、输入/输出格式、完整运行命令（含 `cmake -DQSYNEDIT_BUILD_PROFILE_TESTS=ON` 配置构建、环境变量 `QSYNEDIT_TOKEN_PROFILE=1`、Windows 下运行时 PATH 要求及**Windows 桌面测试不要设 `QT_QPA_PLATFORM=offscreen`** 的约定），并在 `docs/profile/README.md` 添加索引。
+- 场景与日志格式（具体协议与命令全部写入 `docs/profile/qsynedit/qsynedit-token-cache-tools.md`）：
+  - `test_longline_paint_profile`：CSV 碎 token 行 1 MiB / 5 MiB 与连续 `'x'` 巨 token 行 5 MiB 三种场景，`Text` / `Cpp` 两种 syntaxer，`prepared=0/1` 两种 preparer 模式，`scrollPct ∈ {0,50,100}` 三种横向偏移（用公开 `setLeftPos` 并记录实际 `leftPx`）。计时只包 `viewport()->render(&image)`：模式 `warm`（默认 15 次，预热后连续渲染中位数）、`first_view`（默认 7 次，共享 Document 每次新建视图的首次渲染中位数）、`cold_doc`（默认 5 次、只在 `scrollPct=100` 跑，每次新 Document+新视图的冷首次渲染中位数）。输出前缀 `TOKEN_PAINT_PROFILE`，共 11 字段：`label,scenario,syntaxer,prepared,lineChars,scrollPct,leftPx,mode,samples,medianMs`（前缀后 10 个值）。
+  - `test_token_query_profile`：行长 1048576 / 2097152 码元的 CSV 行，行长 95% 处调用 `getTokenAttr`（`plain` 与带 `state` 两种接口）各 8 个组合。使用**固定时间预算（默认 `BUDGET_MS=1500`）+ 自适应批次大小**计时，每场景 3 轮取每轮 `avgUs` 中位数（避免慢基线固定次数耗时几十分钟或快缓存样本过少）。输出前缀 `TOKEN_QUERY_PROFILE`，共 10 字段：`label,scenario,syntaxer,queryKind,lineChars,posPct,runs,avgUs,budgetMs`（前缀后 9 个值）。
+  - 保护基线沿用现有 `TestDocumentProfile::test_edit_matrix`（`QSYNEDIT_EDIT_PROFILE=1`）与现有单屏 STL paint profile（`RedPandaIDE` `test-editor` 的 `TestEditorDisplay::test_stl_paint_profile`）。
+- 脚本 `analyze_token_cache_profile.py`：支持单集合汇总（位置参数 `logs`）与 `--base ... --candidate ...` 对比模式；按场景 key 对多次运行的中位数再取中位数；stdout 输出 Markdown 表（speedup 倍数与 delta 百分比），`--output` 写 CSV；仅单侧存在的场景给 stderr 警告；字段数不符报错退出。
+- 专用工具文档 `docs/profile/qsynedit/qsynedit-token-cache-tools.md` 已创建并加入 `docs/profile/README.md` 索引。
 - 基线测量与提交：Step 0 不碰任何生产文件，`qsynedit` 静态库与父提交 `623b60f6` 完全一致，因此 Step 0 的 Release 构建就是真实基线。先 Release 构建（默认 Release，`-DCMAKE_BUILD_TYPE=Release`）跑基线 3 次存原始日志（日志放仓库外临时目录，不入库，只把基线结果写进后续 `docs/profile/qsynedit/qsynedit-token-cache-baseline.md`）。
 - 建议 commit（授权后）：`Add token cache and long-line profile scenarios`
 

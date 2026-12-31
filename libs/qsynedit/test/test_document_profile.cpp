@@ -2,11 +2,18 @@
 
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFont>
+#include <QImage>
 #include <QTest>
+#include <QVector>
+#include <algorithm>
 #include <climits>
 
 #include "qsynedit/document.h"
+#include "qsynedit/qsynedit.h"
 #include "qsynedit/syntaxer/cpp.h"
+#include "qsynedit/syntaxer/textfile.h"
+#include "test_utils.h"
 
 namespace QSynedit {
 namespace {
@@ -83,16 +90,89 @@ void applyEdit(Document &document, const QString &operation, int startLine,
     document.endUpdate();
 }
 
+double medianMs(const QVector<qint64> &nsValues)
+{
+    QVector<qint64> sorted = nsValues;
+    std::sort(sorted.begin(), sorted.end());
+    return sorted.at(sorted.size() / 2) / 1000000.0;
+}
+
+QString tokenProfileLine(const QString &kind, int targetChars)
+{
+    if (kind == QStringLiteral("blob"))
+        return QString(targetChars, QLatin1Char('x'));
+    const QString unit = QStringLiteral("12345,6789.01,\"abcdef\",-42.5e2,true:");
+    QString line;
+    line.reserve(targetChars + unit.size());
+    while (line.size() < targetChars)
+        line += unit;
+    line.truncate(targetChars);
+    return line;
+}
+
+QStringList tokenProfileDocumentLines(const QString &kind, int targetChars)
+{
+    return {QStringLiteral("int head = 0;"), tokenProfileLine(kind, targetChars),
+            QStringLiteral("return 0;"), QString()};
+}
+
+QFont tokenProfileFont()
+{
+    QFont font;
+    font.setFamily(defaultMonoFont());
+    font.setPointSize(10);
+    font.setStyleStrategy(QFont::NoAntialias);
+    return font;
+}
+
+void configureTokenProfileEditor(QSynEdit &editor, bool cpp, bool withPreparer)
+{
+    editor.setSyntaxer(cpp ? PSyntaxer(std::make_shared<CppSyntaxer>())
+                           : PSyntaxer(std::make_shared<TextSyntaxer>()));
+    editor.setFont(tokenProfileFont());
+    editor.setUseCodeFolding(false);
+    EditorOptions options = editor.getOptions();
+    options.setFlag(EditorOption::WordWrap, false);
+    editor.setOptions(options);
+    editor.resize(1000, 400);
+    if (withPreparer) {
+        editor.setPaintHighlightTokensPreparer(
+                    [](int, PaintHighlightTokenList &tokens) {
+            for (PaintHighlightToken &token : tokens) {
+                if (token.tokenType == TokenType::Identifier)
+                    token.foreground = QColor(180, 40, 40);
+            }
+        });
+    }
+    editor.setTopLineSegment(0, 0);
+}
+
+int scrollOffsetForPercent(QSynEdit &editor, int lineChars, int scrollPct)
+{
+    const int maxTextPx = editor.stringWidth(
+                editor.document()->getLine(1), 0);
+    int target = qMax(0, int(qint64(maxTextPx - editor.viewport()->width()) * scrollPct / 100));
+    if (scrollPct <= 0)
+        target = 0;
+    editor.setLeftPos(target);
+    return editor.leftPos();
+}
+
+QString scenarioNameFor(const QString &kind, int lineChars)
+{
+    return kind + QStringLiteral("_") + QString::number(lineChars);
+}
+
 }
 
 void TestDocumentProfile::initTestCase()
 {
-    if (qEnvironmentVariable("QSYNEDIT_EDIT_PROFILE") != "1")
-        QSKIP("Set QSYNEDIT_EDIT_PROFILE=1 to run document edit profiling");
-    QFile file("resources/miniaudio.h");
-    QVERIFY(file.open(QIODevice::ReadOnly));
-    mSourceLines = QString::fromUtf8(file.readAll()).split('\n', Qt::KeepEmptyParts);
-    QVERIFY(mSourceLines.count() > 20000);
+    if (qEnvironmentVariable("QSYNEDIT_EDIT_PROFILE") == "1") {
+        QFile file("resources/miniaudio.h");
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        mSourceLines = QString::fromUtf8(file.readAll()).split('\n', Qt::KeepEmptyParts);
+        QVERIFY(mSourceLines.count() > 20000);
+    }
     bool ok = false;
     int repeats = qEnvironmentVariableIntValue("QSYNEDIT_EDIT_PROFILE_REPEAT", &ok);
     if (ok && repeats > 0)
@@ -133,6 +213,10 @@ void TestDocumentProfile::test_edit_matrix_data()
 
 void TestDocumentProfile::test_edit_matrix()
 {
+    if (qEnvironmentVariable("QSYNEDIT_EDIT_PROFILE") != "1")
+        QSKIP("Set QSYNEDIT_EDIT_PROFILE=1 to run document edit profiling");
+    QVERIFY(mSourceLines.count() > 20000);
+
     QFETCH(QString, operation);
     QFETCH(int, count);
     QFETCH(bool, foldBoundary);
@@ -191,6 +275,199 @@ void TestDocumentProfile::test_edit_matrix()
                 .arg(sample).arg(elapsed).arg(reparsedLines)
                 .arg(changeEntries).arg(changedLines).arg(foldStateDirty ? 1 : 0);
     }
+}
+
+void TestDocumentProfile::test_longline_paint_profile_data()
+{
+    QTest::addColumn<QString>("scenario");
+    QTest::addColumn<bool>("cpp");
+    const QStringList scenarios{QStringLiteral("csv_1048576"), QStringLiteral("csv_2097152"),
+                                QStringLiteral("blob_2097152")};
+    for (const QString &scen : scenarios) {
+        for (bool cpp : {false, true}) {
+            const QString tag = QStringLiteral("%1_%2").arg(scen, cpp ? QStringLiteral("cpp") : QStringLiteral("text"));
+            QTest::newRow(tag.toUtf8().constData()) << scen << cpp;
+        }
+    }
+}
+
+void TestDocumentProfile::test_longline_paint_profile()
+{
+    if (qEnvironmentVariable("QSYNEDIT_TOKEN_PROFILE") != "1")
+        QSKIP("Set QSYNEDIT_TOKEN_PROFILE=1 to run long-line token paint profiling");
+
+    QFETCH(QString, scenario);
+    QFETCH(bool, cpp);
+    const QString scenFilter = qEnvironmentVariable("QSYNEDIT_TOKEN_PROFILE_SCENARIO");
+    if (!scenFilter.isEmpty() && scenario != scenFilter)
+        QSKIP("Filtered out by QSYNEDIT_TOKEN_PROFILE_SCENARIO");
+
+    const QString label = qEnvironmentVariable("QSYNEDIT_TOKEN_PROFILE_LABEL",
+                                               QStringLiteral("candidate"));
+    bool ok = false;
+    int overrideSamples = qEnvironmentVariableIntValue("QSYNEDIT_TOKEN_PROFILE_SAMPLES", &ok);
+    const int warmSamples = (ok && overrideSamples > 0) ? overrideSamples : 15;
+
+    const bool isBlob = scenario.startsWith(QStringLiteral("blob"));
+    const int lineChars = scenario.contains(QStringLiteral("2097152")) ? 2097152 : 1048576;
+    const QString kind = isBlob ? QStringLiteral("blob") : QStringLiteral("csv");
+    const QStringList lines = tokenProfileDocumentLines(kind, lineChars);
+    const QString lang = cpp ? QStringLiteral("cpp") : QStringLiteral("text");
+
+    // One view per (scenario, language) test row: initial warmup pays WrapLayout once.
+    // Changing leftPos and preparer callback does not invalidate WrapLayout.
+    PDocument warmDoc = std::make_shared<Document>();
+    warmDoc->setContents(lines);
+    warmDoc->setSyntaxer(cpp ? PSyntaxer(std::make_shared<CppSyntaxer>())
+                            : PSyntaxer(std::make_shared<TextSyntaxer>()));
+    QSynEdit warmEditor;
+    warmEditor.setDocument(warmDoc);
+    configureTokenProfileEditor(warmEditor, cpp, false);
+    warmEditor.setLeftPos(0);
+    QImage image(1000, 400, QImage::Format_ARGB32);
+    warmEditor.viewport()->render(&image);
+
+    const PaintHighlightTokensPreparer testPreparer =
+            [](int, PaintHighlightTokenList &tokens) {
+        for (PaintHighlightToken &token : tokens) {
+            if (token.tokenType == TokenType::Identifier)
+                token.foreground = QColor(180, 40, 40);
+        }
+    };
+
+    for (bool withPreparer : {false, true}) {
+        QList<int> pcts = {0, 50, 100};
+        if (withPreparer || isBlob)
+            pcts = {100};
+        for (int scrollPct : pcts) {
+            warmEditor.setPaintHighlightTokensPreparer(
+                        withPreparer ? testPreparer : PaintHighlightTokensPreparer());
+            const int approxTargetPx = int(lineChars * 7.0) * scrollPct / 100;
+            warmEditor.setLeftPos(approxTargetPx);
+            warmEditor.viewport()->render(&image);
+
+            QVector<qint64> warmNs;
+            for (int s = 0; s < warmSamples; ++s) {
+                QElapsedTimer timer;
+                timer.start();
+                warmEditor.viewport()->render(&image);
+                warmNs.append(timer.nsecsElapsed());
+            }
+            qInfo().noquote() << QStringLiteral(
+                        "TOKEN_PAINT_PROFILE,%1,%2,%3,%4,%5,%6,%7,%8,%9,%10")
+                    .arg(label)
+                    .arg(scenario)
+                    .arg(lang)
+                    .arg(withPreparer ? 1 : 0)
+                    .arg(lineChars)
+                    .arg(scrollPct)
+                    .arg(warmEditor.leftPos())
+                    .arg(QStringLiteral("warm"))
+                    .arg(warmSamples)
+                    .arg(medianMs(warmNs), 0, 'f', 3);
+        }
+    }
+}
+
+void TestDocumentProfile::test_token_query_profile_data()
+{
+    QTest::addColumn<int>("lineChars");
+    QTest::addColumn<bool>("cpp");
+    QTest::addColumn<bool>("withState");
+    for (int chars : {1048576, 2097152}) {
+        for (bool cpp : {false, true}) {
+            for (bool withState : {false, true}) {
+                const QString tag = QStringLiteral("csv_%1_%2_%3")
+                        .arg(chars)
+                        .arg(cpp ? QStringLiteral("cpp") : QStringLiteral("text"))
+                        .arg(withState ? QStringLiteral("state") : QStringLiteral("plain"));
+                QTest::newRow(tag.toUtf8().constData()) << chars << cpp << withState;
+            }
+        }
+    }
+}
+
+void TestDocumentProfile::test_token_query_profile()
+{
+    if (qEnvironmentVariable("QSYNEDIT_TOKEN_PROFILE") != "1")
+        QSKIP("Set QSYNEDIT_TOKEN_PROFILE=1 to run token query profiling");
+
+    QFETCH(int, lineChars);
+    QFETCH(bool, cpp);
+    QFETCH(bool, withState);
+    const QString scen = QStringLiteral("csv_%1").arg(lineChars);
+    const QString scenFilter = qEnvironmentVariable("QSYNEDIT_TOKEN_PROFILE_SCENARIO");
+    if (!scenFilter.isEmpty() && scen != scenFilter)
+        QSKIP("Filtered out by QSYNEDIT_TOKEN_PROFILE_SCENARIO");
+
+    const QString label = qEnvironmentVariable("QSYNEDIT_TOKEN_PROFILE_LABEL",
+                                               QStringLiteral("candidate"));
+    int budgetMs = qEnvironmentVariableIntValue("QSYNEDIT_TOKEN_PROFILE_BUDGET_MS");
+    if (budgetMs <= 0)
+        budgetMs = 1500;
+    const int posPct = 95;
+
+    const QStringList lines = tokenProfileDocumentLines(QStringLiteral("csv"), lineChars);
+    const QString lang = cpp ? QStringLiteral("cpp") : QStringLiteral("text");
+    PDocument doc = std::make_shared<Document>();
+    doc->setContents(lines);
+    doc->setSyntaxer(cpp ? PSyntaxer(std::make_shared<CppSyntaxer>())
+                        : PSyntaxer(std::make_shared<TextSyntaxer>()));
+    QSynEdit editor;
+    editor.setDocument(doc);
+    configureTokenProfileEditor(editor, cpp, false);
+    const int ch = lines.at(1).size() * posPct / 100;
+    const CharPos pos{ch, 1};
+
+    QString token;
+    PTokenAttribute attr;
+    TokenType type = TokenType::Default;
+    PSyntaxState state;
+    const bool found = withState ? editor.getTokenAttr(pos, token, attr, state, &type)
+                                 : editor.getTokenAttr(pos, token, attr, &type);
+    QVERIFY(found);
+    QVERIFY(!token.isEmpty());
+
+    QVector<double> avgUsRuns;
+    const int runs = 3;
+    for (int r = 0; r < runs; ++r) {
+        int batch = 1;
+        qint64 measuredTotal = 0;
+        double measuredMsTotal = 0.0;
+        QElapsedTimer totalTimer;
+        totalTimer.start();
+        while (totalTimer.elapsed() < budgetMs && measuredTotal < 20000000) {
+            QElapsedTimer batchTimer;
+            batchTimer.start();
+            for (int i = 0; i < batch; ++i) {
+                if (withState)
+                    editor.getTokenAttr(pos, token, attr, state, &type);
+                else
+                    editor.getTokenAttr(pos, token, attr, &type);
+            }
+            const double batchMs = batchTimer.nsecsElapsed() / 1000000.0;
+            measuredTotal += batch;
+            measuredMsTotal += batchMs;
+            if (batchMs < 1.0 && batch < (1 << 20))
+                batch *= 2;
+            else if (batchMs > 20.0 && batch > 1)
+                batch = qMax(1, batch / 2);
+        }
+        avgUsRuns.append(measuredMsTotal * 1000.0 / double(measuredTotal));
+    }
+    std::sort(avgUsRuns.begin(), avgUsRuns.end());
+    const double medianUs = avgUsRuns.at(avgUsRuns.size() / 2);
+    qInfo().noquote() << QStringLiteral(
+                "TOKEN_QUERY_PROFILE,%1,%2,%3,%4,%5,%6,%7,%8,%9")
+            .arg(label)
+            .arg(scen)
+            .arg(lang)
+            .arg(withState ? QStringLiteral("state") : QStringLiteral("plain"))
+            .arg(lineChars)
+            .arg(posPct)
+            .arg(runs)
+            .arg(medianUs, 0, 'f', 4)
+            .arg(budgetMs);
 }
 
 }
