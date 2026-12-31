@@ -49,6 +49,7 @@ struct KeywordSlot {
     quint32 hash = 0;
     QString word;
     KeywordKind kind = KeywordKind::Regular;
+    IndentKeyword indentKeyword = IndentKeyword::None;
 };
 
 quint32 sliceHash(QStringView view)
@@ -67,12 +68,25 @@ const QVector<KeywordSlot> &keywordHashTable()
                 pos = (pos + 1) & 511;
             t[pos].hash = h;
             t[pos].word = keyword;
-            if (keyword == QLatin1String("else"))
+            if (keyword == QLatin1String("else")) {
                 t[pos].kind = KeywordKind::Else;
-            else if (keyword == QLatin1String("if"))
+                t[pos].indentKeyword = IndentKeyword::Else;
+            } else if (keyword == QLatin1String("if")) {
                 t[pos].kind = KeywordKind::If;
-            else if (CppStatementKeyWords.contains(keyword))
+                t[pos].indentKeyword = IndentKeyword::If;
+            } else if (CppStatementKeyWords.contains(keyword)) {
                 t[pos].kind = KeywordKind::Statement;
+                if (keyword == QLatin1String("for"))
+                    t[pos].indentKeyword = IndentKeyword::For;
+                else if (keyword == QLatin1String("try"))
+                    t[pos].indentKeyword = IndentKeyword::Try;
+                else if (keyword == QLatin1String("catch"))
+                    t[pos].indentKeyword = IndentKeyword::Catch;
+                else if (keyword == QLatin1String("while"))
+                    t[pos].indentKeyword = IndentKeyword::While;
+                else if (keyword == QLatin1String("do"))
+                    t[pos].indentKeyword = IndentKeyword::Do;
+            }
         }
         return t;
     }();
@@ -674,14 +688,14 @@ void CppSyntaxer::procIdentifier()
             if (kwSlot->kind == KeywordKind::Else) {
                 if (!mRange.ancestorsForIf.isEmpty()) {
                     if (mRange.ancestorsForIf.first() != IF_NO_PARENT)
-                        pushIndents(IndentType::Statement, mRange.ancestorsForIf.first(), "");
+                        pushIndents(IndentType::Statement, mRange.ancestorsForIf.first());
                     mRange.ancestorsForIf.pop_front();
                 }
-                pushIndents(IndentType::Statement, mLineSeq, kwSlot->word);
+                pushIndents(IndentType::Statement, mLineSeq, kwSlot->indentKeyword);
             } else if (kwSlot->kind == KeywordKind::If && mLastKeywordIsElse) {
-                mRange.indents.last().keyword = kwSlot->word;
+                mRange.indents.last().keyword = kwSlot->indentKeyword;
             } else if (kwSlot->kind != KeywordKind::Regular) {
-                pushIndents(IndentType::Statement, mLineSeq, kwSlot->word);
+                pushIndents(IndentType::Statement, mLineSeq, kwSlot->indentKeyword);
             }
         }
     } else if (mRange.inAttribute && StandardAttributes.contains(wordView.toString())) {
@@ -1128,7 +1142,7 @@ void CppSyntaxer::procSemiColon()
     if (mRange.getLastIndentType() == IndentType::Statement) {
         popStatementIndents();
     } else {
-        mRange.lastUnindent = IndentInfo{IndentType::None, 0, ""};
+        mRange.lastUnindent = IndentInfo{};
     }
 }
 
@@ -1570,14 +1584,14 @@ void CppSyntaxer::popIndents(IndentType indentType)
         mRange.lastUnindent=mRange.indents.back();
         mRange.indents.pop_back();
     } else {
-        mRange.lastUnindent=IndentInfo{indentType,mLineSeq, ""};
+        mRange.lastUnindent=IndentInfo{mLineSeq, indentType, IndentKeyword::None};
     }
 }
 
-void CppSyntaxer::pushIndents(IndentType indentType, size_t lineSeq, const QString& keyword)
+void CppSyntaxer::pushIndents(IndentType indentType, size_t lineSeq, IndentKeyword keyword)
 {
-    mRange.lastUnindent = IndentInfo{IndentType::None, 0, ""};
-    mRange.indents.push_back(IndentInfo{indentType,lineSeq, keyword});
+    mRange.lastUnindent = IndentInfo{};
+    mRange.indents.push_back(IndentInfo{lineSeq, indentType, keyword});
 }
 
 void CppSyntaxer::popStatementIndents()
@@ -1592,7 +1606,7 @@ void CppSyntaxer::popStatementIndents()
 //        qDebug()<<"parent"<<mRange.indents.last().line<<mRange.indents.last().keyword;
         if ( lastUnindent != mRange.lastUnindent ) {
             lastUnindent = mRange.lastUnindent;
-            if (lastUnindent.type == IndentType::Statement && lastUnindent.keyword == "if") {
+            if (lastUnindent.type == IndentType::Statement && lastUnindent.keyword == IndentKeyword::If) {
                 if (mRange.indents.isEmpty()
                         || mRange.indents.last().type != IndentType::Statement)
                     ifParents.append(IF_NO_PARENT);
@@ -2034,7 +2048,7 @@ void CppSyntaxer::resetState()
     mRange.blockStarted = 0;
     mRange.blockEnded = 0;
     mRange.indents.clear();
-    mRange.lastUnindent=IndentInfo{IndentType::None,0, ""};
+    mRange.lastUnindent=IndentInfo{};
     mRange.hasTrailingSpaces = false;
 
     mRange.initialDCharSeq = "";
@@ -2097,18 +2111,27 @@ QString CppSyntaxer::foldString(QString endLine)
     return "...}";
 }
 
+static bool sameCppStateFields(const CppSyntaxer::CppSyntaxState &a, const CppSyntaxer::CppSyntaxState &b)
+{
+    return a.SyntaxState::equalsFields(b)
+            && a.inAttribute == b.inAttribute
+            && a.mergeWithNextLine == b.mergeWithNextLine
+            && a.stateBeforeLastToken == b.stateBeforeLastToken
+            && a.initialDCharSeq == b.initialDCharSeq
+            && a.ancestorsForIf == b.ancestorsForIf
+            && a.lastToken == b.lastToken;
+}
+
 bool CppSyntaxer::CppSyntaxState::equals(const std::shared_ptr<SyntaxState> &s2) const
 {
-    if (SyntaxState::equals(s2)) {
-        std::shared_ptr<CppSyntaxState> cppS2 = std::dynamic_pointer_cast<CppSyntaxState>(s2);
-        return initialDCharSeq == cppS2->initialDCharSeq
-                && inAttribute == cppS2->inAttribute
-                && ancestorsForIf == cppS2->ancestorsForIf
-                && mergeWithNextLine == cppS2->mergeWithNextLine
-                && lastToken == cppS2->lastToken
-                && stateBeforeLastToken == cppS2->stateBeforeLastToken;
-    } else
-        return false;
+    const CppSyntaxState *cppS2 = dynamic_cast<const CppSyntaxState *>(s2.get());
+    return cppS2 && sameCppStateFields(*this, *cppS2);
+}
+
+bool CppSyntaxer::currentStateEquals(const PSyntaxState &other) const
+{
+    const CppSyntaxState *otherState = dynamic_cast<const CppSyntaxState *>(other.get());
+    return otherState && sameCppStateFields(mRange, *otherState);
 }
 
 }

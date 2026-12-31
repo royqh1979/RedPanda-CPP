@@ -146,6 +146,7 @@ public:
     bool isCommentNotFinished(const PSyntaxState &state) const override;
     bool isStringNotFinished(const PSyntaxState &state) const override;
     PSyntaxState getState() const override;
+    bool currentStateEquals(const PSyntaxState &other) const override { SyntaxState s; s.state = int(mState); return s.equals(other); }
     void setState(const PSyntaxState& rangeState) override;
     void resetState() override;
     bool isIdentChar(const QChar& ch) const override;

@@ -55,6 +55,7 @@ protected:
 public:
     void setLine(int lineNumber, const QString &newLine, size_t lineSeq) override;
     PSyntaxState getState() const override;
+    bool currentStateEquals(const PSyntaxState &other) const override { GASSyntaxState s; s.hasTrailingSpaces = mHasTrailingSpaces; s.syntaxMode = mSyntaxMode; s.prefixRegisterNames = mPrefixRegisterNames; return s.equals(other); }
     void setState(const PSyntaxState &rangeState) override;
     void resetState() override;
     QString languageName() const override;

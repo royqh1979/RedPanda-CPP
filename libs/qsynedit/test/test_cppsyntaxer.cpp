@@ -743,7 +743,7 @@ void TestCppSyntaxer::test_keyword_slice_lookup_variants()
         QStringList keywords;
         for (const QSynedit::IndentInfo &info : s.getState()->indents) {
             if (info.type == QSynedit::IndentType::Statement)
-                keywords.append(info.keyword);
+                keywords.append(indentKeywordToString(info.keyword));
         }
         return keywords;
     };
@@ -766,7 +766,7 @@ void TestCppSyntaxer::test_keyword_slice_lookup_variants()
     QStringList line1Keywords;
     for (const QSynedit::IndentInfo &info : multiLine.getState()->indents) {
         if (info.type == QSynedit::IndentType::Statement)
-            line1Keywords.append(info.keyword);
+            line1Keywords.append(indentKeywordToString(info.keyword));
     }
     QCOMPARE(line1Keywords, QStringList({QStringLiteral("else"), QStringLiteral("if")}));
 }

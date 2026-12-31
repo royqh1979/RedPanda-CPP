@@ -1213,13 +1213,13 @@ void GLSLSyntaxer::popIndents(IndentType indentType)
         mRange.lastUnindent=mRange.indents.back();
         mRange.indents.pop_back();
     } else {
-        mRange.lastUnindent=IndentInfo{indentType,0, ""};
+        mRange.lastUnindent=IndentInfo{0, indentType};
     }
 }
 
 void GLSLSyntaxer::pushIndents(IndentType indentType, size_t lineSeq)
 {
-    mRange.indents.push_back(IndentInfo{indentType,lineSeq, ""});
+    mRange.indents.push_back(IndentInfo{lineSeq, indentType});
 }
 
 bool GLSLSyntaxer::isCommentNotFinished(const PSyntaxState &state) const
@@ -1384,7 +1384,7 @@ void GLSLSyntaxer::setLine(int lineNumber, const QString &newLine, size_t lineSe
     mRun = 0;
     mRange.blockStarted = 0;
     mRange.blockEnded = 0;
-    mRange.lastUnindent=IndentInfo{IndentType::None,0, ""};
+    mRange.lastUnindent=IndentInfo{};
     mRange.hasTrailingSpaces = false;
     next();
 }
@@ -1398,7 +1398,7 @@ void GLSLSyntaxer::setState(const PSyntaxState& rangeState)
 {
     mRange = *rangeState;
     // current line's left / right parenthesis count should be reset before parsing each line
-    mRange.lastUnindent=IndentInfo{IndentType::None,0, ""};
+    mRange.lastUnindent=IndentInfo{};
     mRange.hasTrailingSpaces = false;
 }
 
@@ -1412,7 +1412,7 @@ void GLSLSyntaxer::resetState()
     mRange.blockStarted = 0;
     mRange.blockEnded = 0;
     mRange.indents.clear();
-    mRange.lastUnindent=IndentInfo{IndentType::None,0, ""};
+    mRange.lastUnindent=IndentInfo{};
     mRange.hasTrailingSpaces = false;
 }
 

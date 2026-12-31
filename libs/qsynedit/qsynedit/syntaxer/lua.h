@@ -159,6 +159,7 @@ public:
     QString languageName() const override;
     ProgrammingLanguage language() const override;
     PSyntaxState getState() const override;
+    bool currentStateEquals(const PSyntaxState &other) const override { return other && mRange.equalsFields(*other); }
     bool isIdentChar(const QChar &ch) const override;
     bool isIdentStartChar(const QChar& ch) const override;
     QSet<QString> keywords() const override;

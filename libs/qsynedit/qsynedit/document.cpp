@@ -181,11 +181,11 @@ int Document::reparseLines(int startLine, int endLine, bool parseToEnd)
         resetLineTokenCache(line);
         mSyntaxer->setLine(line, doGetLine(line), doGetLineSeq(line));
         mSyntaxer->nextToEol();
-        PSyntaxState state = mSyntaxer->getState();
         PSyntaxState oldState = doGetSyntaxState(line);
-        if (line >= endLine && state->equals(oldState) ) {
+        if (line >= endLine && mSyntaxer->currentStateEquals(oldState)) {
             break;
         }
+        PSyntaxState state = mSyntaxer->getState();
         if (!mFoldStateDirty && !sameCodeBlockDeltas(oldState, state))
             mFoldStateDirty = true;
         doSetSyntaxState(line, state);
