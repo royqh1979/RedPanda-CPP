@@ -105,6 +105,20 @@ const KeywordSlot *findKeywordSlot(QStringView view)
     }
     return nullptr;
 }
+
+uint8_t lineTokenKindForIndentKeyword(IndentKeyword keyword)
+{
+    switch (keyword) {
+    case IndentKeyword::If: return static_cast<uint8_t>(LineTokenKind::If);
+    case IndentKeyword::Else: return static_cast<uint8_t>(LineTokenKind::Else);
+    case IndentKeyword::For: return static_cast<uint8_t>(LineTokenKind::For);
+    case IndentKeyword::While: return static_cast<uint8_t>(LineTokenKind::While);
+    case IndentKeyword::Do: return static_cast<uint8_t>(LineTokenKind::Do);
+    case IndentKeyword::Try: return static_cast<uint8_t>(LineTokenKind::Try);
+    case IndentKeyword::Catch: return static_cast<uint8_t>(LineTokenKind::Catch);
+    default: return 0;
+    }
+}
 }
 const QSet<QString> CppSyntaxer::ValidIntegerSuffixes {
     "u",
@@ -679,6 +693,7 @@ void CppSyntaxer::procIdentifier()
     const QStringView wordView(mLine + startCh, wordEnd - startCh);
     mRun = wordEnd;
     const KeywordSlot *kwSlot = findKeywordSlot(wordView);
+    mKeywordLineKindByte = kwSlot ? lineTokenKindForIndentKeyword(kwSlot->indentKeyword) : 0;
     bool keyword = (kwSlot != nullptr);
     if (!keyword && !mCustomKeywordIndex.isEmpty())
         keyword = mCustomKeywordIndex.contains(wordView);
@@ -1731,6 +1746,27 @@ QString CppSyntaxer::getToken() const
         return mSpacesAfterLastBackSlash;
     }
     return QString();
+}
+
+uint8_t CppSyntaxer::currentLineTokenKindByte() const
+{
+    if (mTokenId == TokenId::Keyword)
+        return mKeywordLineKindByte;
+    if (mTokenId == TokenId::Symbol && getTokenLen() == 1) {
+        switch (mLine[mTokenPos].unicode()) {
+        case '(': return static_cast<uint8_t>(LineTokenKind::LParen);
+        case ')': return static_cast<uint8_t>(LineTokenKind::RParen);
+        case '[': return static_cast<uint8_t>(LineTokenKind::LBracket);
+        case ']': return static_cast<uint8_t>(LineTokenKind::RBracket);
+        case '{': return static_cast<uint8_t>(LineTokenKind::LBrace);
+        case '}': return static_cast<uint8_t>(LineTokenKind::RBrace);
+        case ';': return static_cast<uint8_t>(LineTokenKind::Semicolon);
+        case ':': return static_cast<uint8_t>(LineTokenKind::Colon);
+        case ',': return static_cast<uint8_t>(LineTokenKind::Comma);
+        default: break;
+        }
+    }
+    return 0;
 }
 
 int CppSyntaxer::getTokenLen() const
