@@ -17,10 +17,6 @@ private slots:
     void initTestCase();
     void test_edit_matrix_data();
     void test_edit_matrix();
-    void test_longline_paint_profile_data();
-    void test_longline_paint_profile();
-    void test_token_query_profile_data();
-    void test_token_query_profile();
     void test_code_paint_profile();
     void test_code_query_profile();
 };

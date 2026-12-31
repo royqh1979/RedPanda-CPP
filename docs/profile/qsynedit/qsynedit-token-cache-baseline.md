@@ -1,6 +1,6 @@
 # QSynEdit Token 缓存优化基线
 
-本文记录 `qsynedit-token-cache` 分支实施 token 缓存前的 Release 基线。场景与脚本说明见 `qsynedit-token-cache-tools.md`，方案见 `../../design/qsynedit/qsynedit-token-cache-design.md`。结果汇报时以第 1 节普通代码核心场景为主，第 2 节超长单行为附加场景。
+本文记录 `qsynedit-token-cache` 分支实施 token 缓存前的 Release 基线。场景与脚本说明见 `qsynedit-token-cache-tools.md`，方案归档见 `../../design/qsynedit/history/qsynedit-token-cache-design-2026-12-31.md`。结果汇报时以第 1 节普通代码核心场景为主，第 2 节超长单行为附加场景。
 
 ## 0. 测量环境与公共方法
 
@@ -39,7 +39,9 @@
 
 基线 `getTokenAttr` 每次调用都会克隆一个临时 syntaxer 实例并从行首扫描到目标列；10.8 µs/次主要反映克隆/构造与 `setLine` 开销，这是缓存预期要消除的核心开销。
 
-## 2. 附加场景基线：超长单行（非核心场景）
+## 2. 附加场景基线：超长单行（非核心场景，一次性测量留档）
+
+> 注：本节超长单行槽位在一次性基线/候选测量后已从仓库测试/profile 中移除（避免冷布局耗时拖慢门禁），只作历史对照留档；仓库保留的 profile 槽见 `qsynedit-token-cache-tools.md`。
 
 ### 2.1 超长单行重绘（`test_longline_paint_profile`）
 
