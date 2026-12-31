@@ -60,3 +60,42 @@
 
 - 差分一致性：5,288 位置 0 差异（两轮自比也 0 差异）。
 - 单测与门禁：`test-qsynedit` 通过；全量 Release 与 Debug `all-test-targets` 及 `ctest --output-on-failure` 各 7/7 通过。
+
+## 6. 多行粘贴批次 `startLine` 上下文复用（消除 `#`/空行块 O(N²) 回扫）
+
+### 6.1 问题与根因
+
+`CppFormatter::calcIndentSpaces` 开头向上找“首个非 `#` 开头且非纯空白的行”作为缩进参照行 `startLine`。原实现每次调用都从 `line - 1` 开始 `while` 向上扫，循环内做 `startsWith('#')` 和 `startLineText.trimmed().isEmpty()`（每次 `.trimmed()` 分配新 QString）。多行普通插入 `QSynEdit::doInsertTextByNormalMode` 逐行调用 `calcIndentSpaces` 时，若粘贴内容是连续 `#define` 宏或空行块，第 k 行向上回扫 k 行，N 行块累计 **O(N²)**。
+
+优化前实测（同一探针、同机同构建类型，9 次取中位数，AutoIndent 开）：粘贴连续 `#define` 行 100/200/400/800 行时总耗时中位数分别为 **0.661–0.688 / 1.571–1.603 / 4.639–4.793 / 15.756–15.987 ms**，其中 800 行时 `calcIndentSpaces` 累计耗时中位数高达 **13.253–13.338 ms（占 84%）**；而 AutoIndent 关闭时严格线性（100→0.320–0.363 ms，800→1.801–1.817 ms），证实瓶颈就在逐行向上回扫。
+
+### 6.2 方案（行为等价的单调增量复用）
+
+- 新增轻量 POD `IndentCalcCache { int startLine = -1; int validLine = -1; }`（`formatter/formatter.h`），`Formatter::calcIndentSpaces`、`CppFormatter::calcIndentSpaces` 与私有 `QSynEdit::calcIndentSpaces` 同步加尾参 `IndentCalcCache *cache = nullptr`；原调用方不传参行为完全不变。
+- `QSynEdit::doInsertTextByNormalMode` 在栈上创建一个 `indentCache` 传给本次插入的全部 3 处 `calcIndentSpaces` 调用。
+- `calcIndentSpaces` 内计算 `startLine` 时：
+  - 仅当 `cache && cache->validLine == line - 1`（上一次恰好为紧邻前一行计算过）走增量分支：只新读 `line - 1` 一行文本；若它以 `#` 开头或纯空白，则 `startLine = cache->startLine`，否则 `startLine = line - 1`。
+  - 其他情况（首次、跳号、非单调回跳、中间行 `shouldRecalcIndent` 为 false 未调用）一律执行原向上 `while` 循环；随后写回 `cache->startLine` 与 `cache->validLine`。
+- 等价性依据：原 `startLine` 只取决于 `< line` 的行文本；多行插入循环里 `< line` 的行在调用前均已由 `properSetLine` 写入定稿，而 `< line - 1` 区间与上一次为 `line - 1` 计算时相同，故只需判断新增的 `line - 1` 一行。`mergeWithNextLine` / `isStringNotFinished` 两处 early-return 发生在 `startLine` 计算之前且不更新 cache，下一次调用的 `validLine` 必然不等于 `line - 1`，自动回退原全量循环。
+
+### 6.3 实测结果（缩放曲线，µs，9 次取中位数）
+
+探针环境同第 2 节（MinGW GCC 8.1 Release、Qt 5.15.18 静态 64 位），直接运行 Release 可执行文件，每场景独立 `QSynEdit` 在 `}` 行行首 `setSelText` 粘贴。配套工具与复现命令见 `qsynedit-autoindent-paste-tools.md`（`auto_indent_paste_bench.cpp` / `run_auto_indent_paste_bench.py`）。下表为连续两轮实测值：
+
+| 场景 (行数) | 优化前总耗时 | 优化前 `calc` 累计 | 优化后总耗时 轮1 / 轮2 | 优化后 `calc` 累计 轮1 / 轮2 | 优化后关 AI 总耗时 轮1 / 轮2 |
+| --- | --- | --- | --- | --- | --- |
+| `hash100` | 687.5 / 660.6 | 272.9 / 275.3 | 515.7 / 492.4 | 90.9 / 92.8 | 360.5 / 354.2 |
+| `hash200` | 1602.5 / 1570.6 | 924.1 / 916.7 | 851.7 / 840.5 | 193.5 / 186.1 | 564.5 / 580.7 |
+| `hash400` | 4793.0 / 4639.1 | 3458.3 / 3388.5 | 1494.5 / 1529.2 | 362.5 / 358.5 | 958.5 / 940.6 |
+| `hash800` | 15986.6 / 15755.9 | 13338.3 / 13253.2 | **2919.5 / 3040.7** | **708.8 / 718.2** | 1804.8 / 1789.9 |
+
+- 连续 `#define` 块 800 行粘贴总耗时从 **~15.8–16.0 ms 降到 ~2.9–3.0 ms（快约 5.3–5.5 倍）**，`calcIndentSpaces` 累计耗时从 **13.25–13.34 ms 降到 0.71–0.72 ms（降约 18.6 倍，接近 AutoIndent 关闭水平）**，且总耗时随 N 恢复线性增长（100→200→400→800 总耗时约 0.50→0.85→1.51→2.98 ms，斜率趋近关 AutoIndent 的 ~0.20 ms/百行加每行必要编辑开销）。
+- 普通代码块与混合块在优化后也保持线性且低耗时：`code800` 总耗时 2873.6 / 2774.2 µs（`calc` 累计 425.4 / 409.0 µs），`mixed800` 总耗时 2659.8 / 2669.3 µs（`calc` 累计 494.9 / 479.0 µs）；100→800 行均按比例线性增长，无回退。
+
+### 6.4 正确性保护与验证
+
+- 新增单测 `TestQSyneditCpp::test_indent_calc_cache_multiline`（`libs/qsynedit/test/test_qsynedit_cpp.cpp`）：
+  - 顺序追加 `#`、纯空白、普通语句、`if`/括号混合行时，共享同一 `IndentCalcCache` 的返回值与每次不传 cache 的结果逐项 `QCOMPARE`；
+  - 非连续跳号/重复行号探针下缓存结果与无缓存结果一致（覆盖回退路径）；
+  - 真实 200 行连续 `#define` + 后续语句粘贴到 `void f() {` 内的内容精确断言（宏行保持 `indent=0`，后续非宏行跳过整段宏回到函数体缩进 `\t`），以及文件顶部无参照行（`startLine == -1`）宏块粘贴内容断言。
+- 本阶段改动后按标准先 Release 后 Debug 全量回归：两边 `all-test-targets` 均构建成功，`ctest --output-on-failure` 各 **7/7 通过**。

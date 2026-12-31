@@ -17,7 +17,7 @@ namespace QSynedit {
     }
 
     int CppFormatter::calcIndentSpaces(int line, const QString &lineText, bool addIndent,
-                                              const QSynEdit *editor)
+                                              const QSynEdit *editor, IndentCalcCache *cache)
     {
         Q_ASSERT(editor!=nullptr);
         line = std::min(line, editor->lineCount());
@@ -41,17 +41,27 @@ namespace QSynedit {
         }
         // find the first non-empty preceeding line
         int startLine = line-1;
-        QString startLineText;
-        while (startLine>=0) {
-            startLineText = editor->lineText(startLine);
-            if (!startLineText.startsWith('#') && !startLineText.trimmed().isEmpty()) {
-                break;
+        if (cache && cache->validLine == line - 1) {
+            const QString prevLineText = editor->lineText(line - 1);
+            if (prevLineText.startsWith('#') || prevLineText.trimmed().isEmpty())
+                startLine = cache->startLine;
+        } else {
+            while (startLine>=0) {
+                const QString text = editor->lineText(startLine);
+                if (!text.startsWith('#') && !text.trimmed().isEmpty()) {
+                    break;
+                }
+                startLine -- ;
             }
-            startLine -- ;
+        }
+        if (cache) {
+            cache->startLine = startLine;
+            cache->validLine = line;
         }
         int indentSpaces = 0;
         if (startLine>=0) {
             //calculate the indents of last statement;
+            QString startLineText = editor->lineText(startLine);
             indentSpaces = editor->leftSpaces(startLineText);
             PSyntaxState rangePreceeding = editor->lineSyntaxState(startLine);
             if (rangePreceeding->state == CppSyntaxer::RangeState::rsRawStringNotEscaping)

@@ -13,7 +13,7 @@ public:
 public:
     ProgrammingLanguage supportLanguage() override;
     int calcIndentSpaces(int line, const QString &lineText, bool addIndent,
-                         const QSynEdit *editor) override;
+                         const QSynEdit *editor, IndentCalcCache *cache = nullptr) override;
 
     bool shouldRecalcIndent(int line, const QSynEdit *editor) override;
     // IndentCalculator interface

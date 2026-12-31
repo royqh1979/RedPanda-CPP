@@ -2393,13 +2393,13 @@ void QSynEdit::calcEffectiveFromToLine(const CharPos &startPos, const CharPos &e
     }
 }
 
-int QSynEdit::calcIndentSpaces(int line, const QString& lineText, bool addIndent)
+int QSynEdit::calcIndentSpaces(int line, const QString& lineText, bool addIndent, IndentCalcCache *cache)
 {
     line = std::min(line, mDocument->count());
     if (line<=0)
         return 0;
     if (mFormatter) {
-        return mFormatter->calcIndentSpaces(line,lineText,addIndent,this);
+        return mFormatter->calcIndentSpaces(line,lineText,addIndent,this,cache);
     }
     // find the first non-empty preceeding line
     int startLine = line-1;
@@ -7271,6 +7271,7 @@ void QSynEdit::doInsertTextByNormalMode(CharPos pos, const QStringList& text)
     leftSide = lineText.left(pos.ch);
     rightSide = lineText.mid(pos.ch);
     int currentLine=pos.line;
+    IndentCalcCache indentCache;
     // step1: insert the first line of text into current line
     if (text.length()>1) {
         if (!mUndoing) {
@@ -7283,7 +7284,7 @@ void QSynEdit::doInsertTextByNormalMode(CharPos pos, const QStringList& text)
                                 QStringList({leftSide}),
                                 SelectionMode::Normal
                                 );
-                leftSide = genSpaces(calcIndentSpaces(currentLine,s,true));
+                leftSide = genSpaces(calcIndentSpaces(currentLine,s,true,&indentCache));
                 pos.ch = leftSide.length();
                 addChangeToUndo(ChangeReason::Insert,
                                 {0,pos.line},
@@ -7320,7 +7321,7 @@ void QSynEdit::doInsertTextByNormalMode(CharPos pos, const QStringList& text)
                     && shouldRecalcIndent(currentLine);
             QString indent;
             if (recalcIndent) {
-                indent = genSpaces(calcIndentSpaces(currentLine,str,true));
+                indent = genSpaces(calcIndentSpaces(currentLine,str,true,&indentCache));
                 if (i==text.length()-1)
                     str = indent+trimLeft(text[i])+rightSide;
                 else
@@ -7345,7 +7346,7 @@ void QSynEdit::doInsertTextByNormalMode(CharPos pos, const QStringList& text)
                                 QStringList({leftSide}),
                                 SelectionMode::Normal
                                 );
-                leftSide = genSpaces(calcIndentSpaces(currentLine,s,true));
+                leftSide = genSpaces(calcIndentSpaces(currentLine,s,true,&indentCache));
                 pos.ch = leftSide.length();
                 addChangeToUndo(ChangeReason::Insert,
                                 {0,pos.line},

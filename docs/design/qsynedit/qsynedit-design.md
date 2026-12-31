@@ -474,7 +474,12 @@ painter 经 `const Document *mDocument` 只读访问文档（编译期强制）�
   持有的独立 `CppSyntaxer`（同步 `handleLastBackSlash` 与自定义关键字 QSet，属性比较用该实例自身
   `preprocessorAttribute()`），**绝不修改视图 `mSyntaxer` 或文档 `mSyntaxer`**。括号续行对齐
   `findLastParenthesis` 直接读已提交行 `getLineTokenSnapshot` 的 `LineToken.kind`（`LParen`/`RParen`）
-  匹配括号并按行首空白偏移换算，不克隆词法器。
+  匹配括号并按行首空白偏移换算，不克隆词法器。查找上方首个非 `#` 非空白参照行 `startLine` 支持可选
+  `IndentCalcCache`（`startLine`/`validLine` 两个 `int` 的 POD，参数默认 `nullptr`）：多行普通插入
+  `doInsertTextByNormalMode` 在栈上创建一个贯穿本次插入；仅当连续单调调用（`cache->validLine == line - 1`）
+  时只新查 `line - 1` 一行文本即可由 `cache->startLine` 推出本次 `startLine`（消除连续 `#define`/空行块
+  逐行回扫的 O(N²)），首次、跳号或中间未调用等不连续情形一律回退原向上 `while` 循环并写回 cache；
+  早于 `startLine` 计算的 early-return（`\` 续行、未闭合字符串）不更新 cache，后续自然回退全量循环。
 - **行尾 `SyntaxState` 表示与收敛比较约定**：`IndentInfo` 为 16 字节纯整数结构（64 位 `size_t lineSeq` 保持原精度供 `findLineTextBySeq` 回溯行首缩进、`uint8` 宽度的 `type` 与 `IndentKeyword`；关键字字段只取 None 及 7 个固定语句关键字，`indentKeywordToString` 只作文本转换辅助），不含 `QString`；`SyntaxState`/`CppSyntaxState` 字段声明按指针对齐聚类、`bool` 紧邻排列以消除成员间对齐填充（不改变任何公开字段名/类型）。`SyntaxState::equalsFields` 按“廉价标量在前、向量在后”比较且不包含 `hasTrailingSpaces`（与既有收敛语义一致），供 `equals` 与 `currentStateEquals` 共用。`reparseLines` 收敛判断用零堆分配的 `Syntaxer::currentStateEquals`（内置各 syntaxer 覆写直接比 `mRange` 或栈上临时 state 字段，不构造新 `shared_ptr`），确认未收敛需要写入 `mSyntaxState` 时才调 `getState()`。
 - **C 类一次性扫描**（`getTokenAttr`/`getWordAtPosition` 等）用
   `createInstance()` 的默认新实例，用完即弃——这些路径只要 token 文本和位置，不需要颜色；
