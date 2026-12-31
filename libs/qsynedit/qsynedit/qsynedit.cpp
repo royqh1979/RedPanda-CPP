@@ -762,48 +762,53 @@ int QSynEdit::maxScrollWidth() const
         return std::max(maxWidth-viewWidth()+mCharWidth, 0);
 }
 
-bool QSynEdit::getTokenAttr(const CharPos &pos, QString &token, PTokenAttribute &attr, TokenType *tokenType) const
+static bool doGetTokenAttrImpl(const PDocument &document, const CharPos &pos,
+                               QString &token, int &start, PTokenAttribute &attr,
+                               PSyntaxState *stateOut, TokenType *tokenType)
 {
-    int tmpStart;
-    PSyntaxState syntaxState;
-    return getTokenAttr(pos, token, tmpStart, attr, syntaxState, tokenType);
-}
+    const DocumentTokenInfo info = document->getTokenInfoAt(
+                pos.line, pos.ch, stateOut != nullptr);
+    if (info.cacheUsable) {
+        if (info.found) {
+            start = info.start;
+            token = info.text;
+            attr = info.attr;
+            if (stateOut)
+                *stateOut = info.syntaxState;
+            if (tokenType)
+                *tokenType = info.tokenType;
+            return true;
+        }
+        token = QString();
+        attr = PTokenAttribute();
+        return false;
+    }
 
-bool QSynEdit::getTokenAttr(
-        const CharPos &pos, QString &token,
-        PTokenAttribute &attr, PSyntaxState &syntaxState, TokenType *tokenType) const
-{
-    int start;
-    return getTokenAttr(pos, token, start, attr, syntaxState, tokenType);
-}
-
-bool QSynEdit::getTokenAttr(const CharPos &pos, QString &token, int &start, PTokenAttribute &attr, TokenType *tokenType) const
-{
-    PSyntaxState syntaxState;
-    return getTokenAttr(pos, token, start, attr, syntaxState, tokenType);
-}
-
-bool QSynEdit::getTokenAttr(const CharPos &pos, QString &token, int &start, PTokenAttribute &attr, PSyntaxState &syntaxState, TokenType *tokenType) const
-{
-    int chIdx, lineIdx, endPos;
-    QString lineText;
-    lineIdx = pos.line;
-    if ((lineIdx >= 0) && (lineIdx < mDocument->count())) {
-        lineText = mDocument->getLine(lineIdx);
-        chIdx = pos.ch;
+    const int lineIdx = pos.line;
+    const int chIdx = pos.ch;
+    if ((lineIdx >= 0) && (lineIdx < document->count())) {
+        const QString lineText = document->getLine(lineIdx);
         if ((chIdx >= 0) && (chIdx < lineText.length())) {
-            // clone from the document's syntaxer (created under the document
-            // lock): this function is also called from the compiler thread
-            // via the WORDXY macro, so it must not touch the view's mSyntaxer
-            PSyntaxer syntaxer = mDocument->createSyntaxerInstance();
-            startParseLine(syntaxer.get(), lineIdx, lineText);
+            // Fallback path clones from the document's syntaxer (created under
+            // the document lock): also called from the compiler thread via
+            // WORDXY, so it must not touch the view's mSyntaxer.
+            PSyntaxer syntaxer = document->createSyntaxerInstance();
+            if (lineIdx == 0) {
+                syntaxer->resetState();
+            } else {
+                syntaxer->setState(document->getSyntaxState(lineIdx-1));
+            }
+            syntaxer->setLine(lineIdx, lineText, document->getLineSeq(lineIdx));
             while (!syntaxer->eol()) {
-                start = syntaxer->getTokenPos();
-                token = syntaxer->getToken();
-                syntaxState = syntaxer->getState();
-                endPos = start + token.length();
-                if ((chIdx >= start) && (chIdx < endPos)) {
+                const int tokenStart = syntaxer->getTokenPos();
+                const QString tokenText = syntaxer->getToken();
+                const int endPos = tokenStart + tokenText.length();
+                if ((chIdx >= tokenStart) && (chIdx < endPos)) {
+                    start = tokenStart;
+                    token = tokenText;
                     attr = syntaxer->getTokenAttribute();
+                    if (stateOut)
+                        *stateOut = syntaxer->getState();
                     if (tokenType)
                         *tokenType = syntaxer->getTokenType();
                     return true;
@@ -812,9 +817,33 @@ bool QSynEdit::getTokenAttr(const CharPos &pos, QString &token, int &start, PTok
             }
         }
     }
-    token = "";
+    token = QString();
     attr = PTokenAttribute();
     return false;
+}
+
+bool QSynEdit::getTokenAttr(const CharPos &pos, QString &token, PTokenAttribute &attr, TokenType *tokenType) const
+{
+    int tmpStart = 0;
+    return doGetTokenAttrImpl(mDocument, pos, token, tmpStart, attr, nullptr, tokenType);
+}
+
+bool QSynEdit::getTokenAttr(
+        const CharPos &pos, QString &token,
+        PTokenAttribute &attr, PSyntaxState &syntaxState, TokenType *tokenType) const
+{
+    int start = 0;
+    return doGetTokenAttrImpl(mDocument, pos, token, start, attr, &syntaxState, tokenType);
+}
+
+bool QSynEdit::getTokenAttr(const CharPos &pos, QString &token, int &start, PTokenAttribute &attr, TokenType *tokenType) const
+{
+    return doGetTokenAttrImpl(mDocument, pos, token, start, attr, nullptr, tokenType);
+}
+
+bool QSynEdit::getTokenAttr(const CharPos &pos, QString &token, int &start, PTokenAttribute &attr, PSyntaxState &syntaxState, TokenType *tokenType) const
+{
+    return doGetTokenAttrImpl(mDocument, pos, token, start, attr, &syntaxState, tokenType);
 }
 
 void QSynEdit::addGroupUndoBreak()

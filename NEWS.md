@@ -1,5 +1,6 @@
 Red Panda C++ Version 4.0
 
+  - enhancement: Cache per-line syntax tokens in Document so token highlight queries and visible-window painting reuse cached token splits instead of rescanning from line start, keeping syntaxer instance creation and scans off cached queries.
   - enhancement: Find References now lists the whole class family (class, constructors and destructors) from any of them, finds all same-scope overloads for non-virtual functions, and asks whether to include the override chain on virtual functions; Rename expands virtual override chains only and no longer links same-named non-virtual hiding functions across classes.
   - fix: Find References and Rename for header `static` or anonymous-namespace symbols shared by multiple `.cpp` files now match shared declaration/definition positions across translation units so references in all including files are found and updated, while same-named `static` symbols in different `.cpp` files stay isolated.
 

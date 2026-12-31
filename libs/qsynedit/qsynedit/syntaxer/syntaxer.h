@@ -24,6 +24,7 @@
 #include <QSet>
 #include <QVector>
 #include <QVariant>
+#include <cstdint>
 #include "../types.h"
 
 namespace QSynedit {
@@ -91,6 +92,14 @@ enum class TokenType {
     Error,
     Embeded  //language embeded in others
     };
+
+struct TokenScanMeta {
+    int attrSlot = -1;
+    TokenType tokenType = TokenType::Default;
+    int lexState = 0;
+    uint8_t tokenDetail = 0;
+    int bracketNestingSum = 0;
+};
 
 class TokenAttribute {
 public:
@@ -197,6 +206,11 @@ public:
     // transient parse state is not copied
     virtual std::shared_ptr<Syntaxer> createInstance() const = 0;
 
+    const PTokenAttribute &attributeForSlot(int slot) const;
+    bool hasAttributeSlot(int slot) const { return slot >= 0 && slot < mAttributeSlots.size(); }
+    TokenScanMeta currentTokenScanMeta() const;
+    virtual PSyntaxState makeStateFromTokenMeta(int lexState, uint8_t tokenDetail) const;
+
 
 protected:
     PTokenAttribute mCommentAttribute;
@@ -206,8 +220,27 @@ protected:
     PTokenAttribute mWhitespaceAttribute;
     PTokenAttribute mSymbolAttribute;
 
-    void addAttribute(PTokenAttribute attribute) { mAttributes[attribute->name()]=attribute; }
-    void clearAttributes() { mAttributes.clear(); }
+    void addAttribute(PTokenAttribute attribute) {
+        auto it = mAttributes.constFind(attribute->name());
+        if (it == mAttributes.constEnd()) {
+            mAttributeSlots.append(attribute);
+        } else {
+            const TokenAttribute *oldPtr = it.value().get();
+            for (int i = 0; i < mAttributeSlots.size(); ++i) {
+                if (mAttributeSlots.at(i).get() == oldPtr) {
+                    mAttributeSlots[i] = attribute;
+                    break;
+                }
+            }
+        }
+        mAttributes[attribute->name()]=attribute;
+    }
+    void clearAttributes() { mAttributes.clear(); mAttributeSlots.clear(); }
+    int slotForAttribute(const PTokenAttribute &attr) const;
+
+    virtual int currentSyntaxStateValue() const { return 0; }
+    virtual uint8_t currentTokenDetailByte() const { return 0; }
+    virtual int currentBracketNestingSum() const { return 0; }
     virtual int attributesCount() const { return mAttributes.size(); }
     // copy attribute values + word-break chars into the target's own
     // attribute objects (nothing is shared); for subclasses' createInstance
@@ -216,6 +249,8 @@ protected:
 private:
     QMap<QString,PTokenAttribute> mAttributes;
     QSet<QChar> mWordBreakChars;
+    QVector<PTokenAttribute> mAttributeSlots;
+    PTokenAttribute mNullAttribute;
 };
 
 using PSyntaxer = std::shared_ptr<Syntaxer>;

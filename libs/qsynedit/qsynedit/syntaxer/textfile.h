@@ -83,6 +83,9 @@ public:
     bool supportFolding() const override;
     bool needsLineState() const override;
     virtual PSyntaxer createInstance() const override;
+
+protected:
+    int currentSyntaxStateValue() const override { return static_cast<int>(mState); }
 };
 
 }

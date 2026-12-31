@@ -2065,6 +2065,14 @@ PSyntaxState CppSyntaxer::getState() const
 
 }
 
+PSyntaxState CppSyntaxer::makeStateFromTokenMeta(int lexState, uint8_t tokenDetail) const
+{
+    std::shared_ptr<CppSyntaxState> state = std::make_shared<CppSyntaxState>();
+    state->state = lexState;
+    state->tokenId = static_cast<TokenId>(tokenDetail);
+    return state;
+}
+
 bool CppSyntaxer::isIdentChar(const QChar &ch) const
 {
     return isCppIdPartChar(ch);

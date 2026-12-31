@@ -123,6 +123,8 @@ private slots:
     void test_blank_line_indent_guide_modes();
     void test_indent_guide_step_follows_indent_width();
     void test_batched_highlight_preparation();
+    void test_cached_window_tokens_match_line_scan();
+    void test_cached_paint_rainbow_and_preparer_options();
 };
 
 }

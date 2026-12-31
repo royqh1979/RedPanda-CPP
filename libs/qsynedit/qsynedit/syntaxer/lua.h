@@ -175,6 +175,12 @@ public:
     bool supportFolding() const override;
     bool needsLineState() const override;
     virtual PSyntaxer createInstance() const override;
+
+protected:
+    int currentSyntaxStateValue() const override { return mRange.state; }
+    int currentBracketNestingSum() const override {
+        return mRange.bracketLevel + mRange.braceLevel + mRange.parenthesisLevel;
+    }
 };
 
 }

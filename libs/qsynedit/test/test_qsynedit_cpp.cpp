@@ -3,6 +3,9 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QSignalSpy>
+#include <atomic>
+#include <thread>
+#include <QThread>
 
 #include "test_qsynedit_cpp.h"
 #include "test_utils.h"
@@ -14,6 +17,206 @@
 
 namespace QSynedit {
 
+namespace {
+
+struct TokenQueryCounters {
+    std::atomic<int> instances{0};
+    std::atomic<int> nextCalls{0};
+};
+
+class CountingCppSyntaxer : public CppSyntaxer
+{
+public:
+    explicit CountingCppSyntaxer(const std::shared_ptr<TokenQueryCounters> &c)
+        : mCounters(c) {}
+    PSyntaxer createInstance() const override
+    {
+        if (QThread::currentThread() == QCoreApplication::instance()->thread())
+            ++mCounters->instances;
+        return std::make_shared<CountingCppSyntaxer>(mCounters, true);
+    }
+    void next() override
+    {
+        if (mIsClone && QThread::currentThread() == QCoreApplication::instance()->thread())
+            ++mCounters->nextCalls;
+        CppSyntaxer::next();
+    }
+    CountingCppSyntaxer(const std::shared_ptr<TokenQueryCounters> &c, bool isClone)
+        : mCounters(c), mIsClone(isClone) {}
+private:
+    std::shared_ptr<TokenQueryCounters> mCounters;
+    bool mIsClone = false;
+};
+
+struct ExpectedTokenInfo {
+    bool found = false;
+    QString token;
+    int start = -1;
+    PTokenAttribute attr;
+    TokenType type = TokenType::Default;
+    PSyntaxState state;
+};
+
+ExpectedTokenInfo referenceTokenAt(const PDocument &doc, int line, int ch, const PSyntaxer &syn)
+{
+    ExpectedTokenInfo r;
+    const QString lineText = doc->getLine(line);
+    if (line < 0 || line >= doc->count() || ch < 0 || ch >= lineText.length())
+        return r;
+    syn->resetState();
+    if (line > 0)
+        syn->setState(doc->getSyntaxState(line - 1));
+    syn->setLine(line, lineText, doc->getLineSeq(line));
+    while (!syn->eol()) {
+        const int start = syn->getTokenPos();
+        const QString t = syn->getToken();
+        if (ch >= start && ch < start + t.length()) {
+            r.found = true;
+            r.token = t;
+            r.start = start;
+            r.attr = syn->getTokenAttribute();
+            r.type = syn->getTokenType();
+            r.state = syn->getState();
+            return r;
+        }
+        syn->next();
+    }
+    return r;
+}
+
+} // namespace
+
+void TestQSyneditCpp::test_get_token_attr_matches_uncached()
+{
+    const QStringList lines = {
+        QStringLiteral("/* open comment"),
+        QStringLiteral("   still ( in [ comment ] )"),
+        QStringLiteral("*/ int x = 0xff; float y = 1.5f;"),
+        QStringLiteral("const char *s = \"a\\nb\"; char c = '\\'';"),
+        QStringLiteral("const char *r = R\"tag(a(b)c)tag\";"),
+        QStringLiteral("int main() { return arr[2] + f(x); }"),
+        QStringLiteral(""),
+    };
+
+    {
+        auto counters = std::make_shared<TokenQueryCounters>();
+        QSynEdit editor;
+        editor.document()->setSyntaxer(std::make_shared<CountingCppSyntaxer>(counters));
+        editor.document()->setContents(lines);
+        PSyntaxer refSyn = std::make_shared<CppSyntaxer>();
+
+        for (int line = 0; line < lines.size(); ++line) {
+            const int len = lines.at(line).size();
+            for (int ch = -1; ch <= len + 1; ++ch) {
+                const CharPos pos{ch, line};
+                const ExpectedTokenInfo exp = referenceTokenAt(editor.document(), line, ch, refSyn);
+
+                QString token;
+                PTokenAttribute attr;
+                TokenType type = TokenType::Default;
+                const bool found1 = editor.getTokenAttr(pos, token, attr, &type);
+                QCOMPARE(found1, exp.found);
+                if (exp.found) {
+                    QCOMPARE(token, exp.token);
+                    QCOMPARE(type, exp.type);
+                    QCOMPARE(bool(attr), bool(exp.attr));
+                    if (exp.attr && attr)
+                        QCOMPARE(attr->name(), exp.attr->name());
+                } else {
+                    QCOMPARE(token, QString());
+                    QVERIFY(!attr);
+                }
+
+                int start = -123;
+                PSyntaxState state;
+                const bool found2 = editor.getTokenAttr(pos, token, start, attr, state, &type);
+                QCOMPARE(found2, exp.found);
+                if (exp.found) {
+                    QCOMPARE(start, exp.start);
+                    QCOMPARE(token, exp.token);
+                    QCOMPARE(state->state, exp.state->state);
+                    const CppSyntaxer *cs = static_cast<const CppSyntaxer *>(editor.syntaxer().get());
+                    QVERIFY(cs != nullptr);
+                    QCOMPARE(editor.syntaxer()->isCommentNotFinished(state),
+                             editor.syntaxer()->isCommentNotFinished(exp.state));
+                }
+
+                int start3 = -1;
+                PTokenAttribute attr3;
+                const bool found3 = editor.getTokenAttr(pos, token, start3, attr3, &type);
+                QCOMPARE(found3, exp.found);
+                const bool found4 = editor.getTokenAttr(pos, token, attr, &type);
+                QCOMPARE(found4, exp.found);
+            }
+        }
+
+        counters->instances = 0;
+        counters->nextCalls = 0;
+        QString token;
+        PTokenAttribute attr;
+        for (int i = 0; i < 200; ++i) {
+            QVERIFY(editor.getTokenAttr(CharPos{5, 5}, token, attr, nullptr));
+        }
+        QCOMPARE(counters->instances.load(), 0);
+        QCOMPARE(counters->nextCalls.load(), 0);
+    }
+
+    {
+        QSynEdit textEdit;
+        textEdit.setSyntaxer(std::make_shared<TextSyntaxer>());
+        const QStringList textLines{QStringLiteral("alpha beta, gamma: delta"),
+                                    QStringLiteral("second line with (braces) and 123")};
+        textEdit.document()->setContents(textLines);
+        PSyntaxer refText = std::make_shared<TextSyntaxer>();
+        for (int line = 0; line < textLines.size(); ++line) {
+            for (int ch = 0; ch < textLines.at(line).size(); ++ch) {
+                ExpectedTokenInfo exp = referenceTokenAt(textEdit.document(), line, ch, refText);
+                QString token;
+                PTokenAttribute attr;
+                TokenType type = TokenType::Default;
+                const bool found = textEdit.getTokenAttr(CharPos{ch, line}, token, attr, &type);
+                QCOMPARE(found, exp.found);
+                if (found) {
+                    QCOMPARE(token, exp.token);
+                    QCOMPARE(type, exp.type);
+                }
+            }
+        }
+    }
+
+    {
+        QSynEdit mtEditor;
+        mtEditor.setSyntaxer(std::make_shared<CppSyntaxer>());
+        QStringList bigLines;
+        for (int i = 0; i < 200; ++i)
+            bigLines << QStringLiteral("int value_%1 = compute(a, b[3]) + f(1, 2); // line").arg(i);
+        PDocument doc = std::make_shared<Document>();
+        doc->setContents(bigLines);
+        doc->setSyntaxer(std::make_shared<CppSyntaxer>());
+        mtEditor.setDocument(doc);
+
+        std::vector<std::thread> workers;
+        for (int w = 0; w < 4; ++w) {
+            workers.emplace_back([&mtEditor]() {
+                QString token;
+                PTokenAttribute attr;
+                TokenType type = TokenType::Default;
+                PSyntaxState state;
+                for (int i = 0; i < 300; ++i) {
+                    const int line = (i * 17) % 200;
+                    const int ch = (i * 7) % 35;
+                    mtEditor.getTokenAttr(CharPos{ch, line}, token, attr, &type);
+                    mtEditor.getTokenAttr(CharPos{ch, line}, token, attr, state, &type);
+                }
+            });
+        }
+        for (int i = 0; i < 120; ++i) {
+            doc->putLine(i % 180 + 5, QStringLiteral("float changed_%1 = x * 2.0;").arg(i), true);
+        }
+        for (auto &t : workers)
+            t.join();
+    }
+}
 
 void TestQSyneditCpp::initTestCase()
 {
