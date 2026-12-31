@@ -18,6 +18,7 @@ private slots:
     void test_multi_line_modified_status();
     void test_get_token_data();
     void test_get_token();
+    void test_get_token_attr_matches_uncached();
     void test_token_begin_data();
     void test_token_begin();
     void test_token_end_data();
