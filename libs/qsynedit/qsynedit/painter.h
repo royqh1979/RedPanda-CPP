@@ -24,6 +24,7 @@
 #include "types.h"
 
 namespace QSynedit {
+struct LineTokenList;
 struct TokenTextInfo {
     int left;
     QString token;
@@ -132,9 +133,15 @@ private:
                              bool fillToEOL);
     PaintHighlightToken makeHighlightToken(
             const RowPaintContext &row, int ch, const QString &text,
-            PTokenAttribute attr, TokenType tokenType);
+            const PTokenAttribute &attr, TokenType tokenType);
     PaintHighlightTokenList prepareHighlightTokens(
             RowPaintContext &row, int line, const QString &lineText);
+    PaintHighlightTokenList buildCachedWindowTokens(
+            const RowPaintContext &ctx,
+            const QString &text, const LineTokenList &tokens, bool fullLine,
+            const QList<int> &glyphStartCharList, const QList<int> &glyphStartXList,
+            int &outFirstTokenLeft);
+    friend class TestQSyneditDisplay;
     // recomputeGlyphPositions: the painted text differs from the document
     // line (IME preedit), so glyph x positions are computed while scanning
     // instead of read from the layout cache (and never written back)

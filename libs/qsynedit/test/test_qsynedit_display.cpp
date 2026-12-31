@@ -16,6 +16,8 @@
 #include "test_utils.h"
 #include "qsynedit/qsynedit.h"
 #include "qsynedit/document.h"
+#include "qsynedit/painter.h"
+#include "qsynedit/glyphcalculator.h"
 #include "qsynedit/syntaxer/cpp.h"
 #include "qsynedit/formatter/cppformatter.h"
 #include "qsynedit/wraplayoutjob.h"
@@ -1506,7 +1508,6 @@ void TestQSyneditDisplay::test_wordwrap_caret_display()
     mEdit->setOptions(opts);
     const WrapLayout &layout = mEdit->wrapLayout(1);
     QVERIFY(layout.segmentStartChars.count() > 1);
-
 
     for (int seg=0; seg<layout.segmentStartChars.count(); seg++) {
         int start = layout.segmentStartChars[seg];
@@ -3991,7 +3992,6 @@ void TestQSyneditDisplay::test_batched_highlight_preparation()
     QCOMPARE(editor.lineText(0), QString("value"));
 }
 
-
 void TestQSyneditDisplay::test_indent_guide_step_follows_indent_width()
 {
     using QSynedit::BlankLineIndentGuideMode;
@@ -4076,6 +4076,253 @@ void TestQSyneditDisplay::test_indent_guide_step_follows_indent_width()
         QCOMPARE(guideXs(1, img), firstOnly);
         QCOMPARE(guideXs(2, img), firstOnly);
     }
+}
+namespace {
+
+struct RefWindowTok {
+    int ch = 0;
+    QString text;
+    TokenType type = TokenType::Default;
+    QColor fg;
+};
+
+QVector<RefWindowTok> scanReferenceWindowTokens(
+        const PDocument &doc, int line, const QString &text,
+        const QSynEdit &editor)
+{
+    QVector<RefWindowTok> ref;
+    PSyntaxer syn = doc->createSyntaxerInstance();
+    if (line == 0)
+        syn->resetState();
+    else
+        syn->setState(doc->getSyntaxState(line - 1));
+    syn->setLine(line, text, doc->getLineSeq(line));
+    PTokenAttribute rainbowAttrs[4] = {
+        editor.rainbowAttr0(), editor.rainbowAttr1(),
+        editor.rainbowAttr2(), editor.rainbowAttr3()
+    };
+    const bool rainbowOn = editor.getOptions().testFlag(EditorOption::ShowRainbowColor);
+    while (!syn->eol()) {
+        const QString tok = syn->getToken();
+        const int pos = syn->getTokenPos();
+        if (!tok.isEmpty()) {
+            PTokenAttribute attr = syn->getTokenAttribute();
+            const TokenType type = syn->getTokenType();
+            if (rainbowOn && type == TokenType::Symbol) {
+                int level = -1;
+                if (tok == "[" || tok == "(" || tok == "{") {
+                    PSyntaxState st = syn->getState();
+                    level = st->bracketLevel + st->braceLevel + st->parenthesisLevel;
+                } else if (tok == "]" || tok == ")" || tok == "}") {
+                    PSyntaxState st = syn->getState();
+                    level = st->bracketLevel + st->braceLevel + st->parenthesisLevel + 1;
+                }
+                if (level >= 0 && rainbowAttrs[level % 4])
+                    attr = rainbowAttrs[level % 4];
+            }
+            ref.append({pos, tok, type, attr ? attr->foreground() : QColor()});
+        }
+        syn->next();
+    }
+    return ref;
+}
+
+int tokenLeftPixel(const QString &text, const QList<int> &glyphChars,
+                   const QList<int> &glyphX, int lineWidth, int ch)
+{
+    const int g = searchForSegmentIdx(glyphChars, text.length(), ch);
+    return segmentIntervalStart(glyphX, lineWidth, g);
+}
+
+}
+
+void TestQSyneditDisplay::test_cached_window_tokens_match_line_scan()
+{
+    QSynEdit editor;
+    configureRainbowEditor(editor);
+    editor.resize(1200, 200);
+
+    QStringList lines;
+    lines << QStringLiteral("int f(int x) { return (x[1] + g((a, {1, 2, 3}))); }")
+          << QStringLiteral("/* block ( [ { comment */ const char *s = \"a\\n(b)\";")
+          << QStringLiteral("    if (x > 0) { int y = arr[i + 1]; } else { y = 0; }")
+          << QStringLiteral("QString u = QStringLiteral(\"中文 \") + QStringLiteral(\"x\");")
+          << QString();
+
+    PDocument doc = editor.document();
+    doc->setSyntaxer(std::make_shared<CppSyntaxer>());
+    doc->setContents(lines);
+
+    QImage img(1200, 200, QImage::Format_ARGB32);
+    QPainter qp(&img);
+    QSynEditPainter painter(&editor, &qp, 0, 0, 0, 1200);
+
+    for (int line = 0; line < lines.size(); ++line) {
+        const QString text = doc->getLine(line);
+        LineTokenSnapshot snap = doc->getLineTokenSnapshot(line);
+        QVERIFY(snap.cacheable && snap.tokens != nullptr);
+        const QVector<RefWindowTok> ref = scanReferenceWindowTokens(doc, line, text, editor);
+        const QList<int> glyphChars = doc->getGlyphStartCharList(line);
+        const WrapLayout &wrap = editor.wrapLayout(line);
+        const QList<int> &glyphX = wrap.glyphStartXList;
+        const int lineWidth = wrap.totalWidth;
+
+        QSynEditPainter::RowPaintContext ctx;
+        ctx.foreground = editor.mForegroundColor;
+        ctx.background = editor.mBackgroundColor;
+        ctx.lineWidth = lineWidth;
+
+        int fullFirstLeft = -1;
+        ctx.tokenClipLeft = 0;
+        ctx.tokenClipRight = lineWidth;
+        PaintHighlightTokenList full = painter.buildCachedWindowTokens(
+                    ctx, text, *snap.tokens, true, glyphChars, glyphX, fullFirstLeft);
+        QCOMPARE(full.size(), ref.size());
+        for (int i = 0; i < ref.size(); ++i) {
+            QCOMPARE(full[i].ch, ref[i].ch);
+            QCOMPARE(full[i].text, ref[i].text);
+            QCOMPARE(full[i].tokenType, ref[i].type);
+            QCOMPARE(full[i].foreground, ref[i].fg);
+        }
+        QCOMPARE(fullFirstLeft, 0);
+
+        QList<QPair<int, int>> clips;
+        clips << qMakePair(0, 90)
+              << qMakePair(50, 230)
+              << qMakePair(qMax(0, lineWidth / 2 - 60), qMax(120, lineWidth / 2 + 60))
+              << qMakePair(qMax(0, lineWidth - 120), lineWidth + 400);
+        for (const auto &clip : clips) {
+            ctx.tokenClipLeft = clip.first;
+            ctx.tokenClipRight = clip.second;
+            int tokenLeft = -1;
+            PaintHighlightTokenList win = painter.buildCachedWindowTokens(
+                        ctx, text, *snap.tokens, false, glyphChars, glyphX, tokenLeft);
+
+            if (win.isEmpty()) {
+                QCOMPARE(tokenLeft, 0);
+                continue;
+            }
+
+            int firstRefIdx = -1;
+            for (int j = 0; j < ref.size(); ++j) {
+                if (ref[j].ch == win[0].ch) {
+                    firstRefIdx = j;
+                    break;
+                }
+            }
+            QVERIFY2(firstRefIdx >= 0, "window first token must come from line token stream");
+            QVERIFY(win.size() <= ref.size() - firstRefIdx);
+            for (int k = 0; k < win.size(); ++k) {
+                const RefWindowTok &r = ref[firstRefIdx + k];
+                QCOMPARE(win[k].ch, r.ch);
+                QCOMPARE(win[k].text, r.text);
+                QCOMPARE(win[k].tokenType, r.type);
+                QCOMPARE(win[k].foreground, r.fg);
+            }
+
+            for (int j = 0; j < ref.size(); ++j) {
+                const RefWindowTok &t = ref[j];
+                const int tLeft = tokenLeftPixel(text, glyphChars, glyphX, lineWidth, t.ch);
+                const int tRight = tokenLeftPixel(text, glyphChars, glyphX, lineWidth,
+                                                  t.ch + t.text.length());
+                if (tLeft < ctx.tokenClipRight && tRight > ctx.tokenClipLeft) {
+                    bool found = false;
+                    for (int k = 0; k < win.size(); ++k) {
+                        if (win[k].ch == t.ch) {
+                            found = true;
+                            break;
+                        }
+                    }
+                    QVERIFY2(found, qPrintable(QString("visible token ch=%1 missing from window")
+                                               .arg(t.ch)));
+                }
+            }
+
+            if (firstRefIdx == 0) {
+                QCOMPARE(tokenLeft, 0);
+            } else {
+                const int expectedLeft = tokenLeftPixel(text, glyphChars, glyphX, lineWidth,
+                                                        ref[firstRefIdx].ch);
+                QCOMPARE(tokenLeft, expectedLeft);
+            }
+        }
+
+    }
+}
+
+void TestQSyneditDisplay::test_cached_paint_rainbow_and_preparer_options()
+{
+    PaintPreparationEdit editor;
+    configureRainbowEditor(editor);
+    editor.resize(300, 120);
+
+    QString line = QStringLiteral("(");
+    for (int i = 0; i < 80; ++i)
+        line += QStringLiteral("int v%1 = f(x%1) + (y%2); ").arg(i).arg(i);
+    line += QStringLiteral(")");
+    const int targetOpen = line.indexOf(QStringLiteral("(y40"));
+    QVERIFY(targetOpen > 0);
+    editor.loadContent(line);
+    const QVector<RefWindowTok> refToks = scanReferenceWindowTokens(
+                editor.document(), 0, line, editor);
+    QColor targetRainbow;
+    for (const auto &rt : refToks) {
+        if (rt.ch == targetOpen)
+            targetRainbow = rt.fg;
+    }
+    QVERIFY(targetRainbow.isValid());
+
+    const WrapLayout &wrap = editor.wrapLayout(0);
+    const QList<int> glyphChars = editor.document()->getGlyphStartCharList(0);
+    const int targetX = tokenLeftPixel(line, glyphChars, wrap.glyphStartXList,
+                                       wrap.totalWidth, targetOpen);
+    const int nextX = tokenLeftPixel(line, glyphChars, wrap.glyphStartXList,
+                                     wrap.totalWidth, targetOpen + 1);
+    editor.setLeftPos(qMax(0, targetX - 40));
+
+    QImage img(editor.viewport()->size(), QImage::Format_ARGB32);
+    editor.viewport()->render(&img);
+    QVERIFY(editor.leftPos() > 0);
+    QVERIFY(imageHasColor(img, editor.identifierColor));
+
+    int glyphLeft = -1;
+    for (int gx : wrap.glyphStartXList) {
+        if (gx >= targetX) {
+            glyphLeft = gx;
+            break;
+        }
+    }
+    QVERIFY(glyphLeft >= 0);
+    bool braceColorNearExpectedX = false;
+    const QColor expectedRainbow = targetRainbow;
+    const int expectedScreenX = editor.textOffset() + glyphLeft;
+    for (int x = qMax(0, expectedScreenX - 2);
+         x <= qMin(img.width() - 1, expectedScreenX + (nextX - targetX)); ++x) {
+        for (int y = 2; y < qMin(img.height(), editor.textHeight() + 4); ++y) {
+            if (img.pixelColor(x, y) == expectedRainbow) {
+                braceColorNearExpectedX = true;
+                break;
+            }
+        }
+    }
+    QVERIFY2(braceColorNearExpectedX, "expected open-brace rainbow color at scrolled screen position");
+
+    EditorOptions options = editor.getOptions();
+    options.setFlag(EditorOption::ShowRainbowColor, false);
+    editor.setOptions(options);
+    editor.viewport()->render(&img);
+    QVERIFY(!imageHasColor(img, expectedRainbow));
+
+    options.setFlag(EditorOption::ShowRainbowColor, true);
+    options.setFlag(EditorOption::WordWrap, true);
+    editor.setOptions(options);
+    editor.resize(110, 120);
+    editor.setLeftPos(0);
+    editor.preparedBatchLines.clear();
+    editor.viewport()->render(&img);
+    QVERIFY(editor.wrapLayout(0).segmentStartChars.count() > 1);
+    QCOMPARE(editor.preparedBatchLines.count(0), 1);
+    QVERIFY(imageHasColor(img, editor.identifierColor));
 }
 
 }

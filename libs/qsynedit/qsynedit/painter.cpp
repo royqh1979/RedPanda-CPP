@@ -868,7 +868,7 @@ void QSynEditPainter::paintHighlightToken(RowPaintContext &ctx,
 
 PaintHighlightToken QSynEditPainter::makeHighlightToken(
         const RowPaintContext &ctx, int ch, const QString &text,
-        PTokenAttribute attr, TokenType tokenType)
+        const PTokenAttribute &attr, TokenType tokenType)
 {
     PaintHighlightToken result;
     result.ch = ch;
@@ -921,6 +921,87 @@ PaintHighlightTokenList QSynEditPainter::prepareHighlightTokens(
     {
         PaintProfileScope callbackScope("prepareCallback");
         mEdit->mPaintHighlightTokensPreparer(line, result);
+    }
+    return result;
+}
+
+PaintHighlightTokenList QSynEditPainter::buildCachedWindowTokens(
+        const RowPaintContext &ctx,
+        const QString &text, const LineTokenList &tokens, bool fullLine,
+        const QList<int> &glyphStartCharList, const QList<int> &glyphStartXList,
+        int &outFirstTokenLeft)
+{
+    PaintHighlightTokenList result;
+    outFirstTokenLeft = 0;
+
+    const QVector<LineToken> &vec = tokens.tokens;
+    int begin = 0;
+    int end = vec.size();
+    if (!fullLine) {
+        int charLeft = 0;
+        int charRight = int(text.length());
+        if (!glyphStartXList.isEmpty()) {
+            auto itLeft = std::upper_bound(glyphStartXList.begin(), glyphStartXList.end(), ctx.tokenClipLeft);
+            const int gLeft = qMax(0, int(itLeft - glyphStartXList.begin()) - 1);
+            auto itRight = std::lower_bound(glyphStartXList.begin(), glyphStartXList.end(), ctx.tokenClipRight);
+            const int gRight = int(itRight - glyphStartXList.begin());
+            charLeft = (gLeft < glyphStartCharList.size())
+                    ? glyphStartCharList.at(gLeft) : int(text.length());
+            charRight = (gRight < glyphStartCharList.size())
+                    ? glyphStartCharList.at(gRight) : int(text.length());
+            charLeft = qMin(charLeft, charRight);
+        }
+
+        int lo = 0, hi = vec.size();
+        while (lo < hi) {
+            int mid = lo + (hi - lo) / 2;
+            if (vec.at(mid).pos <= charLeft)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        begin = lo;
+        if (begin > 0 && vec.at(begin - 1).pos + vec.at(begin - 1).len > charLeft)
+            begin = begin - 1;
+
+        lo = 0;
+        hi = vec.size();
+        while (lo < hi) {
+            int mid = lo + (hi - lo) / 2;
+            if (vec.at(mid).pos < charRight)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        end = lo;
+        if (begin >= end) {
+            outFirstTokenLeft = 0;
+            return result;
+        }
+    }
+
+    const bool rainbowOn = mEdit->mOptions.testFlag(EditorOption::ShowRainbowColor);
+    PTokenAttribute rainbowAttrs[4] = {
+        mEdit->mRainbowAttr0, mEdit->mRainbowAttr1,
+        mEdit->mRainbowAttr2, mEdit->mRainbowAttr3
+    };
+    for (int i = begin; i < end; ++i) {
+        const LineToken &t = vec.at(i);
+        PTokenAttribute attr = mEdit->mSyntaxer->attributeForSlot(t.attrSlot);
+        if (t.rainbowAttrIndex != 0xFF && rainbowOn && t.rainbowAttrIndex < 4) {
+            const PTokenAttribute &rainbow = rainbowAttrs[t.rainbowAttrIndex];
+            if (rainbow)
+                attr = rainbow;
+        }
+        const QString tokenText = text.mid(t.pos, t.len);
+        result.append(makeHighlightToken(ctx, t.pos, tokenText, attr,
+                                         static_cast<TokenType>(t.tokenType)));
+    }
+
+    if (!fullLine && begin > 0) {
+        const int firstTokenPos = vec.at(begin).pos;
+        const int startGlyph = searchForSegmentIdx(glyphStartCharList, text.length(), firstTokenPos);
+        outFirstTokenLeft = segmentIntervalStart(glyphStartXList, ctx.lineWidth, startGlyph);
     }
     return result;
 }
@@ -1203,6 +1284,8 @@ void QSynEditPainter::paintLines()
     // consumed at a row's end, so a token straddling a segment boundary
     // (e.g. a long comment) paints its part in every segment it crosses.
     int scanLine = -1;
+    int scanSegment = -1;
+    bool scanFromTokenCache = false;
     QString scanText;
     int scanTokenLeft = 0;
     SynTokenAccu scanAccu;
@@ -1352,12 +1435,44 @@ void QSynEditPainter::paintLines()
         if (!recomputeGlyphPositions)
             ctx.lineWidth = wrap.totalWidth;
         bool isLastSegment = (segment+1 == wrap.segmentStartChars.count());
-        if (line != scanLine || lineTextWithPreedit != scanText) {
+        LineTokenSnapshot tokenSnap;
+        bool useTokenCache = false;
+        if (!lineTextChanged) {
+            tokenSnap = mDocument->getLineTokenSnapshot(line);
+            useTokenCache = tokenSnap.cacheable && bool(tokenSnap.tokens)
+                    && tokenSnap.tokens->language == mEdit->mSyntaxer->language()
+                    && tokenSnap.text == lineTextWithPreedit;
+        }
+        if (useTokenCache) {
+            const bool rebuild = usePrepared
+                    ? (!scanFromTokenCache || line != scanLine || lineTextWithPreedit != scanText)
+                    : (!scanFromTokenCache || line != scanLine || segment != scanSegment
+                       || lineTextWithPreedit != scanText);
+            if (rebuild) {
+                scanLine = line;
+                scanSegment = segment;
+                scanFromTokenCache = true;
+                scanText = lineTextWithPreedit;
+                glyphStartCharList = mDocument->getGlyphStartCharList(line);
+                glyphStartPositionsList = wrap.glyphStartXList;
+                scanHighlights = buildCachedWindowTokens(
+                            ctx, tokenSnap.text, *tokenSnap.tokens, usePrepared,
+                            glyphStartCharList, wrap.glyphStartXList, scanTokenLeft);
+                if (usePrepared) {
+                    PaintProfileScope callbackScope("prepareCallback");
+                    mEdit->mPaintHighlightTokensPreparer(line, scanHighlights);
+                }
+                scanAccu.width = 0;
+                scanHighlightIndex = 0;
+            }
+        } else if (line != scanLine || lineTextWithPreedit != scanText || scanFromTokenCache) {
             // (re)start the scan: a new line, or the painted text changed.
             // The layout fetch above is the last syntaxer use before the
             // scan: nothing between here and the token loop may touch
             // mSyntaxer, or the carried scan state would be clobbered.
             scanLine = line;
+            scanSegment = segment;
+            scanFromTokenCache = false;
             scanText = lineTextWithPreedit;
             if (lineTextChanged) {
                 glyphStartCharList = mDocument->getGlyphStartCharList(line,lineTextWithPreedit);
@@ -1392,7 +1507,7 @@ void QSynEditPainter::paintLines()
         // or the line having special colors. For spaces the foreground color
         // is ignored as well.
         int highlightIndex = scanHighlightIndex;
-        while (usePrepared ? highlightIndex < scanHighlights.size()
+        while ((usePrepared || scanFromTokenCache) ? highlightIndex < scanHighlights.size()
                            : !mEdit->mSyntaxer->eol()) {
             // Stop BEFORE consuming a token that starts past this row's
             // right clip edge: the next wrap segment resumes the scan
@@ -1403,7 +1518,7 @@ void QSynEditPainter::paintLines()
                 break;
             PaintHighlightToken highlightToken;
             int tokenStartChar;
-            if (usePrepared) {
+            if (usePrepared || scanFromTokenCache) {
                 highlightToken = scanHighlights[highlightIndex++];
                 token = highlightToken.text;
                 tokenStartChar = highlightToken.ch;
@@ -1456,7 +1571,7 @@ void QSynEditPainter::paintLines()
                         glyphStartPositionsList,
                         tokenWidth);
             tokenLeft+=tokenWidth;
-            if (!usePrepared)
+            if (!usePrepared && !scanFromTokenCache)
                 mEdit->mSyntaxer->next();
         }
         // line-end decorations (fold string, line break glyph) belong to the
