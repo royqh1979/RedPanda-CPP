@@ -6,7 +6,7 @@
 > 2. **当前保留普通行的连续 `QString` 存储**（现代 CPU 缓存对小行块的直接复制/读取友好），行内不做 gap；
 > 3. **“行字符数超过阈值才引入行内 gap”作为后续可选优化推迟**，不纳入当前 token 缓存阶段；当前 token 缓存只依赖行文本的 `QString` 快照接口，与这一推迟项解耦。
 > 相关文档：
-> - 当前执行方案：[qsynedit-token-cache-design.md](qsynedit-token-cache-design.md)
+> - 当前执行方案（已实施归档）：[history/qsynedit-token-cache-design-2026-12-31.md](history/qsynedit-token-cache-design-2026-12-31.md)
 > - Qt/Scintilla 的词法结果存储与绘制消费机制调研：[qsynedit-token-cache-research.md](qsynedit-token-cache-research.md)
 
 ## 1. 四个纯存储模型（不考虑重构/迁移成本）

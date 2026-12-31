@@ -34,7 +34,7 @@
 - `qsynedit/qsynedit-bulk-insert-deferred-design.md` — 批量插入 deferred 重解析。
 - `qsynedit/qsynedit-reparse-loop-design.md` — 重解析内循环与内外接口分层。
 - `qsynedit/qsynedit-semantic-highlight-plan.md` — 语义高亮计划。
-- `qsynedit/qsynedit-token-cache-design.md` — Document 行级 token 缓存第一阶段执行方案（已定稿，待实施）。
+- `qsynedit/qsynedit-design.md` 4.5 节 — Document 行级 token 缓存现状与约定；第一阶段执行方案归档见 `qsynedit/history/qsynedit-token-cache-design-2026-12-31.md`。
 - `qsynedit/qsynedit-token-cache-research.md` — Qt RichText 与 Scintilla 在词法结果存储、绘制消费、缓存与线程预算上的调研记录。
 - `qsynedit/qsynedit-text-storage-model-research.md` — 文本存储模型（行模型、gap 流、Piece Tree/Rope、阈值行内 gap）与主流编辑器选型调研。
 - `qsynedit/qsynedit-exporter-design.md` — HTML/RTF 导出、带格式复制的测试与兼容性约定。

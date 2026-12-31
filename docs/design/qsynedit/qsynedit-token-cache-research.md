@@ -1,7 +1,7 @@
 # QSynEdit 词法结果缓存与长行处理外部调研（Qt RichText / Scintilla）
 
 > 文档性质：调研记录。描述 Qt、Scintilla 现有源码中的真实机制、数据结构和边界条件，供方案评审时对照提问；文中的“启示”小节只列候选方向与取舍依据，不替代实施方案。
-> 关联方案稿：[qsynedit-token-cache-design.md](qsynedit-token-cache-design.md)（第一阶段 token 缓存方案）。
+> 关联方案稿（已实施归档）：[history/qsynedit-token-cache-design-2026-12-31.md](history/qsynedit-token-cache-design-2026-12-31.md)（第一阶段 token 缓存方案）。
 
 ## 1. 调研问题与源码版本
 

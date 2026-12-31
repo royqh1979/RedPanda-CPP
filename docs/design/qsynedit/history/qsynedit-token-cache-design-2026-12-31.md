@@ -1,9 +1,14 @@
 # QSynEdit Token 缓存设计执行方案（第一阶段：缓存与消费切换）
 
-> 状态：方案已定稿，尚未实施。
+> 完成时间：2026-12-31（已实施归档；当前实现现状以 `../qsynedit-design.md` 4.5 节为准）。
+> 实施后的两点收敛（相对下文原草案）：
+> 1. **preparer 路径不逐段切片回调**：既有测试 `test_batched_highlight_preparation` 固定“设了 preparer 时每行每帧只调用一次 preparer”的契约，且真实语义高亮 preparer 依赖完整 token 列表做表达式抽取。因此 `usePrepared` 时从缓存 token 构建整行 `scanHighlights`（省去 syntaxer 扫描与彩虹 `getState()` 分配），每行调 preparer 一次并跨段携带 `scanAccu`/`scanTokenLeft`/`scanHighlightIndex`；只有未设 preparer 的普通绘制走每段窗口切片（且无需 128 个上下文 token 余量，只保留跨左裁剪界的单个 token）。
+> 2. **缓存校验与失效补强**：发布前二次核对 `prevState`（`doGetSyntaxState(line-1)`）相等；`Uncacheable` 标记只在非 `inUpdate()` 时写入；`doSetSyntaxState` 在行结束状态变化时清 `line+1` 缓存以覆盖 `parseToEnd=false` 部分重解析；彩虹 `sum<0` 保持 `0xFF`。
+>
+> 状态：已完成实施。
 > 实施分支：`qsynedit-token-cache`（从 `master` 的 `623b60f6` 切出）。
 > 前置决策（已与用户确认）：
-> - 不为本需求把底层文本模型换成 Piece Tree / Rope（存储模型调研见 [qsynedit-text-storage-model-research.md](qsynedit-text-storage-model-research.md)）；
+> - 不为本需求把底层文本模型换成 Piece Tree / Rope（存储模型调研见 [qsynedit-text-storage-model-research.md](../qsynedit-text-storage-model-research.md)）；
 > - 当前行内统一使用连续 `QString`，不做行内 gap；**“行字符数超阈值才引入行内 gap”推迟到后续独立阶段**，本方案不实施（解耦方式见 1.3）；
 > - token 文本消费先用现有 `QString` 接口（按需 `mid`）；**消费端 `QStringView` 化留到第二阶段**另行设计评审，不在本阶段混入。
 
@@ -523,5 +528,5 @@ PaintHighlightTokenList buildWindowTokensFromCache(
 
 ## 12. 外部调研参考索引
 
-- Qt 5.15 `QTextDocument` / `QPlainTextEdit` / `QSyntaxHighlighter` 与 Scintilla 5.7 / Lexilla 5.5.1 机制、源码位置与对比：[qsynedit-token-cache-research.md](qsynedit-token-cache-research.md)（对应关系见该文第 6 节）。
-- 文本存储模型（行模型、gap 流、Piece Tree、Rope/不可变行块树、阈值行内 gap 分析）与主流编辑器选型：[qsynedit-text-storage-model-research.md](qsynedit-text-storage-model-research.md)。
+- Qt 5.15 `QTextDocument` / `QPlainTextEdit` / `QSyntaxHighlighter` 与 Scintilla 5.7 / Lexilla 5.5.1 机制、源码位置与对比：[qsynedit-token-cache-research.md](../qsynedit-token-cache-research.md)（对应关系见该文第 6 节）。
+- 文本存储模型（行模型、gap 流、Piece Tree、Rope/不可变行块树、阈值行内 gap 分析）与主流编辑器选型：[qsynedit-text-storage-model-research.md](../qsynedit-text-storage-model-research.md)。
