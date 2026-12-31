@@ -179,6 +179,7 @@ public:
     QString languageName() const override;
     ProgrammingLanguage language() const override;
     PSyntaxState getState() const override;
+    bool currentStateEquals(const PSyntaxState &other) const override { return other && mRange.equalsFields(*other); }
     QSet<QString> keywords() const override;
     bool supportBraceLevel() const override;
     QString lineCommentSymbol() const override;

@@ -38,12 +38,20 @@ enum class IndentType {
     None
 };
 
+enum class IndentKeyword : uint8_t {
+    None = 0, If, For, Try, Catch, Else, While, Do
+};
+
+QString indentKeywordToString(IndentKeyword keyword);
+
 struct IndentInfo {
-    IndentType type;
-    size_t lineSeq;
-    QString keyword;
-    bool operator==(const IndentInfo &i2) const;
-    bool operator!=(const IndentInfo &i2) const { return !((*this)==i2); }
+    size_t lineSeq = 0;
+    IndentType type = IndentType::None;
+    IndentKeyword keyword = IndentKeyword::None;
+    bool operator==(const IndentInfo &i2) const {
+        return lineSeq == i2.lineSeq && type == i2.type && keyword == i2.keyword;
+    }
+    bool operator!=(const IndentInfo &i2) const { return !(*this == i2); }
 };
 
 struct BlockDelimiterEvent {
@@ -56,20 +64,19 @@ struct BlockDelimiterEvent {
 };
 
 struct SyntaxState {
+    QVector<BlockDelimiterEvent> blockEvents; // needed by block folding
+    QVector<IndentInfo> indents; // indents stack (needed by auto indent)
+    IndentInfo lastUnindent;
     int state;  // current syntax parsing state
     int blockLevel; // needed by block folding
     int blockStarted;  // needed by block folding
     int blockEnded;    // needed by block folding;
-    QVector<BlockDelimiterEvent> blockEvents;
     int braceLevel; // current braces embedding level (needed by rainbow color)
     int bracketLevel; // current brackets embedding level (needed by rainbow color)
     int parenthesisLevel; // current parenthesis embedding level (needed by rainbow color)
-//    int leftBraces; // unpairing left braces in the current line ( needed by block folding)
-//    int rightBraces; // unparing right braces in the current line (needed by block folding)
-    QVector<IndentInfo> indents; // indents stack (needed by auto indent)
-    IndentInfo lastUnindent;
     bool hasTrailingSpaces;
 
+    bool equalsFields(const SyntaxState &o) const;
     virtual bool equals(const std::shared_ptr<SyntaxState>& s2) const;
     IndentInfo getLastIndent();
     IndentType getLastIndentType();
@@ -209,6 +216,7 @@ public:
     const PTokenAttribute &attributeForSlot(int slot) const;
     bool hasAttributeSlot(int slot) const { return slot >= 0 && slot < mAttributeSlots.size(); }
     TokenScanMeta currentTokenScanMeta() const;
+    virtual bool currentStateEquals(const PSyntaxState &other) const;
     virtual PSyntaxState makeStateFromTokenMeta(int lexState, uint8_t tokenDetail) const;
 
 

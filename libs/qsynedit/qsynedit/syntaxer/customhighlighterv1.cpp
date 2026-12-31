@@ -13,7 +13,7 @@ void CustomHighlighterV1::resetState()
     mRange.bracketLevel = 0;
     mRange.parenthesisLevel = 0;
     mRange.indents.clear();
-    mRange.lastUnindent=IndentInfo{IndentType::None,0};
+    mRange.lastUnindent=IndentInfo{};
     mRange.hasTrailingSpaces=false;
 }
 

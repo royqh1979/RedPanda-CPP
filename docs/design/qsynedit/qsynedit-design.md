@@ -465,6 +465,7 @@ painter 经 `const Document *mDocument` 只读访问文档（编译期强制）�
   取视图自己的属性对象配色，彩虹括号用视图 `mRainbowAttr0..3`）、编辑决策（自动缩进的
   `startParseLine` 扫描）、元信息（注释符号、`isIdentChar`、`foldString` 等无状态读）使用。
   两个视图可对同一文档用不同配色——配色**不做**文档级同步。
+- **行尾 `SyntaxState` 表示与收敛比较约定**：`IndentInfo` 为 16 字节纯整数结构（64 位 `size_t lineSeq` 保持原精度供 `findLineTextBySeq` 回溯行首缩进、`uint8` 宽度的 `type` 与 `IndentKeyword`；关键字字段只取 None 及 7 个固定语句关键字，`indentKeywordToString` 只作文本转换辅助），不含 `QString`；`SyntaxState`/`CppSyntaxState` 字段声明按指针对齐聚类、`bool` 紧邻排列以消除成员间对齐填充（不改变任何公开字段名/类型）。`SyntaxState::equalsFields` 按“廉价标量在前、向量在后”比较且不包含 `hasTrailingSpaces`（与既有收敛语义一致），供 `equals` 与 `currentStateEquals` 共用。`reparseLines` 收敛判断用零堆分配的 `Syntaxer::currentStateEquals`（内置各 syntaxer 覆写直接比 `mRange` 或栈上临时 state 字段，不构造新 `shared_ptr`），确认未收敛需要写入 `mSyntaxState` 时才调 `getState()`。
 - **C 类一次性扫描**（`getTokenAttr`/`getWordAtPosition` 等）用
   `createInstance()` 的默认新实例，用完即弃——这些路径只要 token 文本和位置，不需要颜色；
   `createInstance` 因此保持"默认构造"语义，不做真克隆（真克隆会引入 attribute 跨实例

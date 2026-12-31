@@ -951,13 +951,13 @@ void LuaSyntaxer::popIndents(IndentType indentType)
         mRange.lastUnindent=mRange.indents.back();
         mRange.indents.pop_back();
     } else {
-        mRange.lastUnindent=IndentInfo{indentType,0, ""};
+        mRange.lastUnindent=IndentInfo{0, indentType};
     }
 }
 
 void LuaSyntaxer::pushIndents(IndentType indentType, size_t lineSeq)
 {
-    mRange.indents.push_back(IndentInfo{indentType,lineSeq, ""});
+    mRange.indents.push_back(IndentInfo{lineSeq, indentType});
 }
 
 bool LuaSyntaxer::useXMakeLibs() const
@@ -1170,7 +1170,7 @@ void LuaSyntaxer::setLine(int lineNumber, const QString &newLine, size_t lineSeq
     mRun = 0;
     mRange.blockStarted = 0;
     mRange.blockEnded = 0;
-    mRange.lastUnindent=IndentInfo{IndentType::None,0, ""};
+    mRange.lastUnindent=IndentInfo{};
     mRange.hasTrailingSpaces = false;
     next();
 }
@@ -1186,7 +1186,7 @@ void LuaSyntaxer::setState(const PSyntaxState& syntaxState)
     // current line's left / right parenthesis count should be reset before parsing each line
     mRange.blockStarted = 0;
     mRange.blockEnded = 0;
-    mRange.lastUnindent=IndentInfo{IndentType::None,0, ""};
+    mRange.lastUnindent=IndentInfo{};
     mRange.hasTrailingSpaces = false;
 }
 
@@ -1200,7 +1200,7 @@ void LuaSyntaxer::resetState()
     mRange.blockStarted = 0;
     mRange.blockEnded = 0;
     mRange.indents.clear();
-    mRange.lastUnindent=IndentInfo{IndentType::None,0, ""};
+    mRange.lastUnindent=IndentInfo{};
     mRange.hasTrailingSpaces = false;
     mAsmStart = false;
 }

@@ -72,12 +72,12 @@ public:
 
     struct CppSyntaxState: SyntaxState {
         QString initialDCharSeq;
-        bool inAttribute;
         QList<size_t> ancestorsForIf;
-        bool mergeWithNextLine;
         QString lastToken;
         RangeState stateBeforeLastToken;
         TokenId tokenId;
+        bool inAttribute;
+        bool mergeWithNextLine;
 
         bool equals(const std::shared_ptr<SyntaxState>& s2) const override;
     };
@@ -192,7 +192,7 @@ private:
     void procXor();
     void processChar();
     void popIndents(IndentType indentType);
-    void pushIndents(IndentType indentType, size_t lineSeq, const QString& keyword = QString());
+    void pushIndents(IndentType indentType, size_t lineSeq, IndentKeyword keyword = IndentKeyword::None);
     void popStatementIndents();
 
     bool isValidDChar(const QChar& ch);
@@ -281,6 +281,7 @@ public:
     bool isSpaceChar(const QChar& ch) const override { return ch == ' ' || ch == '\t'; }
     virtual PSyntaxer createInstance() const override;
     PSyntaxState makeStateFromTokenMeta(int lexState, uint8_t tokenDetail) const override;
+    bool currentStateEquals(const PSyntaxState &other) const override;
 
 protected:
     int currentSyntaxStateValue() const override { return mRange.state; }
