@@ -376,12 +376,8 @@ void Document::resetLineTokenCache(int line) const
     if (line < 0 || line >= mLines.size())
         return;
     PDocumentLine lineObj = mLines.at(line);
-    if (lineObj->mTokens) {
-        mCachedTokenTotal -= lineObj->mTokens->tokens.size();
-        lineObj->mTokens.reset();
-    }
+    lineObj->mTokens.reset();
     lineObj->mTokenCacheMark = DocumentLine::TokenCacheMark::Unknown;
-    Q_ASSERT(mCachedTokenTotal >= 0);
 }
 
 void Document::clearTokenCacheFrom(int startLine) const
@@ -396,13 +392,10 @@ void Document::storeLineTokenCache(int line, const std::shared_ptr<LineTokenList
         return;
     resetLineTokenCache(line);
     mLines.at(line)->mTokens = list;
-    mCachedTokenTotal += list->tokens.size();
 }
 
 LineTokenSnapshot Document::getLineTokenSnapshot(int line) const
 {
-    static constexpr int kMaxCachedTokensTotal = 2'000'000;
-
     QString textCopy;
     size_t seq = 0;
     ProgrammingLanguage lang = ProgrammingLanguage::Unknown;
@@ -477,7 +470,7 @@ LineTokenSnapshot Document::getLineTokenSnapshot(int line) const
         t.rainbowAttrIndex = rainbow;
         t.lexState = static_cast<uint8_t>(meta.lexState);
         t.tokenDetail = meta.tokenDetail;
-        t.flags = 0;
+        t.kind = meta.kind;
         list->tokens.append(t);
         scan->next();
     }
@@ -508,7 +501,7 @@ LineTokenSnapshot Document::getLineTokenSnapshot(int line) const
         if (!inUpdate() && lineObj->mTokens) {
             resultTokens = lineObj->mTokens;
         } else {
-            if (!inUpdate() && mCachedTokenTotal + list->tokens.size() <= kMaxCachedTokensTotal)
+            if (!inUpdate())
                 storeLineTokenCache(line, list);
             resultTokens = list;
         }
@@ -1417,7 +1410,6 @@ void Document::internalClear()
     int oldCount = mLines.count();
     mLines.clear();
     mLineSeqIndice.clear();
-    mCachedTokenTotal = 0;
     if (oldCount > 0)
         recordChange(DocumentChangeKind::Delete, 0, oldCount, 0, 0, true);
     endUpdate();

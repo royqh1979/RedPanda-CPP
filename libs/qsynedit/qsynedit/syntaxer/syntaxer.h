@@ -100,12 +100,20 @@ enum class TokenType {
     Embeded  //language embeded in others
     };
 
+enum class LineTokenKind : uint8_t {
+    None = 0,
+    LParen, RParen, LBracket, RBracket, LBrace, RBrace,
+    Semicolon, Colon, Comma,
+    If, Else, For, While, Do, Try, Catch
+};
+
 struct TokenScanMeta {
     int attrSlot = -1;
     TokenType tokenType = TokenType::Default;
     int lexState = 0;
     uint8_t tokenDetail = 0;
     int bracketNestingSum = 0;
+    uint8_t kind = 0;
 };
 
 class TokenAttribute {
@@ -248,6 +256,7 @@ protected:
 
     virtual int currentSyntaxStateValue() const { return 0; }
     virtual uint8_t currentTokenDetailByte() const { return 0; }
+    virtual uint8_t currentLineTokenKindByte() const { return 0; }
     virtual int currentBracketNestingSum() const { return 0; }
     virtual int attributesCount() const { return mAttributes.size(); }
     // copy attribute values + word-break chars into the target's own

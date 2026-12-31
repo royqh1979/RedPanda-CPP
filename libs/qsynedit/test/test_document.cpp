@@ -5,6 +5,7 @@
 #include <atomic>
 #include <thread>
 #include "test_document.h"
+#include <QHash>
 #include "qsynedit/document.h"
 #include "qsynedit/glyphcalculator.h"
 #include "qsynedit/syntaxer/asm.h"
@@ -1764,6 +1765,70 @@ void verifyCachedLineEqualsExpected(const PDocument &doc, int line)
     }
 }
 
+}
+
+void TestDocument::test_line_token_kind_field()
+{
+    PDocument doc = std::make_shared<Document>();
+    doc->setSyntaxer(std::make_shared<CppSyntaxer>());
+    doc->setContents(QStringList{
+        QStringLiteral("if (a) { foo[0], bar: x = 1; } else while (b) for (;c;) do try catch"),
+        QStringLiteral("const char *s = \"if ({ else\";")
+    });
+
+    const QHash<QString, LineTokenKind> expected{
+        {QStringLiteral("if"), LineTokenKind::If},
+        {QStringLiteral("("), LineTokenKind::LParen},
+        {QStringLiteral(")"), LineTokenKind::RParen},
+        {QStringLiteral("{"), LineTokenKind::LBrace},
+        {QStringLiteral("}"), LineTokenKind::RBrace},
+        {QStringLiteral("["), LineTokenKind::LBracket},
+        {QStringLiteral("]"), LineTokenKind::RBracket},
+        {QStringLiteral(","), LineTokenKind::Comma},
+        {QStringLiteral(":"), LineTokenKind::Colon},
+        {QStringLiteral(";"), LineTokenKind::Semicolon},
+        {QStringLiteral("else"), LineTokenKind::Else},
+        {QStringLiteral("while"), LineTokenKind::While},
+        {QStringLiteral("for"), LineTokenKind::For},
+        {QStringLiteral("do"), LineTokenKind::Do},
+        {QStringLiteral("try"), LineTokenKind::Try},
+        {QStringLiteral("catch"), LineTokenKind::Catch},
+        {QStringLiteral("a"), LineTokenKind::None},
+        {QStringLiteral("b"), LineTokenKind::None},
+        {QStringLiteral("c"), LineTokenKind::None},
+        {QStringLiteral("foo"), LineTokenKind::None},
+        {QStringLiteral("bar"), LineTokenKind::None},
+        {QStringLiteral("x"), LineTokenKind::None},
+        {QStringLiteral("="), LineTokenKind::None},
+        {QStringLiteral("0"), LineTokenKind::None},
+        {QStringLiteral("1"), LineTokenKind::None}
+    };
+
+    auto verifyLine = [](LineTokenSnapshot snap, const QHash<QString, LineTokenKind> &exp) {
+        QVERIFY(snap.cacheable);
+        QVERIFY(snap.tokens != nullptr);
+        for (const LineToken &t : snap.tokens->tokens) {
+            if (t.tokenType == static_cast<uint8_t>(TokenType::Space))
+                continue;
+            auto it = exp.constFind(snap.text.mid(t.pos, t.len));
+            QVERIFY2(it != exp.constEnd(), qPrintable(snap.text.mid(t.pos, t.len)));
+            QCOMPARE(static_cast<LineTokenKind>(t.kind), it.value());
+        }
+    };
+
+    // First call builds cache; second call hits resident cache.
+    verifyLine(doc->getLineTokenSnapshot(0), expected);
+    verifyLine(doc->getLineTokenSnapshot(0), expected);
+    LineTokenSnapshot line1 = doc->getLineTokenSnapshot(1);
+    QVERIFY(line1.tokens != nullptr);
+    for (const LineToken &t : line1.tokens->tokens) {
+        if (t.tokenType == static_cast<uint8_t>(TokenType::String)
+                || t.tokenType == static_cast<uint8_t>(TokenType::Keyword)
+                || t.tokenType == static_cast<uint8_t>(TokenType::Identifier)
+                || t.tokenType == static_cast<uint8_t>(TokenType::Number)) {
+            QCOMPARE(t.kind, static_cast<uint8_t>(LineTokenKind::None));
+        }
+    }
 }
 
 void TestDocument::test_document_token_cache_basic_equivalence()

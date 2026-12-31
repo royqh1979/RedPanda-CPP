@@ -222,6 +222,7 @@ private:
     bool mHandleLastBackSlash;
 
     bool mLastKeywordIsElse = false;
+    uint8_t mKeywordLineKindByte = 0;
 
     QSet<QString> mCustomTypeKeywords;
     QStringViewHashMap<char> mCustomKeywordIndex;
@@ -286,6 +287,7 @@ public:
 protected:
     int currentSyntaxStateValue() const override { return mRange.state; }
     uint8_t currentTokenDetailByte() const override { return static_cast<uint8_t>(mTokenId); }
+    uint8_t currentLineTokenKindByte() const override;
     int currentBracketNestingSum() const override {
         return mRange.bracketLevel + mRange.braceLevel + mRange.parenthesisLevel;
     }

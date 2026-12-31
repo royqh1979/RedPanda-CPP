@@ -465,6 +465,21 @@ painter 经 `const Document *mDocument` 只读访问文档（编译期强制）�
   取视图自己的属性对象配色，彩虹括号用视图 `mRainbowAttr0..3`）、编辑决策（自动缩进的
   `startParseLine` 扫描）、元信息（注释符号、`isIdentChar`、`foldString` 等无状态读）使用。
   两个视图可对同一文档用不同配色——配色**不做**文档级同步。
+- **C++ auto-indent（`CppFormatter::calcIndentSpaces`）与 syntaxer 实例约定**：缩进上下文继续直接读行尾
+  `SyntaxState` 的 `indents` 栈（O(1) 栈顶/次栈顶查询），不在词法器外重扫 token 反推栈。为了省去每行克隆
+  syntaxer（`createInstance()`）的高昂成本，只读谓词（`mergeWithNextLine`/`isStringNotFinished`/
+  `isDocstringNotFinished` 等）直接对 `editor->syntaxer()` 的 const 引用调用；`addIndent` 内先用
+  `trimmedLineText` 首字符/前缀预筛，普通语句行不扫首 token（只有 `#`、`}`、`{`、`else`、label 候选行
+  才扫描首 token，label 命中后重扫 `"}"` 的原规则不变）；需要扫描未提交首 token 时用 `thread_local`
+  持有的独立 `CppSyntaxer`（同步 `handleLastBackSlash` 与自定义关键字 QSet，属性比较用该实例自身
+  `preprocessorAttribute()`），**绝不修改视图 `mSyntaxer` 或文档 `mSyntaxer`**。括号续行对齐
+  `findLastParenthesis` 直接读已提交行 `getLineTokenSnapshot` 的 `LineToken.kind`（`LParen`/`RParen`）
+  匹配括号并按行首空白偏移换算，不克隆词法器。查找上方首个非 `#` 非空白参照行 `startLine` 支持可选
+  `IndentCalcCache`（`startLine`/`validLine` 两个 `int` 的 POD，参数默认 `nullptr`）：多行普通插入
+  `doInsertTextByNormalMode` 在栈上创建一个贯穿本次插入；仅当连续单调调用（`cache->validLine == line - 1`）
+  时只新查 `line - 1` 一行文本即可由 `cache->startLine` 推出本次 `startLine`（消除连续 `#define`/空行块
+  逐行回扫的 O(N²)），首次、跳号或中间未调用等不连续情形一律回退原向上 `while` 循环并写回 cache；
+  早于 `startLine` 计算的 early-return（`\` 续行、未闭合字符串）不更新 cache，后续自然回退全量循环。
 - **行尾 `SyntaxState` 表示与收敛比较约定**：`IndentInfo` 为 16 字节纯整数结构（64 位 `size_t lineSeq` 保持原精度供 `findLineTextBySeq` 回溯行首缩进、`uint8` 宽度的 `type` 与 `IndentKeyword`；关键字字段只取 None 及 7 个固定语句关键字，`indentKeywordToString` 只作文本转换辅助），不含 `QString`；`SyntaxState`/`CppSyntaxState` 字段声明按指针对齐聚类、`bool` 紧邻排列以消除成员间对齐填充（不改变任何公开字段名/类型）。`SyntaxState::equalsFields` 按“廉价标量在前、向量在后”比较且不包含 `hasTrailingSpaces`（与既有收敛语义一致），供 `equals` 与 `currentStateEquals` 共用。`reparseLines` 收敛判断用零堆分配的 `Syntaxer::currentStateEquals`（内置各 syntaxer 覆写直接比 `mRange` 或栈上临时 state 字段，不构造新 `shared_ptr`），确认未收敛需要写入 `mSyntaxState` 时才调 `getState()`。
 - **C 类一次性扫描**（`getTokenAttr`/`getWordAtPosition` 等）用
   `createInstance()` 的默认新实例，用完即弃——这些路径只要 token 文本和位置，不需要颜色；
@@ -486,7 +501,10 @@ Syntaxer 实例持可变扫描状态（当前行、token 位置），不可重�
 - 级联重算只用文档实例；两者扫描状态互不干扰；
 - token 缓存首次构建与 `getTokenAttr` 回退扫描都在锁外使用临时克隆（`createInstance()`），
   克隆体与文档实例共享同一套槽位顺序（`mAttributeSlots`），各自持独立 `TokenAttribute` 对象；
-- 后台线程只允许用临时克隆或不可变 `LineTokenSnapshot`。
+- 后台线程只允许用临时克隆或不可变 `LineTokenSnapshot`；
+- `CppFormatter::calcIndentSpaces` 内部不得修改视图 `mSyntaxer`（`doEnter` 在第一次调用
+  `calcIndentSpaces` 后仍读取 `mSyntaxer->getState()` 计算 `notInComment` 决定插行与注释行为），
+  临时切首 token 只能用 `thread_local` 专用实例。
 
 ### 4.3 GAS syntax directive 状态
 
@@ -520,13 +538,13 @@ python libs/qsynedit/tools/generate_unicodelexicalproperties.py
 
 **核心不变式**：行 `L` 的缓存 token 列表严格等价于以 `doGetSyntaxState(L-1)` 为起始状态（`L == 0` 时 `resetState()`）、用文档当前 `mSyntaxer` 扫描 `text[L]` 得到的非空 token 序列（位置 `pos`、长度 `len` 升序不重叠）。底层仍是按行 `QString` 文本模型，token 文本不落盘存储，消费端用快照里的 COW `QString` 按需 `mid`。
 
-- **结构与大小**：`LineToken` 固定 16 字节（`int32 pos, len` + 6 个 `uint8`：`attrSlot`/`tokenType`/`rainbowAttrIndex`/`lexState`/`tokenDetail`/`flags`），`LineTokenList` 含 `QVector<LineToken>` 和 `ProgrammingLanguage language`。`DocumentLine::mTokens` 为 `std::shared_ptr<const LineTokenList>`，发布后只读共享；`Document` 用 `mCachedTokenTotal` 统计已常驻 token 总数（软上限 `2,000,000` 个 token）。`mTokenCacheMark` 记录 `Unknown`/`Uncacheable`。
-- **槽位属性映射（`Syntaxer`）**：`addAttribute` 同步维护 `mAttributeSlots`（新名追加，同名覆盖替换对应槽指针），`clearAttributes` 同步清空；`attributeForSlot(slot)` 在实例自身属性对象表上按槽取引用（越界断言并返回空引用），跨 `createInstance()` 克隆体槽位顺序一致（已测契约）。`currentTokenScanMeta()` 用基类统一方法汇总 `attrSlot`/`tokenType`/`lexState`/`tokenDetail`/`bracketNestingSum`（各 syntaxer 覆写小型取值钩子，`CppSyntaxer` 另给 `makeStateFromTokenMeta` 构造带 `state`/`tokenId` 的 `CppSyntaxState`）。
+- **结构与大小**：`LineToken` 由 `int32 pos, len` 和 6 个 `uint8`（`attrSlot`/`tokenType`/`rainbowAttrIndex`/`lexState`/`tokenDetail`/`kind`）组成，`LineTokenList` 含 `QVector<LineToken>` 和 `ProgrammingLanguage language`。`kind` 为 `LineTokenKind` 字节码（`None` 或 9 个单字符结构符号 `()[]{};:,` 与 7 个 C++ 控制关键字 `if/else/for/while/do/try/catch`），经 `Syntaxer::currentLineTokenKindByte()` 钩子与 `TokenScanMeta::kind` 在切 token 时写入（C++ 关键字映射自关键字哈希表已有的 `indentKeyword`，符号直接取当前单字符，运行期无额外字符串比较；未覆写钩子的语言恒为 `None`），让 token 消费者仅凭整数比较区分常见符号与控制关键字而不必读文本或比 `QString`（已消费方：`CppFormatter::findLastParenthesis` 用 `LParen`/`RParen` 定位括号续行位置）。`DocumentLine::mTokens` 为 `std::shared_ptr<const LineTokenList>`，发布后只读共享；常驻缓存不设 token 总数上限（token 数组相对文本、`SyntaxState` 与布局结构的常驻开销很小，可缓存行切分后直接全量常驻）。`mTokenCacheMark` 记录 `Unknown`/`Uncacheable`。
+- **槽位属性映射（`Syntaxer`）**：`addAttribute` 同步维护 `mAttributeSlots`（新名追加，同名覆盖替换对应槽指针），`clearAttributes` 同步清空；`attributeForSlot(slot)` 在实例自身属性对象表上按槽取引用（越界断言并返回空引用），跨 `createInstance()` 克隆体槽位顺序一致（已测契约）。`currentTokenScanMeta()` 用基类统一方法汇总 `attrSlot`/`tokenType`/`lexState`/`tokenDetail`/`bracketNestingSum`/`kind`（各 syntaxer 覆写小型取值钩子，`CppSyntaxer` 另给 `makeStateFromTokenMeta` 构造带 `state`/`tokenId` 的 `CppSyntaxState`）。
 - **惰性构建与发布（`getLineTokenSnapshot(line)`，线程安全）**：
   - 命中 `mTokens` 且非 `inUpdate()` 时锁内直接返回快照（含该行 COW `QString` 文本与 `shared_ptr` 引用）；`Uncacheable` 直接返回 `cacheable=false`。
   - 未命中时锁内拷文本、`lineSeq`、语言、`prevState` 并 `createInstance()` 局部克隆，**解锁后**切分并逐 token 校验（`len>0`、区间不越界且非重叠、`attrSlot ∈ [0,255]` 且槽位存在、`lexState ∈ [0,255]`、`tokenType` 在 `uint8` 范围）；彩虹括号对单字符 `TokenType::Symbol` 的 `()[]{}` 预计算 `rainbowAttrIndex`（`sum<0` 时保持 `0xFF` 不改属性）。
-  - 二次加锁复核文本/`lineSeq`/语言及 `prevState->equals(nowPrev)` 全一致后才发布；不满足则返回当前文本对应的空 token 快照让调用方回退。`inUpdate()` 批次中不写入常驻缓存、不置 `Uncacheable` 标记（返回当次自洽扫描结果）。超软上限时返回当次有效 token 列表但不常驻。不可缓存行仅在非批次内打 `Uncacheable` 标记，由编辑/重解析失效时清除。
-- **失效矩阵（只清缓存，不在失效点切 token，不做无缓存时的 O(文档尾) 扫描）**：文本修改 `doSetLineText` 清本行；`reparseLines` 无条件对每个访问行（`[startLine, min(endLine, count))` 内所有行都会先 reset 再判断是否收敛 break）清本行缓存；`doSetSyntaxState` 在行结束状态实际变化时清 `line+1` 缓存（覆盖 `parseToEnd=false` 部分重解析与未访问后续行的状态传播）；`insertItem`/`insertLinesDeferred` 插入全新无缓存行对象并只额外 `resetLineTokenCache` 清理紧随其后第一个平移旧行（后续行的前驱 `DocumentLine` 对象配对不变）；`deleteLine(s)` 先对已删行 reset（同步扣减计数）并在移除后只 reset 新位置 `index` 处的第一行后续存活行；`moveLine` 由随后的无条件 `reparseLines(min, max+1, ...)` 覆盖所有平移行，`doSetSyntaxState` 覆盖状态变化的紧邻后行；`reparseAll`（语言切换等）才做 `clearTokenCacheFrom(0)` 全清。`internalClear` 清零计数，清理函数幂等维护 `mCachedTokenTotal`。
+  - 二次加锁复核文本/`lineSeq`/语言及 `prevState->equals(nowPrev)` 全一致后才发布；不满足则返回当前文本对应的空 token 快照让调用方回退。`inUpdate()` 批次中不写入常驻缓存、不置 `Uncacheable` 标记（返回当次自洽扫描结果）。不可缓存行仅在非批次内打 `Uncacheable` 标记，由编辑/重解析失效时清除。
+- **失效矩阵（只清缓存，不在失效点切 token，不做无缓存时的 O(文档尾) 扫描）**：文本修改 `doSetLineText` 清本行；`reparseLines` 无条件对每个访问行（`[startLine, min(endLine, count))` 内所有行都会先 reset 再判断是否收敛 break）清本行缓存；`doSetSyntaxState` 在行结束状态实际变化时清 `line+1` 缓存（覆盖 `parseToEnd=false` 部分重解析与未访问后续行的状态传播）；`insertItem`/`insertLinesDeferred` 插入全新无缓存行对象并只额外 `resetLineTokenCache` 清理紧随其后第一个平移旧行（后续行的前驱 `DocumentLine` 对象配对不变）；`deleteLine(s)` 先对已删行 reset 并在移除后只 reset 新位置 `index` 处的第一行后续存活行；`moveLine` 由随后的无条件 `reparseLines(min, max+1, ...)` 覆盖所有平移行，`doSetSyntaxState` 覆盖状态变化的紧邻后行；`reparseAll`（语言切换等）才做 `clearTokenCacheFrom(0)` 全清。`internalClear` 清空行对象与索引。
 - **`getTokenAttr` 消费**：5 个重载统一走文件内 `doGetTokenAttrImpl` → `Document::getTokenInfoAt(line, ch, needState)`：在 `tokens` 上二分 `pos <= ch` 的最后候选判断命中，`attr` 经文档当前 `mSyntaxer->attributeForSlot` 解析，`needState` 时才调 `makeStateFromTokenMeta`（重建状态只承诺语法谓词 `isCommentNotFinished`/`isStringNotFinished`/`isDocstringNotFinished`/`isRawStringEnd` 等一致，不携带 `initialDCharSeq` 等完整内部状态）。`cacheUsable=false` 时保留原“克隆 syntaxer 从行首扫描”回退，绝不触碰视图 `mSyntaxer`。
 - **painter 消费**：`lineTextChanged`（IME preedit）为真时不走缓存；快照还需满足 `cacheable && tokens && tokens->language == mEdit->mSyntaxer->language() && snap.text == lineTextWithPreedit`。`buildCachedWindowTokens` 用视图 `mSyntaxer->attributeForSlot` 与视图彩虹色映射颜色（不预存颜色到缓存，因此开关 `ShowRainbowColor` 即时生效）：
   - **设了 `mPaintHighlightTokensPreparer`（`usePrepared`）**：从缓存构建整行 `scanHighlights` 并每行调用 preparer 一次，跨 wrap 段沿用 `scanAccu`/`scanTokenLeft`/`scanHighlightIndex` 携带逻辑——保持“每行每帧 preparer 只批处理一次”的既有契约（由 `test_batched_highlight_preparation` 守护），省去 syntaxer 扫描和彩虹括号 `getState()` 分配。

@@ -11159,6 +11159,59 @@ void TestQSyneditCpp::test_paste_multiline_auto_indent()
     QCOMPARE(mEdit->document()->braceLevel(5), 0);
 }
 
+void TestQSyneditCpp::test_indent_calc_cache_multiline()
+{
+    PFormatter fmt = mEdit->formatter();
+    QVERIFY(fmt != nullptr);
+
+    mEdit->loadContent(QStringList{"#define TOP 1", "", "void f() {", "    int a = 0;"});
+    mEdit->document()->reparseAll();
+
+    const QStringList appended{
+        "", "#define M1 1", "#define M2 2", "   ", "int b = 2;",
+        "#define M3 3", "if (b) {", "#define M4 4", "", "int c = 3;", "}"
+    };
+    IndentCalcCache cache;
+    for (const QString &s : appended) {
+        int line = mEdit->lineCount();
+        int expected = fmt->calcIndentSpaces(line, s, true, mEdit.get());
+        int actual = fmt->calcIndentSpaces(line, s, true, mEdit.get(), &cache);
+        QCOMPARE(actual, expected);
+        mEdit->document()->insertLine(line, s, true);
+    }
+
+    const int count = mEdit->lineCount();
+    const int probes[] = {count, count - 1, 1, 1, 3, 0, count - 2, 2, count, count - 5, 4};
+    for (int line : probes) {
+        QString text = mEdit->lineText(std::max(0, std::min(line, count - 1)));
+        QCOMPARE(fmt->calcIndentSpaces(line, text, true, mEdit.get(), &cache),
+                 fmt->calcIndentSpaces(line, text, true, mEdit.get()));
+    }
+
+    mEdit->loadContent(QStringList{"void f() {", "    ", "}"});
+    mEdit->setCaretPos(CharPos{4, 1});
+    QStringList block;
+    QStringList expected;
+    expected << "void f() {";
+    for (int i = 0; i < 200; ++i) {
+        block << QStringLiteral("#define M_%1 %1").arg(i);
+        expected << QStringLiteral("#define M_%1 %1").arg(i);
+    }
+    block << "int after = 1;" << "if (after) {" << "int inner = 2;" << "}";
+    expected << "\tint after = 1;" << "\tif (after) {" << "\t\tint inner = 2;" << "\t}" << "}";
+    QGuiApplication::clipboard()->setText(block.join('\n'));
+    mEdit->pasteFromClipboard();
+    QCOMPARE(mEdit->content(), expected);
+
+    mEdit->loadContent(QStringList{"", ""});
+    mEdit->setCaretPos(CharPos{0, 0});
+    QStringList topBlock{"#define A 1", "#define B 2", "", "#define C 3", "int top = 0;"};
+    QGuiApplication::clipboard()->setText(topBlock.join('\n'));
+    mEdit->pasteFromClipboard();
+    QStringList topExpected{"#define A 1", "#define B 2", "", "#define C 3", "int top = 0;", ""};
+    QCOMPARE(mEdit->content(), topExpected);
+}
+
 void TestQSyneditCpp::test_copy_paste_ending_with_backslash()
 {
     QStringList text({

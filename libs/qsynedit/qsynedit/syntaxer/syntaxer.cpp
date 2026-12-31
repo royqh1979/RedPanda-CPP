@@ -264,6 +264,7 @@ TokenScanMeta Syntaxer::currentTokenScanMeta() const
     m.lexState = currentSyntaxStateValue();
     m.tokenDetail = currentTokenDetailByte();
     m.bracketNestingSum = currentBracketNestingSum();
+    m.kind = currentLineTokenKindByte();
     return m;
 }
 

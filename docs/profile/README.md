@@ -17,6 +17,9 @@
 - `qsynedit/qsynedit-token-cache-baseline.md` — token 缓存优化前的普通代码核心场景、超长行附加场景与编辑保护基线。
 - `qsynedit/qsynedit-token-cache-result.md` — token 缓存第一阶段结果（普通代码查询/绘制核心收益、内存与编辑保护、一次性长行测量留档）。
 - `qsynedit/qsynedit-syntax-state-slim-result.md` — SyntaxState/IndentInfo 精简与收敛比较优化结果，附跨行复用、op 重放与栈缓冲被否原型的实测依据。
+- `qsynedit/qsynedit-stackless-autoindent-result.md` — 从 SyntaxState 移除 indents 栈改用预热缓存 token 反推 auto-indent 的评估否定结果（普通代码热缩进慢约 3 倍且仍有差异，并提前暴露折叠冻结缝合窗口缺陷）。
+- `qsynedit/qsynedit-autoindent-avg-cost-result.md` — 保留 `indents` 栈下去除每行 syntaxer 克隆与多行粘贴 `startLine` 增量复用的 auto-indent 平均耗时优化结果（完整调用平均 ~11 µs → ~2.5 µs/次结果 100% 一致；800 行连续 `#define` 块粘贴 ~15.8 ms → ~2.9–3.0 ms 恢复线性）。
+- `qsynedit/qsynedit-autoindent-paste-tools.md` — 多行粘贴 auto-indent 缩放探针源码、临时构建运行脚本与输出格式说明。
 
 ### 导出
 

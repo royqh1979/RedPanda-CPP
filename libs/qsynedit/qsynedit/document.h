@@ -40,9 +40,8 @@ struct LineToken {
     uint8_t rainbowAttrIndex;
     uint8_t lexState;
     uint8_t tokenDetail;
-    uint8_t flags;
+    uint8_t kind;
 };
-static_assert(sizeof(LineToken) == 16, "LineToken must be 16 bytes");
 
 struct LineTokenList {
     QVector<LineToken> tokens;
@@ -634,7 +633,6 @@ private:
     PUndoList mUndoList;
     PRedoList mRedoList;
     PSyntaxer mSyntaxer;
-    mutable int mCachedTokenTotal = 0;
     bool mModified = false;
 
     mutable QRecursiveMutex mMutex;

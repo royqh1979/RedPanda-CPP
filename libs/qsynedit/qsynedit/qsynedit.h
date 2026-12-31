@@ -847,7 +847,7 @@ private:
     bool shouldDeleteNextLine(int line, const QString &currentLineText, const QString &nextLineText) const;
     void calcEffectiveFromToLine(const CharPos &beginPos, const CharPos &endPos, int &fromLine, int &toLine);
 
-    int calcIndentSpaces(int line, const QString& lineText, bool addIndent);
+    int calcIndentSpaces(int line, const QString& lineText, bool addIndent, IndentCalcCache *cache = nullptr);
     bool shouldRecalcIndent(int line);
     void processGutterClick(QMouseEvent* event);
 
