@@ -465,6 +465,16 @@ painter 经 `const Document *mDocument` 只读访问文档（编译期强制）�
   取视图自己的属性对象配色，彩虹括号用视图 `mRainbowAttr0..3`）、编辑决策（自动缩进的
   `startParseLine` 扫描）、元信息（注释符号、`isIdentChar`、`foldString` 等无状态读）使用。
   两个视图可对同一文档用不同配色——配色**不做**文档级同步。
+- **C++ auto-indent（`CppFormatter::calcIndentSpaces`）与 syntaxer 实例约定**：缩进上下文继续直接读行尾
+  `SyntaxState` 的 `indents` 栈（O(1) 栈顶/次栈顶查询），不在词法器外重扫 token 反推栈。为了省去每行克隆
+  syntaxer（`createInstance()`）的高昂成本，只读谓词（`mergeWithNextLine`/`isStringNotFinished`/
+  `isDocstringNotFinished` 等）直接对 `editor->syntaxer()` 的 const 引用调用；`addIndent` 内先用
+  `trimmedLineText` 首字符/前缀预筛，普通语句行不扫首 token（只有 `#`、`}`、`{`、`else`、label 候选行
+  才扫描首 token，label 命中后重扫 `"}"` 的原规则不变）；需要扫描未提交首 token 时用 `thread_local`
+  持有的独立 `CppSyntaxer`（同步 `handleLastBackSlash` 与自定义关键字 QSet，属性比较用该实例自身
+  `preprocessorAttribute()`），**绝不修改视图 `mSyntaxer` 或文档 `mSyntaxer`**。括号续行对齐
+  `findLastParenthesis` 直接读已提交行 `getLineTokenSnapshot` 的 `LineToken.kind`（`LParen`/`RParen`）
+  匹配括号并按行首空白偏移换算，不克隆词法器。
 - **行尾 `SyntaxState` 表示与收敛比较约定**：`IndentInfo` 为 16 字节纯整数结构（64 位 `size_t lineSeq` 保持原精度供 `findLineTextBySeq` 回溯行首缩进、`uint8` 宽度的 `type` 与 `IndentKeyword`；关键字字段只取 None 及 7 个固定语句关键字，`indentKeywordToString` 只作文本转换辅助），不含 `QString`；`SyntaxState`/`CppSyntaxState` 字段声明按指针对齐聚类、`bool` 紧邻排列以消除成员间对齐填充（不改变任何公开字段名/类型）。`SyntaxState::equalsFields` 按“廉价标量在前、向量在后”比较且不包含 `hasTrailingSpaces`（与既有收敛语义一致），供 `equals` 与 `currentStateEquals` 共用。`reparseLines` 收敛判断用零堆分配的 `Syntaxer::currentStateEquals`（内置各 syntaxer 覆写直接比 `mRange` 或栈上临时 state 字段，不构造新 `shared_ptr`），确认未收敛需要写入 `mSyntaxState` 时才调 `getState()`。
 - **C 类一次性扫描**（`getTokenAttr`/`getWordAtPosition` 等）用
   `createInstance()` 的默认新实例，用完即弃——这些路径只要 token 文本和位置，不需要颜色；
@@ -486,7 +496,10 @@ Syntaxer 实例持可变扫描状态（当前行、token 位置），不可重�
 - 级联重算只用文档实例；两者扫描状态互不干扰；
 - token 缓存首次构建与 `getTokenAttr` 回退扫描都在锁外使用临时克隆（`createInstance()`），
   克隆体与文档实例共享同一套槽位顺序（`mAttributeSlots`），各自持独立 `TokenAttribute` 对象；
-- 后台线程只允许用临时克隆或不可变 `LineTokenSnapshot`。
+- 后台线程只允许用临时克隆或不可变 `LineTokenSnapshot`；
+- `CppFormatter::calcIndentSpaces` 内部不得修改视图 `mSyntaxer`（`doEnter` 在第一次调用
+  `calcIndentSpaces` 后仍读取 `mSyntaxer->getState()` 计算 `notInComment` 决定插行与注释行为），
+  临时切首 token 只能用 `thread_local` 专用实例。
 
 ### 4.3 GAS syntax directive 状态
 
@@ -520,7 +533,7 @@ python libs/qsynedit/tools/generate_unicodelexicalproperties.py
 
 **核心不变式**：行 `L` 的缓存 token 列表严格等价于以 `doGetSyntaxState(L-1)` 为起始状态（`L == 0` 时 `resetState()`）、用文档当前 `mSyntaxer` 扫描 `text[L]` 得到的非空 token 序列（位置 `pos`、长度 `len` 升序不重叠）。底层仍是按行 `QString` 文本模型，token 文本不落盘存储，消费端用快照里的 COW `QString` 按需 `mid`。
 
-- **结构与大小**：`LineToken` 由 `int32 pos, len` 和 6 个 `uint8`（`attrSlot`/`tokenType`/`rainbowAttrIndex`/`lexState`/`tokenDetail`/`kind`）组成，`LineTokenList` 含 `QVector<LineToken>` 和 `ProgrammingLanguage language`。`kind` 为 `LineTokenKind` 字节码（`None` 或 9 个单字符结构符号 `()[]{};:,` 与 7 个 C++ 控制关键字 `if/else/for/while/do/try/catch`），经 `Syntaxer::currentLineTokenKindByte()` 钩子与 `TokenScanMeta::kind` 在切 token 时写入（C++ 关键字映射自关键字哈希表已有的 `indentKeyword`，符号直接取当前单字符，运行期无额外字符串比较；未覆写钩子的语言恒为 `None`），让 auto-indent 等 token 消费者仅凭整数比较区分常见符号与控制关键字而不必读文本或比 `QString`。`DocumentLine::mTokens` 为 `std::shared_ptr<const LineTokenList>`，发布后只读共享；常驻缓存不设 token 总数上限（token 数组相对文本、`SyntaxState` 与布局结构的常驻开销很小，可缓存行切分后直接全量常驻）。`mTokenCacheMark` 记录 `Unknown`/`Uncacheable`。
+- **结构与大小**：`LineToken` 由 `int32 pos, len` 和 6 个 `uint8`（`attrSlot`/`tokenType`/`rainbowAttrIndex`/`lexState`/`tokenDetail`/`kind`）组成，`LineTokenList` 含 `QVector<LineToken>` 和 `ProgrammingLanguage language`。`kind` 为 `LineTokenKind` 字节码（`None` 或 9 个单字符结构符号 `()[]{};:,` 与 7 个 C++ 控制关键字 `if/else/for/while/do/try/catch`），经 `Syntaxer::currentLineTokenKindByte()` 钩子与 `TokenScanMeta::kind` 在切 token 时写入（C++ 关键字映射自关键字哈希表已有的 `indentKeyword`，符号直接取当前单字符，运行期无额外字符串比较；未覆写钩子的语言恒为 `None`），让 token 消费者仅凭整数比较区分常见符号与控制关键字而不必读文本或比 `QString`（已消费方：`CppFormatter::findLastParenthesis` 用 `LParen`/`RParen` 定位括号续行位置）。`DocumentLine::mTokens` 为 `std::shared_ptr<const LineTokenList>`，发布后只读共享；常驻缓存不设 token 总数上限（token 数组相对文本、`SyntaxState` 与布局结构的常驻开销很小，可缓存行切分后直接全量常驻）。`mTokenCacheMark` 记录 `Unknown`/`Uncacheable`。
 - **槽位属性映射（`Syntaxer`）**：`addAttribute` 同步维护 `mAttributeSlots`（新名追加，同名覆盖替换对应槽指针），`clearAttributes` 同步清空；`attributeForSlot(slot)` 在实例自身属性对象表上按槽取引用（越界断言并返回空引用），跨 `createInstance()` 克隆体槽位顺序一致（已测契约）。`currentTokenScanMeta()` 用基类统一方法汇总 `attrSlot`/`tokenType`/`lexState`/`tokenDetail`/`bracketNestingSum`/`kind`（各 syntaxer 覆写小型取值钩子，`CppSyntaxer` 另给 `makeStateFromTokenMeta` 构造带 `state`/`tokenId` 的 `CppSyntaxState`）。
 - **惰性构建与发布（`getLineTokenSnapshot(line)`，线程安全）**：
   - 命中 `mTokens` 且非 `inUpdate()` 时锁内直接返回快照（含该行 COW `QString` 文本与 `shared_ptr` 引用）；`Uncacheable` 直接返回 `cacheable=false`。
