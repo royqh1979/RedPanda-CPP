@@ -23,7 +23,6 @@
 #include <QDebug>
 #include <QVariant>
 
-#define IF_NO_PARENT 0
 
 namespace QSynedit {
 
@@ -483,7 +482,12 @@ void CppSyntaxer::procBraceClose()
         mRange.blockEnded++ ;
     }
     mRange.blockEvents.append({mRun - 1, false});
-    popIndents(IndentType::Block);
+    mLineHeaderState = 0;
+    mLineHeaderParen = 0;
+    if (mLineBraceOwnOpen > 0)
+        --mLineBraceOwnOpen;
+    else
+        mRange.lineFlags |= LineFlagHasCloseBrace;
 }
 
 void CppSyntaxer::procBraceOpen()
@@ -497,21 +501,9 @@ void CppSyntaxer::procBraceOpen()
     mRange.blockLevel += 1;
     mRange.blockStarted++;
     mRange.blockEvents.append({mRun - 1, true});
-    if (mRange.getLastIndentType() == IndentType::Statement) {
-        // if last indent is started by 'if' 'for' etc
-        // just replace it
-        size_t lastLineSeq=0;
-        if (!mRange.indents.isEmpty()) {
-            lastLineSeq=mRange.indents.back().lineSeq;
-        } else {
-            lastLineSeq=mLineSeq;
-        }
-        popStatementIndents();
-        pushIndents(IndentType::Block, lastLineSeq);
-    } else if (mRange.lastUnindent.type == IndentType::Parenthesis) {
-        pushIndents(IndentType::Block, mRange.lastUnindent.lineSeq);
-    } else
-        pushIndents(IndentType::Block, mLineSeq);
+    mLineHeaderState = 0;
+    mLineHeaderParen = 0;
+    ++mLineBraceOwnOpen;
 }
 
 void CppSyntaxer::procColon()
@@ -694,25 +686,38 @@ void CppSyntaxer::procIdentifier()
     mRun = wordEnd;
     const KeywordSlot *kwSlot = findKeywordSlot(wordView);
     mKeywordLineKindByte = kwSlot ? lineTokenKindForIndentKeyword(kwSlot->indentKeyword) : 0;
+    if (kwSlot && mRange.state == RangeState::rsUnknown) {
+        switch (kwSlot->indentKeyword) {
+        case IndentKeyword::If:
+            mRange.lineFlags |= LineFlagHasIfKw;
+            mLineHeaderState = 1;
+            mLineHeaderParen = 0;
+            break;
+        case IndentKeyword::Else:
+            mRange.lineFlags |= LineFlagHasElseKw;
+            mLineHeaderState = 2;
+            mLineHeaderParen = 0;
+            break;
+        case IndentKeyword::For:
+        case IndentKeyword::While:
+        case IndentKeyword::Catch:
+            mLineHeaderState = 1;
+            mLineHeaderParen = 0;
+            break;
+        case IndentKeyword::Do:
+        case IndentKeyword::Try:
+            mLineHeaderState = 2;
+            mLineHeaderParen = 0;
+            break;
+        default:
+            break;
+        }
+    }
     bool keyword = (kwSlot != nullptr);
     if (!keyword && !mCustomKeywordIndex.isEmpty())
         keyword = mCustomKeywordIndex.contains(wordView);
     if (keyword) {
         mTokenId = TokenId::Keyword;
-        if (kwSlot) {
-            if (kwSlot->kind == KeywordKind::Else) {
-                if (!mRange.ancestorsForIf.isEmpty()) {
-                    if (mRange.ancestorsForIf.first() != IF_NO_PARENT)
-                        pushIndents(IndentType::Statement, mRange.ancestorsForIf.first());
-                    mRange.ancestorsForIf.pop_front();
-                }
-                pushIndents(IndentType::Statement, mLineSeq, kwSlot->indentKeyword);
-            } else if (kwSlot->kind == KeywordKind::If && mLastKeywordIsElse) {
-                mRange.indents.last().keyword = kwSlot->indentKeyword;
-            } else if (kwSlot->kind != KeywordKind::Regular) {
-                pushIndents(IndentType::Statement, mLineSeq, kwSlot->indentKeyword);
-            }
-        }
     } else if (mRange.inAttribute && StandardAttributes.contains(wordView.toString())) {
         mTokenId = TokenId::Keyword;
     } else {
@@ -1136,10 +1141,18 @@ void CppSyntaxer::procRoundClose()
     mTokenId = TokenId::Symbol;
     mRange.parenthesisLevel--;
     if (mRange.parenthesisLevel<0) {
-        qDebug()<<mLineNumber<<mLineString<<"CppSyntaxer::procRoundClose() : parenthesis level < 0 ";
         mRange.parenthesisLevel=0;
     }
-    popIndents(IndentType::Parenthesis);
+    if (mLineParenOwnOpen > 0)
+        --mLineParenOwnOpen;
+    else
+        mRange.lineFlags |= LineFlagHasCloseParen;
+    if (mLineHeaderState == 1) {
+        if (mLineHeaderParen > 0)
+            --mLineHeaderParen;
+        if (mLineHeaderParen == 0)
+            mLineHeaderState = 2;
+    }
 }
 
 void CppSyntaxer::procRoundOpen()
@@ -1147,18 +1160,18 @@ void CppSyntaxer::procRoundOpen()
     mRun += 1;
     mTokenId = TokenId::Symbol;
     mRange.parenthesisLevel++;
-    pushIndents(IndentType::Parenthesis, mLineSeq);
+    ++mLineParenOwnOpen;
+    if (mLineHeaderState == 1)
+        ++mLineHeaderParen;
 }
 
 void CppSyntaxer::procSemiColon()
 {
     mRun += 1;
     mTokenId = TokenId::Symbol;
-    if (mRange.getLastIndentType() == IndentType::Statement) {
-        popStatementIndents();
-    } else {
-        mRange.lastUnindent = IndentInfo{};
-    }
+    if (mRange.state == RangeState::rsUnknown
+            && !(mLineHeaderState == 1 && mLineHeaderParen > 0))
+        mLineHeaderState = 0;
 }
 
 void CppSyntaxer::procSlash()
@@ -1234,7 +1247,10 @@ void CppSyntaxer::procSquareClose()
     mRange.bracketLevel--;
     if (mRange.bracketLevel<0)
         mRange.bracketLevel=0;
-    popIndents(IndentType::Bracket);
+    if (mLineBracketOwnOpen > 0)
+        --mLineBracketOwnOpen;
+    else
+        mRange.lineFlags |= LineFlagHasCloseBracket;
 }
 
 void CppSyntaxer::procSquareOpen()
@@ -1247,7 +1263,7 @@ void CppSyntaxer::procSquareOpen()
     } else{
         mTokenId = TokenId::Symbol;
         mRange.bracketLevel++;
-        pushIndents(IndentType::Bracket, mLineSeq);
+        ++mLineBracketOwnOpen;
     }
 }
 
@@ -1586,55 +1602,6 @@ void CppSyntaxer::processChar()
     }
 }
 
-void CppSyntaxer::popIndents(IndentType indentType)
-{
-//    qDebug()<<"----";
-//    for (IndentInfo info:mRange.indents)
-//        qDebug()<<(int)info.type<<info.line;
-//    qDebug()<<"****";
-    while (!mRange.indents.isEmpty() && mRange.indents.back().type!=indentType) {
-        mRange.indents.pop_back();
-    }
-    if (!mRange.indents.isEmpty()) {
-        mRange.lastUnindent=mRange.indents.back();
-        mRange.indents.pop_back();
-    } else {
-        mRange.lastUnindent=IndentInfo{mLineSeq, indentType, IndentKeyword::None};
-    }
-}
-
-void CppSyntaxer::pushIndents(IndentType indentType, size_t lineSeq, IndentKeyword keyword)
-{
-    mRange.lastUnindent = IndentInfo{};
-    mRange.indents.push_back(IndentInfo{lineSeq, indentType, keyword});
-}
-
-void CppSyntaxer::popStatementIndents()
-{
-    IndentInfo lastUnindent = mRange.lastUnindent;
-    QList<size_t> ifParents;
-//    qDebug()<<"pop statement indetns"<<mLineNumber;
-    while (mRange.getLastIndentType() == IndentType::Statement) {
-//        qDebug()<<"-----"<<mRange.indents.count();
-//        qDebug()<<"child"<<mRange.indents.last().line<<mRange.indents.last().keyword;
-        popIndents(IndentType::Statement);
-//        qDebug()<<"parent"<<mRange.indents.last().line<<mRange.indents.last().keyword;
-        if ( lastUnindent != mRange.lastUnindent ) {
-            lastUnindent = mRange.lastUnindent;
-            if (lastUnindent.type == IndentType::Statement && lastUnindent.keyword == IndentKeyword::If) {
-                if (mRange.indents.isEmpty()
-                        || mRange.indents.last().type != IndentType::Statement)
-                    ifParents.append(IF_NO_PARENT);
-                else
-                    ifParents.append(mRange.indents.last().lineSeq);
-            }
-        }
-    }
-    if (!ifParents.isEmpty()) {
-        mRange.ancestorsForIf = ifParents;
-    }
-}
-
 bool CppSyntaxer::isValidDChar(const QChar &ch)
 {
     //valid d-seq-char, see https://cppreference.com/w/cpp/language/string_literal.html
@@ -1659,9 +1626,16 @@ PSyntaxer CppSyntaxer::createInstance() const
 {
     auto result = std::make_shared<CppSyntaxer>();
     copySettingsTo(result.get());
-    result->setCustomTypeKeywords(mCustomTypeKeywords);
-    result->mHandleLastBackSlash = mHandleLastBackSlash;
     return result;
+}
+
+void CppSyntaxer::copySettingsTo(Syntaxer *target) const
+{
+    Syntaxer::copySettingsTo(target);
+    CppSyntaxer *cppTarget = static_cast<CppSyntaxer *>(target);
+    if (cppTarget->mCustomTypeKeywords != mCustomTypeKeywords)
+        cppTarget->setCustomTypeKeywords(mCustomTypeKeywords);
+    cppTarget->mHandleLastBackSlash = mHandleLastBackSlash;
 }
 
 const QSet<QString> &CppSyntaxer::customTypeKeywords() const
@@ -1750,6 +1724,16 @@ QString CppSyntaxer::getToken() const
 
 uint8_t CppSyntaxer::currentLineTokenKindByte() const
 {
+    switch (mRange.state) {
+    case RangeState::rsDirective:
+    case RangeState::rsMultiLineDirective:
+    case RangeState::rsDirectiveComment:
+    case RangeState::rsDefineIdentifier:
+    case RangeState::rsDefineRemaining:
+        return 0;
+    default:
+        break;
+    }
     if (mTokenId == TokenId::Keyword)
         return mKeywordLineKindByte;
     if (mTokenId == TokenId::Symbol && getTokenLen() == 1) {
@@ -1986,13 +1970,6 @@ void CppSyntaxer::next()
             }
         }
     } while (mTokenId!=TokenId::Null && mRun<=mTokenPos);
-    if (mTokenId == TokenId::Keyword) {
-        const int start = mTokenPos > mPrevLineLastTokenSize ? mTokenPos : mPrevLineLastTokenSize;
-        mLastKeywordIsElse = (mProcessStage == ProcessStage::Normal && mRun - start == 4
-                              && QStringView(mLine + start, 4) == QLatin1String("else"));
-    } else if (mTokenId != TokenId::Space) {
-        mLastKeywordIsElse = false;
-    }
     if (mMergeWithNextLine && mRun >= mLineSize && mProcessStage==ProcessStage::Normal) {
         mRange.lastToken = getToken();
     }
@@ -2008,9 +1985,14 @@ void CppSyntaxer::setLine(int lineNumber, const QString &newLine, size_t lineSeq
     mRange.blockStarted = 0;
     mRange.blockEnded = 0;
     mRange.blockEvents.clear();
+    mRange.lineFlags = LineFlagNone;
+    mLineBraceOwnOpen = 0;
+    mLineParenOwnOpen = 0;
+    mLineBracketOwnOpen = 0;
+    mLineHeaderState = 0;
+    mLineHeaderParen = 0;
 
     mRange.hasTrailingSpaces = false;
-    mLastKeywordIsElse = false;
 
     mMergeWithNextLine = false;
     mSpacesAfterLastBackSlash = "";
@@ -2043,6 +2025,7 @@ void CppSyntaxer::setLine(int lineNumber, const QString &newLine, size_t lineSeq
             mRange.state=RangeState::rsUnknown;
         mPrevLineLastTokenSize = 0;
     }
+    mLineStartRangeState = mRange.state;
     mLineSize = mLineString.size();
     mLine = getNullTerminatedStringData(mLineString);
     mRange.lastToken = "";
@@ -2086,10 +2069,16 @@ void CppSyntaxer::resetState()
     mRange.indents.clear();
     mRange.lastUnindent=IndentInfo{};
     mRange.hasTrailingSpaces = false;
+    mRange.lineFlags = LineFlagNone;
+    mLineBraceOwnOpen = 0;
+    mLineParenOwnOpen = 0;
+    mLineBracketOwnOpen = 0;
+    mLineHeaderState = 0;
+    mLineHeaderParen = 0;
+    mLineStartRangeState = 0;
 
     mRange.initialDCharSeq = "";
     mRange.inAttribute = false;
-    mRange.ancestorsForIf.clear();
 
     mRange.mergeWithNextLine = false;
     mRange.lastToken = "";
@@ -2110,6 +2099,23 @@ PSyntaxState CppSyntaxer::getState() const
 {
     std::shared_ptr<CppSyntaxState> syntaxstate = std::make_shared<CppSyntaxState>();
     *syntaxstate = mRange;
+    uint32_t flags = mRange.lineFlags;
+    auto isNonCodeBody = [](int st) {
+        return st == RangeState::rsAnsiCComment || st == RangeState::rsDocstring
+                || st == RangeState::rsRawStringNotEscaping || st == RangeState::rsString
+                || st == RangeState::rsStringEscapeSeq || st == RangeState::rsChar;
+    };
+    if (isNonCodeBody(mLineStartRangeState) && isNonCodeBody(mRange.state))
+        flags |= LineFlagPureNonCode;
+    if (mLineBraceOwnOpen > 0)
+        flags |= LineFlagHasOpenBrace;
+    if (mLineParenOwnOpen > 0)
+        flags |= LineFlagHasOpenParen;
+    if (mLineBracketOwnOpen > 0)
+        flags |= LineFlagHasOpenBracket;
+    if (mLineHeaderState == 2)
+        flags |= LineFlagEndsOpenHeader;
+    syntaxstate->lineFlags = flags;
     syntaxstate->tokenId = mTokenId;
     return syntaxstate;
 
@@ -2154,7 +2160,6 @@ static bool sameCppStateFields(const CppSyntaxer::CppSyntaxState &a, const CppSy
             && a.mergeWithNextLine == b.mergeWithNextLine
             && a.stateBeforeLastToken == b.stateBeforeLastToken
             && a.initialDCharSeq == b.initialDCharSeq
-            && a.ancestorsForIf == b.ancestorsForIf
             && a.lastToken == b.lastToken;
 }
 

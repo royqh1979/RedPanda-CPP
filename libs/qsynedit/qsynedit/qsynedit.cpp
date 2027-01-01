@@ -3412,6 +3412,8 @@ void QSynEdit::doBreakLine()
         if (!mUndoing)
             endEditing();
     });
+    mDocument->lock();
+    auto unlockDoc = finally([this] { mDocument->unlock(); });
     QString helper;
     if (hasSelContent()) {
         helper = selText();
@@ -3955,7 +3957,8 @@ void QSynEdit::doInputStr(const QString& s)
                 if (mActiveSelectionMode==SelectionMode::Normal
                         && shouldRecalcIndent(oldCaretY)
                         ) {
-
+                    mDocument->lock();
+                    auto unlockDoc = finally([this] { mDocument->unlock(); });
                     //unindent if ':' at end of the line
                     if (inputStr == ":") {
                         QString lineText = mDocument->getLine(oldCaretY);
@@ -4848,21 +4851,34 @@ void QSynEdit::partialScanCodeBlocks(int fromLine, int reparseToLine)
     // the scan stops (pre-scan values: chain blocks' toLines are only
     // assigned when the scan closes them, so blocks still open at L keep
     // their old toLine)
-    QVector<PCodeBlock> oldStackAtL;
-    if (L < mDocument->count()) {
-        foreach (const PCodeBlock &block, oldBlocks) {
-            if (block->fromLine < L
-                    && (block->toLine >= L || block->unfinished))
-                oldStackAtL.append(block);
+    auto collectOldStackAt = [&oldBlocks, this](int pos) {
+        QVector<PCodeBlock> result;
+        if (pos < mDocument->count()) {
+            foreach (const PCodeBlock &block, oldBlocks) {
+                if (block->fromLine < pos
+                        && (block->toLine >= pos || block->unfinished))
+                    result.append(block);
+            }
         }
-    }
+        return result;
+    };
+    QVector<PCodeBlock> oldStackAtL = collectOldStackAt(L);
 
     PCodeBlock parent = stack.isEmpty() ? PCodeBlock() : stack.last();
     int count = mDocument->count();
     int line = fromLine;
     // isomorphic to the full scan from this point on: same initial stack,
     // same deltas ahead
-    while (line < count && line < L) {
+    while (line < count) {
+        if (line >= L) {
+            int openCount = 0;
+            for (PCodeBlock p = parent; p; p = p->parent.lock())
+                ++openCount;
+            // Blocks whose closing line was deleted keep their old toLine before L while
+            // staying open; extend the scan until open-stack depth aligns for 1:1 stitching.
+            if (openCount <= collectOldStackAt(line).count())
+                break;
+        }
         QVector<BlockDelimiterEvent> events = mDocument->blockEvents(line);
         if (events.isEmpty()) {
             int ended = mDocument->blockEnded(line);
@@ -4902,6 +4918,8 @@ void QSynEdit::partialScanCodeBlocks(int fromLine, int reparseToLine)
         }
         line++;
     }
+    L = line;
+    oldStackAtL = collectOldStackAt(L);
     if (line == count) {
         // ran out of document: the still-open blocks stay open to the end
         // of file (a later edit can complete them and revive the fold)
@@ -7274,6 +7292,8 @@ void QSynEdit::doInsertTextByNormalMode(CharPos pos, const QStringList& text)
     IndentCalcCache indentCache;
     // step1: insert the first line of text into current line
     if (text.length()>1) {
+        mDocument->lock();
+        auto unlockDoc = finally([this]() { mDocument->unlock(); });
         if (!mUndoing) {
             QString s = text[0];
             if (leftSide.trimmed().isEmpty() && shouldRecalcIndent(currentLine)) {

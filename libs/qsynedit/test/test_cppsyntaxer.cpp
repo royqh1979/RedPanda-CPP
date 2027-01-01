@@ -735,40 +735,39 @@ void TestCppSyntaxer::test_keyword_slice_lookup_variants()
     syntaxer.setLine(0, "replacement_only", 1);
     QCOMPARE(syntaxer.getTokenType(), QSynedit::TokenType::Identifier);
 
-    // Exact else-if statement indent rules driven by previous keyword being "else"
+    // C++ indent keywords are carried by keyword tokens, not a Statement indent stack
     auto statementKeywords = [](const QString &text) {
         QSynedit::CppSyntaxer s;
         s.setLine(0, text, 1);
-        s.nextToEol();
+        QList<TokenInfoList> parsed = parseLines(&s, {text});
         QStringList keywords;
-        for (const QSynedit::IndentInfo &info : s.getState()->indents) {
-            if (info.type == QSynedit::IndentType::Statement)
-                keywords.append(indentKeywordToString(info.keyword));
+        for (const auto &info : parsed.first()) {
+            if (info->type == QSynedit::TokenType::Keyword)
+                keywords.append(info->token);
         }
         return keywords;
     };
-    QCOMPARE(statementKeywords(QStringLiteral("else if (a)")), QStringList{QStringLiteral("if")});
-    QCOMPARE(statementKeywords(QStringLiteral("else   if (a)")), QStringList{QStringLiteral("if")});
-    QCOMPARE(statementKeywords(QStringLiteral("else\tif (a)")), QStringList{QStringLiteral("if")});
+    QCOMPARE(statementKeywords(QStringLiteral("else if (a)")),
+             QStringList({QStringLiteral("else"), QStringLiteral("if")}));
+    QCOMPARE(statementKeywords(QStringLiteral("else   if (a)")),
+             QStringList({QStringLiteral("else"), QStringLiteral("if")}));
+    QCOMPARE(statementKeywords(QStringLiteral("else\tif (a)")),
+             QStringList({QStringLiteral("else"), QStringLiteral("if")}));
     QCOMPARE(statementKeywords(QStringLiteral("else foo if (a)")),
              QStringList({QStringLiteral("else"), QStringLiteral("if")}));
     QCOMPARE(statementKeywords(QStringLiteral("else /*c*/ if (a)")),
              QStringList({QStringLiteral("else"), QStringLiteral("if")}));
 
-    // setLine resets previous-keyword tracking across lines (matches original mLastKeyword = "")
+    // C++ syntaxer no longer maintains per-state Statement indent stacks
     QSynedit::CppSyntaxer multiLine;
     multiLine.setLine(0, "else", 1);
     multiLine.nextToEol();
     QSynedit::PSyntaxState line0State = multiLine.getState();
+    QVERIFY(line0State->indents.isEmpty());
     multiLine.setState(line0State);
     multiLine.setLine(1, "if (a)", 2);
     multiLine.nextToEol();
-    QStringList line1Keywords;
-    for (const QSynedit::IndentInfo &info : multiLine.getState()->indents) {
-        if (info.type == QSynedit::IndentType::Statement)
-            line1Keywords.append(indentKeywordToString(info.keyword));
-    }
-    QCOMPARE(line1Keywords, QStringList({QStringLiteral("else"), QStringLiteral("if")}));
+    QVERIFY(multiLine.getState()->indents.isEmpty());
 }
 
 void TestCppSyntaxer::test_get_token_len_contract()
@@ -815,4 +814,72 @@ void TestCppSyntaxer::test_get_token_len_contract()
         QString(),
         QStringLiteral("int 变量 = 3;")
     });
+}
+
+void TestCppSyntaxer::test_line_state_flags()
+{
+    CppSyntaxer syntaxer;
+    const QList<QString> lines{
+        QStringLiteral("void f() {"),
+        QStringLiteral("if (a"),
+        QStringLiteral("x = arr[0"),
+        QStringLiteral("]);"),
+        QStringLiteral("} else {"),
+        QStringLiteral("}"),
+        QStringLiteral("/* comment"),
+        QStringLiteral("body text"),
+        QStringLiteral("end */ (a[0"),
+        QStringLiteral("const char* r = R\"x("),
+        QStringLiteral("} ( ] inside raw"),
+        QStringLiteral(")x\";"),
+        QStringLiteral("if (x)"),
+        QStringLiteral("else"),
+        QStringLiteral("const char* p = \"if else\";"),
+        QStringLiteral("#define M if (x)")
+    };
+    QList<QSynedit::PSyntaxState> states;
+    QSynedit::PSyntaxState prev;
+    for (int i = 0; i < lines.size(); ++i) {
+        syntaxer.setState(prev);
+        syntaxer.setLine(i, lines[i], static_cast<size_t>(i + 1));
+        while (!syntaxer.eol()) {
+            syntaxer.getToken();
+            syntaxer.next();
+        }
+        QSynedit::PSyntaxState st = syntaxer.getState();
+        states.append(st);
+        prev = st;
+    }
+
+    const uint32_t allBrackets = QSynedit::LineFlagHasOpenBrace | QSynedit::LineFlagHasCloseBrace
+            | QSynedit::LineFlagHasOpenParen | QSynedit::LineFlagHasCloseParen
+            | QSynedit::LineFlagHasOpenBracket | QSynedit::LineFlagHasCloseBracket;
+    auto check = [&states](int i, uint32_t mustHave, uint32_t mustNotHave) {
+        const uint32_t fl = states[i]->lineFlags;
+        QVERIFY2((fl & mustHave) == mustHave, qPrintable(QStringLiteral("line %1 missing bits %2 (flags %3)").arg(i).arg(mustHave).arg(fl)));
+        QVERIFY2((fl & mustNotHave) == 0, qPrintable(QStringLiteral("line %1 unexpected bits %2 (flags %3)").arg(i).arg(mustNotHave).arg(fl)));
+    };
+
+    check(0, QSynedit::LineFlagHasOpenBrace, QSynedit::LineFlagHasCloseBrace | QSynedit::LineFlagPureNonCode);
+    check(1, QSynedit::LineFlagHasOpenParen, QSynedit::LineFlagHasCloseParen | QSynedit::LineFlagPureNonCode);
+    check(2, QSynedit::LineFlagHasOpenBracket, QSynedit::LineFlagHasCloseBracket | QSynedit::LineFlagPureNonCode);
+    check(3, QSynedit::LineFlagHasCloseParen | QSynedit::LineFlagHasCloseBracket,
+          QSynedit::LineFlagHasOpenParen | QSynedit::LineFlagHasOpenBracket | QSynedit::LineFlagPureNonCode);
+    check(4, QSynedit::LineFlagHasOpenBrace | QSynedit::LineFlagHasCloseBrace, QSynedit::LineFlagPureNonCode);
+    check(5, QSynedit::LineFlagHasCloseBrace, QSynedit::LineFlagHasOpenBrace | QSynedit::LineFlagPureNonCode);
+    check(6, 0, QSynedit::LineFlagPureNonCode | allBrackets);
+    check(7, QSynedit::LineFlagPureNonCode, allBrackets);
+    check(8, QSynedit::LineFlagHasOpenParen | QSynedit::LineFlagHasOpenBracket, QSynedit::LineFlagPureNonCode);
+    check(9, 0, QSynedit::LineFlagPureNonCode | allBrackets);
+    check(10, QSynedit::LineFlagPureNonCode, allBrackets);
+    check(11, 0, allBrackets);
+    const uint32_t kwFlags = QSynedit::LineFlagHasIfKw | QSynedit::LineFlagHasElseKw
+            | QSynedit::LineFlagEndsOpenHeader;
+    QVERIFY((states[12]->lineFlags & QSynedit::LineFlagHasIfKw) != 0);
+    QVERIFY((states[12]->lineFlags & QSynedit::LineFlagEndsOpenHeader) != 0);
+    QVERIFY(!(states[12]->lineFlags & QSynedit::LineFlagHasElseKw));
+    QVERIFY((states[13]->lineFlags & QSynedit::LineFlagHasElseKw) != 0);
+    QVERIFY((states[13]->lineFlags & QSynedit::LineFlagEndsOpenHeader) != 0);
+    QVERIFY((states[14]->lineFlags & kwFlags) == 0);
+    QVERIFY((states[15]->lineFlags & kwFlags) == 0); // macro body if doesn't set code flags
 }

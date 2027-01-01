@@ -72,7 +72,6 @@ public:
 
     struct CppSyntaxState: SyntaxState {
         QString initialDCharSeq;
-        QList<size_t> ancestorsForIf;
         QString lastToken;
         RangeState stateBeforeLastToken;
         TokenId tokenId;
@@ -191,9 +190,6 @@ private:
     void procUnknown();
     void procXor();
     void processChar();
-    void popIndents(IndentType indentType);
-    void pushIndents(IndentType indentType, size_t lineSeq, IndentKeyword keyword = IndentKeyword::None);
-    void popStatementIndents();
 
     bool isValidDChar(const QChar& ch);
 
@@ -221,8 +217,13 @@ private:
 
     bool mHandleLastBackSlash;
 
-    bool mLastKeywordIsElse = false;
     uint8_t mKeywordLineKindByte = 0;
+    int mLineStartRangeState = 0;
+    int mLineBraceOwnOpen = 0;
+    int mLineParenOwnOpen = 0;
+    int mLineBracketOwnOpen = 0;
+    int mLineHeaderState = 0;
+    int mLineHeaderParen = 0;
 
     QSet<QString> mCustomTypeKeywords;
     QStringViewHashMap<char> mCustomKeywordIndex;
@@ -280,6 +281,7 @@ public:
     bool handleLastBackSlash() const;
     void setHandleLastBackSlash(bool newHandleLastBackSlash);
     bool isSpaceChar(const QChar& ch) const override { return ch == ' ' || ch == '\t'; }
+    void copySettingsTo(Syntaxer *target) const override;
     virtual PSyntaxer createInstance() const override;
     PSyntaxState makeStateFromTokenMeta(int lexState, uint8_t tokenDetail) const override;
     bool currentStateEquals(const PSyntaxState &other) const override;

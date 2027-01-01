@@ -30,7 +30,9 @@
 
 namespace QSynedit {
 
+class CppFormatter;
 class Document;
+class QSynEdit;
 
 struct LineToken {
     int32_t pos;
@@ -578,6 +580,35 @@ private:
     QString doGetLine(int line) const;
     size_t doGetLineSeq(int line) const;
     PSyntaxState doGetSyntaxState(int line) const;
+    // Internal interface for QSynEdit/CppFormatter: batch lock/unlock and
+    // non-locking accessors used only while lock() is held.
+    void lock();
+    void unlock();
+    uint32_t lineFlagsNoLock(int line) const
+    {
+        if (line < 0 || line >= mLines.count())
+            return LineFlagPureNonCode;
+        const PSyntaxState &sp = mLines.at(line)->mSyntaxState;
+        return sp ? sp->lineFlags : 0;
+    }
+    const SyntaxState *syntaxStatePtrNoLock(int line) const
+    {
+        if (line < 0 || line >= mLines.count())
+            return nullptr;
+        return mLines.at(line)->mSyntaxState.get();
+    }
+    const PSyntaxState &lineSyntaxStateNoLock(int line) const
+    {
+        static const PSyntaxState fallback = std::make_shared<SyntaxState>();
+        if (line < 0 || line >= mLines.count())
+            return fallback;
+        const PSyntaxState &sp = mLines.at(line)->mSyntaxState;
+        return sp ? sp : fallback;
+    }
+    QString lineTextNoLock(int line) const;
+    size_t lineSeqNoLock(int line) const;
+    std::shared_ptr<const LineTokenList> lineTokensNoLock(int line) const;
+    void setLineTokensNoLock(int line, const std::shared_ptr<LineTokenList> &list);
     void doSetSyntaxState(int line, const PSyntaxState &state);
     void doSetLineText(int line, const QString &s);
     void resetLineTokenCache(int line) const;
@@ -636,6 +667,8 @@ private:
     bool mModified = false;
 
     mutable QRecursiveMutex mMutex;
+    friend class QSynEdit;
+    friend class CppFormatter;
 };
 
 enum class ChangeReason {

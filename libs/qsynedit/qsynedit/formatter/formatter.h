@@ -10,6 +10,9 @@ namespace QSynedit {
     struct IndentCalcCache {
         int startLine = -1;
         int validLine = -1;
+        int ctxLine = -1;
+        size_t ctxLineSeq = 0;
+        int openBraceLine = -1;
     };
     class Formatter
     {
