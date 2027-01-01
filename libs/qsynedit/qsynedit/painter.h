@@ -22,6 +22,7 @@
 #include <QString>
 #include <climits>
 #include "types.h"
+#include "glyphcalculator.h"
 
 namespace QSynedit {
 
@@ -116,7 +117,7 @@ private:
     void paintToken(
             RowPaintContext &row,
             const QString& lineText,
-            const QVector<int> &glyphStartCharList,
+            const CharPosList &glyphStartCharList,
             const QVector<int> &glyphStartXList,
             int startGlyph,
             int endGlyph,
@@ -129,7 +130,7 @@ private:
     void paintEditAreas(RowPaintContext &row, const EditingAreaList& areaList);
     void paintHighlightToken(RowPaintContext &row,
                              const QString& lineText,
-                             const QVector<int> &glyphStartCharList,
+                             const CharPosList &glyphStartCharList,
                              const QVector<int> &glyphStartPositionsList,
                              bool fillToEOL);
     PaintHighlightToken makeHighlightToken(
@@ -140,7 +141,7 @@ private:
     PaintHighlightTokenList buildCachedWindowTokens(
             const RowPaintContext &ctx,
             const QString &text, const QVector<LineToken> &tokens, bool fullLine,
-            const QVector<int> &glyphStartCharList, const QVector<int> &glyphStartXList,
+            const CharPosList &glyphStartCharList, const QVector<int> &glyphStartXList,
             int lineStartNesting, int &outFirstTokenLeft);
     friend class TestQSyneditDisplay;
     // recomputeGlyphPositions: the painted text differs from the document
@@ -151,7 +152,7 @@ private:
             const QString& lineText,
             const PaintHighlightToken &highlightToken, int tokenLeft,
             bool showGlyphs,
-            const QVector<int> &glyphStartCharList,
+            const CharPosList &glyphStartCharList,
             int tokenStartChar,
             int tokenEndChar,
             bool recomputeGlyphPositions,

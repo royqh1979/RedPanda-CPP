@@ -1255,6 +1255,101 @@ void TestDocument::test_line_seq_index_compaction()
     }
 }
 
+void TestDocument::test_glyph_char_list_packed_widths()
+{
+    mDoc = std::make_shared<Document>();
+    QString pattern;
+    pattern.append(QLatin1Char('a'));
+    pattern.append(QChar(QChar::highSurrogate(0x1F642)));
+    pattern.append(QChar(QChar::lowSurrogate(0x1F642)));
+    pattern.append(QLatin1Char('e'));
+    pattern.append(QChar(0x0301));
+
+    const QList<int> lengths{0, 1, 2, 255, 200, 65534, 65535, 65536, 70000};
+    for (int targetLen : lengths) {
+        QString text;
+        while (text.length() + pattern.length() <= targetLen)
+            text.append(pattern);
+        if (text.length() < targetLen)
+            text.append(QString(targetLen - text.length(), QLatin1Char('z')));
+        QCOMPARE(text.length(), targetLen);
+
+        if (mDoc->count() == 0)
+            mDoc->setContents(QStringList{text});
+        else
+            mDoc->putLine(0, text, false);
+
+        const CharPosList expectedList = calcGlyphStartCharList(text);
+        const QVector<int> expected = expectedList.toVector();
+        QCOMPARE(mDoc->getGlyphStartCharList(0).toVector(), expected);
+        QCOMPARE(mDoc->getGlyphStartCharList(0, text).toVector(), expected);
+        QCOMPARE(mDoc->glyphCount(0), expected.size());
+
+        const int glyphSteps = qMax(1, expected.size() / 40);
+        for (int gi = 0; gi < expected.size(); gi += glyphSteps) {
+            QCOMPARE(mDoc->glyphStartChar(0, gi), expected[gi]);
+            const int expectedLen = (gi + 1 < expected.size())
+                    ? expected[gi + 1] - expected[gi]
+                    : targetLen - expected[gi];
+            QCOMPARE(mDoc->glyphLength(0, gi), expectedLen);
+            QCOMPARE(mDoc->glyphEndChar(0, gi), expected[gi] + expectedLen);
+        }
+
+        QList<int> charPositions{0, qMax(0, targetLen - 1), targetLen};
+        for (int ch = 0; ch <= targetLen; ch += qMax(1, targetLen / 60))
+            charPositions.append(ch);
+        for (int ch : charPositions) {
+            const int gIdx = searchForSegmentIdx(expected, targetLen, ch);
+            QCOMPARE(mDoc->charToGlyphIndex(0, ch), gIdx);
+            QCOMPARE(mDoc->charToGlyphStartChar(0, ch), expected.value(gIdx, targetLen));
+        }
+    }
+
+    // COW detach on plain append into reserved capacity
+    CharPosList plainA;
+    for (int i = 0; i < 50; ++i)
+        plainA.append(i * 2);
+    CharPosList plainB = plainA;
+    plainB.append(200);
+    QCOMPARE(plainA.length(), 50);
+    QCOMPARE(plainA[49], 98);
+    QCOMPARE(plainB.length(), 51);
+    QCOMPARE(plainB[50], 200);
+    QVERIFY(plainB != plainA);
+    plainA.append(100);
+    QCOMPARE(plainA.length(), 51);
+    plainB.clear();
+    QVERIFY(plainB.isEmpty());
+
+    // COW snapshots and append auto-widening stay value-independent
+    mDoc->putLine(0, QString(70000, QLatin1Char('x')), false);
+    CharPosList docCopy = mDoc->getGlyphStartCharList(0);
+    CharPosList narrow = calcGlyphStartCharList(QString(100, QLatin1Char('a')));
+    CharPosList narrowCopy = narrow;
+    expandGlyphStartCharList(QString(70000, QLatin1Char('b')), 70000, narrow);
+    QCOMPARE(narrowCopy.length(), 100);
+    QCOMPARE(narrowCopy[99], 99);
+    QCOMPARE(narrow.length(), narrowCopy.length() + 70000);
+    for (int i = narrowCopy.length(); i < narrow.length(); i += 5000)
+        QCOMPARE(narrow[i], 70000 + i - narrowCopy.length());
+    expandGlyphStartCharList(QString(), 0, narrow);
+    CharPosList singleAppend;
+    singleAppend.append(10);
+    singleAppend.append(65535);
+    singleAppend.append(65536);
+    QCOMPARE(singleAppend.length(), 3);
+    QCOMPARE(singleAppend[0], 10);
+    QCOMPARE(singleAppend[1], 65535);
+    QCOMPARE(singleAppend[2], 65536);
+    mDoc->putLine(0, QString(10, QLatin1Char('y')), false);
+    QCOMPARE(docCopy.length(), 70000);
+    QCOMPARE(docCopy[69999], 69999);
+
+    mDoc->setText("");
+    QVERIFY(mDoc->getGlyphStartCharList(0).isEmpty());
+    QCOMPARE(mDoc->glyphCount(0), 0);
+}
+
 void TestDocument::test_crash_on_debian_amd_64()
 {
     mDoc=std::make_shared<Document>();
@@ -1457,7 +1552,7 @@ void TestDocument::onChanged()
 void TestDocumentHelpers::test_calcGlyphStartCharList()
 {
     QString s{"int 测试();"};
-    QVector<int> startChars = calcGlyphStartCharList(s);
+    QVector<int> startChars = calcGlyphStartCharList(s).toVector();
     QVector<int> expects{0,1,2,3,4,5,6,7,8};
     QCOMPARE(startChars, expects);
 }

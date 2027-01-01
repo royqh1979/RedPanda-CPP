@@ -33,6 +33,8 @@
 - `insDel4kMs`：非批量在文件中部（第 50000 行）`insertLine` 再 `deleteLine`（`parseToEnd=false`）2000 对（含 `mLines` 数组中段搬移），5 轮取中位数；
 - `bulkDef20kMs`：`insertLinesDeferred(100, 20000)` 后 `deleteLines(100, 20000, false)`（触发序号位图空洞压缩路径），5 轮取中位数；
 - `wrap20kMs`：前 20,000 行 `computeWrapLayoutForLine`（`wordWrap=true`，wrapWidth=800）耗时，5 轮取中位数；
+- `glyphFetchOnlyMs`：对全部行各调一次 `doc->getGlyphStartCharList(i)` 并累加 `.size()`（结果写入 `volatile` sink），测按值返回列表接口本身的成本（`QVector<int>` 或 COW `CharPosList` 浅拷贝），5 轮取中位数；
+- `glyphAllMs`：对全部行调用 `doc->getGlyphStartCharList(i)` 并逐元素读取求和累加 `size()`，测全文件取列表+完整读元素的总成本（含旧解包接口的展开成本对比），5 轮取中位数；
 - `seqQueryNs`：脚本按各 ref 的 `document.h` 自动设定 `SEQ_LOOKUP_MODE`（有 `isLineSeqExistsNoLock` 时为 2，有旧加锁版 `isLineSeqExists` 时为 1，都无则为 0 输出 `-1.00`）。固定生成 5 万存活 seq 和种子随机无效 seq 共 50 万个目标，查 10 遍算平均单次耗时（ns）：模式 2 在单个 `Document::LockGuard` 内调 `isLineSeqExistsNoLock`（一次加锁，批量纯位测试），模式 1 逐次调加锁版 `isLineSeqExists`（每次含 `QMutex` 加解锁），因此可直接对比“一次加锁批量判活”与“逐次加锁判活”的单位成本差异。
 
 ### Python 汇总

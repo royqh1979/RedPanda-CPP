@@ -38,7 +38,7 @@
 - `qsynedit/qsynedit-reparse-loop-result.md` — 重解析内循环优化。
 - `qsynedit/qsynedit-semantic-highlight-identity-result.md` — 语义高亮终端成员身份求值的绘制、Parse 与完整 Eval 对照。
 - `qsynedit/qsynedit-document-memory-tools.md` — Document 内存与编辑/折行/序号查询探针与跨 ref 对比脚本说明（不注册 CTest）。
-- `qsynedit/qsynedit-document-memory-result.md` — lineSeq 存活位图与字形/布局 `QVector<int>` 的内存与性能对照结果。
+- `qsynedit/qsynedit-document-memory-result.md` — lineSeq 存活位图、字形/布局 `QVector<int>` 与字形起始位置 `CharPosList`（2B/4B 紧凑 COW 列表）的内存与性能对照结果（含解包视图与逐次 resize 中间方案被否依据）。
 
 ## 3. C++ Parser
 

@@ -4157,7 +4157,7 @@ QVector<RefWindowTok> scanReferenceWindowTokens(
     return ref;
 }
 
-int tokenLeftPixel(const QString &text, const QVector<int> &glyphChars,
+int tokenLeftPixel(const QString &text, const CharPosList &glyphChars,
                    const QVector<int> &glyphX, int lineWidth, int ch)
 {
     const int g = searchForSegmentIdx(glyphChars, text.length(), ch);
@@ -4195,7 +4195,7 @@ void TestQSyneditDisplay::test_cached_window_tokens_match_line_scan()
         LineTokenSnapshot snap = doc->getLineTokenSnapshot(line);
         QVERIFY(snap.cacheable);
         const QVector<RefWindowTok> ref = scanReferenceWindowTokens(doc, line, text, editor);
-        const QVector<int> glyphChars = doc->getGlyphStartCharList(line);
+        const CharPosList glyphChars = doc->getGlyphStartCharList(line);
         const WrapLayout &wrap = editor.wrapLayout(line);
         const QVector<int> &glyphX = wrap.glyphStartXList;
         const int lineWidth = wrap.totalWidth;
@@ -4315,7 +4315,7 @@ void TestQSyneditDisplay::test_cached_paint_rainbow_and_preparer_options()
     QVERIFY(targetRainbow.isValid());
 
     const WrapLayout &wrap = editor.wrapLayout(0);
-    const QVector<int> glyphChars = editor.document()->getGlyphStartCharList(0);
+    const CharPosList glyphChars = editor.document()->getGlyphStartCharList(0);
     const int targetX = tokenLeftPixel(line, glyphChars, wrap.glyphStartXList,
                                        wrap.totalWidth, targetOpen);
     const int nextX = tokenLeftPixel(line, glyphChars, wrap.glyphStartXList,

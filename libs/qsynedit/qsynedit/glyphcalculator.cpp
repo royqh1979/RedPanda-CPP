@@ -15,11 +15,14 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "glyphcalculator.h"
+#include <cstring>
 #include <cmath>
 
 namespace QSynedit {
 
-int searchForSegmentIdx(const QVector<int> &segList, int maxVal, int value)
+namespace {
+template <typename List>
+int searchForSegmentIdxImpl(const List &segList, int maxVal, int value)
 {
     if (value<0)
         return 0;
@@ -47,7 +50,8 @@ int searchForSegmentIdx(const QVector<int> &segList, int maxVal, int value)
     return -1;
 }
 
-int calcSegmentInterval(const QVector<int> &segList, int maxVal, int idx)
+template <typename List>
+int calcSegmentIntervalImpl(const List &segList, int maxVal, int idx)
 {
     if (idx<0 || idx>=segList.length())
         return 0;
@@ -56,7 +60,8 @@ int calcSegmentInterval(const QVector<int> &segList, int maxVal, int idx)
     return segList[idx+1]-segList[idx];
 }
 
-int segmentIntervalStart(const QVector<int> &segList, int maxVal, int idx)
+template <typename List>
+int segmentIntervalStartImpl(const List &segList, int maxVal, int idx)
 {
     if (idx<0)
         return 0;
@@ -64,12 +69,135 @@ int segmentIntervalStart(const QVector<int> &segList, int maxVal, int idx)
         return maxVal;
     return segList[idx];
 }
+} // namespace
 
-QVector<int> calcGlyphStartCharList(const QString &text)
+int searchForSegmentIdx(const QVector<int> &segList, int maxVal, int value)
 {
-    QVector<int> glyphStartCharList;
+    return searchForSegmentIdxImpl(segList, maxVal, value);
+}
+
+int searchForSegmentIdx(const CharPosList &segList, int maxVal, int value)
+{
+    return searchForSegmentIdxImpl(segList, maxVal, value);
+}
+
+int calcSegmentInterval(const QVector<int> &segList, int maxVal, int idx)
+{
+    return calcSegmentIntervalImpl(segList, maxVal, idx);
+}
+
+int calcSegmentInterval(const CharPosList &segList, int maxVal, int idx)
+{
+    return calcSegmentIntervalImpl(segList, maxVal, idx);
+}
+
+int segmentIntervalStart(const QVector<int> &segList, int maxVal, int idx)
+{
+    return segmentIntervalStartImpl(segList, maxVal, idx);
+}
+
+int segmentIntervalStart(const CharPosList &segList, int maxVal, int idx)
+{
+    return segmentIntervalStartImpl(segList, maxVal, idx);
+}
+
+int CharPosList::operator[](int i) const
+{
+    Q_ASSERT(i >= 0 && i < mSize);
+    if (mWide) {
+        int32_t v;
+        memcpy(&v, mBytes.constData() + i * 4, 4);
+        return v;
+    }
+    quint16 v;
+    memcpy(&v, mBytes.constData() + i * 2, 2);
+    return v;
+}
+
+void CharPosList::widen()
+{
+    // Narrow mBytes holds mSize*2 logical bytes and possibly spare capacity;
+    // keep the same element capacity in the new 4-byte buffer.
+    const int capBytes = (mBytes.size() / 2) * 4;
+    QByteArray wideBytes;
+    wideBytes.resize(capBytes);
+    char *dst = wideBytes.data();
+    const char *src = mBytes.constData();
+    for (int i = 0; i < mSize; ++i) {
+        quint16 v;
+        memcpy(&v, src + i * 2, 2);
+        const int32_t wideV = v;
+        memcpy(dst + i * 4, &wideV, 4);
+    }
+    mBytes.swap(wideBytes);
+    mWide = true;
+}
+
+void CharPosList::ensureAppendCapacity(int value)
+{
+    if (!mWide && value > 65535)
+        widen();
+    const int elemBytes = mWide ? 4 : 2;
+    const int curCapElems = mBytes.size() / elemBytes;
+    int newCapElems = curCapElems;
+    if (newCapElems < mSize + 1)
+        newCapElems = qMax(mSize + 1, newCapElems * 2 + 16);
+    if (newCapElems != curCapElems || !mBytes.isDetached()) {
+        QByteArray fresh;
+        fresh.resize(newCapElems * elemBytes);
+        if (mSize > 0)
+            memcpy(fresh.data(), mBytes.constData(), size_t(mSize) * size_t(elemBytes));
+        mBytes.swap(fresh);
+    }
+}
+
+void CharPosList::reserve(int count)
+{
+    if (count <= 0)
+        return;
+    const int elemBytes = mWide ? 4 : 2;
+    const int curCapElems = mBytes.size() / elemBytes;
+    if (curCapElems < count) {
+        QByteArray fresh;
+        fresh.resize(count * elemBytes);
+        if (mSize > 0)
+            memcpy(fresh.data(), mBytes.constData(), size_t(mSize) * size_t(elemBytes));
+        mBytes.swap(fresh);
+    } else if (!mBytes.isDetached()) {
+        mBytes.detach();
+    }
+}
+
+QVector<int> CharPosList::toVector() const
+{
+    QVector<int> out;
+    out.reserve(mSize);
+    for (int i = 0; i < mSize; ++i)
+        out.append((*this)[i]);
+    return out;
+}
+
+bool CharPosList::operator==(const CharPosList &other) const
+{
+    if (mSize != other.mSize)
+        return false;
+    if (mSize == 0)
+        return true;
+    if (mWide == other.mWide)
+        return memcmp(mBytes.constData(), other.mBytes.constData(),
+                      size_t(mSize) * (mWide ? 4 : 2)) == 0;
+    for (int i = 0; i < mSize; ++i) {
+        if ((*this)[i] != other[i])
+            return false;
+    }
+    return true;
+}
+
+CharPosList calcGlyphStartCharList(const QString &text)
+{
+    CharPosList glyphStartCharList(charPosListUsesWide(text.length()));
     glyphStartCharList.reserve(text.length());
-    //parse mGlyphs
+    //parse glyphs: append() writes directly into reserved packed capacity
     int i=0;
     bool consecutive = false;
     while (i<text.length()) {
@@ -102,24 +230,22 @@ QVector<int> calcGlyphStartCharList(const QString &text)
         } else if (ch.unicode()>=0xFE00 && ch.unicode()<=0xFE0F) {
             //variation selector
         } else {
-            //qDebug("%x %d", ch.unicode(), ch.combiningClass());
             if (!consecutive)
                 glyphStartCharList.append(i);
             consecutive = false;
         }
         i++;
     }
-    //qDebug()<<text<<glyphStartCharList;
     if (!text.isEmpty() && glyphStartCharList.isEmpty())
         glyphStartCharList.append(0);
     return glyphStartCharList;
 }
 
-void expandGlyphStartCharList(const QString &strAdded, int oldStrLen, QVector<int> &glyphStartCharList)
+void expandGlyphStartCharList(const QString &strAdded, int oldStrLen, CharPosList &glyphStartCharList)
 {
-    QVector<int> addedList = calcGlyphStartCharList(strAdded);
-    for (int i=0;i<addedList.length();i++) {
-        glyphStartCharList.append(addedList[i]+oldStrLen);
+    const CharPosList added = calcGlyphStartCharList(strAdded);
+    for (int i=0;i<added.length();i++) {
+        glyphStartCharList.append(oldStrLen + added[i]);
     }
 }
 
@@ -197,7 +323,7 @@ int calcLogicalColumn(const QString &lineText, int charPos, int tabSize)
     Q_ASSERT(tabSize > 0);
     if (tabSize <= 0)
         return 0;
-    QVector<int> glyphStartCharList = calcGlyphStartCharList(lineText);
+    CharPosList glyphStartCharList = calcGlyphStartCharList(lineText);
     int column = 0;
     for (int i = 0; i < glyphStartCharList.length(); ++i) {
         int start = glyphStartCharList[i];
@@ -251,7 +377,7 @@ int GlyphCalculator::glyphWidth(const QString &glyph, int left, const QFontMetri
 
 int GlyphCalculator::stringWidth(const QString &str, int left) const
 {
-    QVector<int> glyphStartCharList = calcGlyphStartCharList(str);
+    CharPosList glyphStartCharList = calcGlyphStartCharList(str);
     int right;
     calcGlyphPositionList(str, glyphStartCharList, left, right);
     return right - left;
@@ -259,13 +385,13 @@ int GlyphCalculator::stringWidth(const QString &str, int left) const
 
 int GlyphCalculator::stringWidth(const QString &str, int left, const QFontMetrics &fontMetrics) const
 {
-    QVector<int> glyphStartCharList = calcGlyphStartCharList(str);
+    CharPosList glyphStartCharList = calcGlyphStartCharList(str);
     int right;
     calcGlyphPositionList(str, glyphStartCharList, fontMetrics, left, right);
     return right - left;
 }
 
-QVector<int> GlyphCalculator::calcGlyphPositionList(const QString &lineText, const QVector<int> &glyphStartCharList, const QFontMetrics &fontMetrics, int left, int &right) const
+QVector<int> GlyphCalculator::calcGlyphPositionList(const QString &lineText, const CharPosList &glyphStartCharList, const QFontMetrics &fontMetrics, int left, int &right) const
 {
     right = std::max(0,left);
     int start,end;
@@ -288,13 +414,13 @@ QVector<int> GlyphCalculator::calcGlyphPositionList(const QString &lineText, con
 
 QVector<int> GlyphCalculator::calcGlyphPositionList(const QString &lineText, int &width) const
 {
-    QVector<int> glyphStartCharList = calcGlyphStartCharList(lineText);
+    CharPosList glyphStartCharList = calcGlyphStartCharList(lineText);
     return calcGlyphPositionList(lineText,glyphStartCharList,0,width);
 }
 
 int GlyphCalculator::updateGlyphStartPositionList(
         const QString &lineText,
-        const QVector<int> &glyphStartCharList, int startChar, int endChar,
+        const CharPosList &glyphStartCharList, int startChar, int endChar,
         const QFontMetrics &fontMetrics,
         QVector<int> &glyphStartXList, int left, int &right, int &startGlyph, int &endGlyph) const
 {

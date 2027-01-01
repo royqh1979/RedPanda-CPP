@@ -1,4 +1,4 @@
-# Document 序号位图与字形 QVector 压缩结果
+# Document 序号位图与字形数组压缩结果
 
 工具、指标定义与复现命令见 `qsynedit-document-memory-tools.md`。
 
@@ -70,3 +70,39 @@
 | 2 万行折行计算（ms） | 1399.91 | 1368.57 | −2.2% |
 
 注：上表 Document 指标不直接覆盖 `QSynEdit` 视图侧那三个循环本身（它们由视图测试门禁覆盖正确性），列出用于确认接口收敛未影响底层 `Document` 行为。
+
+## 5. 字形起始位置 2B/4B 紧凑存储（`CharPosList`）结果
+
+- 基线：`b07123ad`（字形起始下标为 4B `QVector<int>`）。
+- 候选：在 `255948dc` 工作区上的未提交实现——新增 COW 值类 `CharPosList`（内部 `QByteArray` 紧凑存 `quint16` 或 `int32_t` 元素，`mBytes` 字节长度为已分配容量、`mSize` 为逻辑元素数、`mWide` 为 2B/4B 宽度标志；内联 `append` 在容量充足且未共享时直接写入，容量不足或 COW detach 时按 `2x+16` 几何级预扩容量并只拷贝有效元素，追加值 >65535 自动从 2B 升 4B；`calcGlyphStartCharList` 按 `text.length()` 初始宽度并预 `reserve` 后经公开 `append` 直接产出紧凑列表）。`Document::getGlyphStartCharList` 按值 COW 返回；painter 全分支（含行尾折叠/换行符装饰扩展与 `GlyphPostionsListCache::glyphCharList` 输入法缓存）、折行布局和 `GlyphCalculator` 区间/像素计算全部直接消费 `CharPosList`，生产路径不再解包出 `QVector<int>`；`mGlyphStartCharList` 放在 `DocumentLine` 所有非静态数据成员末尾。
+- 环境与工具同第 1 节，工具新增 `glyphFetchOnlyMs`/`glyphAllMs` 两指标（见 `tools.md`），候选对比通过临时 worktree 应用工作区 diff 构建；门禁（Release/Debug `all-test-targets` + `ctest`）各 7/7 通过后独占机器测量。
+
+### 内存（MB，中位数）
+
+| 指标 | 基线 `b07123ad` | `CharPosList` 候选 | 差值 |
+|---|---:|---:|---:|
+| `loadPrivDelta` | 71.21 | 64.90 | **−6.31（−8.86%）** |
+| `loadWsDelta` | 69.73 | 63.35 | −6.38（−9.15%） |
+| `parsePrivDelta` | 86.69 | 80.38 | −6.31 |
+| `wrapAllPrivDelta` | 125.03 | 119.21 | −5.82（−4.65%） |
+| `wrapAllWsDelta` | 122.37 | 116.36 | −6.01 |
+
+净省约 6.31 MB 而非数据项减半的 ~7.1 MB：除每行独立 `QByteArray` 堆块头与对齐开销外，`CharPosList` 值对象为 16B（8B `QByteArray` + 4B `mSize` + 1B `mWide` + 3B 对齐填充），比 8B `QVector<int>` 对象多 8B，`DocumentLine` 对象从 56B 增到 64B，9.58 万行约多 0.77 MB 对象尺寸。
+
+### 性能（ms，5 轮交替中位数）
+
+| 指标 | 基线 `b07123ad` | `CharPosList` 候选 | 变化 |
+|---|---:|---:|---:|
+| `setContentsMs` | 121.90 | 126.16 | +4.26 ms（+3.5%） |
+| `reparseMs`（不读字形列表） | 83.92 | 84.81 | +1.06% |
+| `wrap20kMs` | 1316.61 | 1326.17 | +0.73% |
+| `glyphFetchOnlyMs` | 10.21 | 9.53 | −6.7% |
+| `glyphAllMs`（全文件取列表+逐元素读） | 20.31 | **12.58** | **−38.1%** |
+| `put1kNoParseMs` / `put400ParseMs` | 0.85 / 0.60 | 0.85 / 0.62 | 持平 |
+| `insDel4kMs` | 1286.06 | 1326.91 | +3.18%（+40.8 ms / 2000 对非批量插删） |
+
+迭代中间否定的两种做法（同场景实测依据，不留在最终代码中）：
+1. **公开接口返回 `QVector<int>`、2B 行每次 `unpack` 解包**：全文件读接口比基线慢约 +10 ms，且 `setContents` 慢 ~6.5%；切到统一 `CharPosList` 后这两笔开销完全消失，读全部元素反而比 `QVector<int>` 快 38%。
+2. **在 `append` 中每次 `mBytes.resize` 精确字节数**：Qt5 `QByteArray::resize` 为非内联导出函数（每次更新字节长度与末尾 NUL），全文件约 450 万次调用使 `setContents` 比基线慢 +8.8 ms（+7.1%）；改成容量记在 `mBytes` 字节长度、逻辑个数记在 `mSize` 的内联 `append` 后，`setContents` 差距缩小到 +4.3 ms。
+
+已知小代价：`CharPosList` 16B 使 `DocumentLine` 尺寸 56B→64B（2 的幂步长下对象块堆分布/缓存映射改变），带来 `setContents` +4.3 ms、`reparseMs`/`insDel4kMs` 约 1%–3% 的固定偏移（换成员顺序消除字段偏移变化后仍存在，与 `sizeof` 跨档一致）。相对加载省 6.3 MB、全文件字形读取快 38%，且加载绝对耗时仍在 ~126 ms 量级，当前接受该折中。

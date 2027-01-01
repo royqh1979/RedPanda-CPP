@@ -105,6 +105,8 @@ int main(int argc, char **argv) {
     }
 
     double setContentsMs[7], reparseMs[7], wrap20kMs[5];
+    double glyphFetchOnlyMs[5];
+    double glyphAllMs[5];
     for (int r = 0; r < 7; ++r) {
         PDocument d = std::make_shared<Document>();
         d->setSyntaxer(std::make_shared<CppSyntaxer>());
@@ -170,6 +172,34 @@ int main(int argc, char **argv) {
     std::sort(wrap20kMs, wrap20kMs + 5);
     g_sink = static_cast<long long>(wrapTotal);
 
+    for (int r = 0; r < 5; ++r) {
+        QElapsedTimer tg;
+        tg.start();
+        long long s = 0;
+        for (int i = 0; i < doc->count(); ++i) {
+            auto list = doc->getGlyphStartCharList(i);
+            s += list.size();
+        }
+        glyphFetchOnlyMs[r] = double(tg.nsecsElapsed()) / 1e6;
+        g_sink += s;
+    }
+    std::sort(glyphFetchOnlyMs, glyphFetchOnlyMs + 5);
+
+    for (int r = 0; r < 5; ++r) {
+        QElapsedTimer tg;
+        tg.start();
+        long long s = 0;
+        for (int i = 0; i < doc->count(); ++i) {
+            auto list = doc->getGlyphStartCharList(i);
+            const int n = list.size();
+            for (int k = 0; k < n; ++k) s += list[k];
+            s += n;
+        }
+        glyphAllMs[r] = double(tg.nsecsElapsed()) / 1e6;
+        g_sink += s;
+    }
+    std::sort(glyphAllMs, glyphAllMs + 5);
+
     double seqQueryNs = -1;
 #if SEQ_LOOKUP_MODE == 2 || SEQ_LOOKUP_MODE == 1
     std::vector<size_t> seqs(50000);
@@ -203,9 +233,10 @@ int main(int argc, char **argv) {
     seqQueryNs = double(tq.nsecsElapsed()) / (10.0 * double(targets.size()));
 #endif
 
-    printf("PERF_RESULT setContentsMs=%.2f reparseMs=%.2f put1kNoParseMs=%.2f put400ParseMs=%.2f brace40EditsMs=%.2f insDel4kMs=%.2f bulkDef20kMs=%.2f wrap20kMs=%.2f seqQueryNs=%.2f\n",
+    printf("PERF_RESULT setContentsMs=%.2f reparseMs=%.2f put1kNoParseMs=%.2f put400ParseMs=%.2f brace40EditsMs=%.2f insDel4kMs=%.2f bulkDef20kMs=%.2f wrap20kMs=%.2f seqQueryNs=%.2f glyphFetchOnlyMs=%.2f glyphAllMs=%.2f\n",
            setContentsMs[3], reparseMs[2], putNoParse, putParse,
-           braceCascade, insDel, bulkDef, wrap20kMs[2], seqQueryNs);
+           braceCascade, insDel, bulkDef, wrap20kMs[2], seqQueryNs,
+           glyphFetchOnlyMs[2], glyphAllMs[2]);
     fflush(stdout);
     return 0;
 }

@@ -523,7 +523,7 @@ void QSynEditPainter::flushRowTokens(RowPaintContext &ctx)
 void QSynEditPainter::paintToken(
         RowPaintContext &ctx,
         const QString& lineText,
-        const QVector<int> &glyphStartCharList,
+        const CharPosList &glyphStartCharList,
         const QVector<int> &glyphStartXList,
         int startGlyph,
         int endGlyph,
@@ -740,7 +740,7 @@ void QSynEditPainter::paintEditAreas(RowPaintContext &ctx, const EditingAreaList
 
 void QSynEditPainter::paintHighlightToken(RowPaintContext &ctx,
                                           const QString& lineText,
-                                          const QVector<int> &glyphStartCharList,
+                                          const CharPosList &glyphStartCharList,
                                           const QVector<int> &glyphStartPositionsList,
                                           bool fillToEOL)
 {
@@ -928,7 +928,7 @@ PaintHighlightTokenList QSynEditPainter::prepareHighlightTokens(
 PaintHighlightTokenList QSynEditPainter::buildCachedWindowTokens(
         const RowPaintContext &ctx,
         const QString &text, const QVector<LineToken> &tokens, bool fullLine,
-        const QVector<int> &glyphStartCharList, const QVector<int> &glyphStartXList,
+        const CharPosList &glyphStartCharList, const QVector<int> &glyphStartXList,
         int lineStartNesting, int &outFirstTokenLeft)
 {
     PaintHighlightTokenList result;
@@ -1033,7 +1033,7 @@ void QSynEditPainter::addHighlightToken(
         const QString& lineText,
         const PaintHighlightToken &highlightToken, int tokenLeft,
         bool showGlyphs,
-        const QVector<int> &glyphStartCharList,
+        const CharPosList &glyphStartCharList,
         int tokenStartChar,
         int tokenEndChar,
         bool recomputeGlyphPositions,
@@ -1310,7 +1310,7 @@ void QSynEditPainter::paintLines()
     SynTokenAccu scanAccu;
     PaintHighlightTokenList scanHighlights;
     int scanHighlightIndex = 0;
-    QVector<int> glyphStartCharList;
+    CharPosList glyphStartCharList;
     QVector<int> glyphStartPositionsList;
 
     // Now loop through all the lines. The indices are valid for Lines.
@@ -1512,7 +1512,7 @@ void QSynEditPainter::paintLines()
             }
             if (recomputeGlyphPositions) {
                 // same length, values recomputed while scanning tokens
-                glyphStartPositionsList = glyphStartCharList;
+                glyphStartPositionsList = glyphStartCharList.toVector();
             } else {
                 glyphStartPositionsList = wrap.glyphStartXList;
             }

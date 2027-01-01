@@ -16,6 +16,7 @@ from pathlib import Path
 PERF_KEYS = [
     'setContentsMs', 'reparseMs', 'put1kNoParseMs', 'put400ParseMs',
     'brace40EditsMs', 'insDel4kMs', 'bulkDef20kMs', 'wrap20kMs', 'seqQueryNs',
+    'glyphFetchOnlyMs', 'glyphAllMs',
 ]
 MEM_KEYS = ['loadPrivDelta', 'loadWsDelta', 'parsePrivDelta', 'wrapAllPrivDelta', 'wrapAllWsDelta']
 

@@ -637,7 +637,7 @@ WrapLayout computeWrapLayoutForLine(const PDocument &document, int line,
     // a later resize re-invalidates when word wrap is on.
     // snapshot-consistent with the parsed text: if the line was edited in
     // between, the list is computed for the text we parse, not the newer one
-    QVector<int> glyphStartCharList = document->getGlyphStartCharList(line, text);
+    CharPosList glyphStartCharList = document->getGlyphStartCharList(line, text);
     // exact per-token styled measurement (same font logic as the painter):
     // every layout is exact, there is no base-font estimate path
     startParseLineForDocument(syntaxer, document, line, text);
@@ -1379,7 +1379,7 @@ int QSynEdit::charToGlyphStartX(int line, int charPos) const
     if (line<0 || line>=mDocument->count())
         return 0;
     QString lineText = mDocument->getLine(line);
-    QVector<int> glyphStartCharList = mDocument->getGlyphStartCharList(line, lineText);
+    CharPosList glyphStartCharList = mDocument->getGlyphStartCharList(line, lineText);
     int glyphIdx = searchForSegmentIdx(glyphStartCharList, lineText.length(), charPos);
     return glyphStartX(line, glyphIdx);
 }
@@ -1388,7 +1388,7 @@ int QSynEdit::charToGlyphStartX(int line, const QString &newStr, int charPos) co
 {
     if (line>=0 && line<mDocument->count() && mDocument->getLine(line) == newStr)
         return charToGlyphStartX(line, charPos);
-    QVector<int> glyphStartCharList = calcGlyphStartCharList(newStr);
+    CharPosList glyphStartCharList = calcGlyphStartCharList(newStr);
     int glyphIdx = searchForSegmentIdx(glyphStartCharList, newStr.length(), charPos);
     int width;
     QVector<int> glyphStartXList = mGlyphCalculator.calcGlyphPositionList(newStr, width);

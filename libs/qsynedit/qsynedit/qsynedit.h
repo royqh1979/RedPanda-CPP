@@ -114,7 +114,7 @@ struct ReplacementResult {
 
 struct GlyphPostionsListCache {
     QString str;
-    QVector<int> glyphCharList;
+    CharPosList glyphCharList;
     QVector<int> glyphPositionList;
     int strWidth;
 };
