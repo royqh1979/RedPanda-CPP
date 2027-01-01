@@ -30,16 +30,20 @@ def find_repo_root() -> Path:
 def read_cache_info(build_dir: Path):
     cache = (build_dir / 'CMakeCache.txt').read_text(encoding='utf-8', errors='replace')
     info = {}
-    for key in ('Qt5_DIR', 'Qt6_DIR', 'CMAKE_CXX_COMPILER', 'CMAKE_MAKE_PROGRAM', 'CMAKE_GENERATOR'):
+    for key in ('Qt5_DIR', 'Qt6_DIR', 'CMAKE_CXX_COMPILER', 'CMAKE_MAKE_PROGRAM', 'CMAKE_GENERATOR', 'SDCC'):
         m = re.search(rf'^{key}:[^=]+=(.+)$', cache, re.M)
         if m:
             info[key] = m.group(1).strip()
     return info
 
 
-def has_is_line_seq_exists(src_dir: Path) -> bool:
+def seq_lookup_mode(src_dir: Path) -> int:
     text = (src_dir / 'libs/qsynedit/qsynedit/document.h').read_text(encoding='utf-8')
-    return 'isLineSeqExistsNoLock(' in text
+    if 'isLineSeqExistsNoLock(' in text:
+        return 2
+    if 'bool isLineSeqExists(' in text:
+        return 1
+    return 0
 
 
 def build_probe(tag, src_dir, bdir, target, cache_info, env):
@@ -50,29 +54,33 @@ def build_probe(tag, src_dir, bdir, target, cache_info, env):
         with cm.open('a', encoding='utf-8', newline='\n') as f:
             f.write(f'\nadd_executable({target} {Path(__file__).resolve().parent.as_posix()}/doc_mem_perf_probe.cpp)\n')
             f.write(f'target_link_libraries({target} PRIVATE qsynedit Qt::Core Qt::Gui Qt::Widgets psapi)\n')
-            if has_is_line_seq_exists(Path(src_dir)):
-                f.write(f'target_compile_definitions({target} PRIVATE HAS_IS_LINE_SEQ_EXISTS)\n')
+            f.write(f'target_compile_definitions({target} PRIVATE SEQ_LOOKUP_MODE={seq_lookup_mode(Path(src_dir))})\n')
 
         bdir.mkdir(parents=True, exist_ok=True)
         with log_path.open('wb') as lf:
-            if not (bdir / 'CMakeCache.txt').exists():
-                conf = ['cmake', '-S', str(src_dir), '-B', str(bdir),
-                        '-DCMAKE_BUILD_TYPE=Release',
-                        '-DLUA_ADDON=OFF', '-DVCS=OFF',
-                        '-DQSYNEDIT_BUILD_MULTIVIEW_DEMO=OFF',
-                        '-DQSYNEDIT_BUILD_PROFILE_TESTS=OFF']
-                gen = cache_info.get('CMAKE_GENERATOR')
-                if gen:
-                    conf += ['-G', gen]
-                if 'Qt5_DIR' in cache_info:
-                    conf.append(f'-DQt5_DIR={cache_info["Qt5_DIR"]}')
-                if 'Qt6_DIR' in cache_info:
-                    conf.append(f'-DQt6_DIR={cache_info["Qt6_DIR"]}')
-                if 'CMAKE_CXX_COMPILER' in cache_info:
-                    conf.append(f'-DCMAKE_CXX_COMPILER={cache_info["CMAKE_CXX_COMPILER"]}')
-                if 'CMAKE_MAKE_PROGRAM' in cache_info:
-                    conf.append(f'-DCMAKE_MAKE_PROGRAM={cache_info["CMAKE_MAKE_PROGRAM"]}')
-                subprocess.run(conf, env=env, stdout=lf, stderr=subprocess.STDOUT, check=True)
+            conf = ['cmake', '-S', str(src_dir), '-B', str(bdir),
+                    '-DCMAKE_BUILD_TYPE=Release',
+                    '-DLUA_ADDON=OFF', '-DVCS=OFF',
+                    '-DQSYNEDIT_BUILD_MULTIVIEW_DEMO=OFF',
+                    '-DQSYNEDIT_BUILD_PROFILE_TESTS=OFF']
+            gen = cache_info.get('CMAKE_GENERATOR')
+            if gen:
+                conf += ['-G', gen]
+            if 'Qt5_DIR' in cache_info:
+                qt_dir = Path(cache_info['Qt5_DIR'])
+                conf.append(f'-DQt5_DIR={cache_info["Qt5_DIR"]}')
+                conf.append(f'-DCMAKE_PREFIX_PATH={qt_dir.parent.parent.parent.as_posix()}')
+            if 'Qt6_DIR' in cache_info:
+                qt_dir = Path(cache_info['Qt6_DIR'])
+                conf.append(f'-DQt6_DIR={cache_info["Qt6_DIR"]}')
+                conf.append(f'-DCMAKE_PREFIX_PATH={qt_dir.parent.parent.parent.as_posix()}')
+            if 'SDCC' in cache_info:
+                conf.append(f'-DSDCC={cache_info["SDCC"]}')
+            if 'CMAKE_CXX_COMPILER' in cache_info:
+                conf.append(f'-DCMAKE_CXX_COMPILER={cache_info["CMAKE_CXX_COMPILER"]}')
+            if 'CMAKE_MAKE_PROGRAM' in cache_info:
+                conf.append(f'-DCMAKE_MAKE_PROGRAM={cache_info["CMAKE_MAKE_PROGRAM"]}')
+            subprocess.run(conf, env=env, stdout=lf, stderr=subprocess.STDOUT, check=True)
             subprocess.run(['cmake', '--build', str(bdir), '--target', target, '--parallel', '8'],
                            env=env, stdout=lf, stderr=subprocess.STDOUT, check=True)
     except subprocess.CalledProcessError:

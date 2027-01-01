@@ -33,7 +33,7 @@
 - `insDel4kMs`：非批量在文件中部（第 50000 行）`insertLine` 再 `deleteLine`（`parseToEnd=false`）2000 对（含 `mLines` 数组中段搬移），5 轮取中位数；
 - `bulkDef20kMs`：`insertLinesDeferred(100, 20000)` 后 `deleteLines(100, 20000, false)`（触发序号位图空洞压缩路径），5 轮取中位数；
 - `wrap20kMs`：前 20,000 行 `computeWrapLayoutForLine`（`wordWrap=true`，wrapWidth=800）耗时，5 轮取中位数；
-- `seqQueryNs`：若该 ref 的 `document.h` 声明了 `isLineSeqExistsNoLock`（脚本自动检测并定义 `HAS_IS_LINE_SEQ_EXISTS`），在单个 `Document::LockGuard` 内对 5 万存活 seq 和固定种子无效 seq 共 50 万个目标各查 10 次，算平均每次耗时（ns，锁外只加一次锁）；旧 ref 无此接口时输出 `-1.00`。
+- `seqQueryNs`：脚本按各 ref 的 `document.h` 自动设定 `SEQ_LOOKUP_MODE`（有 `isLineSeqExistsNoLock` 时为 2，有旧加锁版 `isLineSeqExists` 时为 1，都无则为 0 输出 `-1.00`）。固定生成 5 万存活 seq 和种子随机无效 seq 共 50 万个目标，查 10 遍算平均单次耗时（ns）：模式 2 在单个 `Document::LockGuard` 内调 `isLineSeqExistsNoLock`（一次加锁，批量纯位测试），模式 1 逐次调加锁版 `isLineSeqExists`（每次含 `QMutex` 加解锁），因此可直接对比“一次加锁批量判活”与“逐次加锁判活”的单位成本差异。
 
 ### Python 汇总
 
@@ -46,6 +46,8 @@
 - 探针链接 `qsynedit`、`Qt::Core`、`Qt::Gui`、`Qt::Widgets` 和系统库 `psapi`。
 - 性能对比必须在 **Release**（`-O3 -DNDEBUG`）下直接运行可执行文件，不在 gdb 下计时；各 ref 使用同一 Qt 安装和同一输入文件（默认脚本把候选仓库里的 `miniaudio.h` 路径传给所有 ref 的可执行文件）。
 - 跑分阶段避免并发编译、测试或其它重负载任务。`--work-dir` 建议放在 R: 内存盘。
+
+脚本每次都会重新执行一次 `cmake -S/-B` configure（约 1 秒）再构建目标探针，避免上次失败的半成品 `CMakeCache.txt` 导致跳过配置；configure 会从 `--cache-from` 提取 `Qt5_DIR`/`Qt6_DIR` 并推导 `CMAKE_PREFIX_PATH`、`SDCC`、编译器与 Ninja 路径。
 
 ## 3. 运行命令
 

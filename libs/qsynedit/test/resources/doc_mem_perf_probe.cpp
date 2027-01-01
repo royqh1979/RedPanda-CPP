@@ -171,7 +171,7 @@ int main(int argc, char **argv) {
     g_sink = static_cast<long long>(wrapTotal);
 
     double seqQueryNs = -1;
-#ifdef HAS_IS_LINE_SEQ_EXISTS
+#if SEQ_LOOKUP_MODE == 2 || SEQ_LOOKUP_MODE == 1
     std::vector<size_t> seqs(50000);
     for (size_t i = 0; i < 50000; ++i) seqs[i] = doc->getLineSeq(int(i) + 100);
     std::vector<size_t> targets;
@@ -187,12 +187,18 @@ int main(int argc, char **argv) {
     size_t found = 0;
     QElapsedTimer tq;
     tq.start();
+#if SEQ_LOOKUP_MODE == 2
     {
         Document::LockGuard guard(doc.get());
         for (int rep = 0; rep < 10; ++rep)
             for (size_t q : targets)
                 if (doc->isLineSeqExistsNoLock(q)) ++found;
     }
+#else
+    for (int rep = 0; rep < 10; ++rep)
+        for (size_t q : targets)
+            if (doc->isLineSeqExists(q)) ++found;
+#endif
     g_sink += static_cast<long long>(found);
     seqQueryNs = double(tq.nsecsElapsed()) / (10.0 * double(targets.size()));
 #endif
