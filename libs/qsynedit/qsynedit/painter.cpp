@@ -523,8 +523,8 @@ void QSynEditPainter::flushRowTokens(RowPaintContext &ctx)
 void QSynEditPainter::paintToken(
         RowPaintContext &ctx,
         const QString& lineText,
-        const CharPosList &glyphStartCharList,
-        const QVector<int> &glyphStartXList,
+        const PackedIntList &glyphStartCharList,
+        const PackedIntList &glyphStartXList,
         int startGlyph,
         int endGlyph,
         int tokenWidth, int tokenLeft,
@@ -740,8 +740,8 @@ void QSynEditPainter::paintEditAreas(RowPaintContext &ctx, const EditingAreaList
 
 void QSynEditPainter::paintHighlightToken(RowPaintContext &ctx,
                                           const QString& lineText,
-                                          const CharPosList &glyphStartCharList,
-                                          const QVector<int> &glyphStartPositionsList,
+                                          const PackedIntList &glyphStartCharList,
+                                          const PackedIntList &glyphStartPositionsList,
                                           bool fillToEOL)
 {
     PaintProfileScope profileScope("paintHighlightToken");
@@ -928,7 +928,7 @@ PaintHighlightTokenList QSynEditPainter::prepareHighlightTokens(
 PaintHighlightTokenList QSynEditPainter::buildCachedWindowTokens(
         const RowPaintContext &ctx,
         const QString &text, const QVector<LineToken> &tokens, bool fullLine,
-        const CharPosList &glyphStartCharList, const QVector<int> &glyphStartXList,
+        const PackedIntList &glyphStartCharList, const PackedIntList &glyphStartXList,
         int lineStartNesting, int &outFirstTokenLeft)
 {
     PaintHighlightTokenList result;
@@ -941,10 +941,8 @@ PaintHighlightTokenList QSynEditPainter::buildCachedWindowTokens(
         int charLeft = 0;
         int charRight = int(text.length());
         if (!glyphStartXList.isEmpty()) {
-            auto itLeft = std::upper_bound(glyphStartXList.begin(), glyphStartXList.end(), ctx.tokenClipLeft);
-            const int gLeft = qMax(0, int(itLeft - glyphStartXList.begin()) - 1);
-            auto itRight = std::lower_bound(glyphStartXList.begin(), glyphStartXList.end(), ctx.tokenClipRight);
-            const int gRight = int(itRight - glyphStartXList.begin());
+            const int gLeft = qMax(0, upperBoundIndex(glyphStartXList, ctx.tokenClipLeft) - 1);
+            const int gRight = lowerBoundIndex(glyphStartXList, ctx.tokenClipRight);
             charLeft = (gLeft < glyphStartCharList.size())
                     ? glyphStartCharList.at(gLeft) : int(text.length());
             charRight = (gRight < glyphStartCharList.size())
@@ -1033,11 +1031,11 @@ void QSynEditPainter::addHighlightToken(
         const QString& lineText,
         const PaintHighlightToken &highlightToken, int tokenLeft,
         bool showGlyphs,
-        const CharPosList &glyphStartCharList,
+        const PackedIntList &glyphStartCharList,
         int tokenStartChar,
         int tokenEndChar,
         bool recomputeGlyphPositions,
-        QVector<int> &glyphStartXList,
+        PackedIntList &glyphStartXList,
         int &tokenWidth)
 {
     PaintProfileScope profileScope("addHighlightToken");
@@ -1310,8 +1308,8 @@ void QSynEditPainter::paintLines()
     SynTokenAccu scanAccu;
     PaintHighlightTokenList scanHighlights;
     int scanHighlightIndex = 0;
-    CharPosList glyphStartCharList;
-    QVector<int> glyphStartPositionsList;
+    PackedIntList glyphStartCharList;
+    PackedIntList glyphStartPositionsList;
 
     // Now loop through all the lines. The indices are valid for Lines.
     CharPos selectionBegin = mEdit->selBegin();
@@ -1512,7 +1510,7 @@ void QSynEditPainter::paintLines()
             }
             if (recomputeGlyphPositions) {
                 // same length, values recomputed while scanning tokens
-                glyphStartPositionsList = glyphStartCharList.toVector();
+                glyphStartPositionsList = glyphStartCharList;
             } else {
                 glyphStartPositionsList = wrap.glyphStartXList;
             }

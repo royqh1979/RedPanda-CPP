@@ -19,6 +19,7 @@ PERF_KEYS = [
     'glyphFetchOnlyMs', 'glyphAllMs',
 ]
 MEM_KEYS = ['loadPrivDelta', 'loadWsDelta', 'parsePrivDelta', 'wrapAllPrivDelta', 'wrapAllWsDelta']
+WRAP_READ_KEY = 'wrapGlyphXReadMs'
 
 
 def find_repo_root() -> Path:
@@ -133,7 +134,7 @@ def main():
             exes[tag] = build_probe(tag, wt, bdir, f'doc_mem_perf_{tag}', cache_info, env)
             print(f'built {tag} ({ref}): {exes[tag]}', flush=True)
 
-        mem_vals = {t: {k: [] for k in MEM_KEYS} for t in tags}
+        mem_vals = {t: {k: [] for k in MEM_KEYS + [WRAP_READ_KEY]} for t in tags}
         for _ in range(args.rounds):
             for t in tags:
                 out = subprocess.check_output([str(exes[t]), 'mem', args.input], env=env).decode()
@@ -156,6 +157,8 @@ def main():
         for k in MEM_KEYS:
             vals = {t: statistics.median(mem_vals[t][k]) for t in tags}
             print(f'{k:18s} ' + '  '.join(f'{tag}({ref})={vals[tag]:.2f}' for tag, ref in zip(tags, args.refs)))
+        vals = {t: statistics.median(mem_vals[t][WRAP_READ_KEY]) for t in tags}
+        print(f'{WRAP_READ_KEY:18s} ' + '  '.join(f'{tag}({ref})={vals[tag]:.2f}' for tag, ref in zip(tags, args.refs)))
 
         print('\n=== PERFORMANCE (median ms, seqQueryNs in ns) ===')
         for k in PERF_KEYS:

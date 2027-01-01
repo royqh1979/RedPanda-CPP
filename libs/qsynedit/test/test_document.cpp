@@ -1279,7 +1279,7 @@ void TestDocument::test_glyph_char_list_packed_widths()
         else
             mDoc->putLine(0, text, false);
 
-        const CharPosList expectedList = calcGlyphStartCharList(text);
+        const PackedIntList expectedList = calcGlyphStartCharList(text);
         const QVector<int> expected = expectedList.toVector();
         QCOMPARE(mDoc->getGlyphStartCharList(0).toVector(), expected);
         QCOMPARE(mDoc->getGlyphStartCharList(0, text).toVector(), expected);
@@ -1306,26 +1306,36 @@ void TestDocument::test_glyph_char_list_packed_widths()
     }
 
     // COW detach on plain append into reserved capacity
-    CharPosList plainA;
+    PackedIntList plainA;
     for (int i = 0; i < 50; ++i)
         plainA.append(i * 2);
-    CharPosList plainB = plainA;
+    PackedIntList plainB = plainA;
     plainB.append(200);
     QCOMPARE(plainA.length(), 50);
     QCOMPARE(plainA[49], 98);
     QCOMPARE(plainB.length(), 51);
     QCOMPARE(plainB[50], 200);
     QVERIFY(plainB != plainA);
+    plainB.set(0, 77);
+    QCOMPARE(plainB[0], 77);
+    QCOMPARE(plainA[0], 0);
     plainA.append(100);
     QCOMPARE(plainA.length(), 51);
     plainB.clear();
     QVERIFY(plainB.isEmpty());
+    PackedIntList initList{3, 7, 65536};
+    QCOMPARE(initList.first(), 3);
+    QCOMPARE(initList.last(), 65536);
+    initList = {4, 9};
+    QCOMPARE(initList.length(), 2);
+    QCOMPARE(initList.first(), 4);
+    QCOMPARE(initList.last(), 9);
 
     // COW snapshots and append auto-widening stay value-independent
     mDoc->putLine(0, QString(70000, QLatin1Char('x')), false);
-    CharPosList docCopy = mDoc->getGlyphStartCharList(0);
-    CharPosList narrow = calcGlyphStartCharList(QString(100, QLatin1Char('a')));
-    CharPosList narrowCopy = narrow;
+    PackedIntList docCopy = mDoc->getGlyphStartCharList(0);
+    PackedIntList narrow = calcGlyphStartCharList(QString(100, QLatin1Char('a')));
+    PackedIntList narrowCopy = narrow;
     expandGlyphStartCharList(QString(70000, QLatin1Char('b')), 70000, narrow);
     QCOMPARE(narrowCopy.length(), 100);
     QCOMPARE(narrowCopy[99], 99);
@@ -1333,7 +1343,7 @@ void TestDocument::test_glyph_char_list_packed_widths()
     for (int i = narrowCopy.length(); i < narrow.length(); i += 5000)
         QCOMPARE(narrow[i], 70000 + i - narrowCopy.length());
     expandGlyphStartCharList(QString(), 0, narrow);
-    CharPosList singleAppend;
+    PackedIntList singleAppend;
     singleAppend.append(10);
     singleAppend.append(65535);
     singleAppend.append(65536);

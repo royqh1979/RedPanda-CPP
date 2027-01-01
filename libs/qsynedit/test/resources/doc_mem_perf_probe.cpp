@@ -96,10 +96,27 @@ int main(int argc, char **argv) {
         const double wrapPriv = privMB();
         const double wrapWs = wsMB();
 
-        printf("MEM_RESULT basePriv=%.2f baseWs=%.2f loadPrivDelta=%.2f loadWsDelta=%.2f loadMs=%.2f reparseMs=%.2f parsePrivDelta=%.2f wrapAllPrivDelta=%.2f wrapAllWsDelta=%.2f wrapAllMs=%.2f lines=%d\n",
+    std::vector<double> wrapReadReps;
+    for (int r = 0; r < 3; ++r) {
+        QElapsedTimer tr;
+        tr.start();
+        long long s = 0;
+        for (size_t wi = 0; wi < wraps.size(); ++wi) {
+            auto gx = wraps[wi].glyphStartXList;
+            const int n = gx.length();
+            for (int k = 0; k < n; ++k) s += gx[k];
+            s += n;
+        }
+        g_sink += s;
+        wrapReadReps.push_back(double(tr.nsecsElapsed()) / 1e6);
+    }
+    std::sort(wrapReadReps.begin(), wrapReadReps.end());
+    const double wrapGlyphXReadMs = wrapReadReps[1];
+
+        printf("MEM_RESULT basePriv=%.2f baseWs=%.2f loadPrivDelta=%.2f loadWsDelta=%.2f loadMs=%.2f reparseMs=%.2f parsePrivDelta=%.2f wrapAllPrivDelta=%.2f wrapAllWsDelta=%.2f wrapAllMs=%.2f wrapGlyphXReadMs=%.2f lines=%d\n",
                basePriv, baseWs, loadPriv - basePriv, loadWs - baseWs, loadMs,
                reparseMs, parsePriv - basePriv, wrapPriv - basePriv, wrapWs - baseWs,
-               wrapAllMs, doc->count());
+               wrapAllMs, wrapGlyphXReadMs, doc->count());
         fflush(stdout);
         return 0;
     }

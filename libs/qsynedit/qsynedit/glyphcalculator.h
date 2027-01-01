@@ -23,6 +23,7 @@
 #include <QByteArray>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <QString>
 
 namespace QSynedit {
@@ -30,19 +31,32 @@ namespace QSynedit {
 // glyph segmentation utilities (font-independent):
 // a glyph may be represented by more than one code points (chars);
 // the "segment list" below is a list of segment start values.
-// Packed list of glyph start char positions: quint16 (2-byte) elements while
-// values stay <= 65535 and int32_t (4-byte) in wide mode. Backed by QByteArray
-// implicit sharing (COW), so copies, assignments and by-value returns are O(1)
+// Packed list of non-negative positions (char indices or pixel X): quint16
+// (2-byte) elements while values stay <= 65535 and int32_t (4-byte) in wide mode.
+// Backed by QByteArray implicit sharing (COW), so copies, assignments and
+// by-value returns are O(1)
 // and never unpack; reads access the packed elements directly in place. Writes
 // detach on demand and widen from 2 to 4 bytes automatically when an appended
-// position exceeds 65535.
-class CharPosList {
+// position exceeds 65535; capacity grows geometrically (floor 4 entries).
+class PackedIntList {
 public:
-    explicit CharPosList(bool wide = false) : mWide(wide) {}
+    explicit PackedIntList(bool wide = false) : mWide(wide) {}
+    PackedIntList(std::initializer_list<int> values) {
+        reserve(int(values.size()));
+        for (int v : values) append(v);
+    }
+    PackedIntList &operator=(std::initializer_list<int> values) {
+        clear();
+        reserve(int(values.size()));
+        for (int v : values) append(v);
+        return *this;
+    }
     int size() const { return mSize; }
     int length() const { return mSize; }
     int count() const { return mSize; }
     bool isEmpty() const { return mSize == 0; }
+    int first() const { Q_ASSERT(mSize > 0); return (*this)[0]; }
+    int last() const { Q_ASSERT(mSize > 0); return (*this)[mSize - 1]; }
     int operator[](int i) const;
     int at(int i) const { Q_ASSERT(i >= 0 && i < mSize); return (*this)[i]; }
     int value(int i, int defaultValue = 0) const {
@@ -65,11 +79,25 @@ public:
         }
         ++mSize;
     }
+    void set(int i, int value) {
+        Q_ASSERT(i >= 0 && i < mSize);
+        Q_ASSERT(value >= 0);
+        if (!mWide && value > 65535)
+            widen();
+        char *p = mBytes.data() + i * (mWide ? 4 : 2);
+        if (mWide) {
+            const int32_t v = value;
+            memcpy(p, &v, 4);
+        } else {
+            const quint16 v = static_cast<quint16>(value);
+            memcpy(p, &v, 2);
+        }
+    }
     void reserve(int count);
     void clear() { mBytes.clear(); mSize = 0; mWide = false; }
     QVector<int> toVector() const;
-    bool operator==(const CharPosList &other) const;
-    bool operator!=(const CharPosList &other) const { return !(*this == other); }
+    bool operator==(const PackedIntList &other) const;
+    bool operator!=(const PackedIntList &other) const { return !(*this == other); }
 private:
     void widen();
     void ensureAppendCapacity(int value);
@@ -79,19 +107,24 @@ private:
     bool mWide = false;
 };
 
-// Lines up to 65535 chars start narrow (2-byte elements); longer lines start wide.
-inline bool charPosListUsesWide(int textLength) { return textLength > 65535; }
+// Lengths up to 65535 start narrow (2-byte elements); longer ones start wide.
+inline bool packedIntListUsesWide(int length) { return length > 65535; }
 
 int searchForSegmentIdx(const QVector<int> &segList, int maxVal, int value);
-int searchForSegmentIdx(const CharPosList &segList, int maxVal, int value);
+int searchForSegmentIdx(const PackedIntList &segList, int maxVal, int value);
 
 //calc length of each segments
 int calcSegmentInterval(const QVector<int> &segList, int maxVal, int idx);
 int segmentIntervalStart(const QVector<int> &segList, int maxVal, int idx);
-int calcSegmentInterval(const CharPosList &segList, int maxVal, int idx);
-int segmentIntervalStart(const CharPosList &segList, int maxVal, int idx);
-CharPosList calcGlyphStartCharList(const QString &text);
-void expandGlyphStartCharList(const QString& strAdded, int oldStrLen, CharPosList &glyphStartCharList);
+int calcSegmentInterval(const PackedIntList &segList, int maxVal, int idx);
+int segmentIntervalStart(const PackedIntList &segList, int maxVal, int idx);
+
+// std::lower_bound / std::upper_bound equivalents returning indices in [0, list.length()]
+int lowerBoundIndex(const PackedIntList &list, int value);
+int upperBoundIndex(const PackedIntList &list, int value);
+
+PackedIntList calcGlyphStartCharList(const QString &text);
+void expandGlyphStartCharList(const QString& strAdded, int oldStrLen, PackedIntList &glyphStartCharList);
 int glyphLogicalWidth(const QString &glyph);
 int calcLogicalColumn(const QString &lineText, int charPos, int tabSize);
 
@@ -139,11 +172,11 @@ public:
         return glyphWidth(glyph,left,mFontMetrics,mForceMonospace);
     }
 
-    QVector<int> calcGlyphPositionList(const QString& lineText, const CharPosList &glyphStartCharList,
+    QVector<int> calcGlyphPositionList(const QString& lineText, const PackedIntList &glyphStartCharList,
                                      const QFontMetrics &fontMetrics,
                                      int left, int &right) const;
 
-    QVector<int> calcGlyphPositionList(const QString& lineText, const CharPosList &glyphStartCharList, int left, int &right) const {
+    QVector<int> calcGlyphPositionList(const QString& lineText, const PackedIntList &glyphStartCharList, int left, int &right) const {
         return calcGlyphPositionList(lineText, glyphStartCharList,
                                      mFontMetrics,
                                      left,right);
@@ -162,17 +195,17 @@ public:
 
     int stringWidth(const QString &str, int left, const QFontMetrics &fontMetrics) const;
 
-    QVector<int> calcLineWidth(const QString& lineText, const CharPosList &glyphStartCharList, int &width) const {
+    QVector<int> calcLineWidth(const QString& lineText, const PackedIntList &glyphStartCharList, int &width) const {
         return calcGlyphPositionList(lineText,glyphStartCharList,0,width);
     }
     QVector<int> calcGlyphPositionList(const QString& lineText, int &width) const;
 
     int updateGlyphStartPositionList(
             const QString& lineText,
-            const CharPosList &glyphStartCharList,
+            const PackedIntList &glyphStartCharList,
             int startChar, int endChar,
             const QFontMetrics &fontMetrics,
-            QVector<int> &glyphStartXList,
+            PackedIntList &glyphStartXList,
             int left, int &right, int &startGlyph, int &endGlyph) const;
 private:
     QFontMetrics mFontMetrics;

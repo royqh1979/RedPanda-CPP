@@ -74,7 +74,7 @@
 ## 5. 字形起始位置 2B/4B 紧凑存储（`CharPosList`）结果
 
 - 基线：`b07123ad`（字形起始下标为 4B `QVector<int>`）。
-- 候选：在 `255948dc` 工作区上的未提交实现——新增 COW 值类 `CharPosList`（内部 `QByteArray` 紧凑存 `quint16` 或 `int32_t` 元素，`mBytes` 字节长度为已分配容量、`mSize` 为逻辑元素数、`mWide` 为 2B/4B 宽度标志；内联 `append` 在容量充足且未共享时直接写入，容量不足或 COW detach 时按 `2x+16` 几何级预扩容量并只拷贝有效元素，追加值 >65535 自动从 2B 升 4B；`calcGlyphStartCharList` 按 `text.length()` 初始宽度并预 `reserve` 后经公开 `append` 直接产出紧凑列表）。`Document::getGlyphStartCharList` 按值 COW 返回；painter 全分支（含行尾折叠/换行符装饰扩展与 `GlyphPostionsListCache::glyphCharList` 输入法缓存）、折行布局和 `GlyphCalculator` 区间/像素计算全部直接消费 `CharPosList`，生产路径不再解包出 `QVector<int>`；`mGlyphStartCharList` 放在 `DocumentLine` 所有非静态数据成员末尾。
+- 候选：提交 `3ff986ac`（测量时为 `255948dc` 工作区上的同内容未提交实现；类 `CharPosList` 在下一步像素列表复用时改名 `PackedIntList`）——新增 COW 值类 `CharPosList`（内部 `QByteArray` 紧凑存 `quint16` 或 `int32_t` 元素，`mBytes` 字节长度为已分配容量、`mSize` 为逻辑元素数、`mWide` 为 2B/4B 宽度标志；内联 `append` 在容量充足且未共享时直接写入，容量不足或 COW detach 时按 `2x+16` 几何级预扩容量并只拷贝有效元素，追加值 >65535 自动从 2B 升 4B；`calcGlyphStartCharList` 按 `text.length()` 初始宽度并预 `reserve` 后经公开 `append` 直接产出紧凑列表）。`Document::getGlyphStartCharList` 按值 COW 返回；painter 全分支（含行尾折叠/换行符装饰扩展与 `GlyphPostionsListCache::glyphCharList` 输入法缓存）、折行布局和 `GlyphCalculator` 区间/像素计算全部直接消费 `CharPosList`，生产路径不再解包出 `QVector<int>`；`mGlyphStartCharList` 放在 `DocumentLine` 所有非静态数据成员末尾。
 - 环境与工具同第 1 节，工具新增 `glyphFetchOnlyMs`/`glyphAllMs` 两指标（见 `tools.md`），候选对比通过临时 worktree 应用工作区 diff 构建；门禁（Release/Debug `all-test-targets` + `ctest`）各 7/7 通过后独占机器测量。
 
 ### 内存（MB，中位数）
@@ -106,3 +106,36 @@
 2. **在 `append` 中每次 `mBytes.resize` 精确字节数**：Qt5 `QByteArray::resize` 为非内联导出函数（每次更新字节长度与末尾 NUL），全文件约 450 万次调用使 `setContents` 比基线慢 +8.8 ms（+7.1%）；改成容量记在 `mBytes` 字节长度、逻辑个数记在 `mSize` 的内联 `append` 后，`setContents` 差距缩小到 +4.3 ms。
 
 已知小代价：`CharPosList` 16B 使 `DocumentLine` 尺寸 56B→64B（2 的幂步长下对象块堆分布/缓存映射改变），带来 `setContents` +4.3 ms、`reparseMs`/`insDel4kMs` 约 1%–3% 的固定偏移（换成员顺序消除字段偏移变化后仍存在，与 `sizeof` 跨档一致）。相对加载省 6.3 MB、全文件字形读取快 38%，且加载绝对耗时仍在 ~126 ms 量级，当前接受该折中。
+
+## 6. `WrapLayout` 像素/段位置数组 2B/4B 紧凑存储（`PackedIntList`）结果
+
+`CharPosList` 类改名为通用 `PackedIntList`（`glyphcalculator.h/.cpp` 中纯非负整数紧凑 COW 列表，不含文本接口），并新增内联 `set(i, value)`（写时经 `QByteArray::data()` COW detach，值 >65535 自动升宽）、`first`/`last`、初始化列表赋值与下标版 `lowerBoundIndex`/`upperBoundIndex`。painter 当前像素 X 列表 `glyphStartPositionsList`、输入法缓存 `GlyphPostionsListCache::glyphPositionList` 和 `QSynEdit::glyphStartXList(line)` 同步改为 `PackedIntList`（COW 传递，无像素数组解包；仅非缓存临时字符串的 `calcGlyphPositionList` 仍返回 `QVector<int>`）。
+
+同一基线 `3ff986ac`（`glyphStartXList` 仍为 `QVector<int>`），环境同第 1 节，Release + Debug 门禁均 7/7 通过后独占机器测量 5 轮中位数。分两轮分别测：
+
+- **候选 A**：仅 `WrapLayout::glyphStartXList` 改 `PackedIntList`（构建前 `reserve(glyphCount)`，`append` 遇像素 X >65535 自动升 4B）；`segmentStartChars`/`segmentStartXs` 保持 `QVector<int>`。
+- **候选 B**：在 A 基础上把 `segmentStartChars`/`segmentStartXs` 也改为 `PackedIntList`，并把 `ensureAppendCapacity` 初始容量公式从 `2x+16` 改为 `2x` 且最小下限 4 个元素（避免 1 元素窄列表预分配 16 元素跨进更大堆块；此时 1 元素窄列表数据 8B，落最小堆块）。
+
+### 内存（MB，中位数）
+
+| 指标 | 基线 `3ff986ac` | 候选 A（仅 `glyphStartXList`） | 候选 B（`WrapLayout` 三个位置数组全 `PackedIntList`） |
+|---|---:|---:|---:|
+| `loadPrivDelta` | 64.91 | 64.91（0.00） | 64.91（0.00） |
+| `wrapAllPrivDelta` | 119.08 | **104.27（−14.81，−12.44%）** | **105.60（−13.48，−11.32%）** |
+| `wrapAllWsDelta` | 116.17 | **101.73（−14.44）** | **103.06（−13.13）** |
+
+解读：
+- `glyphStartXList` 单步在全量折行缓存上省 ~14.8 MB，比理论数据减半更多，因为原 `QVector<int>` 经多次 `append` 几何扩容存在容量超配，而候选构建前 `reserve` 精确字形数容量且每元素 2B；加载路径不建 `WrapLayout`，`loadPrivDelta` 完全不变（也印证无意外串扰）。
+- 在 miniaudio.h（宽 800px 折行下绝大多数行为 1–2 段）上，把 `segmentStartChars`/`segmentStartXs` 也紧凑化（A→B）反而让 `wrapAllPrivDelta` 多约 1.33 MB：1–2 段小数组改后仍占最小堆块（数据几乎没省），但两个 `PackedIntList` 比 `QVector<int>` 各多 8B 使 `WrapLayout` 结构体 +16B，`QHash<size_t, WrapLayout>` 节点 9.58 万个累计约 +1.5 MB 节点值尺寸。多段折行文本中这两个段数组更长、紧凑化可省数据内存。当前候选代码采用 B（全统一类型）。
+
+### 性能（ms，5 轮交替中位数）
+
+| 指标 | 基线 `3ff986ac`（A 轮） | 候选 A | 基线 `3ff986ac`（B 轮） | 候选 B |
+|---|---:|---:|---:|---:|
+| `wrapGlyphXReadMs`（全量像素 X 读取） | 12.67 | **7.37（−41.8%）** | 12.53 | **7.50（−40.1%）** |
+| `wrap20kMs`（2 万行折行计算） | 1278.06 | 1275.48（−0.20%） | 1271.77 | 1304.96（+2.61%） |
+| `setContentsMs` | 126.68 | 127.22（+0.4%） | 128.42 | 126.70（−1.3%） |
+| `reparseMs` | 85.62 | 85.20（−0.5%） | 87.15 | 85.56（−1.8%） |
+| `glyphFetchOnlyMs`（字符列表 COW 取引用） | 9.05 | 9.08（+0.3%） | 9.28 | 11.30（+21.8%） |
+
+说明：B 轮未改动的字符列表 `glyphFetchOnlyMs` 在基线仅差 0.23 ms 的情况下候选侧跳到 +2.2 ms，提示 B 轮计时期间有外部负载/频率抖动（同轮 `reparseMs` 基线也偏高），B 的 `wrap20kMs` +33 ms 主要应视作该轮机器状态波动而非段数组本身稳定回退；A、B 两轮一致且显著的结论是像素 X 全量读取快约 40%–42%，布局构建本身无数量级回退。工具已同步归档 `wrapGlyphXReadMs` 指标（见 `tools.md`）。

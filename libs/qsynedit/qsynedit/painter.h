@@ -117,8 +117,8 @@ private:
     void paintToken(
             RowPaintContext &row,
             const QString& lineText,
-            const CharPosList &glyphStartCharList,
-            const QVector<int> &glyphStartXList,
+            const PackedIntList &glyphStartCharList,
+            const PackedIntList &glyphStartXList,
             int startGlyph,
             int endGlyph,
             int tokenWidth, int tokenLeft,
@@ -130,8 +130,8 @@ private:
     void paintEditAreas(RowPaintContext &row, const EditingAreaList& areaList);
     void paintHighlightToken(RowPaintContext &row,
                              const QString& lineText,
-                             const CharPosList &glyphStartCharList,
-                             const QVector<int> &glyphStartPositionsList,
+                             const PackedIntList &glyphStartCharList,
+                             const PackedIntList &glyphStartPositionsList,
                              bool fillToEOL);
     PaintHighlightToken makeHighlightToken(
             const RowPaintContext &row, int ch, const QString &text,
@@ -141,7 +141,7 @@ private:
     PaintHighlightTokenList buildCachedWindowTokens(
             const RowPaintContext &ctx,
             const QString &text, const QVector<LineToken> &tokens, bool fullLine,
-            const CharPosList &glyphStartCharList, const QVector<int> &glyphStartXList,
+            const PackedIntList &glyphStartCharList, const PackedIntList &glyphStartXList,
             int lineStartNesting, int &outFirstTokenLeft);
     friend class TestQSyneditDisplay;
     // recomputeGlyphPositions: the painted text differs from the document
@@ -152,11 +152,11 @@ private:
             const QString& lineText,
             const PaintHighlightToken &highlightToken, int tokenLeft,
             bool showGlyphs,
-            const CharPosList &glyphStartCharList,
+            const PackedIntList &glyphStartCharList,
             int tokenStartChar,
             int tokenEndChar,
             bool recomputeGlyphPositions,
-            QVector<int> &glyphStartXList,
+            PackedIntList &glyphStartXList,
             int &tokenWidth
             );
 

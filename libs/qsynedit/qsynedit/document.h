@@ -151,7 +151,7 @@ private:
      * @brief packed start indices of the glyphs in the line text
      * @return const reference to the COW packed glyph start list
      */
-    const CharPosList& glyphStartCharList() const { return mGlyphStartCharList; }
+    const PackedIntList& glyphStartCharList() const { return mGlyphStartCharList; }
 
     /**
      * @brief get start index of the chars representing the specified glyph.
@@ -204,11 +204,11 @@ private:
      *
      * A glyph may be defined by more than one code points.
      * Each element (position) is the start index of the code points in
-     * mLineText, stored packed in CharPosList (2 bytes per entry for lines
+     * mLineText, stored packed in PackedIntList (2 bytes per entry for lines
      * up to 65535 chars, 4 bytes otherwise).
      * Kept last so other DocumentLine members keep their offsets.
      */
-    CharPosList mGlyphStartCharList;
+    PackedIntList mGlyphStartCharList;
     static size_t seqCounter;
     friend class Document;
 };
@@ -564,8 +564,8 @@ public:
      *
      * It's thread safe.
      */
-    CharPosList getGlyphStartCharList(int line, const QString &lineText) const;
-    CharPosList getGlyphStartCharList(int line) const;
+    PackedIntList getGlyphStartCharList(int line, const QString &lineText) const;
+    PackedIntList getGlyphStartCharList(int line) const;
 
     bool getAppendNewLineAtEOF() const;
     void setAppendNewLineAtEOF(bool appendNewLineAtEOF);
@@ -682,7 +682,7 @@ public:
      * an undo/redo so every attached view re-syncs its modified status
      */
     void notifyUndoRedoStateChanged();
-    int charToGlyphIndex(const QString& str, const CharPosList &glyphStartCharList, int charPos) const;
+    int charToGlyphIndex(const QString& str, const PackedIntList &glyphStartCharList, int charPos) const;
     bool tryLoadFileByEncoding(QByteArray encodingName, QFile& file);
     /**
      * @brief whether the stored syntax state of `line` carries
