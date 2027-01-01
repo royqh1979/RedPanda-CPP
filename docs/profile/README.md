@@ -37,6 +37,8 @@
 - `qsynedit/qsynedit-bulk-fold-delete-result.md` — 折叠块批量删除优化。
 - `qsynedit/qsynedit-reparse-loop-result.md` — 重解析内循环优化。
 - `qsynedit/qsynedit-semantic-highlight-identity-result.md` — 语义高亮终端成员身份求值的绘制、Parse 与完整 Eval 对照。
+- `qsynedit/qsynedit-document-memory-tools.md` — Document 内存与编辑/折行/序号查询探针与跨 ref 对比脚本说明（不注册 CTest）。
+- `qsynedit/qsynedit-document-memory-result.md` — lineSeq 存活位图与字形/布局 `QVector<int>` 的内存与性能对照结果。
 
 ## 3. C++ Parser
 
