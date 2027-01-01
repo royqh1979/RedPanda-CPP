@@ -129,43 +129,47 @@ int upperBoundIndex(const PackedIntList &list, int value)
     return lo;
 }
 
-int PackedIntList::operator[](int i) const
+void PackedIntList::widenForValue(int value)
 {
-    Q_ASSERT(i >= 0 && i < mSize);
-    if (mWide) {
-        int32_t v;
-        memcpy(&v, mBytes.constData() + i * 4, 4);
-        return v;
-    }
-    quint16 v;
-    memcpy(&v, mBytes.constData() + i * 2, 2);
-    return v;
-}
-
-void PackedIntList::widen()
-{
-    // Narrow mBytes holds mSize*2 logical bytes and possibly spare capacity;
-    // keep the same element capacity in the new 4-byte buffer.
-    const int capBytes = (mBytes.size() / 2) * 4;
+    // Only called when needsWiden(value) is true: convert straight to target width
+    // in one pass (1B may jump directly to 2B or 4B) keeping element capacity.
+    const uint8_t newShift = (value > 65535) ? 2 : 1;
+    const uint8_t oldShift = mShift;
+    Q_ASSERT(newShift > oldShift);
+    Q_ASSERT(oldShift < 2);
+    const int newCapBytes = (mBytes.size() >> oldShift) << newShift;
     QByteArray wideBytes;
-    wideBytes.resize(capBytes);
+    wideBytes.resize(newCapBytes);
     char *dst = wideBytes.data();
     const char *src = mBytes.constData();
     for (int i = 0; i < mSize; ++i) {
-        quint16 v;
-        memcpy(&v, src + i * 2, 2);
-        const int32_t wideV = v;
-        memcpy(dst + i * 4, &wideV, 4);
+        int v;
+        if (oldShift == 0) {
+            quint8 b;
+            memcpy(&b, src + i, 1);
+            v = b;
+        } else {
+            quint16 w;
+            memcpy(&w, src + i * 2, 2);
+            v = w;
+        }
+        if (newShift == 1) {
+            const quint16 w = static_cast<quint16>(v);
+            memcpy(dst + i * 2, &w, 2);
+        } else {
+            const int32_t wideV = v;
+            memcpy(dst + i * 4, &wideV, 4);
+        }
     }
     mBytes.swap(wideBytes);
-    mWide = true;
+    mShift = newShift;
 }
 
 void PackedIntList::ensureAppendCapacity(int value)
 {
-    if (!mWide && value > 65535)
-        widen();
-    const int elemBytes = mWide ? 4 : 2;
+    if (needsWiden(value))
+        widenForValue(value);
+    const int elemBytes = 1 << mShift;
     const int curCapElems = mBytes.size() / elemBytes;
     int newCapElems = curCapElems;
     if (newCapElems < mSize + 1)
@@ -185,7 +189,7 @@ void PackedIntList::reserve(int count)
 {
     if (count <= 0)
         return;
-    const int elemBytes = mWide ? 4 : 2;
+    const int elemBytes = 1 << mShift;
     const int curCapElems = mBytes.size() / elemBytes;
     if (curCapElems < count) {
         QByteArray fresh;
@@ -213,9 +217,9 @@ bool PackedIntList::operator==(const PackedIntList &other) const
         return false;
     if (mSize == 0)
         return true;
-    if (mWide == other.mWide)
+    if (mShift == other.mShift)
         return memcmp(mBytes.constData(), other.mBytes.constData(),
-                      size_t(mSize) * (mWide ? 4 : 2)) == 0;
+                      size_t(mSize) << mShift) == 0;
     for (int i = 0; i < mSize; ++i) {
         if ((*this)[i] != other[i])
             return false;
@@ -225,7 +229,7 @@ bool PackedIntList::operator==(const PackedIntList &other) const
 
 PackedIntList calcGlyphStartCharList(const QString &text)
 {
-    PackedIntList glyphStartCharList(packedIntListUsesWide(text.length()));
+    PackedIntList glyphStartCharList(packedIntListShiftForTextLength(text.length()));
     glyphStartCharList.reserve(text.length());
     //parse glyphs: append() writes directly into reserved packed capacity
     int i=0;

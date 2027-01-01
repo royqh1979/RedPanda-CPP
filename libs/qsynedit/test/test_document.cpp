@@ -1265,7 +1265,7 @@ void TestDocument::test_glyph_char_list_packed_widths()
     pattern.append(QLatin1Char('e'));
     pattern.append(QChar(0x0301));
 
-    const QList<int> lengths{0, 1, 2, 255, 200, 65534, 65535, 65536, 70000};
+    const QList<int> lengths{0, 1, 2, 200, 255, 256, 257, 65534, 65535, 65536, 70000};
     for (int targetLen : lengths) {
         QString text;
         while (text.length() + pattern.length() <= targetLen)
@@ -1319,6 +1319,9 @@ void TestDocument::test_glyph_char_list_packed_widths()
     plainB.set(0, 77);
     QCOMPARE(plainB[0], 77);
     QCOMPARE(plainA[0], 0);
+    plainB.set(1, 300); // set() also widens from 1B to 2B on a separate COW buffer
+    QCOMPARE(plainB[1], 300);
+    QCOMPARE(plainA[1], 2);
     plainA.append(100);
     QCOMPARE(plainA.length(), 51);
     plainB.clear();
@@ -1338,12 +1341,35 @@ void TestDocument::test_glyph_char_list_packed_widths()
     expandGlyphStartCharList(QString(), 0, narrow);
     PackedIntList singleAppend;
     singleAppend.append(10);
+    singleAppend.append(255);
+    singleAppend.append(256);
     singleAppend.append(65535);
     singleAppend.append(65536);
-    QCOMPARE(singleAppend.length(), 3);
+    QCOMPARE(singleAppend.length(), 5);
     QCOMPARE(singleAppend[0], 10);
-    QCOMPARE(singleAppend[1], 65535);
-    QCOMPARE(singleAppend[2], 65536);
+    QCOMPARE(singleAppend[1], 255);
+    QCOMPARE(singleAppend[2], 256);
+    QCOMPARE(singleAppend[3], 65535);
+    QCOMPARE(singleAppend[4], 65536);
+
+    // Mid-loop 1B -> 2B widening in expandGlyphStartCharList
+    PackedIntList cross256 = calcGlyphStartCharList(QString(10, QLatin1Char('a')));
+    expandGlyphStartCharList(QString(600, QLatin1Char('b')), 200, cross256);
+    QCOMPARE(cross256.length(), 610);
+    for (int i = 0; i < cross256.length(); ++i) {
+        const int expected = (i < 10) ? i : 200 + (i - 10);
+        QCOMPARE(cross256[i], expected);
+    }
+
+    // Logical equality holds across different storage widths
+    PackedIntList narrowEq;
+    narrowEq.append(1);
+    narrowEq.append(2);
+    PackedIntList wideEq;
+    wideEq.append(1);
+    wideEq.append(70000);
+    wideEq.set(1, 2);
+    QVERIFY(narrowEq == wideEq);
     mDoc->putLine(0, QString(10, QLatin1Char('y')), false);
     QCOMPARE(docCopy.length(), 70000);
     QCOMPARE(docCopy[69999], 69999);

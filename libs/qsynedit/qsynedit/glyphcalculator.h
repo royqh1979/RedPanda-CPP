@@ -30,72 +30,102 @@ namespace QSynedit {
 // glyph segmentation utilities (font-independent):
 // a glyph may be represented by more than one code points (chars);
 // the "segment list" below is a list of segment start values.
-// Packed list of non-negative positions (char indices or pixel X): quint16
-// (2-byte) elements while values stay <= 65535 and int32_t (4-byte) in wide mode.
-// Backed by QByteArray implicit sharing (COW), so copies, assignments and
-// by-value returns are O(1)
-// and never unpack; reads access the packed elements directly in place. Writes
-// detach on demand and widen from 2 to 4 bytes automatically when an appended
-// position exceeds 65535; capacity grows geometrically (floor 4 entries).
+// Packed list of non-negative positions (char indices or pixel X): quint8 (1B),
+// quint16 (2B) or int32_t (4B) elements selected by mShift (0/1/2, element byte
+// size = 1 << mShift). Values <= 255 fit 1B and values <= 65535 fit 2B; writes
+// widen automatically to a wider mode when a value exceeds the current range.
+// Backed by QByteArray implicit sharing (COW): copies/returns are O(1) without
+// unpacking and never detach on reads; writes detach from shared buffers and
+// grow capacity geometrically (floor 4 elements) with mBytes byte length
+// tracking allocated capacity bytes and mSize logical element count.
 class PackedIntList {
 public:
-    explicit PackedIntList(bool wide = false) : mWide(wide) {}
+    explicit PackedIntList(uint8_t shift = 0) : mShift(shift) {}
     int size() const { return mSize; }
     int length() const { return mSize; }
     int count() const { return mSize; }
     bool isEmpty() const { return mSize == 0; }
-    int operator[](int i) const;
+    int operator[](int i) const {
+        Q_ASSERT(i >= 0 && i < mSize);
+        const char *p = mBytes.constData() + (i << mShift);
+        if (mShift == 0) {
+            quint8 v;
+            memcpy(&v, p, 1);
+            return v;
+        }
+        if (mShift == 1) {
+            quint16 v;
+            memcpy(&v, p, 2);
+            return v;
+        }
+        int32_t v;
+        memcpy(&v, p, 4);
+        return v;
+    }
     int at(int i) const { Q_ASSERT(i >= 0 && i < mSize); return (*this)[i]; }
     int value(int i, int defaultValue = 0) const {
         return (i < 0 || i >= mSize) ? defaultValue : (*this)[i];
     }
     void append(int value) {
         Q_ASSERT(value >= 0);
-        const int elemBytes = mWide ? 4 : 2;
-        if ((!mWide && value > 65535) || mBytes.size() < (mSize + 1) * elemBytes
+        const int elemBytes = 1 << mShift;
+        if (needsWiden(value) || mBytes.size() < (mSize + 1) * elemBytes
                 || !mBytes.isDetached()) {
             ensureAppendCapacity(value);
         }
-        char *p = mBytes.data() + mSize * (mWide ? 4 : 2);
-        if (mWide) {
-            const int32_t v = value;
-            memcpy(p, &v, 4);
-        } else {
+        char *p = mBytes.data() + (mSize << mShift);
+        if (mShift == 0) {
+            const quint8 v = static_cast<quint8>(value);
+            memcpy(p, &v, 1);
+        } else if (mShift == 1) {
             const quint16 v = static_cast<quint16>(value);
             memcpy(p, &v, 2);
+        } else {
+            const int32_t v = value;
+            memcpy(p, &v, 4);
         }
         ++mSize;
     }
     void set(int i, int value) {
         Q_ASSERT(i >= 0 && i < mSize);
         Q_ASSERT(value >= 0);
-        if (!mWide && value > 65535)
-            widen();
-        char *p = mBytes.data() + i * (mWide ? 4 : 2);
-        if (mWide) {
-            const int32_t v = value;
-            memcpy(p, &v, 4);
-        } else {
+        if (needsWiden(value))
+            widenForValue(value);
+        char *p = mBytes.data() + (i << mShift);
+        if (mShift == 0) {
+            const quint8 v = static_cast<quint8>(value);
+            memcpy(p, &v, 1);
+        } else if (mShift == 1) {
             const quint16 v = static_cast<quint16>(value);
             memcpy(p, &v, 2);
+        } else {
+            const int32_t v = value;
+            memcpy(p, &v, 4);
         }
     }
     void reserve(int count);
-    void clear() { mBytes.clear(); mSize = 0; mWide = false; }
+    void clear() { mBytes.clear(); mSize = 0; mShift = 0; }
     QVector<int> toVector() const;
     bool operator==(const PackedIntList &other) const;
     bool operator!=(const PackedIntList &other) const { return !(*this == other); }
 private:
-    void widen();
+    bool needsWiden(int value) const {
+        return (mShift == 0 && value > 255) || (mShift == 1 && value > 65535);
+    }
+    void widenForValue(int value);
     void ensureAppendCapacity(int value);
     // mBytes byte length is allocated capacity; mSize is logical element count.
     QByteArray mBytes;
     int mSize = 0;
-    bool mWide = false;
+    uint8_t mShift = 0; // 0 = quint8, 1 = quint16, 2 = int32_t
 };
 
-// Lengths up to 65535 start narrow (2-byte elements); longer ones start wide.
-inline bool packedIntListUsesWide(int length) { return length > 65535; }
+// Initial mShift for a char-position list of the given text length.
+inline uint8_t packedIntListShiftForTextLength(int textLength) {
+    if (textLength <= 256) return 0; // indices 0..255
+    if (textLength <= 65535) return 1;
+    return 2;
+}
 
 int searchForSegmentIdx(const QVector<int> &segList, int maxVal, int value);
 int searchForSegmentIdx(const PackedIntList &segList, int maxVal, int value);
