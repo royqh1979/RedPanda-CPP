@@ -131,10 +131,11 @@ struct GlyphPostionsListCache {
 // segmentStartXs are the segments' absolute start x in the line's glyph
 // space (with per-token styled fonts, so painting and wrapping agree).
 struct WrapLayout {
-    // PackedIntList (2B entries, auto-widening to 4B past 65535). Minimum
-    // capacity is 4 entries so a 1-segment line still fits the smallest heap block.
-    PackedIntList segmentStartChars;  // first entry is always 0
-    PackedIntList segmentStartXs;     // parallel to segmentStartChars
+    // segmentStartChars and segmentStartXs start as a COW-shared {0} QVector
+    // so 1-segment lines allocate no segment array heap blocks; appending a
+    // second segment detaches via QVector implicit sharing.
+    QVector<int> segmentStartChars;   // first entry is always 0
+    QVector<int> segmentStartXs;      // parallel to segmentStartChars
     // per-glyph pixel positions with the SAME (styled) measurement as the
     // segment boundaries, so caret x positions never depend on whether the
     // painter has run: no base-font/styled-font mismatch. Values are in

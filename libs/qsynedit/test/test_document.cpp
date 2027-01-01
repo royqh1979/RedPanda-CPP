@@ -1323,13 +1323,6 @@ void TestDocument::test_glyph_char_list_packed_widths()
     QCOMPARE(plainA.length(), 51);
     plainB.clear();
     QVERIFY(plainB.isEmpty());
-    PackedIntList initList{3, 7, 65536};
-    QCOMPARE(initList.first(), 3);
-    QCOMPARE(initList.last(), 65536);
-    initList = {4, 9};
-    QCOMPARE(initList.length(), 2);
-    QCOMPARE(initList.first(), 4);
-    QCOMPARE(initList.last(), 9);
 
     // COW snapshots and append auto-widening stay value-independent
     mDoc->putLine(0, QString(70000, QLatin1Char('x')), false);

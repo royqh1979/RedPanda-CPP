@@ -624,9 +624,12 @@ WrapLayout computeWrapLayoutForLine(const PDocument &document, int line,
                                     const QFont &baseFont, int wrapWidth,
                                     bool wordWrap)
 {
+    // COW-shared {0} start lists: 1-segment lines share one buffer and only
+    // allocate their own segment arrays when a second segment is appended.
+    static const QVector<int> sharedZeroStarts{0};
     WrapLayout result;
-    result.segmentStartChars.append(0);
-    result.segmentStartXs.append(0);
+    result.segmentStartChars = sharedZeroStarts;
+    result.segmentStartXs = sharedZeroStarts;
     QString text = document->getLine(line);
     if (text.isEmpty())
         return result;

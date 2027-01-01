@@ -23,7 +23,6 @@
 #include <QByteArray>
 #include <cstdint>
 #include <cstring>
-#include <initializer_list>
 #include <QString>
 
 namespace QSynedit {
@@ -41,22 +40,10 @@ namespace QSynedit {
 class PackedIntList {
 public:
     explicit PackedIntList(bool wide = false) : mWide(wide) {}
-    PackedIntList(std::initializer_list<int> values) {
-        reserve(int(values.size()));
-        for (int v : values) append(v);
-    }
-    PackedIntList &operator=(std::initializer_list<int> values) {
-        clear();
-        reserve(int(values.size()));
-        for (int v : values) append(v);
-        return *this;
-    }
     int size() const { return mSize; }
     int length() const { return mSize; }
     int count() const { return mSize; }
     bool isEmpty() const { return mSize == 0; }
-    int first() const { Q_ASSERT(mSize > 0); return (*this)[0]; }
-    int last() const { Q_ASSERT(mSize > 0); return (*this)[mSize - 1]; }
     int operator[](int i) const;
     int at(int i) const { Q_ASSERT(i >= 0 && i < mSize); return (*this)[i]; }
     int value(int i, int defaultValue = 0) const {

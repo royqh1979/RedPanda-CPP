@@ -139,3 +139,29 @@
 | `glyphFetchOnlyMs`（字符列表 COW 取引用） | 9.05 | 9.08（+0.3%） | 9.28 | 11.30（+21.8%） |
 
 说明：B 轮未改动的字符列表 `glyphFetchOnlyMs` 在基线仅差 0.23 ms 的情况下候选侧跳到 +2.2 ms，提示 B 轮计时期间有外部负载/频率抖动（同轮 `reparseMs` 基线也偏高），B 的 `wrap20kMs` +33 ms 主要应视作该轮机器状态波动而非段数组本身稳定回退；A、B 两轮一致且显著的结论是像素 X 全量读取快约 40%–42%，布局构建本身无数量级回退。工具已同步归档 `wrapGlyphXReadMs` 指标（见 `tools.md`）。
+
+## 7. 段起始数组退回 `QVector<int>` + 共享 `{0}` COW 初值（对比 `c659d97f`）
+
+候选调整：`segmentStartChars`/`segmentStartXs` 不再用 `PackedIntList` 2B/4B，恢复为 `QVector<int>`，但初始值由逐行 `append(0)` 改为赋值同一个函数内 `static const QVector<int> sharedZeroStarts{0}`（`QVector` COW 隐式共享 + 原子引用计数，1 段行与空行直接共享一块缓冲不分配段数组堆块，`append` 第 2 段时自动 detach 分配各自缓冲）；`WrapLayout::glyphStartXList` 与 painter/输入法位置列表仍保持 `PackedIntList` 不变，同时移除 `PackedIntList` 上仅为段数组添加的 `first`/`last`/初始化列表接口。
+
+相对 `c659d97f`（候选 B）对比，环境同第 1 节，Release + Debug 门禁各 7/7 通过后测量，5 轮中位数：
+
+### 内存（MB，中位数）
+
+| 指标 | `c659d97f` | 共享 `{0}` 候选 | 差值 |
+|---|---:|---:|---:|
+| `loadPrivDelta` / `parsePrivDelta` | 64.91 / 80.38 | 64.91 / 80.38 | 0.00 |
+| `wrapAllPrivDelta` | 105.61 | **100.97** | **−4.64（−4.39%）** |
+| `wrapAllWsDelta` | 103.04 | **98.65** | −4.39（−4.26%） |
+
+与更早的 `3ff986ac`（折行位置数组尚未压缩，同场景 `wrapAllPrivDelta` = 119.08 MB）相比，当前全量折行缓存 PrivateBytes 共省 **约 18.11 MB（−15.2%）**，也低于第 6 节只压 `glyphStartXList` 的候选 A（104.27 MB）。共享 `{0}` 使 1 段行省掉 2 个段数组堆分配，且 `WrapLayout` 结构体由 3 个 `PackedIntList` 的 56B 缩回（2×`QVector` + 1×`PackedIntList`）40B。
+
+### 性能（ms，5 轮交替中位数）
+
+| 指标 | `c659d97f` | 共享 `{0}` 候选 | 变化 |
+|---|---:|---:|---:|
+| `wrapGlyphXReadMs` | 7.30 | 7.15 | −2.1% |
+| `wrap20kMs` | 1309.00 | 1329.82 | +1.59%（+20.8 ms，摊到每行约 1 µs） |
+| `setContentsMs` | 126.12 | 125.06 | −0.84% |
+| `reparseMs` | 85.46 | 85.50 | +0.05% |
+| `insDel4kMs` | 1325.09 | 1325.99 | +0.07% |
