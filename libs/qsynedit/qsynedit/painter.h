@@ -140,7 +140,7 @@ private:
             const RowPaintContext &ctx,
             const QString &text, const LineTokenList &tokens, bool fullLine,
             const QList<int> &glyphStartCharList, const QList<int> &glyphStartXList,
-            int &outFirstTokenLeft);
+            int lineStartNesting, int &outFirstTokenLeft);
     friend class TestQSyneditDisplay;
     // recomputeGlyphPositions: the painted text differs from the document
     // line (IME preedit), so glyph x positions are computed while scanning

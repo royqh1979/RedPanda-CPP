@@ -77,6 +77,13 @@ public:
         TokenId tokenId;
         bool inAttribute;
         bool mergeWithNextLine;
+        // Raw per-line level deltas (+1 per open, -1 per close on this line); new end level on
+        // a cascade line = prev line's end level + this delta. Entry range state for reuse check.
+        int deltaBraceLevel = 0;
+        int deltaBlockLevel = 0;
+        int deltaBracketLevel = 0;
+        int deltaParenthesisLevel = 0;
+        uint32_t startRangePacked = 0;
 
         bool equals(const std::shared_ptr<SyntaxState>& s2) const override;
     };
@@ -198,7 +205,6 @@ private:
     QString mLineString;
     const QChar *mLine = nullptr;
     int mLineSize;
-    size_t mLineSeq;
 
     int mPrevLineLastTokenSize;
     QString mOrigLine;
@@ -222,6 +228,10 @@ private:
     int mLineBraceOwnOpen = 0;
     int mLineParenOwnOpen = 0;
     int mLineBracketOwnOpen = 0;
+    int mLineRawBraceDelta = 0;
+    int mLineRawBlockDelta = 0;
+    int mLineRawBracketDelta = 0;
+    int mLineRawParenDelta = 0;
     int mLineHeaderState = 0;
     int mLineHeaderParen = 0;
 
@@ -264,6 +274,8 @@ public:
     ProgrammingLanguage language() const override;
 
     PSyntaxState getState() const override;
+    PSyntaxState shiftStateByPrevLevelDelta(const PSyntaxState &oldState,
+                                             const PSyntaxState &prevNewState) const override;
     bool isIdentChar(const QChar &ch) const override;
     bool isIdentStartChar(const QChar &ch) const override;
     QSet<QString> keywords() const override;

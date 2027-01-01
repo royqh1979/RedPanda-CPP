@@ -1705,7 +1705,6 @@ struct ExpectedTok {
     int pos;
     int len;
     TokenType type;
-    uint8_t rainbow;
     QString attrName;
 };
 
@@ -1724,19 +1723,9 @@ QVector<ExpectedTok> scanExpectedTokens(const PDocument &doc, int line)
         const int pos = s->getTokenPos();
         const int len = s->getTokenLen();
         const TokenType type = s->getTokenType();
-        uint8_t rainbow = 0xFF;
-        if (type == TokenType::Symbol && tok.length() == 1
-                && (tok == "(" || tok == ")" || tok == "[" || tok == "]" || tok == "{" || tok == "}")) {
-            const bool closing = (tok == ")" || tok == "]" || tok == "}");
-            PSyntaxState st = s->getState();
-            const int sum = st->bracketLevel + st->braceLevel
-                            + st->parenthesisLevel + (closing ? 1 : 0);
-            if (sum >= 0)
-                rainbow = static_cast<uint8_t>(sum % 4);
-        }
         if (len > 0) {
             const PTokenAttribute attr = s->getTokenAttribute();
-            ExpectedTok e{pos, len, type, rainbow, attr ? attr->name() : QString()};
+            ExpectedTok e{pos, len, type, attr ? attr->name() : QString()};
             out.append(e);
         }
         s->next();
@@ -1757,7 +1746,6 @@ void verifyCachedLineEqualsExpected(const PDocument &doc, int line)
         QCOMPARE(t.pos, exp.at(i).pos);
         QCOMPARE(t.len, exp.at(i).len);
         QCOMPARE(static_cast<TokenType>(t.tokenType), exp.at(i).type);
-        QCOMPARE(t.rainbowAttrIndex, exp.at(i).rainbow);
         QVERIFY(attrChecker->hasAttributeSlot(t.attrSlot));
         const PTokenAttribute &mapped = attrChecker->attributeForSlot(t.attrSlot);
         QVERIFY(mapped != nullptr);
@@ -2069,6 +2057,133 @@ void TestDocument::test_document_token_cache_concurrent_snapshot_reads()
     QVERIFY(!doc->inUpdate());
     for (int i = 0; i < doc->count(); ++i)
         verifyCachedLineEqualsExpected(doc, i);
+}
+
+void TestDocument::test_level_diff_cascade_matches_full_reparse()
+{
+    const QStringList base{
+        QStringLiteral("int t() {"), QStringLiteral(" int x;"), QStringLiteral("}"),
+        QStringLiteral("int main() {"), QStringLiteral("\tint a;"), QStringLiteral("\tif (a>0) {"),
+        QStringLiteral("\t\ta++;"), QStringLiteral("\t}"), QStringLiteral("}"),
+        QStringLiteral("void g() {"), QStringLiteral(" if (a)"), QStringLiteral("  a++;"),
+        QStringLiteral(" else"), QStringLiteral("  a--;"), QStringLiteral("}"),
+        QStringLiteral("/* multi"), QStringLiteral(" comment"), QStringLiteral("*/"), QStringLiteral("}")
+    };
+    const QStringList pool{
+        QStringLiteral("{"), QStringLiteral("}"), QStringLiteral("}}"), QStringLiteral("} {"),
+        QStringLiteral("} else {"), QStringLiteral("if (x) {"), QStringLiteral("/* open"),
+        QStringLiteral("close */"), QStringLiteral("const char* s = R\"d("), QStringLiteral(")d\";"),
+        QStringLiteral("#if X"), QStringLiteral("#else"), QStringLiteral("#endif"),
+        QStringLiteral("for (int i=0;"), QStringLiteral("i<10; i++)"), QStringLiteral("foo(a,"),
+        QStringLiteral("b);"), QStringLiteral("int v = 0;"), QStringLiteral(")"),
+        QStringLiteral("]"), QStringLiteral("("), QStringLiteral("["), QString()
+    };
+
+    // Pure level-diff lines must reuse the resident token cache pointer unchanged
+    // (for any level shift) and stay field-identical to fresh tokens.
+    {
+        PDocument doc = std::make_shared<Document>();
+        doc->setSyntaxer(std::make_shared<CppSyntaxer>());
+        doc->setContents(QStringList{
+            QStringLiteral("void f() {"),
+            QStringLiteral("int a = 0;"),
+            QStringLiteral("int b = (a[0] + 1);"),
+            QStringLiteral("}")
+        });
+        doc->reparseAll();
+        for (int l = 0; l < doc->count(); ++l)
+            doc->getLineTokenSnapshot(l);
+        const std::shared_ptr<const LineTokenList> beforeLine2 = doc->getLineTokenSnapshot(2).tokens;
+
+        for (const QString &replacement : {QStringLiteral("{ { { {"), QStringLiteral("{")}) {
+            doc->putLine(1, replacement, true);
+            const LineTokenSnapshot snap = doc->getLineTokenSnapshot(2);
+            QVERIFY(snap.cacheable && snap.tokens);
+            QCOMPARE(snap.tokens.get(), beforeLine2.get());
+
+            PDocument ref = std::make_shared<Document>();
+            ref->setSyntaxer(std::make_shared<CppSyntaxer>());
+            ref->setContents(doc->content());
+            ref->reparseAll();
+            for (int l = 0; l < doc->count(); ++l) {
+                const auto t1 = doc->getLineTokenSnapshot(l).tokens;
+                const auto t2 = ref->getLineTokenSnapshot(l).tokens;
+                QVERIFY(t1 && t2);
+                QCOMPARE(t1->tokens.size(), t2->tokens.size());
+                for (int i = 0; i < t1->tokens.size(); ++i) {
+                    QCOMPARE(t1->tokens[i].pos, t2->tokens[i].pos);
+                    QCOMPARE(t1->tokens[i].len, t2->tokens[i].len);
+                    QCOMPARE(t1->tokens[i].attrSlot, t2->tokens[i].attrSlot);
+                    QCOMPARE(t1->tokens[i].tokenType, t2->tokens[i].tokenType);
+                    QCOMPARE(t1->tokens[i].lexState, t2->tokens[i].lexState);
+                    QCOMPARE(t1->tokens[i].tokenDetail, t2->tokens[i].tokenDetail);
+                    QCOMPARE(t1->tokens[i].kind, t2->tokens[i].kind);
+                }
+            }
+        }
+    }
+
+    for (quint32 seedInit = 1; seedInit <= 4; ++seedInit) {
+        quint32 seed = 246813579u * seedInit + 12345u;
+        PDocument inc = std::make_shared<Document>();
+        inc->setSyntaxer(std::make_shared<CppSyntaxer>());
+        inc->setContents(base);
+        inc->reparseAll();
+        for (int l = 0; l < inc->count(); ++l)
+            inc->getLineTokenSnapshot(l);
+
+        for (int step = 1; step <= 300; ++step) {
+            const bool batch = (step % 3 == 0);
+            if (batch)
+                inc->beginUpdate();
+            const int nOps = batch ? (2 + int(step % 4)) : 1;
+            for (int k = 0; k < nOps; ++k) {
+                seed = seed * 1664525u + 1013904223u;
+                const int op = (seed >> 28) % 5;
+                const int line = 1 + int((seed >> 8) % quint32(std::max(1, inc->count() - 1)));
+                if (op == 0 || op == 4) {
+                    inc->putLine(line, pool[(seed >> 12) % quint32(pool.size())], true);
+                } else if (op == 1) {
+                    inc->insertLine(line, pool[step % quint32(pool.size())], true);
+                } else if (op == 2 && inc->count() > 3) {
+                    inc->deleteLine(line, true);
+                } else if (inc->count() > 3) {
+                    const int to = 1 + int((seed >> 20) % quint32(std::max(1, inc->count() - 2)));
+                    inc->moveLine(line, to, true);
+                }
+            }
+            if (batch)
+                inc->endUpdate();
+
+            QStringList textLines;
+            for (int i = 0; i < inc->count(); ++i)
+                textLines << inc->getLine(i);
+            PDocument ref = std::make_shared<Document>();
+            ref->setSyntaxer(std::make_shared<CppSyntaxer>());
+            ref->setContents(textLines);
+            ref->reparseAll();
+
+            for (int l = 0; l < inc->count(); ++l) {
+                PSyntaxState a = inc->getSyntaxState(l);
+                PSyntaxState b = ref->getSyntaxState(l);
+                QVERIFY2(a && b && a->equals(b) && a->lineFlags == b->lineFlags,
+                         qPrintable(QStringLiteral("seed %1 step %2 line %3 state mismatch").arg(seedInit).arg(step).arg(l)));
+                const auto t1 = inc->getLineTokenSnapshot(l).tokens;
+                const auto t2 = ref->getLineTokenSnapshot(l).tokens;
+                QVERIFY2(t1 && t2, qPrintable(QStringLiteral("seed %1 step %2 line %3 null tokens").arg(seedInit).arg(step).arg(l)));
+                QCOMPARE(t1->tokens.size(), t2->tokens.size());
+                for (int i = 0; i < t1->tokens.size(); ++i) {
+                    const LineToken &x = t1->tokens[i];
+                    const LineToken &y = t2->tokens[i];
+                    QVERIFY2(x.pos == y.pos && x.len == y.len && x.attrSlot == y.attrSlot
+                                 && x.tokenType == y.tokenType
+                                 && x.lexState == y.lexState && x.tokenDetail == y.tokenDetail
+                                 && x.kind == y.kind,
+                             qPrintable(QStringLiteral("seed %1 step %2 line %3 token %4 mismatch").arg(seedInit).arg(step).arg(l).arg(i)));
+                }
+            }
+        }
+    }
 }
 
 }

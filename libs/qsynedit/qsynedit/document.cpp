@@ -32,9 +32,6 @@
 #include <QDebug>
 
 namespace QSynedit {
-
-static bool fillLineTokenList(Syntaxer *scan, const QString &textCopy, ProgrammingLanguage lang, LineTokenList &list);
-
 Document::Document(QObject *parent):
     QObject{parent},
     mMutex{}
@@ -179,34 +176,52 @@ int Document::reparseLines(int startLine, int endLine, bool parseToEnd)
         startLine = 0;
     }
     int line = startLine;
-    const ProgrammingLanguage lang = mSyntaxer->language();
-    bool prevLineStateChanged = true;
+    bool needSetState = false;
+    bool convergedBreak = false;
+    PSyntaxState prevNewState = startLine > 0 ? mLines.at(startLine - 1)->mSyntaxState : PSyntaxState();
     do {
         const PDocumentLine &lineObj = mLines.at(line);
-        // Cascade lines (line >= endLine) keep their original text; only re-tokenize when this
-        // line's text may have changed or the previous line's end state changed. Otherwise reuse mTokens.
-        const bool needRetokenize = (line < endLine) || prevLineStateChanged;
-        mSyntaxer->setLine(line, lineObj->lineText(), lineObj->lineSeq());
-        PSyntaxState oldState = lineObj->mSyntaxState;
-        if (needRetokenize) {
-            auto list = std::make_shared<LineTokenList>();
-            const bool ok = fillLineTokenList(mSyntaxer.get(), lineObj->lineText(), lang, *list);
-            lineObj->mTokens = ok ? list : nullptr;
-            lineObj->mTokenCacheMark = ok ? DocumentLine::TokenCacheMark::Unknown
-                                          : DocumentLine::TokenCacheMark::Uncacheable;
+        const PSyntaxState oldState = lineObj->mSyntaxState;
+        PSyntaxState newState;
+
+        // Optional state-diff shortcut for cascade lines (text unchanged); hook returns nullptr
+        // when a real scan is required.
+        if (line >= endLine && oldState)
+            newState = mSyntaxer->shiftStateByPrevLevelDelta(oldState, prevNewState);
+
+        if (newState) {
+            if (newState == oldState || newState->equals(oldState)) {
+                convergedBreak = true;
+                break;
+            }
+            // Text and entry lex state are unchanged on diff-shifted lines: mTokens stays valid as-is.
+            needSetState = true;
         } else {
+            if (needSetState) {
+                mSyntaxer->setState(prevNewState);
+                needSetState = false;
+            }
+            mSyntaxer->setLine(line, lineObj->lineText(), doGetLineSeq(line));
             mSyntaxer->nextToEol();
+            if (line >= endLine && mSyntaxer->currentStateEquals(oldState)) {
+                // Converged line: keep existing cached tokens untouched.
+                convergedBreak = true;
+                break;
+            }
+            newState = mSyntaxer->getState();
+            resetLineTokenCache(line);
         }
-        if (line >= endLine && mSyntaxer->currentStateEquals(oldState)) {
-            break;
-        }
-        PSyntaxState state = mSyntaxer->getState();
-        prevLineStateChanged = !oldState || !state || !oldState->equals(state);
-        if (!mFoldStateDirty && !sameCodeBlockDeltas(oldState, state))
+        if (!mFoldStateDirty && !sameCodeBlockDeltas(oldState, newState))
             mFoldStateDirty = true;
-        doSetSyntaxState(line, state);
+        lineObj->setSyntaxState(newState);
+        prevNewState = newState;
         line++;
     } while (line < maxLine);
+    if (!convergedBreak)
+        resetLineTokenCache(line);
+    if (needSetState) {
+        mSyntaxer->setState(prevNewState);
+    }
     // `line` is the stabilization line. When the reparse converged there
     // (verified equal, or reached the document end), states through it are
     // final; when it only ran to the requested range end (parseToEnd=false
@@ -345,11 +360,6 @@ std::shared_ptr<const LineTokenList> Document::lineTokensNoLock(int line) const
     return mLines[line]->mTokens;
 }
 
-void Document::setLineTokensNoLock(int line, const std::shared_ptr<LineTokenList> &list)
-{
-    storeLineTokenCache(line, list);
-}
-
 PSyntaxState Document::doGetSyntaxState(int line) const
 {
     // Crash Prevention (also hit by the background wrap-layout worker with a
@@ -437,62 +447,6 @@ void Document::clearTokenCacheFrom(int startLine) const
         resetLineTokenCache(i);
 }
 
-// Build painter-ready LineTokenList for an already-positioned scan on one line.
-// Returns false when token metadata cannot be cached (same contract as getLineTokenSnapshot).
-static bool fillLineTokenList(Syntaxer *scan, const QString &textCopy, ProgrammingLanguage lang, LineTokenList &list)
-{
-    list.language = lang;
-    list.tokens.clear();
-    list.tokens.reserve(std::min(int(textCopy.size()) / 4, 65536));
-    bool cacheable = true;
-    while (!scan->eol()) {
-        const int pos = scan->getTokenPos();
-        const int len = scan->getTokenLen();
-        if (len == 0) {
-            scan->next();
-            continue;
-        }
-        const TokenScanMeta meta = scan->currentTokenScanMeta();
-        const bool inBounds = (len > 0 && pos >= 0 && pos + len <= textCopy.size());
-        const bool ordered = list.tokens.isEmpty()
-                || pos >= (list.tokens.constLast().pos + list.tokens.constLast().len);
-        if (!inBounds || !ordered || meta.attrSlot < 0 || meta.attrSlot > 255
-                || !scan->hasAttributeSlot(meta.attrSlot)
-                || meta.lexState < 0 || meta.lexState > 255
-                || int(meta.tokenType) < 0 || int(meta.tokenType) > 255) {
-            cacheable = false;
-            break;
-        }
-        uint8_t rainbow = 0xFF;
-        if (meta.tokenType == TokenType::Symbol && len == 1) {
-            const QChar ch = textCopy.at(pos);
-            const bool isOpen = (ch == QLatin1Char('(') || ch == QLatin1Char('[')
-                                 || ch == QLatin1Char('{'));
-            const bool isClose = (ch == QLatin1Char(')') || ch == QLatin1Char(']')
-                                  || ch == QLatin1Char('}'));
-            if (isOpen || isClose) {
-                const int sum = meta.bracketNestingSum + (isClose ? 1 : 0);
-                if (sum >= 0)
-                    rainbow = static_cast<uint8_t>(sum % 4);
-            }
-        }
-        LineToken t;
-        t.pos = pos;
-        t.len = len;
-        t.attrSlot = static_cast<uint8_t>(meta.attrSlot);
-        t.tokenType = static_cast<uint8_t>(meta.tokenType);
-        t.rainbowAttrIndex = rainbow;
-        t.lexState = static_cast<uint8_t>(meta.lexState);
-        t.tokenDetail = meta.tokenDetail;
-        t.kind = meta.kind;
-        list.tokens.append(t);
-        scan->next();
-    }
-    if (cacheable)
-        list.tokens.squeeze();
-    return cacheable;
-}
-
 void Document::storeLineTokenCache(int line, const std::shared_ptr<LineTokenList> &list) const
 {
     if (line < 0 || line >= mLines.size())
@@ -556,25 +510,11 @@ LineTokenSnapshot Document::getLineTokenSnapshot(int line) const
             cacheable = false;
             break;
         }
-        uint8_t rainbow = 0xFF;
-        if (meta.tokenType == TokenType::Symbol && len == 1) {
-            const QChar ch = textCopy.at(pos);
-            const bool isOpen = (ch == QLatin1Char('(') || ch == QLatin1Char('[')
-                                 || ch == QLatin1Char('{'));
-            const bool isClose = (ch == QLatin1Char(')') || ch == QLatin1Char(']')
-                                  || ch == QLatin1Char('}'));
-            if (isOpen || isClose) {
-                const int sum = meta.bracketNestingSum + (isClose ? 1 : 0);
-                if (sum >= 0)
-                    rainbow = static_cast<uint8_t>(sum % 4);
-            }
-        }
         LineToken t;
         t.pos = pos;
         t.len = len;
         t.attrSlot = static_cast<uint8_t>(meta.attrSlot);
         t.tokenType = static_cast<uint8_t>(meta.tokenType);
-        t.rainbowAttrIndex = rainbow;
         t.lexState = static_cast<uint8_t>(meta.lexState);
         t.tokenDetail = meta.tokenDetail;
         t.kind = meta.kind;

@@ -243,6 +243,11 @@ public:
     bool hasAttributeSlot(int slot) const { return slot >= 0 && slot < mAttributeSlots.size(); }
     TokenScanMeta currentTokenScanMeta() const;
     virtual bool currentStateEquals(const PSyntaxState &other) const;
+    // Optional cascade shortcut: compute line's new state from prev line's latest end state
+    // and this line's stored entry state without scanning its text. Returns oldState itself
+    // when converged, or nullptr when a real scan is required. Default: nullptr.
+    virtual PSyntaxState shiftStateByPrevLevelDelta(const PSyntaxState &oldState,
+                                                     const PSyntaxState &prevNewState) const { return nullptr; }
     virtual PSyntaxState makeStateFromTokenMeta(int lexState, uint8_t tokenDetail) const;
 
 

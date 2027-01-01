@@ -110,6 +110,7 @@ private slots:
     void test_content_version();
     void test_token_scan_meta_contract_all_languages();
     void test_line_token_kind_field();
+    void test_level_diff_cascade_matches_full_reparse();
     void test_document_token_cache_basic_equivalence();
     void test_document_token_cache_context_invalidation();
     void test_document_token_cache_structural_edits_and_syntaxer_switch();

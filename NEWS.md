@@ -1,5 +1,6 @@
 Red Panda C++ Version 4.0
 
+  - enhancement: Speed up C++ incremental syntax reparsing and auto-indent by replacing per-line indent-state stacks in C++ syntax states with compact `lineFlags` and per-line raw level deltas, shifting unchanged-text cascade states via level deltas without rescanning text, and keeping the per-line token cache lazy.
   - enhancement: Reduce per-line syntax state memory and speed up incremental syntax state convergence by compacting indent stack entries into plain integer values, packing state fields, comparing scalars before vectors and avoiding heap allocations on converged lines.
   - enhancement: Cache per-line syntax tokens in Document so token highlight queries and visible-window painting reuse cached token splits instead of rescanning from line start, keeping syntaxer instance creation and scans off cached queries.
   - enhancement: Remove the total-token cap on the resident per-line syntax token cache so large files keep cached token splits for all visited cacheable lines instead of rescanning uncached lines repeatedly.

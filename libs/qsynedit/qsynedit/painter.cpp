@@ -929,7 +929,7 @@ PaintHighlightTokenList QSynEditPainter::buildCachedWindowTokens(
         const RowPaintContext &ctx,
         const QString &text, const LineTokenList &tokens, bool fullLine,
         const QList<int> &glyphStartCharList, const QList<int> &glyphStartXList,
-        int &outFirstTokenLeft)
+        int lineStartNesting, int &outFirstTokenLeft)
 {
     PaintHighlightTokenList result;
     outFirstTokenLeft = 0;
@@ -985,13 +985,31 @@ PaintHighlightTokenList QSynEditPainter::buildCachedWindowTokens(
         mEdit->mRainbowAttr0, mEdit->mRainbowAttr1,
         mEdit->mRainbowAttr2, mEdit->mRainbowAttr3
     };
+    const uint8_t kFirstBracket = static_cast<uint8_t>(LineTokenKind::LParen);
+    const uint8_t kLastBracket = static_cast<uint8_t>(LineTokenKind::RBrace);
+    int nesting = lineStartNesting;
+    if (rainbowOn) {
+        for (int i = 0; i < begin; ++i) {
+            const uint8_t k = vec.at(i).kind;
+            if (k >= kFirstBracket && k <= kLastBracket)
+                nesting += (k & 1) ? 1 : -1;
+        }
+    }
     for (int i = begin; i < end; ++i) {
         const LineToken &t = vec.at(i);
         PTokenAttribute attr = mEdit->mSyntaxer->attributeForSlot(t.attrSlot);
-        if (t.rainbowAttrIndex != 0xFF && rainbowOn && t.rainbowAttrIndex < 4) {
-            const PTokenAttribute &rainbow = rainbowAttrs[t.rainbowAttrIndex];
-            if (rainbow)
-                attr = rainbow;
+        const uint8_t k = t.kind;
+        if (k >= kFirstBracket && k <= kLastBracket) {
+            if (rainbowOn) {
+                const int colorLevel = nesting + ((k & 1) ? 1 : 0);
+                const int idx = colorLevel % 4;
+                if (colorLevel >= 0) {
+                    const PTokenAttribute &rainbow = rainbowAttrs[idx];
+                    if (rainbow)
+                        attr = rainbow;
+                }
+            }
+            nesting += (k & 1) ? 1 : -1;
         }
         const QString tokenText = text.mid(t.pos, t.len);
         result.append(makeHighlightToken(ctx, t.pos, tokenText, attr,
@@ -1455,9 +1473,17 @@ void QSynEditPainter::paintLines()
                 scanText = lineTextWithPreedit;
                 glyphStartCharList = mDocument->getGlyphStartCharList(line);
                 glyphStartPositionsList = wrap.glyphStartXList;
+                int lineStartNesting = 0;
+                if (line > 0) {
+                    const PSyntaxState prevState = mDocument->getSyntaxState(line - 1);
+                    if (prevState)
+                        lineStartNesting = prevState->bracketLevel + prevState->braceLevel
+                                + prevState->parenthesisLevel;
+                }
                 scanHighlights = buildCachedWindowTokens(
                             ctx, tokenSnap.text, *tokenSnap.tokens, usePrepared,
-                            glyphStartCharList, wrap.glyphStartXList, scanTokenLeft);
+                            glyphStartCharList, wrap.glyphStartXList, lineStartNesting,
+                            scanTokenLeft);
                 if (usePrepared) {
                     PaintProfileScope callbackScope("prepareCallback");
                     mEdit->mPaintHighlightTokensPreparer(line, scanHighlights);

@@ -39,7 +39,6 @@ struct LineToken {
     int32_t len;
     uint8_t attrSlot;
     uint8_t tokenType;
-    uint8_t rainbowAttrIndex;
     uint8_t lexState;
     uint8_t tokenDetail;
     uint8_t kind;
@@ -608,7 +607,6 @@ private:
     QString lineTextNoLock(int line) const;
     size_t lineSeqNoLock(int line) const;
     std::shared_ptr<const LineTokenList> lineTokensNoLock(int line) const;
-    void setLineTokensNoLock(int line, const std::shared_ptr<LineTokenList> &list);
     void doSetSyntaxState(int line, const PSyntaxState &state);
     void doSetLineText(int line, const QString &s);
     void resetLineTokenCache(int line) const;

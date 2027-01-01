@@ -4147,11 +4147,14 @@ void TestQSyneditDisplay::test_cached_window_tokens_match_line_scan()
           << QStringLiteral("/* block ( [ { comment */ const char *s = \"a\\n(b)\";")
           << QStringLiteral("    if (x > 0) { int y = arr[i + 1]; } else { y = 0; }")
           << QStringLiteral("QString u = QStringLiteral(\"中文 \") + QStringLiteral(\"x\");")
-          << QString();
+          << QString()
+          << QStringLiteral("if (x > 0) { return arr[i")
+          << QStringLiteral("        + 1]; }");
 
     PDocument doc = editor.document();
     doc->setSyntaxer(std::make_shared<CppSyntaxer>());
     doc->setContents(lines);
+    doc->reparseAll();
 
     QImage img(1200, 200, QImage::Format_ARGB32);
     QPainter qp(&img);
@@ -4172,11 +4175,19 @@ void TestQSyneditDisplay::test_cached_window_tokens_match_line_scan()
         ctx.background = editor.mBackgroundColor;
         ctx.lineWidth = lineWidth;
 
+        int lineStartNesting = 0;
+        if (line > 0) {
+            const PSyntaxState prevState = doc->getSyntaxState(line - 1);
+            lineStartNesting = prevState->bracketLevel + prevState->braceLevel
+                    + prevState->parenthesisLevel;
+        }
+
         int fullFirstLeft = -1;
         ctx.tokenClipLeft = 0;
         ctx.tokenClipRight = lineWidth;
         PaintHighlightTokenList full = painter.buildCachedWindowTokens(
-                    ctx, text, *snap.tokens, true, glyphChars, glyphX, fullFirstLeft);
+                    ctx, text, *snap.tokens, true, glyphChars, glyphX, lineStartNesting,
+                    fullFirstLeft);
         QCOMPARE(full.size(), ref.size());
         for (int i = 0; i < ref.size(); ++i) {
             QCOMPARE(full[i].ch, ref[i].ch);
@@ -4196,7 +4207,8 @@ void TestQSyneditDisplay::test_cached_window_tokens_match_line_scan()
             ctx.tokenClipRight = clip.second;
             int tokenLeft = -1;
             PaintHighlightTokenList win = painter.buildCachedWindowTokens(
-                        ctx, text, *snap.tokens, false, glyphChars, glyphX, tokenLeft);
+                        ctx, text, *snap.tokens, false, glyphChars, glyphX, lineStartNesting,
+                        tokenLeft);
 
             if (win.isEmpty()) {
                 QCOMPARE(tokenLeft, 0);

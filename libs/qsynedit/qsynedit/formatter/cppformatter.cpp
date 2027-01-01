@@ -4,6 +4,7 @@
 #include "../syntaxer/cpp.h"
 #include <QDebug>
 #include <QVarLengthArray>
+#include <algorithm>
 
 namespace QSynedit {
     CppFormatter::CppFormatter()
@@ -104,32 +105,78 @@ namespace QSynedit {
             if ((fl & LineFlagPureNonCode) || !(fl & matchMask))
                 continue;
             auto tl = doc->lineTokensNoLock(l);
-            if (!tl) {
-                // Non-cacheable line: keep brace pairing from SyntaxState without re-tokenizing.
-                const SyntaxState *st = doc->syntaxStatePtrNoLock(l);
-                if (st) {
-                    for (int j = st->blockEvents.size() - 1; j >= 0; --j) {
-                        const BlockDelimiterEvent &e = st->blockEvents[j];
-                        if (e.kind != CodeBlockKind::Code)
-                            continue;
-                        if (e.started) {
-                            if (braceDepth == 0)
-                                return -1;
-                            --braceDepth;
-                        } else {
-                            ++braceDepth;
+            if (tl) {
+                if (tl->tokens.isEmpty())
+                    continue;
+                const QVector<LineToken> &tv = tl->tokens;
+                for (int i = tv.size() - 1; i >= 0; --i) {
+                    const uint8_t k = tv[i].kind;
+                    if (k == 0)
+                        continue;
+                    if (k == kRBrace) {
+                        ++braceDepth;
+                    } else if (k == kLBrace) {
+                        if (braceDepth == 0)
+                            return -1;
+                        --braceDepth;
+                    } else if (braceDepth == 0) {
+                        if (k == kElse)
+                            ++pendingElse;
+                        else if (k == kIf) {
+                            if (pendingElse <= 1)
+                                return l;
+                            --pendingElse;
                         }
                     }
                 }
                 continue;
             }
-            if (tl->tokens.isEmpty())
-                continue;
-            const QVector<LineToken> &tv = tl->tokens;
-            for (int i = tv.size() - 1; i >= 0; --i) {
-                const uint8_t k = tv[i].kind;
-                if (k == 0)
-                    continue;
+
+            // Uncached line: merge brace event positions with keyword boundary positions
+            // from line text (never re-tokenize in formatter).
+            struct Ev { int pos; uint8_t kind; };
+            QVector<Ev> evs;
+            const SyntaxState *st = doc->syntaxStatePtrNoLock(l);
+            if (st) {
+                for (const BlockDelimiterEvent &e : st->blockEvents) {
+                    if (e.kind == CodeBlockKind::Code)
+                        evs.append({e.ch, e.started ? kLBrace : kRBrace});
+                }
+            }
+            const QString text = doc->lineTextNoLock(l);
+            const int n = text.size();
+            auto wordMatches = [&](const char *w, int len) {
+                QVector<int> posList;
+                for (int i = 0; i + len <= n; ++i) {
+                    bool ok = true;
+                    for (int j = 0; j < len; ++j) {
+                        if (text.at(i + j).unicode() != static_cast<ushort>(w[j])) {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if (!ok)
+                        continue;
+                    if (i > 0 && (text.at(i - 1).isLetterOrNumber() || text.at(i - 1) == QLatin1Char('_')))
+                        continue;
+                    const int after = i + len;
+                    if (after < n && (text.at(after).isLetterOrNumber() || text.at(after) == QLatin1Char('_')))
+                        continue;
+                    posList.append(i);
+                }
+                return posList;
+            };
+            if (fl & LineFlagHasIfKw) {
+                for (int p : wordMatches("if", 2))
+                    evs.append({p, kIf});
+            }
+            if (fl & LineFlagHasElseKw) {
+                for (int p : wordMatches("else", 4))
+                    evs.append({p, kElse});
+            }
+            std::sort(evs.begin(), evs.end(), [](const Ev &x, const Ev &y) { return x.pos < y.pos; });
+            for (int i = evs.size() - 1; i >= 0; --i) {
+                const uint8_t k = evs[i].kind;
                 if (k == kRBrace) {
                     ++braceDepth;
                 } else if (k == kLBrace) {

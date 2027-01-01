@@ -472,10 +472,12 @@ void CppSyntaxer::procBraceClose()
 
     mRange.braceLevel -= 1;
     mRange.blockLevel -= 1;
-    if (mRange.braceLevel<0) {
+    --mLineRawBraceDelta;
+    --mLineRawBlockDelta;
+    if (mRange.braceLevel < 0)
         mRange.braceLevel = 0;
+    if (mRange.blockLevel < 0)
         mRange.blockLevel = 0;
-    }
     if (mRange.blockStarted>0) {
         mRange.blockStarted--;
     } else {
@@ -499,6 +501,8 @@ void CppSyntaxer::procBraceOpen()
 
     mRange.braceLevel += 1;
     mRange.blockLevel += 1;
+    ++mLineRawBraceDelta;
+    ++mLineRawBlockDelta;
     mRange.blockStarted++;
     mRange.blockEvents.append({mRun - 1, true});
     mLineHeaderState = 0;
@@ -550,6 +554,7 @@ void CppSyntaxer::procDirective()
                 || directive == QStringView(u"ifdef")
                 || directive == QStringView(u"ifndef")) {
             mRange.blockLevel++;
+            ++mLineRawBlockDelta;
             mRange.blockStarted=1;
             mRange.blockEvents.append({-1, true, CodeBlockKind::Preprocessor});
         } else if (directive == QStringView(u"else")
@@ -562,6 +567,9 @@ void CppSyntaxer::procDirective()
             mRange.blockEvents.append({-1, true, CodeBlockKind::Preprocessor});
         } else if (directive == QStringView(u"endif")) {
             mRange.blockLevel--;
+            --mLineRawBlockDelta;
+            if (mRange.blockLevel < 0)
+                mRange.blockLevel = 0;
             mRange.blockEnded=1;
             mRange.blockEvents.append({-1, false, CodeBlockKind::Preprocessor});
         }
@@ -1140,6 +1148,7 @@ void CppSyntaxer::procRoundClose()
     mRun += 1;
     mTokenId = TokenId::Symbol;
     mRange.parenthesisLevel--;
+    --mLineRawParenDelta;
     if (mRange.parenthesisLevel<0) {
         mRange.parenthesisLevel=0;
     }
@@ -1160,6 +1169,7 @@ void CppSyntaxer::procRoundOpen()
     mRun += 1;
     mTokenId = TokenId::Symbol;
     mRange.parenthesisLevel++;
+    ++mLineRawParenDelta;
     ++mLineParenOwnOpen;
     if (mLineHeaderState == 1)
         ++mLineHeaderParen;
@@ -1245,7 +1255,8 @@ void CppSyntaxer::procSquareClose()
     }
     mTokenId = TokenId::Symbol;
     mRange.bracketLevel--;
-    if (mRange.bracketLevel<0)
+    --mLineRawBracketDelta;
+    if (mRange.bracketLevel < 0)
         mRange.bracketLevel=0;
     if (mLineBracketOwnOpen > 0)
         --mLineBracketOwnOpen;
@@ -1263,6 +1274,7 @@ void CppSyntaxer::procSquareOpen()
     } else{
         mTokenId = TokenId::Symbol;
         mRange.bracketLevel++;
+        ++mLineRawBracketDelta;
         ++mLineBracketOwnOpen;
     }
 }
@@ -1980,7 +1992,7 @@ void CppSyntaxer::setLine(int lineNumber, const QString &newLine, size_t lineSeq
 {
     mOrigLine = newLine;
     mLineNumber = lineNumber;
-    mLineSeq = lineSeq;
+    (void)lineSeq;
     mRun = 0;
     mRange.blockStarted = 0;
     mRange.blockEnded = 0;
@@ -1989,6 +2001,10 @@ void CppSyntaxer::setLine(int lineNumber, const QString &newLine, size_t lineSeq
     mLineBraceOwnOpen = 0;
     mLineParenOwnOpen = 0;
     mLineBracketOwnOpen = 0;
+    mLineRawBraceDelta = 0;
+    mLineRawBlockDelta = 0;
+    mLineRawBracketDelta = 0;
+    mLineRawParenDelta = 0;
     mLineHeaderState = 0;
     mLineHeaderParen = 0;
 
@@ -2073,6 +2089,10 @@ void CppSyntaxer::resetState()
     mLineBraceOwnOpen = 0;
     mLineParenOwnOpen = 0;
     mLineBracketOwnOpen = 0;
+    mLineRawBraceDelta = 0;
+    mLineRawBlockDelta = 0;
+    mLineRawBracketDelta = 0;
+    mLineRawParenDelta = 0;
     mLineHeaderState = 0;
     mLineHeaderParen = 0;
     mLineStartRangeState = 0;
@@ -2095,10 +2115,63 @@ ProgrammingLanguage CppSyntaxer::language() const
     return ProgrammingLanguage::CPP;
 }
 
+PSyntaxState CppSyntaxer::shiftStateByPrevLevelDelta(const PSyntaxState &oldState,
+                                                     const PSyntaxState &prevNewState) const
+{
+    const auto *oldC = dynamic_cast<const CppSyntaxState *>(oldState.get());
+    const auto *prevNewC = dynamic_cast<const CppSyntaxState *>(prevNewState.get());
+    if (!oldC || !prevNewC)
+        return nullptr;
+    // Levels clamp at 0 on lines closing earlier-line brackets: running level may hit the
+    // clamp mid-line, so skip linear delta shifting on those lines.
+    if (oldC->lineFlags & (LineFlagHasCloseBrace | LineFlagHasCloseParen | LineFlagHasCloseBracket))
+        return nullptr;
+    if (prevNewC->mergeWithNextLine)
+        return nullptr;
+
+    int expectedStart = prevNewC->state;
+    switch (expectedStart) {
+    case rsString:
+    case rsStringEscapeSeq:
+    case rsRawStringStart:
+    case rsChar:
+    case rsCppComment:
+    case rsCharEscaping:
+    case rsDefineRemaining:
+    case rsMultiLineDirective:
+        expectedStart = rsUnknown;
+        break;
+    default:
+        break;
+    }
+    const uint32_t oldPacked = oldC->startRangePacked;
+    if (int(expectedStart) != int(oldPacked & 0x3FFFFFFFu)
+            || bool(prevNewC->inAttribute) != bool(oldPacked & 0x40000000u))
+        return nullptr;
+    if (expectedStart == RangeState::rsRawStringNotEscaping
+            && prevNewC->initialDCharSeq != oldC->initialDCharSeq)
+        return nullptr;
+
+    auto shifted = std::make_shared<CppSyntaxState>(*oldC);
+    shifted->braceLevel = std::max(0, prevNewC->braceLevel + oldC->deltaBraceLevel);
+    shifted->blockLevel = std::max(0, prevNewC->blockLevel + oldC->deltaBlockLevel);
+    shifted->bracketLevel = std::max(0, prevNewC->bracketLevel + oldC->deltaBracketLevel);
+    shifted->parenthesisLevel = std::max(0, prevNewC->parenthesisLevel + oldC->deltaParenthesisLevel);
+    if (shifted->braceLevel == oldC->braceLevel && shifted->blockLevel == oldC->blockLevel
+            && shifted->bracketLevel == oldC->bracketLevel && shifted->parenthesisLevel == oldC->parenthesisLevel)
+        return oldState;
+    return shifted;
+}
+
 PSyntaxState CppSyntaxer::getState() const
 {
     std::shared_ptr<CppSyntaxState> syntaxstate = std::make_shared<CppSyntaxState>();
     *syntaxstate = mRange;
+    syntaxstate->startRangePacked = static_cast<uint32_t>(mLineStartRangeState) | (mRange.inAttribute ? 0x40000000u : 0u);
+    syntaxstate->deltaBraceLevel = mLineRawBraceDelta;
+    syntaxstate->deltaBlockLevel = mLineRawBlockDelta;
+    syntaxstate->deltaBracketLevel = mLineRawBracketDelta;
+    syntaxstate->deltaParenthesisLevel = mLineRawParenDelta;
     uint32_t flags = mRange.lineFlags;
     auto isNonCodeBody = [](int st) {
         return st == RangeState::rsAnsiCComment || st == RangeState::rsDocstring

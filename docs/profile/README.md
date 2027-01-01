@@ -20,6 +20,8 @@
 - `qsynedit/qsynedit-stackless-autoindent-result.md` — 从 SyntaxState 移除 indents 栈改用预热缓存 token 反推 auto-indent 的评估否定结果（普通代码热缩进慢约 3 倍且仍有差异，并提前暴露折叠冻结缝合窗口缺陷）。
 - `qsynedit/qsynedit-autoindent-avg-cost-result.md` — 保留 `indents` 栈下去除每行 syntaxer 克隆与多行粘贴 `startLine` 增量复用的 auto-indent 平均耗时优化结果（完整调用平均 ~11 µs → ~2.5 µs/次结果 100% 一致；800 行连续 `#define` 块粘贴 ~15.8 ms → ~2.9–3.0 ms 恢复线性）。
 - `qsynedit/qsynedit-autoindent-paste-tools.md` — 多行粘贴 auto-indent 缩放探针源码、临时构建运行脚本与输出格式说明。
+- `qsynedit/qsynedit-lineflags-indent-result.md` — C++ lineFlags/层级净差级联与去 indents 栈 auto-indent 结果（putLine 快约 57%–76%，含已知 Input{ 子组与差分说明）。
+- `qsynedit/qsynedit-lineflags-indent-tools.md` — lineFlags/级联缩进基准与缩进差分 dump 探针源码、交替 A/B 脚本与运行说明。
 
 ### 导出
 
