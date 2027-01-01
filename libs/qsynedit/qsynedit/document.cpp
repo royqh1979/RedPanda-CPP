@@ -1261,7 +1261,7 @@ void Document::rebuildLineSeqIndexNoLock()
 }
 
 #ifdef QSYNEDIT_TEST
-QList<int> Document::getGlyphStartCharListForTest(int line) const
+QVector<int> Document::getGlyphStartCharListForTest(int line) const
 {
     QMutexLocker locker(&mMutex);
     return mLines[line]->glyphStartCharList();;
@@ -1499,7 +1499,7 @@ QString Document::glyphAt(int line, int charPos) const
     // Crash Prevention
     if (line<0 || line>=count())
         return 0;
-    QList<int> glyphStartCharList = mLines[line]->glyphStartCharList();
+    QVector<int> glyphStartCharList = mLines[line]->glyphStartCharList();
     int glyphIdx = charToGlyphIndex(mLines[line]->lineText(), glyphStartCharList, charPos);
     return mLines[line]->glyph(glyphIdx);
 }
@@ -1511,7 +1511,7 @@ int Document::charToGlyphStartChar(int line, int charPos) const
     // Crash Prevention
     if (line<0 || line>=count())
         return 0;
-    QList<int> glyphStartCharList = mLines[line]->glyphStartCharList();
+    QVector<int> glyphStartCharList = mLines[line]->glyphStartCharList();
     int glyphIdx = charToGlyphIndex(mLines[line]->lineText(), glyphStartCharList, charPos);
     return mLines[line]->glyphStartChar(glyphIdx);
 }
@@ -1563,11 +1563,11 @@ int Document::charToGlyphIndex(int line, int charIdx) const
     // Crash Prevention
     if (line<0 || line>=count())
         return 0;
-    QList<int> glyphStartCharList = mLines[line]->glyphStartCharList();
+    QVector<int> glyphStartCharList = mLines[line]->glyphStartCharList();
     return charToGlyphIndex(mLines[line]->lineText(), glyphStartCharList, charIdx);
 }
 
-int Document::charToGlyphIndex(const QString& str, const QList<int> &glyphStartCharList, int charIdx) const
+int Document::charToGlyphIndex(const QString& str, const QVector<int> &glyphStartCharList, int charIdx) const
 {
     return searchForSegmentIdx(glyphStartCharList, str.length(), charIdx);
 }
@@ -1593,7 +1593,7 @@ void Document::ensureHasLine()
         insertItem(0,"");
 }
 
-QList<int> Document::getGlyphStartCharList(int line, const QString &lineText) const
+QVector<int> Document::getGlyphStartCharList(int line, const QString &lineText) const
 {
     QMutexLocker locker(&mMutex);
     if (line<0 || line>=count() || mLines[line]->lineText()!=lineText)
@@ -1601,11 +1601,11 @@ QList<int> Document::getGlyphStartCharList(int line, const QString &lineText) co
     return mLines[line]->glyphStartCharList();
 }
 
-QList<int> Document::getGlyphStartCharList(int line) const
+QVector<int> Document::getGlyphStartCharList(int line) const
 {
     QMutexLocker locker(&mMutex);
     if (line<0 || line>=count())
-        return QList<int>();
+        return QVector<int>();
     return mLines[line]->glyphStartCharList();
 }
 

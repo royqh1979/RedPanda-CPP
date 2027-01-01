@@ -523,8 +523,8 @@ void QSynEditPainter::flushRowTokens(RowPaintContext &ctx)
 void QSynEditPainter::paintToken(
         RowPaintContext &ctx,
         const QString& lineText,
-        const QList<int> &glyphStartCharList,
-        const QList<int> &glyphStartXList,
+        const QVector<int> &glyphStartCharList,
+        const QVector<int> &glyphStartXList,
         int startGlyph,
         int endGlyph,
         int tokenWidth, int tokenLeft,
@@ -740,8 +740,8 @@ void QSynEditPainter::paintEditAreas(RowPaintContext &ctx, const EditingAreaList
 
 void QSynEditPainter::paintHighlightToken(RowPaintContext &ctx,
                                           const QString& lineText,
-                                          const QList<int> &glyphStartCharList,
-                                          const QList<int> &glyphStartPositionsList,
+                                          const QVector<int> &glyphStartCharList,
+                                          const QVector<int> &glyphStartPositionsList,
                                           bool fillToEOL)
 {
     PaintProfileScope profileScope("paintHighlightToken");
@@ -928,7 +928,7 @@ PaintHighlightTokenList QSynEditPainter::prepareHighlightTokens(
 PaintHighlightTokenList QSynEditPainter::buildCachedWindowTokens(
         const RowPaintContext &ctx,
         const QString &text, const QVector<LineToken> &tokens, bool fullLine,
-        const QList<int> &glyphStartCharList, const QList<int> &glyphStartXList,
+        const QVector<int> &glyphStartCharList, const QVector<int> &glyphStartXList,
         int lineStartNesting, int &outFirstTokenLeft)
 {
     PaintHighlightTokenList result;
@@ -1033,11 +1033,11 @@ void QSynEditPainter::addHighlightToken(
         const QString& lineText,
         const PaintHighlightToken &highlightToken, int tokenLeft,
         bool showGlyphs,
-        const QList<int> &glyphStartCharList,
+        const QVector<int> &glyphStartCharList,
         int tokenStartChar,
         int tokenEndChar,
         bool recomputeGlyphPositions,
-        QList<int> &glyphStartXList,
+        QVector<int> &glyphStartXList,
         int &tokenWidth)
 {
     PaintProfileScope profileScope("addHighlightToken");
@@ -1310,8 +1310,8 @@ void QSynEditPainter::paintLines()
     SynTokenAccu scanAccu;
     PaintHighlightTokenList scanHighlights;
     int scanHighlightIndex = 0;
-    QList<int> glyphStartCharList;
-    QList<int> glyphStartPositionsList;
+    QVector<int> glyphStartCharList;
+    QVector<int> glyphStartPositionsList;
 
     // Now loop through all the lines. The indices are valid for Lines.
     CharPos selectionBegin = mEdit->selBegin();

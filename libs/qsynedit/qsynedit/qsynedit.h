@@ -114,8 +114,8 @@ struct ReplacementResult {
 
 struct GlyphPostionsListCache {
     QString str;
-    QList<int> glyphCharList;
-    QList<int> glyphPositionList;
+    QVector<int> glyphCharList;
+    QVector<int> glyphPositionList;
     int strWidth;
 };
 
@@ -131,12 +131,12 @@ struct GlyphPostionsListCache {
 // segmentStartXs are the segments' absolute start x in the line's glyph
 // space (with per-token styled fonts, so painting and wrapping agree).
 struct WrapLayout {
-    QList<int> segmentStartChars;   // first entry is always 0
-    QList<int> segmentStartXs;      // parallel to segmentStartChars
+    QVector<int> segmentStartChars;   // first entry is always 0
+    QVector<int> segmentStartXs;      // parallel to segmentStartChars
     // per-glyph pixel positions with the SAME (styled) measurement as the
     // segment boundaries, so caret x positions never depend on whether the
     // painter has run: no base-font/styled-font mismatch
-    QList<int> glyphStartXList;
+    QVector<int> glyphStartXList;
     int totalWidth = 0;
     // true = computed with the base (unstyled) font (short path);
     // false = exact per-token styled metrics (long path or painter writeback)
@@ -272,7 +272,7 @@ public:
     // a font change; re-established once the background layout sweep
     // finishes)
     int maxLineWidth() const;
-    QList<int> glyphStartXList(int line) const;
+    QVector<int> glyphStartXList(int line) const;
     int glyphStartX(int line, int glyphIdx) const;
     int glyphWidth(int line, int glyphIdx) const;
     int glyphWidth(const QString &glyph, int left) const;

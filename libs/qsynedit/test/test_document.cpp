@@ -164,7 +164,7 @@ void TestDocument::test_load_from_file2()
 
     QCOMPARE(mDoc->getLine(0), "#include <iostream>");
     QCOMPARE(mDoc->getGlyphStartCharListForTest(0),
-             QList<int>({0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18}));
+             QVector<int>({0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18}));
 }
 
 void TestDocument::test_load_from_empty_file()
@@ -649,7 +649,7 @@ void TestDocument::test_add_lines()
 void TestDocument::test_search_segment_index()
 {
     QString lineText = "#include <iostream>";
-    QList<int> glyphStartCharList({0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18});
+    QVector<int> glyphStartCharList({0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18});
     QCOMPARE(searchForSegmentIdx(glyphStartCharList,lineText.length(),0),0);
 
 }
@@ -1430,16 +1430,16 @@ void TestDocument::onChanged()
 void TestDocumentHelpers::test_calcGlyphStartCharList()
 {
     QString s{"int 测试();"};
-    QList<int> startChars = calcGlyphStartCharList(s);
-    QList<int> expects{0,1,2,3,4,5,6,7,8};
+    QVector<int> startChars = calcGlyphStartCharList(s);
+    QVector<int> expects{0,1,2,3,4,5,6,7,8};
     QCOMPARE(startChars, expects);
 }
 
 void TestDocumentHelpers::test_calcSegmentInterval()
 {
-    QList<int> segments{0,3,11,20};
+    QVector<int> segments{0,3,11,20};
     int maxVal=25;
-    QList<int> expects{3,8,9,5};
+    QVector<int> expects{3,8,9,5};
     for(int i=0;i<segments.length();i++) {
         QCOMPARE(calcSegmentInterval(segments,maxVal,i), expects[i]);
     }
@@ -1447,9 +1447,9 @@ void TestDocumentHelpers::test_calcSegmentInterval()
 
 void TestDocumentHelpers::test_segmentIntervalStart()
 {
-    QList<int> segments{0,3,11,20};
+    QVector<int> segments{0,3,11,20};
     int maxVal=25;
-    QList<int> expects{0,3,11,20,25};
+    QVector<int> expects{0,3,11,20,25};
     for(int i=0;i<expects.length();i++) {
         QCOMPARE(segmentIntervalStart(segments,maxVal,i), expects[i]);
     }
@@ -1457,7 +1457,7 @@ void TestDocumentHelpers::test_segmentIntervalStart()
 
 void TestDocumentHelpers::test_searchForSegmentIdx()
 {
-    QList<int> segments{0,3,11};
+    QVector<int> segments{0,3,11};
     int maxVal=15;
     QCOMPARE(searchForSegmentIdx(segments,maxVal,0), 0);
     QCOMPARE(searchForSegmentIdx(segments,maxVal,1), 0);

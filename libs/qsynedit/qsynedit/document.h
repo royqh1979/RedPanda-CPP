@@ -149,7 +149,7 @@ private:
      * @brief get list of start index of the glyphs in the line text
      * @return start indice of the glyph.
      */
-    const QList<int>& glyphStartCharList() const { return mGlyphStartCharList; }
+    const QVector<int>& glyphStartCharList() const { return mGlyphStartCharList; }
 
     /**
      * @brief get start index of the chars representing the specified glyph.
@@ -193,7 +193,7 @@ private:
      * Each lement of mGlyphStartCharList (position) is the start index
      *  of the code points in the mLineText.
      */
-    QList<int> mGlyphStartCharList;
+    QVector<int> mGlyphStartCharList;
     /**
      * @brief state of the syntax highlighter after this line is parsed
      *
@@ -559,8 +559,8 @@ public:
      *
      * It's thread safe.
      */
-    QList<int> getGlyphStartCharList(int line, const QString &lineText) const;
-    QList<int> getGlyphStartCharList(int line) const;
+    QVector<int> getGlyphStartCharList(int line, const QString &lineText) const;
+    QVector<int> getGlyphStartCharList(int line) const;
 
     bool getAppendNewLineAtEOF() const;
     void setAppendNewLineAtEOF(bool appendNewLineAtEOF);
@@ -574,7 +574,7 @@ public:
     bool empty() const;
 
 #ifdef QSYNEDIT_TEST
-    QList<int> getGlyphStartCharListForTest(int line) const;
+    QVector<int> getGlyphStartCharListForTest(int line) const;
 #endif
 
 signals:
@@ -677,8 +677,7 @@ public:
      * an undo/redo so every attached view re-syncs its modified status
      */
     void notifyUndoRedoStateChanged();
-    int charToGlyphIndex(const QString& str, const QList<int> &glyphStartCharList, int charPos) const;
-    QList<int> getGlyphStartPositionList(int line);
+    int charToGlyphIndex(const QString& str, const QVector<int> &glyphStartCharList, int charPos) const;
     bool tryLoadFileByEncoding(QByteArray encodingName, QFile& file);
     /**
      * @brief whether the stored syntax state of `line` carries

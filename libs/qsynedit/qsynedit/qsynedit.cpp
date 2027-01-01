@@ -634,7 +634,7 @@ WrapLayout computeWrapLayoutForLine(const PDocument &document, int line,
     // a later resize re-invalidates when word wrap is on.
     // snapshot-consistent with the parsed text: if the line was edited in
     // between, the list is computed for the text we parse, not the newer one
-    QList<int> glyphStartCharList = document->getGlyphStartCharList(line, text);
+    QVector<int> glyphStartCharList = document->getGlyphStartCharList(line, text);
     // exact per-token styled measurement (same font logic as the painter):
     // every layout is exact, there is no base-font estimate path
     startParseLineForDocument(syntaxer, document, line, text);
@@ -1269,7 +1269,7 @@ int QSynEdit::xposToGlyphStartChar(int line, int xpos) const
 int QSynEdit::xposToGlyphStartChar(int line, const QString &s, int xpos) const
 {
     Q_ASSERT(line>=0 && line < mDocument->count());
-    QList<int> glyphPositionList;
+    QVector<int> glyphPositionList;
     int width;
     if (mDocument->getLine(line) == s) {
         const WrapLayout &layout = wrapLayout(line);
@@ -1333,7 +1333,7 @@ int QSynEdit::maxLineWidth() const
     return -1;
 }
 
-QList<int> QSynEdit::glyphStartXList(int line) const
+QVector<int> QSynEdit::glyphStartXList(int line) const
 {
     return wrapLayout(line).glyphStartXList;
 }
@@ -1376,7 +1376,7 @@ int QSynEdit::charToGlyphStartX(int line, int charPos) const
     if (line<0 || line>=mDocument->count())
         return 0;
     QString lineText = mDocument->getLine(line);
-    QList<int> glyphStartCharList = mDocument->getGlyphStartCharList(line, lineText);
+    QVector<int> glyphStartCharList = mDocument->getGlyphStartCharList(line, lineText);
     int glyphIdx = searchForSegmentIdx(glyphStartCharList, lineText.length(), charPos);
     return glyphStartX(line, glyphIdx);
 }
@@ -1385,10 +1385,10 @@ int QSynEdit::charToGlyphStartX(int line, const QString &newStr, int charPos) co
 {
     if (line>=0 && line<mDocument->count() && mDocument->getLine(line) == newStr)
         return charToGlyphStartX(line, charPos);
-    QList<int> glyphStartCharList = calcGlyphStartCharList(newStr);
+    QVector<int> glyphStartCharList = calcGlyphStartCharList(newStr);
     int glyphIdx = searchForSegmentIdx(glyphStartCharList, newStr.length(), charPos);
     int width;
-    QList<int> glyphStartXList = mGlyphCalculator.calcGlyphPositionList(newStr, width);
+    QVector<int> glyphStartXList = mGlyphCalculator.calcGlyphPositionList(newStr, width);
     if (glyphIdx<glyphStartCharList.length())
         return glyphStartXList[glyphIdx];
     return width;

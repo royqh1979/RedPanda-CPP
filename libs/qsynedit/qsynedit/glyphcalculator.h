@@ -19,7 +19,7 @@
 
 #include <QFont>
 #include <QFontMetrics>
-#include <QList>
+#include <QVector>
 #include <QString>
 
 namespace QSynedit {
@@ -27,13 +27,13 @@ namespace QSynedit {
 // glyph segmentation utilities (font-independent):
 // a glyph may be represented by more than one code points (chars);
 // the "segment list" below is a list of segment start values.
-int searchForSegmentIdx(const QList<int> &segList, int maxVal, int value);
+int searchForSegmentIdx(const QVector<int> &segList, int maxVal, int value);
 
 //calc length of each segments
-int calcSegmentInterval(const QList<int> &segList, int maxVal, int idx);
-int segmentIntervalStart(const QList<int> &segList, int maxVal, int idx);
-QList<int> calcGlyphStartCharList(const QString &text);
-void expandGlyphStartCharList(const QString& strAdded, int oldStrLen, QList<int> &glyphStartCharList);
+int calcSegmentInterval(const QVector<int> &segList, int maxVal, int idx);
+int segmentIntervalStart(const QVector<int> &segList, int maxVal, int idx);
+QVector<int> calcGlyphStartCharList(const QString &text);
+void expandGlyphStartCharList(const QString& strAdded, int oldStrLen, QVector<int> &glyphStartCharList);
 int glyphLogicalWidth(const QString &glyph);
 int calcLogicalColumn(const QString &lineText, int charPos, int tabSize);
 
@@ -81,11 +81,11 @@ public:
         return glyphWidth(glyph,left,mFontMetrics,mForceMonospace);
     }
 
-    QList<int> calcGlyphPositionList(const QString& lineText, const QList<int> &glyphStartCharList,
+    QVector<int> calcGlyphPositionList(const QString& lineText, const QVector<int> &glyphStartCharList,
                                      const QFontMetrics &fontMetrics,
                                      int left, int &right) const;
 
-    QList<int> calcGlyphPositionList(const QString& lineText, const QList<int> &glyphStartCharList, int left, int &right) const {
+    QVector<int> calcGlyphPositionList(const QString& lineText, const QVector<int> &glyphStartCharList, int left, int &right) const {
         return calcGlyphPositionList(lineText, glyphStartCharList,
                                      mFontMetrics,
                                      left,right);
@@ -104,17 +104,17 @@ public:
 
     int stringWidth(const QString &str, int left, const QFontMetrics &fontMetrics) const;
 
-    QList<int> calcLineWidth(const QString& lineText, const QList<int> &glyphStartCharList, int &width) const {
+    QVector<int> calcLineWidth(const QString& lineText, const QVector<int> &glyphStartCharList, int &width) const {
         return calcGlyphPositionList(lineText,glyphStartCharList,0,width);
     }
-    QList<int> calcGlyphPositionList(const QString& lineText, int &width) const;
+    QVector<int> calcGlyphPositionList(const QString& lineText, int &width) const;
 
     int updateGlyphStartPositionList(
             const QString& lineText,
-            const QList<int> &glyphStartCharList,
+            const QVector<int> &glyphStartCharList,
             int startChar, int endChar,
             const QFontMetrics &fontMetrics,
-            QList<int> &glyphStartXList,
+            QVector<int> &glyphStartXList,
             int left, int &right, int &startGlyph, int &endGlyph) const;
 private:
     QFontMetrics mFontMetrics;

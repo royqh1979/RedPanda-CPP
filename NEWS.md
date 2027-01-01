@@ -1,5 +1,6 @@
 Red Panda C++ Version 4.0
 
+  - enhancement: Reduce glyph and wrap-layout position array memory by storing glyph start lists, `WrapLayout` segment/glyph position arrays and glyph position helpers in contiguous `QVector<int>` instead of Qt5 pointer-padded `QList<int>`.
   - enhancement: Track Document line sequence existence in a compact `QVector<quint32>` alive bitmap (with sparse-hole compaction rebuilds) instead of a `QMap<size_t, PDocumentLine>` tree of `shared_ptr` nodes, reducing index memory and per-entry lookup cost.
   - enhancement: Materialize 8-byte line tokens directly during `reparseLines`/`reparseAll` instead of lazily on first paint/query, and unify auto-indent token lookups, point `getTokenAttr` queries and non-preedit painting onto resident token lists / `DocumentLineTokenCursor` (removing their syntaxer/text fallback loops; only IME preedit keeps syntaxer scanning).
   - enhancement: Halve cached line-token memory and speed up token consumers by compacting `LineToken` into an 8-byte position-plus-packed-metadata entry (deriving token lengths from adjacent positions over contiguous line tiling).
