@@ -607,6 +607,14 @@ static void startParseLineForDocument(Syntaxer *syntaxer, const PDocument &docum
     syntaxer->setLine(line, text, document->getLineSeq(line));
 }
 
+// Deliberately scans directly with `syntaxer` on local `text` instead of using
+// DocumentLineTokenCursor: layout must visit and measure every glyph of every line
+// (no character/line prefilter can skip uncached work), so a token cursor still has
+// to run a full syntaxer pass per uncached line and would only add LineToken vector
+// materialization and COW scratch copies. Using this syntaxer's getTokenAttribute()
+// also binds font styles and token positions to one pass over the same `text` whose
+// glyphs we slice, without scratch lifetimes or per-line lock/copy handling on the
+// background WrapLayoutJob thread.
 WrapLayout computeWrapLayoutForLine(const PDocument &document, int line,
                                     Syntaxer *syntaxer,
                                     const GlyphCalculator &glyphCalculator,

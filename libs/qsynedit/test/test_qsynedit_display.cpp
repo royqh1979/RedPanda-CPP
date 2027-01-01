@@ -1497,6 +1497,36 @@ void TestQSyneditDisplay::test_wordwrap_basics()
     QCOMPARE(mEdit->displayLineCount(), 3);
 }
 
+void TestQSyneditDisplay::test_wordwrap_token_cache_cold_warm_consistency()
+{
+    const QStringList lines = {
+        QStringLiteral("int main() {"),
+        QStringLiteral("    const char *s = \"abcdefgh ( ijk lmn op qr st uvwxyz\"; // ( if"),
+        QStringLiteral("    return (alpha + beta * gamma) [index] && delta /* comment */;"),
+        QStringLiteral("}"),
+    };
+    QSynEdit coldEdit, warmEdit;
+    for (QSynEdit *e : {&coldEdit, &warmEdit}) {
+        e->setSyntaxer(std::make_shared<CppSyntaxer>());
+        e->setOptions(QSynedit::EditorOptions(EditorOption::WordWrap | EditorOption::GroupUndo));
+        e->setTabSize(4);
+        e->resize(260, 300);
+        e->loadContent(lines);
+        e->document()->reparseAll();
+    }
+    for (int i = 0; i < warmEdit.lineCount(); ++i)
+        warmEdit.document()->getLineTokenSnapshot(i);
+
+    for (int line = 0; line < lines.size(); ++line) {
+        const WrapLayout &lc = coldEdit.wrapLayout(line);
+        const WrapLayout &lw = warmEdit.wrapLayout(line);
+        QCOMPARE(lc.segmentStartChars, lw.segmentStartChars);
+        QCOMPARE(lc.segmentStartXs, lw.segmentStartXs);
+        QCOMPARE(lc.glyphStartXList, lw.glyphStartXList);
+        QCOMPARE(lc.totalWidth, lw.totalWidth);
+    }
+}
+
 void TestQSyneditDisplay::test_wordwrap_caret_display()
 {
     mEdit->loadContent(QStringList{

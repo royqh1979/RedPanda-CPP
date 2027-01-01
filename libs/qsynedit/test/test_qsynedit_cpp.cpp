@@ -1082,6 +1082,42 @@ void TestQSyneditCpp::test_match_brackets_cache_sync()
     QCOMPARE(editor.getMatchingBracket(CharPos{4, 2}), openBrace);
 }
 
+void TestQSyneditCpp::test_auto_indent_cold_warm_cache_consistency()
+{
+    const QStringList lines = {
+        QStringLiteral("void f() {"),
+        QStringLiteral("    const char *s = \"if (x else \";"),
+        QStringLiteral("    // ( if ( else"),
+        QStringLiteral("    if (a > 0)"),
+        QStringLiteral("    int v = 1;"),
+        QStringLiteral("    int t = (foo("),
+        QStringLiteral("    const char *q = \"bar(\";"),
+        QStringLiteral("        int z = 2;"),
+        QStringLiteral("} else {"),
+        QStringLiteral("    return;"),
+        QStringLiteral("}"),
+    };
+    QSynEdit editor;
+    editor.setSyntaxer(std::make_shared<CppSyntaxer>());
+    editor.setFormatter(std::make_shared<CppFormatter>());
+    editor.setTabSize(4);
+    editor.loadContent(lines);
+    editor.document()->reparseAll();
+    PFormatter fmt = editor.formatter();
+
+    std::vector<int> coldIndents;
+    for (int i = 0; i < lines.size(); ++i)
+        coldIndents.push_back(fmt->calcIndentSpaces(i, lines.at(i).trimmed(), true, &editor));
+
+    for (int i = 0; i < editor.lineCount(); ++i)
+        editor.document()->getLineTokenSnapshot(i);
+
+    for (int i = 0; i < lines.size(); ++i)
+        QCOMPARE(fmt->calcIndentSpaces(i, lines.at(i).trimmed(), true, &editor), coldIndents[i]);
+    QCOMPARE(coldIndents[4], 8);
+    QCOMPARE(coldIndents[3], 4);
+}
+
 
 void TestQSyneditCpp::test_get_block_start_end_data()
 {
