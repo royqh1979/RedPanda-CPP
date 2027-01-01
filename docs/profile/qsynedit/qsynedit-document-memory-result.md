@@ -42,6 +42,6 @@
 
 说明与限制：
 
-- `isLineSeqExists` 的 ~24.9 ns 中包含每次 `QMutex` 加解锁，位图本身只是一次数组位测试；相对 `QMap` 树形指针跳转节省显著。
+- 表中 `isLineSeqExists` 的 ~24.9 ns 为测量时旧接口逐次查询的口径（含每次 `QMutex` 加解锁），位图本身只是一次数组位测试；后续接口改为 `isLineSeqExistsNoLock` 配合 `LockGuard` 批量查询后不再含逐次加锁开销；相对 `QMap` 树形指针跳转节省显著。
 - `insDel4kMs` 的大头是非批量 `mLines`（`QVector<PDocumentLine>`）在第 50000 行附近每次插删要搬移后面约 4.5 万个 `shared_ptr` 元素，位图只省了一小部分。
 - `put1kNoParseMs` 总量不到 1 ms，master 与候选相差约 0.2 ms（摊到每次 `putLine` 约 0.2 µs），单微秒以下的抖动不宜过度解读。

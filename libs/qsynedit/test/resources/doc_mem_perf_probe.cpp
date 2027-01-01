@@ -187,9 +187,12 @@ int main(int argc, char **argv) {
     size_t found = 0;
     QElapsedTimer tq;
     tq.start();
-    for (int rep = 0; rep < 10; ++rep)
-        for (size_t q : targets)
-            if (doc->isLineSeqExists(q)) ++found;
+    {
+        Document::LockGuard guard(doc.get());
+        for (int rep = 0; rep < 10; ++rep)
+            for (size_t q : targets)
+                if (doc->isLineSeqExistsNoLock(q)) ++found;
+    }
     g_sink += static_cast<long long>(found);
     seqQueryNs = double(tq.nsecsElapsed()) / (10.0 * double(targets.size()));
 #endif

@@ -39,7 +39,7 @@ def read_cache_info(build_dir: Path):
 
 def has_is_line_seq_exists(src_dir: Path) -> bool:
     text = (src_dir / 'libs/qsynedit/qsynedit/document.h').read_text(encoding='utf-8')
-    return 'bool isLineSeqExists(' in text
+    return 'isLineSeqExistsNoLock(' in text
 
 
 def build_probe(tag, src_dir, bdir, target, cache_info, env):

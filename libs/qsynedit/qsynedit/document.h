@@ -472,6 +472,8 @@ public:
     private:
         const Document *mDoc;
     };
+    // O(1) lineSeq existence probe; caller must hold the document lock (e.g. LockGuard)
+    bool isLineSeqExistsNoLock(size_t lineSeq) const;
     /**
      * @brief replace the document's syntaxer, reparse the whole document and
      * emit syntaxerChanged(). GUI thread only. Color schemes are a view-side
@@ -507,7 +509,6 @@ public:
     // line: create the lines and record Insert without reparsing empty text.
     void insertLinesDeferred(int index, int numLines);
 
-    bool isLineSeqExists(size_t lineSeq) const;
 
     void loadFromFile(const QString& filename, const QByteArray& encoding, QByteArray& realEncoding);
     void saveToFile(QFile& file, const QByteArray& encoding, QByteArray& realEncoding) const;

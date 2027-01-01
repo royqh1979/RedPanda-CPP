@@ -1173,18 +1173,27 @@ void TestDocument::test_find_last_line_by_seq()
     mDoc->loadFromFile("resources/test1.cpp",ENCODING_AUTO_DETECT,encoding);
     QCOMPARE(mDoc->count(),6);
     size_t seq = mDoc->getLineSeq(1);
-    QVERIFY(mDoc->isLineSeqExists(seq));
-    QVERIFY(!mDoc->isLineSeqExists(seq + 1000000));
+    {
+        Document::LockGuard guard(mDoc.get());
+        QVERIFY(mDoc->isLineSeqExistsNoLock(seq));
+        QVERIFY(!mDoc->isLineSeqExistsNoLock(seq + 1000000));
+    }
     const size_t nextSeq = mDoc->getLineSeq(2);
     mDoc->deleteLine(1, false);
-    QVERIFY(!mDoc->isLineSeqExists(seq));
-    QVERIFY(mDoc->isLineSeqExists(nextSeq));
+    {
+        Document::LockGuard guard(mDoc.get());
+        QVERIFY(!mDoc->isLineSeqExistsNoLock(seq));
+        QVERIFY(mDoc->isLineSeqExistsNoLock(nextSeq));
+    }
 }
 
 void TestDocument::test_line_seq_index_compaction()
 {
     mDoc = std::make_shared<Document>();
-    QVERIFY(!mDoc->isLineSeqExists(0));
+    {
+        Document::LockGuard guard(mDoc.get());
+        QVERIFY(!mDoc->isLineSeqExistsNoLock(0));
+    }
     QStringList lines;
     const int total = 3000;
     for (int i = 0; i < total; ++i)
@@ -1194,38 +1203,56 @@ void TestDocument::test_line_seq_index_compaction()
 
     QVector<size_t> seqs;
     seqs.reserve(total);
-    for (int i = 0; i < total; ++i) {
-        seqs.append(mDoc->getLineSeq(i));
-        QVERIFY(mDoc->isLineSeqExists(seqs.last()));
+    {
+        Document::LockGuard guard(mDoc.get());
+        for (int i = 0; i < total; ++i) {
+            seqs.append(mDoc->getLineSeq(i));
+            QVERIFY(mDoc->isLineSeqExistsNoLock(seqs.last()));
+        }
+        QVERIFY(!mDoc->isLineSeqExistsNoLock(seqs.first() - 1));
     }
-    QVERIFY(!mDoc->isLineSeqExists(seqs.first() - 1));
 
     mDoc->deleteLines(400, 2400, false);
     QCOMPARE(mDoc->count(), 600);
-    for (int i = 0; i < total; ++i) {
-        const bool expected = i < 400 || i >= 2800;
-        QCOMPARE(mDoc->isLineSeqExists(seqs[i]), expected);
+    {
+        Document::LockGuard guard(mDoc.get());
+        for (int i = 0; i < total; ++i) {
+            const bool expected = i < 400 || i >= 2800;
+            QCOMPARE(mDoc->isLineSeqExistsNoLock(seqs[i]), expected);
+        }
     }
 
     const size_t firstSurviving = seqs[10];
     mDoc->insertLine(1, "inserted", false);
-    QVERIFY(mDoc->isLineSeqExists(mDoc->getLineSeq(1)));
-    QVERIFY(mDoc->isLineSeqExists(firstSurviving));
+    {
+        Document::LockGuard guard(mDoc.get());
+        QVERIFY(mDoc->isLineSeqExistsNoLock(mDoc->getLineSeq(1)));
+        QVERIFY(mDoc->isLineSeqExistsNoLock(firstSurviving));
+    }
 
     mDoc->moveLine(1, 100, false);
-    QVERIFY(mDoc->isLineSeqExists(mDoc->getLineSeq(100)));
+    {
+        Document::LockGuard guard(mDoc.get());
+        QVERIFY(mDoc->isLineSeqExistsNoLock(mDoc->getLineSeq(100)));
+    }
 
     const int countBeforeDeferred = mDoc->count();
     mDoc->insertLinesDeferred(0, 150);
     QCOMPARE(mDoc->count(), countBeforeDeferred + 150);
-    for (int i = 0; i < 150; ++i)
-        QVERIFY(mDoc->isLineSeqExists(mDoc->getLineSeq(i)));
-    QVERIFY(mDoc->isLineSeqExists(mDoc->getLineSeq(150)));
+    {
+        Document::LockGuard guard(mDoc.get());
+        for (int i = 0; i < 150; ++i)
+            QVERIFY(mDoc->isLineSeqExistsNoLock(mDoc->getLineSeq(i)));
+        QVERIFY(mDoc->isLineSeqExistsNoLock(mDoc->getLineSeq(150)));
+    }
 
     mDoc->setText("only one line");
     QCOMPARE(mDoc->count(), 1);
-    for (size_t seq : seqs)
-        QVERIFY(!mDoc->isLineSeqExists(seq));
+    {
+        Document::LockGuard guard(mDoc.get());
+        for (size_t seq : seqs)
+            QVERIFY(!mDoc->isLineSeqExistsNoLock(seq));
+    }
 }
 
 void TestDocument::test_crash_on_debian_amd_64()

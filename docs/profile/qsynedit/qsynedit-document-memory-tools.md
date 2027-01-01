@@ -33,7 +33,7 @@
 - `insDel4kMs`：非批量在文件中部（第 50000 行）`insertLine` 再 `deleteLine`（`parseToEnd=false`）2000 对（含 `mLines` 数组中段搬移），5 轮取中位数；
 - `bulkDef20kMs`：`insertLinesDeferred(100, 20000)` 后 `deleteLines(100, 20000, false)`（触发序号位图空洞压缩路径），5 轮取中位数；
 - `wrap20kMs`：前 20,000 行 `computeWrapLayoutForLine`（`wordWrap=true`，wrapWidth=800）耗时，5 轮取中位数；
-- `seqQueryNs`：若该 ref 的 `document.h` 声明了 `isLineSeqExists`（脚本自动检测并定义 `HAS_IS_LINE_SEQ_EXISTS`），对 5 万存活 seq 和固定种子无效 seq 共 50 万个目标各查 10 次，算平均每次耗时（ns，含 `QMutexLocker` 加解锁）；旧 ref 无此接口时输出 `-1.00`。
+- `seqQueryNs`：若该 ref 的 `document.h` 声明了 `isLineSeqExistsNoLock`（脚本自动检测并定义 `HAS_IS_LINE_SEQ_EXISTS`），在单个 `Document::LockGuard` 内对 5 万存活 seq 和固定种子无效 seq 共 50 万个目标各查 10 次，算平均每次耗时（ns，锁外只加一次锁）；旧 ref 无此接口时输出 `-1.00`。
 
 ### Python 汇总
 

@@ -1162,9 +1162,8 @@ void Document::loadUTF32BOMFile(QFile &file)
     this->setText(text);
 }
 
-bool Document::isLineSeqExists(size_t lineSeq) const
+bool Document::isLineSeqExistsNoLock(size_t lineSeq) const
 {
-    QMutexLocker locker(&mMutex);
     if (lineSeq < mLineSeqBase)
         return false;
     const size_t bitIndex = lineSeq - mLineSeqBase;

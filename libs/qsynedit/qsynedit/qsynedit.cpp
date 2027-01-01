@@ -562,11 +562,14 @@ void QSynEdit::onWrapLayoutBatch(const WrapLayoutBatch &batch)
         // drop dirty entries of lines that no longer exist (their content
         // can never be recomputed, e.g. edits followed by a wholesale
         // reload or by deleting the edited lines)
-        for (auto it = mWrapDirtySeqs.begin(); it != mWrapDirtySeqs.end();) {
-            if (!mDocument->isLineSeqExists(it.key()))
-                it = mWrapDirtySeqs.erase(it);
-            else
-                ++it;
+        {
+            Document::LockGuard guard(mDocument.get());
+            for (auto it = mWrapDirtySeqs.begin(); it != mWrapDirtySeqs.end();) {
+                if (!mDocument->isLineSeqExistsNoLock(it.key()))
+                    it = mWrapDirtySeqs.erase(it);
+                else
+                    ++it;
+            }
         }
         mWrapAllComputed = mWrapMissingSeqs.isEmpty();
         updateVScrollbar();
@@ -1429,8 +1432,9 @@ void QSynEdit::compactLineMetrics()
     // entries of deleted lines are unreachable (seqs are never reused) but
     // would leak; rebuild when the map grows well past the line count
     if (mWrapLayouts.size() > 2*mDocument->count()+64) {
+        Document::LockGuard guard(mDocument.get());
         for (auto it = mWrapLayouts.begin(); it != mWrapLayouts.end();) {
-            if (!mDocument->isLineSeqExists(it.key()))
+            if (!mDocument->isLineSeqExistsNoLock(it.key()))
                 it = mWrapLayouts.erase(it);
             else
                 ++it;
@@ -8435,20 +8439,24 @@ void QSynEdit::onDocumentContentChanged(const DocumentChangeSet &changes, bool f
             scrollbarChanged = true;
             if (invalidateFrom < 0 || change.line < invalidateFrom)
                 invalidateFrom = change.line;
-            if (mMaxLineWidthSeq != 0
-                    && !mDocument->isLineSeqExists(mMaxLineWidthSeq)) {
-                mMaxLineWidthSeq = 0;
-                mMaxLineWidthMaybeStale = true;
-                noteMaxLineWidthDirty();
-            }
-            // seqs of deleted lines die with them; their cached metrics are
-            // unreachable (seqs are never reused) and get purged lazily
-            compactLineMetrics();
-            for (auto it = mWrapMissingSeqs.begin(); it != mWrapMissingSeqs.end();) {
-                if (!mDocument->isLineSeqExists(*it))
-                    it = mWrapMissingSeqs.erase(it);
-                else
-                    ++it;
+            {
+                // Related post-delete lineSeq cache cleanups share one document lock
+                Document::LockGuard guard(mDocument.get());
+                if (mMaxLineWidthSeq != 0
+                        && !mDocument->isLineSeqExistsNoLock(mMaxLineWidthSeq)) {
+                    mMaxLineWidthSeq = 0;
+                    mMaxLineWidthMaybeStale = true;
+                    noteMaxLineWidthDirty();
+                }
+                // seqs of deleted lines die with them; their cached metrics are
+                // unreachable (seqs are never reused) and get purged lazily
+                compactLineMetrics();
+                for (auto it = mWrapMissingSeqs.begin(); it != mWrapMissingSeqs.end();) {
+                    if (!mDocument->isLineSeqExistsNoLock(*it))
+                        it = mWrapMissingSeqs.erase(it);
+                    else
+                        ++it;
+                }
             }
             break;
         case DocumentChangeKind::Move:
