@@ -1181,6 +1181,53 @@ void TestDocument::test_find_last_line_by_seq()
     QVERIFY(mDoc->isLineSeqExists(nextSeq));
 }
 
+void TestDocument::test_line_seq_index_compaction()
+{
+    mDoc = std::make_shared<Document>();
+    QVERIFY(!mDoc->isLineSeqExists(0));
+    QStringList lines;
+    const int total = 3000;
+    for (int i = 0; i < total; ++i)
+        lines.append(QStringLiteral("line %1").arg(i));
+    mDoc->setContents(lines);
+    QCOMPARE(mDoc->count(), total);
+
+    QVector<size_t> seqs;
+    seqs.reserve(total);
+    for (int i = 0; i < total; ++i) {
+        seqs.append(mDoc->getLineSeq(i));
+        QVERIFY(mDoc->isLineSeqExists(seqs.last()));
+    }
+    QVERIFY(!mDoc->isLineSeqExists(seqs.first() - 1));
+
+    mDoc->deleteLines(400, 2400, false);
+    QCOMPARE(mDoc->count(), 600);
+    for (int i = 0; i < total; ++i) {
+        const bool expected = i < 400 || i >= 2800;
+        QCOMPARE(mDoc->isLineSeqExists(seqs[i]), expected);
+    }
+
+    const size_t firstSurviving = seqs[10];
+    mDoc->insertLine(1, "inserted", false);
+    QVERIFY(mDoc->isLineSeqExists(mDoc->getLineSeq(1)));
+    QVERIFY(mDoc->isLineSeqExists(firstSurviving));
+
+    mDoc->moveLine(1, 100, false);
+    QVERIFY(mDoc->isLineSeqExists(mDoc->getLineSeq(100)));
+
+    const int countBeforeDeferred = mDoc->count();
+    mDoc->insertLinesDeferred(0, 150);
+    QCOMPARE(mDoc->count(), countBeforeDeferred + 150);
+    for (int i = 0; i < 150; ++i)
+        QVERIFY(mDoc->isLineSeqExists(mDoc->getLineSeq(i)));
+    QVERIFY(mDoc->isLineSeqExists(mDoc->getLineSeq(150)));
+
+    mDoc->setText("only one line");
+    QCOMPARE(mDoc->count(), 1);
+    for (size_t seq : seqs)
+        QVERIFY(!mDoc->isLineSeqExists(seq));
+}
+
 void TestDocument::test_crash_on_debian_amd_64()
 {
     mDoc=std::make_shared<Document>();

@@ -25,6 +25,7 @@
 #include <stdexcept>
 #include <QMessageBox>
 #include <optional>
+#include <limits>
 #include <algorithm>
 #include <numeric>
 #include "qt_utils/charsetinfo.h"
@@ -421,8 +422,8 @@ void Document::insertItem(int line, const QString &s)
     documentLine->setLineText(s);
     mLines.insert(line,documentLine);
     resetLineTokenCache(line + 1);
-    mLineSeqIndice.insert(documentLine->lineSeq(), documentLine);
-    Q_ASSERT(mLineSeqIndice.count() == mLines.count());
+    insertLineSeqNoLock(documentLine->lineSeq());
+    Q_ASSERT(mLineSeqAliveCount == mLines.count());
     recordChange(DocumentChangeKind::Insert, line, 1, 0, 0, false);
     endUpdate();
 }
@@ -433,8 +434,8 @@ void Document::addItem(const QString &s)
     PDocumentLine line = std::make_shared<DocumentLine>();
     line->setLineText(s);
     mLines.append(line);
-    mLineSeqIndice.insert(line->lineSeq(), line);
-    Q_ASSERT(mLineSeqIndice.count() == mLines.count());
+    insertLineSeqNoLock(line->lineSeq());
+    Q_ASSERT(mLineSeqAliveCount == mLines.count());
     recordChange(DocumentChangeKind::Insert, mLines.count()-1, 1, 0, 0, false);
     endUpdate();
 }
@@ -942,12 +943,13 @@ void Document::deleteLines(int index, int numLines, bool parseToEnd)
     }
     for (int i=0;i<numLines;i++) {
         resetLineTokenCache(index+i);
-        mLineSeqIndice.remove(mLines[index+i]->lineSeq());
+        removeLineSeqNoLock(mLines[index+i]->lineSeq());
         if (!mFoldStateDirty && lineHasCodeBlockDelta(index+i))
             mFoldStateDirty = true;
     }
     mLines.remove(index,numLines);
-    Q_ASSERT(mLineSeqIndice.count() == mLines.count());
+    compactLineSeqIndexIfNeededNoLock();
+    Q_ASSERT(mLineSeqAliveCount == mLines.count());
     recordChange(DocumentChangeKind::Delete, index, numLines, 0, 0, true);
     ensureHasLine();
     resetLineTokenCache(index);
@@ -968,7 +970,7 @@ void Document::moveLine(int from, int to, bool parseToEnd)
     mLines.remove(from);
     mLines.insert(to, temp);
     recordChange(DocumentChangeKind::Move, from, to, 0, 0, false);
-    Q_ASSERT(mLineSeqIndice.count() == mLines.count());
+    Q_ASSERT(mLineSeqAliveCount == mLines.count());
     reparseLines(std::min(from,to), std::max(from,to)+1, parseToEnd);
     endUpdate();
 }
@@ -991,9 +993,10 @@ void Document::deleteLine(int index, bool parseToEnd)
     if (!mFoldStateDirty && lineHasCodeBlockDelta(index))
         mFoldStateDirty = true;
     resetLineTokenCache(index);
-    mLineSeqIndice.remove(mLines[index]->lineSeq());
+    removeLineSeqNoLock(mLines[index]->lineSeq());
     mLines.removeAt(index);
-    Q_ASSERT(mLineSeqIndice.count() == mLines.count());
+    compactLineSeqIndexIfNeededNoLock();
+    Q_ASSERT(mLineSeqAliveCount == mLines.count());
     recordChange(DocumentChangeKind::Delete, index, 1, 0, 0, true);
     ensureHasLine();
     resetLineTokenCache(index);
@@ -1067,10 +1070,12 @@ void Document::insertLinesDeferred(int index, int numLines)
     mLines.insert(index,numLines,line);
     for (int i=index;i<index+numLines;i++) {
         mLines[i] = std::make_shared<DocumentLine>();
-        mLineSeqIndice.insert(mLines[i]->lineSeq(), mLines[i]);
+    }
+    for (int i=index;i<index+numLines;i++) {
+        insertLineSeqNoLock(mLines[i]->lineSeq());
     }
     resetLineTokenCache(index + numLines);
-    Q_ASSERT(mLineSeqIndice.count() == mLines.count());
+    Q_ASSERT(mLineSeqAliveCount == mLines.count());
     recordChange(DocumentChangeKind::Insert, index, numLines, 0, 0, false);
     endUpdate();
 }
@@ -1160,7 +1165,99 @@ void Document::loadUTF32BOMFile(QFile &file)
 bool Document::isLineSeqExists(size_t lineSeq) const
 {
     QMutexLocker locker(&mMutex);
-    return mLineSeqIndice.contains(lineSeq);
+    if (lineSeq < mLineSeqBase)
+        return false;
+    const size_t bitIndex = lineSeq - mLineSeqBase;
+    if (bitIndex >= static_cast<size_t>(mLineSeqBits.size()) * 32)
+        return false;
+    return (mLineSeqBits[static_cast<int>(bitIndex >> 5)]
+            & (1u << (bitIndex & 31))) != 0;
+}
+
+void Document::insertLineSeqNoLock(size_t lineSeq)
+{
+    if (mLineSeqBits.isEmpty() && mLineSeqAliveCount == 0) {
+        mLineSeqBase = lineSeq;
+        mLineSeqBits.fill(0u, 32);
+    } else if (lineSeq < mLineSeqBase) {
+        rebuildLineSeqIndexNoLock();
+        return;
+    }
+    const size_t bitIndex = lineSeq - mLineSeqBase;
+    const size_t bitCapacity = static_cast<size_t>(mLineSeqBits.size()) * 32;
+    if (bitIndex >= bitCapacity) {
+        const size_t neededBits = bitIndex + 1;
+        const size_t grownBits = std::max<size_t>(bitCapacity * 2, 1024);
+        const size_t targetBits = std::max(neededBits, grownBits);
+        const size_t targetWords = (targetBits + 31) / 32;
+        if (neededBits > grownBits * 2
+                || targetWords > static_cast<size_t>(std::numeric_limits<int>::max())) {
+            rebuildLineSeqIndexNoLock();
+            return;
+        }
+        const int oldWords = mLineSeqBits.size();
+        mLineSeqBits.resize(static_cast<int>(targetWords));
+        std::fill(mLineSeqBits.begin() + oldWords, mLineSeqBits.end(), 0u);
+    }
+    quint32 &word = mLineSeqBits[static_cast<int>(bitIndex >> 5)];
+    const quint32 mask = 1u << (bitIndex & 31);
+    if (!(word & mask)) {
+        word |= mask;
+        ++mLineSeqAliveCount;
+    }
+}
+
+void Document::removeLineSeqNoLock(size_t lineSeq)
+{
+    if (lineSeq < mLineSeqBase)
+        return;
+    const size_t bitIndex = lineSeq - mLineSeqBase;
+    if (bitIndex >= static_cast<size_t>(mLineSeqBits.size()) * 32)
+        return;
+    quint32 &word = mLineSeqBits[static_cast<int>(bitIndex >> 5)];
+    const quint32 mask = 1u << (bitIndex & 31);
+    if (word & mask) {
+        word &= ~mask;
+        --mLineSeqAliveCount;
+        ++mLineSeqDeletesSinceCompact;
+    }
+}
+
+void Document::compactLineSeqIndexIfNeededNoLock()
+{
+    if (static_cast<size_t>(mLineSeqBits.size()) * 32
+                > 4 * static_cast<size_t>(mLineSeqAliveCount) + 1024
+            && mLineSeqDeletesSinceCompact >= mLineSeqAliveCount + 64) {
+        rebuildLineSeqIndexNoLock();
+    }
+}
+
+void Document::rebuildLineSeqIndexNoLock()
+{
+    mLineSeqBits.clear();
+    mLineSeqBase = 0;
+    mLineSeqAliveCount = 0;
+    mLineSeqDeletesSinceCompact = 0;
+    if (mLines.isEmpty())
+        return;
+    size_t minSeq = std::numeric_limits<size_t>::max();
+    size_t maxSeq = 0;
+    for (const PDocumentLine &line : mLines) {
+        const size_t seq = line->lineSeq();
+        minSeq = std::min(minSeq, seq);
+        maxSeq = std::max(maxSeq, seq);
+    }
+    mLineSeqBase = minSeq;
+    const size_t span = maxSeq - minSeq + 1;
+    const size_t minSlots = std::max<size_t>(
+        static_cast<size_t>(mLines.count()) * 2 + 64, 1024);
+    const size_t wordCount = (std::max(span, minSlots) + 31) / 32;
+    mLineSeqBits.fill(0u, static_cast<int>(wordCount));
+    for (const PDocumentLine &line : mLines) {
+        const size_t bitIndex = line->lineSeq() - mLineSeqBase;
+        mLineSeqBits[static_cast<int>(bitIndex >> 5)] |= (1u << (bitIndex & 31));
+        ++mLineSeqAliveCount;
+    }
 }
 
 #ifdef QSYNEDIT_TEST
@@ -1477,11 +1574,14 @@ int Document::charToGlyphIndex(const QString& str, const QList<int> &glyphStartC
 
 void Document::internalClear()
 {
-    Q_ASSERT(mLines.count() == mLineSeqIndice.count());
+    Q_ASSERT(mLines.count() == mLineSeqAliveCount);
     beginUpdate();
     int oldCount = mLines.count();
     mLines.clear();
-    mLineSeqIndice.clear();
+    mLineSeqBits.clear();
+    mLineSeqBase = 0;
+    mLineSeqAliveCount = 0;
+    mLineSeqDeletesSinceCompact = 0;
     if (oldCount > 0)
         recordChange(DocumentChangeKind::Delete, 0, oldCount, 0, 0, true);
     endUpdate();

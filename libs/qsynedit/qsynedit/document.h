@@ -691,7 +691,15 @@ public:
     void updateNewlineTypeFromText(const QString &text);
 private:
     DocumentLines mLines;
-    QMap<size_t,PDocumentLine> mLineSeqIndice;
+    // Alive bitmap indexed by bit (lineSeq - mLineSeqBase), kept compact on rebuild
+    QVector<quint32> mLineSeqBits;
+    size_t mLineSeqBase = 0;
+    int mLineSeqAliveCount = 0;
+    int mLineSeqDeletesSinceCompact = 0;
+    void insertLineSeqNoLock(size_t lineSeq);
+    void removeLineSeqNoLock(size_t lineSeq);
+    void compactLineSeqIndexIfNeededNoLock();
+    void rebuildLineSeqIndexNoLock();
 
     NewlineType mNewlineType;
     IndentStyleType mIndentType;
