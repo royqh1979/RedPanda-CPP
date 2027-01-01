@@ -447,49 +447,28 @@ void Document::clearTokenCacheFrom(int startLine) const
         resetLineTokenCache(i);
 }
 
-void Document::storeLineTokenCache(int line, const std::shared_ptr<LineTokenList> &list) const
-{
-    if (line < 0 || line >= mLines.size())
-        return;
-    resetLineTokenCache(line);
-    mLines.at(line)->mTokens = list;
-}
-
 LineTokenSnapshot Document::getLineTokenSnapshot(int line) const
 {
-    QString textCopy;
-    size_t seq = 0;
-    ProgrammingLanguage lang = ProgrammingLanguage::Unknown;
-    PSyntaxer scan;
-    PSyntaxState prevState;
-    {
-        QMutexLocker locker(&mMutex);
-        if (line < 0 || line >= mLines.size())
-            return LineTokenSnapshot{QString(), nullptr, 0, false};
-        const PDocumentLine lineObj = mLines.at(line);
-        if (lineObj->mTokens)
-            return LineTokenSnapshot{doGetLine(line), lineObj->mTokens, doGetLineSeq(line), true};
-        if (lineObj->mTokenCacheMark == DocumentLine::TokenCacheMark::Uncacheable)
-            return LineTokenSnapshot{doGetLine(line), nullptr, doGetLineSeq(line), false};
-        textCopy = doGetLine(line);
-        seq = doGetLineSeq(line);
-        lang = mSyntaxer->language();
-        scan = mSyntaxer->createInstance();
-        prevState = (line == 0) ? PSyntaxState() : doGetSyntaxState(line - 1);
-    }
+    QMutexLocker locker(&mMutex);
+    if (line < 0 || line >= mLines.size())
+        return LineTokenSnapshot{QString(), nullptr, false};
+    const PDocumentLine lineObj = mLines.at(line);
+    if (lineObj->mTokens)
+        return LineTokenSnapshot{lineObj->lineText(), lineObj->mTokens, true};
+    if (lineObj->mTokenCacheMark == DocumentLine::TokenCacheMark::Uncacheable)
+        return LineTokenSnapshot{lineObj->lineText(), nullptr, false};
 
-    if (line > 0 && !prevState)
-        return LineTokenSnapshot{textCopy, nullptr, seq, true};
-
+    const QString textCopy = lineObj->lineText();
     auto list = std::make_shared<LineTokenList>();
-    list->language = lang;
+    list->language = mSyntaxer->language();
     list->tokens.reserve(std::min(int(textCopy.size()) / 4, 65536));
 
+    PSyntaxer scan = mSyntaxer->createInstance();
     if (line == 0)
         scan->resetState();
     else
-        scan->setState(prevState);
-    scan->setLine(line, textCopy, seq);
+        scan->setState(doGetSyntaxState(line - 1));
+    scan->setLine(line, textCopy, lineObj->lineSeq());
 
     bool cacheable = true;
     while (!scan->eol()) {
@@ -522,37 +501,14 @@ LineTokenSnapshot Document::getLineTokenSnapshot(int line) const
         scan->next();
     }
 
-    if (cacheable)
-        list->tokens.squeeze();
-
-    std::shared_ptr<const LineTokenList> resultTokens;
-    {
-        QMutexLocker locker(&mMutex);
-        if (line < 0 || line >= mLines.size())
-            return LineTokenSnapshot{QString(), nullptr, 0, true};
-        const PDocumentLine lineObj = mLines.at(line);
-        const bool sameLine = doGetLineSeq(line) == seq
-                && mSyntaxer->language() == lang && doGetLine(line) == textCopy;
-        if (!sameLine)
-            return LineTokenSnapshot{doGetLine(line), nullptr, doGetLineSeq(line), true};
-        if (line > 0) {
-            PSyntaxState nowPrev = doGetSyntaxState(line - 1);
-            if (!nowPrev || !prevState || !prevState->equals(nowPrev))
-                return LineTokenSnapshot{textCopy, nullptr, seq, true};
-        }
-        if (!cacheable) {
-            if (!inUpdate())
-                lineObj->mTokenCacheMark = DocumentLine::TokenCacheMark::Uncacheable;
-            return LineTokenSnapshot{textCopy, nullptr, seq, false};
-        }
-        if (lineObj->mTokens) {
-            resultTokens = lineObj->mTokens;
-        } else {
-            storeLineTokenCache(line, list);
-            resultTokens = list;
-        }
+    if (!cacheable) {
+        if (!inUpdate())
+            lineObj->mTokenCacheMark = DocumentLine::TokenCacheMark::Uncacheable;
+        return LineTokenSnapshot{textCopy, nullptr, false};
     }
-    return LineTokenSnapshot{textCopy, resultTokens, seq, true};
+
+    lineObj->mTokens = list;
+    return LineTokenSnapshot{textCopy, list, true};
 }
 
 DocumentTokenInfo Document::getTokenInfoAt(int line, int ch, bool needState) const

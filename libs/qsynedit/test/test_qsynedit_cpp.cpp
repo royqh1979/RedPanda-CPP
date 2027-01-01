@@ -952,6 +952,137 @@ void TestQSyneditCpp::test_match_brackets()
     QCOMPARE(pos, expect);
 }
 
+void TestQSyneditCpp::test_match_brackets_extended()
+{
+    const QStringList lines = {
+        QStringLiteral("void f() {"),
+        QStringLiteral("    int a[3] = {1, (2), 3};"),
+        QStringLiteral("    // } fake comment brace [ ( }"),
+        QStringLiteral("    const char *s = \"}]\"; char c = '}';"),
+        QStringLiteral("/*"),
+        QStringLiteral("   { } ( ) comment block"),
+        QStringLiteral("*/"),
+        QStringLiteral("    if (a[0] < 3 && a[2] > 0) {"),
+        QStringLiteral("        a[1] = (a[2] + (1));"),
+        QStringLiteral("    }"),
+        QStringLiteral("}"),
+        QStringLiteral("#define F(x) (x)"),
+        QStringLiteral("int unmatched = (1;"),
+        QStringLiteral("int angle = a < b;"),
+    };
+    mEdit->loadContent(lines);
+    mEdit->document()->reparseAll();
+
+    auto chPos = [&lines](int line, QChar ch, int from = 0) {
+        return CharPos{lines.at(line).indexOf(ch, from), line};
+    };
+    auto lastPos = [&lines](int line, QChar ch) {
+        return CharPos{lines.at(line).lastIndexOf(ch), line};
+    };
+    const CharPos none{-1, -1};
+
+    // Square brackets on line 1.
+    QCOMPARE(mEdit->getMatchingBracket(chPos(1, QLatin1Char('['))),
+             chPos(1, QLatin1Char(']'), chPos(1, QLatin1Char('[')).ch));
+    QCOMPARE(mEdit->getMatchingBracket(chPos(1, QLatin1Char(']'))),
+             chPos(1, QLatin1Char('[')));
+
+    // Braces on line 1 skip comment/string braces below.
+    const CharPos openInit = chPos(1, QLatin1Char('{'));
+    const CharPos closeInit = chPos(1, QLatin1Char('}'));
+    QCOMPARE(mEdit->getMatchingBracket(openInit), closeInit);
+    QCOMPARE(mEdit->getMatchingBracket(closeInit), openInit);
+
+    // Outer function braces skip block-comment and string braces across lines.
+    const CharPos openFn = chPos(0, QLatin1Char('{'));
+    const CharPos closeFn = chPos(10, QLatin1Char('}'));
+    QCOMPARE(mEdit->getMatchingBracket(openFn), closeFn);
+    QCOMPARE(mEdit->getMatchingBracket(closeFn), openFn);
+
+    // Inner open brace on line 7 to close brace on line 9.
+    const CharPos openInner = chPos(7, QLatin1Char('{'));
+    const CharPos closeInner = chPos(9, QLatin1Char('}'));
+    QCOMPARE(mEdit->getMatchingBracket(openInner), closeInner);
+    QCOMPARE(mEdit->getMatchingBracket(closeInner), openInner);
+
+    // Paren pair on line 8: outer ( ... ) and inner (1).
+    const int outerOpen = lines.at(8).indexOf(QLatin1Char('('));
+    const int innerOpen = lines.at(8).lastIndexOf(QLatin1Char('('));
+    const int outerClose = lines.at(8).lastIndexOf(QLatin1Char(')'));
+    const int innerClose = lines.at(8).lastIndexOf(QLatin1Char(')'), outerClose - 1);
+    QCOMPARE(mEdit->getMatchingBracket(CharPos{outerOpen, 8}), (CharPos{outerClose, 8}));
+    QCOMPARE(mEdit->getMatchingBracket(CharPos{outerClose, 8}), (CharPos{outerOpen, 8}));
+    QCOMPARE(mEdit->getMatchingBracket(CharPos{innerOpen, 8}), (CharPos{innerClose, 8}));
+    QCOMPARE(mEdit->getMatchingBracket(CharPos{innerClose, 8}), (CharPos{innerOpen, 8}));
+
+    // Macro body parens stay inside unsplit Directive tokens (kind == None), same as before.
+    const int macroParamOpen = lines.at(11).indexOf(QLatin1Char('('));
+    const int macroBodyOpen = lines.at(11).lastIndexOf(QLatin1Char('('));
+    QCOMPARE(mEdit->getMatchingBracket(CharPos{macroParamOpen, 11}), none);
+    QCOMPARE(mEdit->getMatchingBracket(CharPos{macroBodyOpen, 11}), none);
+
+    // Angle brackets and non-brackets are not matched.
+    QCOMPARE(mEdit->getMatchingBracket(chPos(7, QLatin1Char('<'))), none);
+    QCOMPARE(mEdit->getMatchingBracket(chPos(7, QLatin1Char('>'))), none);
+    QCOMPARE(mEdit->getMatchingBracket(CharPos{0, 0}), none);
+    QCOMPARE(mEdit->getMatchingBracket(CharPos{lines.at(0).size(), 0}), none);
+    QVERIFY(!mEdit->getMatchingBracket(chPos(12, QLatin1Char('('))).isValid());
+
+    loadDemoFile();
+}
+
+void TestQSyneditCpp::test_match_brackets_cache_sync()
+{
+    auto counters = std::make_shared<TokenQueryCounters>();
+    QSynEdit editor;
+    editor.setSyntaxer(std::make_shared<CountingCppSyntaxer>(counters));
+    const QStringList lines = {
+        QStringLiteral("void f() {"),
+        QStringLiteral("    foo(bar(1));"),
+        QStringLiteral("}"),
+    };
+    editor.loadContent(lines);
+    editor.document()->reparseAll();
+
+    const CharPos openBrace{lines.at(0).indexOf(QLatin1Char('{')), 0};
+    const CharPos closeBrace{0, 2};
+    const CharPos openParen{lines.at(1).indexOf(QLatin1Char('(')), 1};
+    const CharPos closeParen{lines.at(1).lastIndexOf(QLatin1Char(')')), 1};
+    const QList<CharPos> queries{openBrace, closeBrace, openParen, closeParen};
+
+    QList<CharPos> coldResults;
+    for (const CharPos &q : queries)
+        coldResults.append(editor.getMatchingBracket(q));
+    QCOMPARE(coldResults.at(0), closeBrace);
+    QCOMPARE(coldResults.at(2), closeParen);
+
+    for (int i = 0; i < lines.size(); ++i)
+        editor.document()->getLineTokenSnapshot(i);
+
+    counters->instances = 0;
+    counters->nextCalls = 0;
+    for (int i = 0; i < 8; ++i) {
+        for (int q = 0; q < queries.size(); ++q)
+            QCOMPARE(editor.getMatchingBracket(queries.at(q)), coldResults.at(q));
+    }
+    QCOMPARE(counters->instances.load(), 0);
+    QCOMPARE(counters->nextCalls.load(), 0);
+
+    PDocument doc = editor.document();
+    // Opening a block comment on line 1 turns line 2's '}' into comment text.
+    doc->putLine(1, QStringLiteral("/*"), true);
+    QVERIFY(!editor.getMatchingBracket(openBrace).isValid());
+    // Closing the block comment restores code tokenization of line 2.
+    doc->putLine(1, QStringLiteral("*/"), true);
+    QCOMPARE(editor.getMatchingBracket(openBrace), closeBrace);
+
+    // Editing line 2's text moves its '}' and invalidates the cached positions.
+    doc->putLine(2, QStringLiteral("    }"), true);
+    QCOMPARE(editor.getMatchingBracket(openBrace), (CharPos{4, 2}));
+    QCOMPARE(editor.getMatchingBracket(CharPos{4, 2}), openBrace);
+}
+
+
 void TestQSyneditCpp::test_get_block_start_end_data()
 {
     QTest::addColumn<CharPos>("pos");

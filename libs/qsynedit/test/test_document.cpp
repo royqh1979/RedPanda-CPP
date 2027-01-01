@@ -1836,7 +1836,6 @@ void TestDocument::test_document_token_cache_basic_equivalence()
     LineTokenSnapshot first = doc->getLineTokenSnapshot(1);
     LineTokenSnapshot second = doc->getLineTokenSnapshot(1);
     QCOMPARE(first.tokens.get(), second.tokens.get());
-    QCOMPARE(first.lineSeq, second.lineSeq);
 
     PSyntaxer clone = doc->createSyntaxerInstance();
     QCOMPARE(first.tokens->language, clone->language());

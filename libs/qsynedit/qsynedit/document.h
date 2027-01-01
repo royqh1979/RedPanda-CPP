@@ -52,7 +52,6 @@ struct LineTokenList {
 struct LineTokenSnapshot {
     QString text;
     std::shared_ptr<const LineTokenList> tokens;
-    size_t lineSeq = 0;
     bool cacheable = false;
 };
 
@@ -414,8 +413,8 @@ public:
      */
     ProgrammingLanguage syntaxerLanguage() const;
 
-    // Thread-safe line token cache access. Snapshots hold their own immutable
-    // text and token copies so callers may consume them outside mMutex.
+    // Thread-safe line token cache access. Built and returned under one mMutex
+    // lock so text and tokens always match; callers may consume outside mMutex.
     LineTokenSnapshot getLineTokenSnapshot(int line) const;
     DocumentTokenInfo getTokenInfoAt(int line, int ch, bool needState) const;
     /**
@@ -611,7 +610,6 @@ private:
     void doSetLineText(int line, const QString &s);
     void resetLineTokenCache(int line) const;
     void clearTokenCacheFrom(int startLine) const;
-    void storeLineTokenCache(int line, const std::shared_ptr<LineTokenList> &list) const;
     void recordChange(DocumentChangeKind kind, int line, int count,
                       int startCh, int endCh, bool wholeLine);
     // reparse lines [startLine, endLine) with mSyntaxer and store the states;

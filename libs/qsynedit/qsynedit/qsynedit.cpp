@@ -34,6 +34,7 @@
 #include "painter.h"
 #include <QClipboard>
 #include <QDebug>
+#include <QVarLengthArray>
 #include <QGuiApplication>
 #include <QInputMethodEvent>
 #include <QPaintEvent>
@@ -930,6 +931,15 @@ void QSynEdit::doTrimTrailingSpaces()
     } 
 }
 
+static int matchBracketTokenKind(uint8_t kind, uint8_t openKind, uint8_t closeKind)
+{
+    if (kind == openKind)
+        return 1;
+    if (kind == closeKind)
+        return -1;
+    return 0;
+}
+
 CharPos QSynEdit::getMatchingBracket()
 {
     return getMatchingBracket(caretPos());
@@ -937,94 +947,155 @@ CharPos QSynEdit::getMatchingBracket()
 
 CharPos QSynEdit::getMatchingBracket(const CharPos &pos)
 {
-    QChar brackets[] = {'(', ')', '[', ']', '{', '}', '<', '>'};
-    int bracketCount = sizeof(brackets) / sizeof(QChar);
-
     Q_ASSERT(validInDoc(pos));
     if (!validInDoc(pos))
-        return CharPos{-1,-1};
+        return CharPos{-1, -1};
 
-    PSyntaxer syntaxer = mSyntaxer->createInstance();
-    // get char at caret
-    QChar testCh = charAt(pos);
-    // is it one of the recognized brackets?
-    for (int i = 0; i<bracketCount; i++) {
-        if (testCh == brackets[i]) {
-            // this is the bracket, get the matching one and the direction
-            QChar bracketOpen = brackets[i];
-            QChar bracketClose = brackets[i ^ 1]; // 0 -> 1, 1 -> 0, ...
-            // search for the matching bracket (that is until NumBrackets = 0)
-            int bracketsLevel = 1;
-            QString dummy;
-            PTokenAttribute attr;
-            CharPos p;
-            if (i%2==1) {
-                //search backward
-                for (int line = pos.line;line >= 0;line--) {
-                    startParseLine(syntaxer.get(), line);
-                    QList<QChar> bracketsFound;
-                    QList<int> bracketsPos;
-                    while(!syntaxer->eol()) {
-                        if (line == pos.line && syntaxer->getTokenPos() >= pos.ch) {
-                            break;
-                        }
-                        TokenType tokenType = syntaxer->getTokenType();
-                        if ( tokenType != TokenType::String
-                             && tokenType != TokenType::Character
-                             && tokenType != TokenType::Comment ) {
-                            if (syntaxer->getToken() == bracketOpen
-                                    || syntaxer->getToken() == bracketClose) {
-                               bracketsFound.append(syntaxer->getToken()[0]);
-                               bracketsPos.append(syntaxer->getTokenPos());
-                            }
-                        }
-                        syntaxer->next();
-                    }
-                    for (int j=bracketsFound.length()-1;j>=0;j--) {
-                        if (bracketsFound[j] == bracketOpen)
-                            bracketsLevel++;
-                        else if (bracketsFound[j] == bracketClose) {
-                            bracketsLevel--;
-                            if (bracketsLevel == 0)
-                                return CharPos{bracketsPos[j], line};
-                        }
-                    }
-                }
-            } else {
-                // search until end of line
-                if (pos.line == 0) {
-                    syntaxer->resetState();
-                } else {
-                    syntaxer->setState(mDocument->getSyntaxState(pos.line-1));
-                }
-                for (int line=pos.line;line<mDocument->count();line++) {
-                    syntaxer->setLine(line, mDocument->getLine(line), mDocument->getLineSeq(line));
-                    while(!syntaxer->eol()) {
-                        TokenType tokenType = syntaxer->getTokenType();
-                        if (line == pos.line && syntaxer->getTokenPos() <= pos.ch) {
-                            goto MOVE_NEXT_2;
-                        }
-                        if ( tokenType != TokenType::String
-                             && tokenType != TokenType::Character
-                             && tokenType != TokenType::Comment ) {
-                            if (syntaxer->getToken() == bracketOpen)
-                                ++bracketsLevel;
-                            else if (syntaxer->getToken() == bracketClose) {
-                                --bracketsLevel;
-                                if (bracketsLevel == 0)
-                                    return CharPos{syntaxer->getTokenPos(), line};
-                            }
-                        }
-MOVE_NEXT_2:
-                        syntaxer->next();
-                    }
-                }
-            }
-            // don't test the other brackets, we're done
+    const QChar testCh = charAt(pos);
+    struct BracketPair {
+        QChar openCh;
+        QChar closeCh;
+        uint8_t openKind;
+        uint8_t closeKind;
+    };
+    static const BracketPair pairs[] = {
+        { QLatin1Char('('), QLatin1Char(')'), static_cast<uint8_t>(LineTokenKind::LParen), static_cast<uint8_t>(LineTokenKind::RParen) },
+        { QLatin1Char('['), QLatin1Char(']'), static_cast<uint8_t>(LineTokenKind::LBracket), static_cast<uint8_t>(LineTokenKind::RBracket) },
+        { QLatin1Char('{'), QLatin1Char('}'), static_cast<uint8_t>(LineTokenKind::LBrace), static_cast<uint8_t>(LineTokenKind::RBrace) },
+    };
+    const BracketPair *pair = nullptr;
+    bool forward = false;
+    for (const BracketPair &p : pairs) {
+        if (testCh == p.openCh) {
+            pair = &p;
+            forward = true;
+            break;
+        }
+        if (testCh == p.closeCh) {
+            pair = &p;
+            forward = false;
             break;
         }
     }
-    return CharPos{-1,-1};
+    if (!pair)
+        return CharPos{-1, -1};
+
+    int level = 1;
+    PSyntaxer scanSyn;
+    int lastScannedLine = -2;
+    QMutexLocker docLock(&mDocument->mMutex);
+
+    if (forward) {
+        const int lineCount = mDocument->mLines.size();
+        for (int line = pos.line; line < lineCount; ++line) {
+            const int fromCh = (line == pos.line) ? pos.ch + 1 : 0;
+            const QString lineText = mDocument->lineTextNoLock(line);
+            if (fromCh >= lineText.size())
+                continue;
+            if (lineText.indexOf(pair->openCh, fromCh) < 0
+                    && lineText.indexOf(pair->closeCh, fromCh) < 0)
+                continue;
+
+            const std::shared_ptr<const LineTokenList> tl = mDocument->lineTokensNoLock(line);
+            if (tl) {
+                const QVector<LineToken> &tokens = tl->tokens;
+                for (int j = 0; j < tokens.size(); ++j) {
+                    const LineToken &t = tokens.at(j);
+                    if (t.pos < fromCh)
+                        continue;
+                    Q_ASSERT(t.pos >= 0 && t.pos + t.len <= lineText.size());
+                    const int m = matchBracketTokenKind(t.kind, pair->openKind, pair->closeKind);
+                    if (m != 0) {
+                        level += m;
+                        if (level == 0)
+                            return CharPos{t.pos, line};
+                    }
+                }
+            } else {
+                if (!scanSyn)
+                    scanSyn = mDocument->createSyntaxerInstance();
+                if (line != lastScannedLine + 1) {
+                    if (line == 0)
+                        scanSyn->resetState();
+                    else
+                        scanSyn->setState(mDocument->doGetSyntaxState(line - 1));
+                }
+                scanSyn->setLine(line, lineText, mDocument->doGetLineSeq(line));
+                while (!scanSyn->eol()) {
+                    const int tp = scanSyn->getTokenPos();
+                    if (tp >= fromCh && scanSyn->getTokenLen() > 0) {
+                        const int m = matchBracketTokenKind(scanSyn->currentLineTokenKind(),
+                                                            pair->openKind, pair->closeKind);
+                        if (m != 0) {
+                            level += m;
+                            if (level == 0)
+                                return CharPos{tp, line};
+                        }
+                    }
+                    scanSyn->next();
+                }
+                lastScannedLine = line;
+            }
+        }
+    } else {
+        for (int line = pos.line; line >= 0; --line) {
+            const QString lineText = mDocument->lineTextNoLock(line);
+            const int toCh = (line == pos.line) ? pos.ch : lineText.size();
+            if (toCh <= 0)
+                continue;
+            if (lineText.lastIndexOf(pair->openCh, toCh - 1) < 0
+                    && lineText.lastIndexOf(pair->closeCh, toCh - 1) < 0)
+                continue;
+
+            const std::shared_ptr<const LineTokenList> tl = mDocument->lineTokensNoLock(line);
+            if (tl) {
+                const QVector<LineToken> &tokens = tl->tokens;
+                for (int j = tokens.size() - 1; j >= 0; --j) {
+                    const LineToken &t = tokens.at(j);
+                    if (t.pos >= toCh)
+                        continue;
+                    Q_ASSERT(t.pos >= 0 && t.pos + t.len <= lineText.size());
+                    const int m = matchBracketTokenKind(t.kind, pair->openKind, pair->closeKind);
+                    if (m != 0) {
+                        level -= m;
+                        if (level == 0)
+                            return CharPos{t.pos, line};
+                    }
+                }
+            } else {
+                if (!scanSyn)
+                    scanSyn = mDocument->createSyntaxerInstance();
+                if (line == 0)
+                    scanSyn->resetState();
+                else
+                    scanSyn->setState(mDocument->doGetSyntaxState(line - 1));
+                scanSyn->setLine(line, lineText, mDocument->doGetLineSeq(line));
+                QVarLengthArray<int, 64> foundPos;
+                while (!scanSyn->eol()) {
+                    const int tp = scanSyn->getTokenPos();
+                    if (line == pos.line && tp >= toCh)
+                        break;
+                    if (scanSyn->getTokenLen() > 0
+                            && matchBracketTokenKind(scanSyn->currentLineTokenKind(),
+                                                     pair->openKind, pair->closeKind) != 0)
+                        foundPos.append(tp);
+                    scanSyn->next();
+                }
+                for (int j = foundPos.size() - 1; j >= 0; --j) {
+                    const int tp = foundPos.at(j);
+                    Q_ASSERT(tp >= 0 && tp < lineText.size());
+                    if (lineText.at(tp) == pair->openCh) {
+                        --level;
+                        if (level == 0)
+                            return CharPos{tp, line};
+                    } else {
+                        ++level;
+                    }
+                }
+            }
+        }
+    }
+    return CharPos{-1, -1};
 }
 
 QStringList QSynEdit::content()
