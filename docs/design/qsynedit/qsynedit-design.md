@@ -136,7 +136,7 @@ item 在两栈间原样往返（不经字段拷贝），`perLineLeftChars` 因�
 
 `Document`（`document.h`，实现 `document.cpp`）实际承担 **6 项职责**：
 
-1. **文本内容**：行存储与编辑（`insertLine`/`deleteLines`/`moveLine`/`putLine`/`setText`/`setContents` 等）、空文档不变式（`ensureHasLine`，`document.cpp`）、行序号（`lineSeq`/`findLineBySeq`/`mLineSeqIndice`）、批量更新（`beginUpdate`/`endUpdate`）。
+1. **文本内容**：行存储与编辑（`insertLine`/`deleteLines`/`moveLine`/`putLine`/`setText`/`setContents` 等）、空文档不变式（`ensureHasLine`，`document.cpp`）、行序号（`lineSeq`/`isLineSeqExists`/`mLineSeqIndice`）、批量更新（`beginUpdate`/`endUpdate`）。
 2. **语法分析结果**：每行 `PSyntaxState` 的存取（`getSyntaxState`/`setSyntaxState`），以及其字段的访问器——`parenthesisLevel`/`bracketLevel`/`braceLevel`/`blockLevel`/`blockStarted`/`blockEnded` 全部直接读 `syntaxState()` 的字段（`document.cpp`）。注意语法状态不只服务高亮：`shouldInsertAfterCurrentLine`（`qsynedit.cpp`）用它做编辑决策，因此它是"模型+编辑"共享的数据。此外按非 lazy 方式持有每行常驻 token 切分列表（`DocumentLine` 内的值成员 `QVector<LineToken> mTokens`，`reparseLines`/`reparseAll` 扫描时同步生成），供绘制窗口化取 token、`getTokenAttr` 点查询以及 `getMatchingBracket`/`getContainingBlockStart`/`getContainingBlockEnd` 括号与块配对使用（见 4.5）。
 3. **字形分段**（`mGlyphStartCharList`，**与字体无关**，留在 `DocumentLine`；
    分段工具函数与 `GlyphCalculator` 同在 `glyphcalculator.h/.cpp`）。

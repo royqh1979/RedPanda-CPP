@@ -1157,10 +1157,10 @@ void Document::loadUTF32BOMFile(QFile &file)
     this->setText(text);
 }
 
-PDocumentLine Document::findLineBySeq(size_t lineSeq) const
+bool Document::isLineSeqExists(size_t lineSeq) const
 {
     QMutexLocker locker(&mMutex);
-    return mLineSeqIndice.value(lineSeq);
+    return mLineSeqIndice.contains(lineSeq);
 }
 
 #ifdef QSYNEDIT_TEST

@@ -1173,10 +1173,12 @@ void TestDocument::test_find_last_line_by_seq()
     mDoc->loadFromFile("resources/test1.cpp",ENCODING_AUTO_DETECT,encoding);
     QCOMPARE(mDoc->count(),6);
     size_t seq = mDoc->getLineSeq(1);
-    PDocumentLine line = mDoc->findLineBySeq(seq);
-    QVERIFY(line!=nullptr);
-    QCOMPARE(line->lineText(), mDoc->getLine(1));
-    QCOMPARE(line->lineSeq(), seq);
+    QVERIFY(mDoc->isLineSeqExists(seq));
+    QVERIFY(!mDoc->isLineSeqExists(seq + 1000000));
+    const size_t nextSeq = mDoc->getLineSeq(2);
+    mDoc->deleteLine(1, false);
+    QVERIFY(!mDoc->isLineSeqExists(seq));
+    QVERIFY(mDoc->isLineSeqExists(nextSeq));
 }
 
 void TestDocument::test_crash_on_debian_amd_64()

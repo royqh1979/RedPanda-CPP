@@ -563,7 +563,7 @@ void QSynEdit::onWrapLayoutBatch(const WrapLayoutBatch &batch)
         // can never be recomputed, e.g. edits followed by a wholesale
         // reload or by deleting the edited lines)
         for (auto it = mWrapDirtySeqs.begin(); it != mWrapDirtySeqs.end();) {
-            if (!mDocument->findLineBySeq(it.key()))
+            if (!mDocument->isLineSeqExists(it.key()))
                 it = mWrapDirtySeqs.erase(it);
             else
                 ++it;
@@ -1430,7 +1430,7 @@ void QSynEdit::compactLineMetrics()
     // would leak; rebuild when the map grows well past the line count
     if (mWrapLayouts.size() > 2*mDocument->count()+64) {
         for (auto it = mWrapLayouts.begin(); it != mWrapLayouts.end();) {
-            if (!mDocument->findLineBySeq(it.key()))
+            if (!mDocument->isLineSeqExists(it.key()))
                 it = mWrapLayouts.erase(it);
             else
                 ++it;
@@ -6270,17 +6270,6 @@ PSyntaxState QSynEdit::lineSyntaxState(int line) const
     return mDocument->getSyntaxState(line);
 }
 
-bool QSynEdit::findLineTextBySeq(size_t lineSeq,  QString& text) const
-{
-    PDocumentLine line = mDocument->findLineBySeq(lineSeq);
-    if (!line)
-        return false;
-
-    Q_ASSERT(line->lineSeq() == lineSeq);
-    text = line->lineText();
-    return true;
-}
-
 PConstSyntaxer QSynEdit::syntaxer() const
 {
     return mSyntaxer;
@@ -8447,7 +8436,7 @@ void QSynEdit::onDocumentContentChanged(const DocumentChangeSet &changes, bool f
             if (invalidateFrom < 0 || change.line < invalidateFrom)
                 invalidateFrom = change.line;
             if (mMaxLineWidthSeq != 0
-                    && !mDocument->findLineBySeq(mMaxLineWidthSeq)) {
+                    && !mDocument->isLineSeqExists(mMaxLineWidthSeq)) {
                 mMaxLineWidthSeq = 0;
                 mMaxLineWidthMaybeStale = true;
                 noteMaxLineWidthDirty();
@@ -8456,7 +8445,7 @@ void QSynEdit::onDocumentContentChanged(const DocumentChangeSet &changes, bool f
             // unreachable (seqs are never reused) and get purged lazily
             compactLineMetrics();
             for (auto it = mWrapMissingSeqs.begin(); it != mWrapMissingSeqs.end();) {
-                if (!mDocument->findLineBySeq(*it))
+                if (!mDocument->isLineSeqExists(*it))
                     it = mWrapMissingSeqs.erase(it);
                 else
                     ++it;

@@ -507,7 +507,7 @@ public:
     // line: create the lines and record Insert without reparsing empty text.
     void insertLinesDeferred(int index, int numLines);
 
-    PDocumentLine findLineBySeq(size_t lineSeq) const;
+    bool isLineSeqExists(size_t lineSeq) const;
 
     void loadFromFile(const QString& filename, const QByteArray& encoding, QByteArray& realEncoding);
     void saveToFile(QFile& file, const QByteArray& encoding, QByteArray& realEncoding) const;

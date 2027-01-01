@@ -531,7 +531,6 @@ public:
     size_t lineSeq(int line) const;
     PSyntaxState lineSyntaxState(int line) const;
 
-    bool findLineTextBySeq(size_t lineSeq, QString& text) const;
 
     PDocument document() const;
     /**
