@@ -224,6 +224,9 @@ private:
     bool mHandleLastBackSlash;
 
     uint8_t mKeywordLineKindByte = 0;
+    static constexpr int kTokenIdTableSize = static_cast<int>(TokenId::SpaceAfterBackSlash) + 1;
+    int mCacheAttrSlot[kTokenIdTableSize];
+    uint8_t mCacheTokenType[kTokenIdTableSize];
     int mLineStartRangeState = 0;
     int mLineBraceOwnOpen = 0;
     int mLineParenOwnOpen = 0;
@@ -296,12 +299,14 @@ public:
     void copySettingsTo(Syntaxer *target) const override;
     virtual PSyntaxer createInstance() const override;
     PSyntaxState makeStateFromTokenMeta(int lexState, uint8_t tokenDetail) const override;
+    TokenScanMeta currentCacheTokenMeta(int &outPos, int &outLen) override;
     bool currentStateEquals(const PSyntaxState &other) const override;
 
 protected:
     int currentSyntaxStateValue() const override { return mRange.state; }
     uint8_t currentTokenDetailByte() const override { return static_cast<uint8_t>(mTokenId); }
     uint8_t currentLineTokenKindByte() const override;
+    uint8_t computeLineTokenKind(int len) const;
     int currentBracketNestingSum() const override {
         return mRange.bracketLevel + mRange.braceLevel + mRange.parenthesisLevel;
     }

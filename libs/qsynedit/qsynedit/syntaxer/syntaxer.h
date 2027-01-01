@@ -242,6 +242,7 @@ public:
     const PTokenAttribute &attributeForSlot(int slot) const;
     bool hasAttributeSlot(int slot) const { return slot >= 0 && slot < mAttributeSlots.size(); }
     TokenScanMeta currentTokenScanMeta() const;
+    virtual TokenScanMeta currentCacheTokenMeta(int &outPos, int &outLen);
     uint8_t currentLineTokenKind() const { return currentLineTokenKindByte(); }
     virtual bool currentStateEquals(const PSyntaxState &other) const;
     // Optional cascade shortcut: compute line's new state from prev line's latest end state

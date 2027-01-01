@@ -150,7 +150,7 @@ painter 先收集实际用于显示的 token，不立即求值。当前行以这
 
 #### 数据形式
 
-内部语义 `Token` 只保留文本、`tokenType` 及输入下标；空白和 Comment 不进入语义 token 流，目标位于 Comment 或 String 时直接返回空（由 `tokenType` 直接判定，不重新解释字符串/注释内容）。两个作用于活动 Document 的入口（`extractLine` 跨行回读、`extract(editor, syntaxer, pos)`）统一经 `DocumentLineSource` + 只读 `DocumentLineTokenCursor` 按行读取：每次 `readLineTokens` 在短 `Document::LockGuard` 内取 `(text, tokens)` 并把需要的子串拷成 `QString` 后解锁，**不回写 `mTokens` 常驻缓存**——缓存行直接用 `mTokens`，未缓存行由游标内共享 `Syntaxer` 切分；C++ 语言门控只检查 `dynamic_pointer_cast<CppSyntaxer>`，不再为 IDE 文档入口 `createInstance()` 会话词法器。离线 `QStringList`/`lineEndStates` 重载（跨 TU 搜索等自带文本/行尾状态、无对应 `mTokens` 的场景）保留 `QStringListLineSource` 和 `thread_local` 克隆 syntaxer 扫描（`scanSyntaxerFor`）。两种来源由冷/暖缓存一致性测试 `test_document_cold_warm_consistency` 锁定结果一致。
+内部语义 `Token` 只保留文本、`tokenType` 及输入下标；空白和 Comment 不进入语义 token 流，目标位于 Comment 或 String 时直接返回空（由 `tokenType` 直接判定，不重新解释字符串/注释内容）。两个作用于活动 Document 的入口（`extractLine` 跨行回读、`extract(editor, syntaxer, pos)`）统一经 `DocumentLineSource` + 只读 `DocumentLineTokenCursor` 按行读取：每次 `readLineTokens` 在短 `Document::LockGuard` 内取 `(text, tokens)` 并把需要的子串拷成 `QString` 后解锁，**不回写 `mTokens` 常驻缓存**——非 lazy 下已解析行直接读常驻 `mTokens`，少数未覆盖行由游标内共享 `Syntaxer` 切进 scratch 兜底；C++ 语言门控只检查 `dynamic_pointer_cast<CppSyntaxer>`，不再为 IDE 文档入口 `createInstance()` 会话词法器。离线 `QStringList`/`lineEndStates` 重载（跨 TU 搜索等自带文本/行尾状态、无对应 `mTokens` 的场景）保留 `QStringListLineSource` 和 `thread_local` 克隆 syntaxer 扫描（`scanSyntaxerFor`）。两种来源由冷/暖缓存一致性测试 `test_document_cold_warm_consistency` 锁定结果一致。
 
 提取使用单一 back-to-front 游标，不记录 token id 或 match 指针。每个提取会话只保存当前 `()[]{}` 和模板 `<...>` 的嵌套层数。提取结果包含 `QStringList` 及对应的输入下标；单次提取同时返回下一反向处理位置，供 P2 跳过已经纳入表达式的 token。若反向扫描多读了一个未纳入表达式的边界 token，下一位置仍指向该边界，不能将其跳过。
 

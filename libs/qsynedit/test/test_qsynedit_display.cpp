@@ -4193,7 +4193,7 @@ void TestQSyneditDisplay::test_cached_window_tokens_match_line_scan()
     for (int line = 0; line < lines.size(); ++line) {
         const QString text = doc->getLine(line);
         LineTokenSnapshot snap = doc->getLineTokenSnapshot(line);
-        QVERIFY(snap.cacheable && snap.tokens != nullptr);
+        QVERIFY(snap.cacheable);
         const QVector<RefWindowTok> ref = scanReferenceWindowTokens(doc, line, text, editor);
         const QList<int> glyphChars = doc->getGlyphStartCharList(line);
         const WrapLayout &wrap = editor.wrapLayout(line);
@@ -4216,7 +4216,7 @@ void TestQSyneditDisplay::test_cached_window_tokens_match_line_scan()
         ctx.tokenClipLeft = 0;
         ctx.tokenClipRight = lineWidth;
         PaintHighlightTokenList full = painter.buildCachedWindowTokens(
-                    ctx, text, *snap.tokens, true, glyphChars, glyphX, lineStartNesting,
+                    ctx, text, snap.tokens, true, glyphChars, glyphX, lineStartNesting,
                     fullFirstLeft);
         QCOMPARE(full.size(), ref.size());
         for (int i = 0; i < ref.size(); ++i) {
@@ -4237,7 +4237,7 @@ void TestQSyneditDisplay::test_cached_window_tokens_match_line_scan()
             ctx.tokenClipRight = clip.second;
             int tokenLeft = -1;
             PaintHighlightTokenList win = painter.buildCachedWindowTokens(
-                        ctx, text, *snap.tokens, false, glyphChars, glyphX, lineStartNesting,
+                        ctx, text, snap.tokens, false, glyphChars, glyphX, lineStartNesting,
                         tokenLeft);
 
             if (win.isEmpty()) {

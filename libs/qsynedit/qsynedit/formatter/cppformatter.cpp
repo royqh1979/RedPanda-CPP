@@ -100,83 +100,19 @@ namespace QSynedit {
         int braceDepth = 0;
         const uint32_t matchMask = LineFlagHasIfKw | LineFlagHasElseKw
                 | LineFlagHasOpenBrace | LineFlagHasCloseBrace;
+        DocumentLineTokenCursor cursor(doc.get());
         for (int l = line - 1; l >= 0; --l) {
             const uint32_t fl = doc->lineFlagsNoLock(l);
             if ((fl & LineFlagPureNonCode) || !(fl & matchMask))
                 continue;
-            auto tl = doc->lineTokensNoLock(l);
-            if (tl) {
-                if (tl->tokens.isEmpty())
-                    continue;
-                const QVector<LineToken> &tv = tl->tokens;
-                for (int i = tv.size() - 1; i >= 0; --i) {
-                    const uint8_t k = tv[i].kind();
-                    if (k == 0)
-                        continue;
-                    if (k == kRBrace) {
-                        ++braceDepth;
-                    } else if (k == kLBrace) {
-                        if (braceDepth == 0)
-                            return -1;
-                        --braceDepth;
-                    } else if (braceDepth == 0) {
-                        if (k == kElse)
-                            ++pendingElse;
-                        else if (k == kIf) {
-                            if (pendingElse <= 1)
-                                return l;
-                            --pendingElse;
-                        }
-                    }
-                }
+            const LineTokensView v = cursor.get(l);
+            if (!v.tokens || v.tokens->isEmpty())
                 continue;
-            }
-
-            // Uncached line: merge brace event positions with keyword boundary positions
-            // from line text (never re-tokenize in formatter).
-            struct Ev { int pos; uint8_t kind; };
-            QVector<Ev> evs;
-            const SyntaxState *st = doc->syntaxStatePtrNoLock(l);
-            if (st) {
-                for (const BlockDelimiterEvent &e : st->blockEvents) {
-                    if (e.kind == CodeBlockKind::Code)
-                        evs.append({e.ch, e.started ? kLBrace : kRBrace});
-                }
-            }
-            const QString text = doc->lineTextNoLock(l);
-            const int n = text.size();
-            auto wordMatches = [&](const char *w, int len) {
-                QVector<int> posList;
-                for (int i = 0; i + len <= n; ++i) {
-                    bool ok = true;
-                    for (int j = 0; j < len; ++j) {
-                        if (text.at(i + j).unicode() != static_cast<ushort>(w[j])) {
-                            ok = false;
-                            break;
-                        }
-                    }
-                    if (!ok)
-                        continue;
-                    if (i > 0 && (text.at(i - 1).isLetterOrNumber() || text.at(i - 1) == QLatin1Char('_')))
-                        continue;
-                    const int after = i + len;
-                    if (after < n && (text.at(after).isLetterOrNumber() || text.at(after) == QLatin1Char('_')))
-                        continue;
-                    posList.append(i);
-                }
-                return posList;
-            };
-            if (fl & LineFlagHasIfKw) {
-                for (int p : wordMatches("if", 2))
-                    evs.append({p, kIf});
-            }
-            if (fl & LineFlagHasElseKw) {
-                for (int p : wordMatches("else", 4))
-                    evs.append({p, kElse});
-            }
-            std::sort(evs.begin(), evs.end(), [](const Ev &x, const Ev &y) { return x.pos < y.pos; });
-            for (int i = evs.size() - 1; i >= 0; --i) {
-                const uint8_t k = evs[i].kind;
+            const QVector<LineToken> &tv = *v.tokens;
+            for (int i = tv.size() - 1; i >= 0; --i) {
+                const uint8_t k = tv[i].kind();
+                if (k == 0)
+                    continue;
                 if (k == kRBrace) {
                     ++braceDepth;
                 } else if (k == kLBrace) {
@@ -377,27 +313,17 @@ namespace QSynedit {
     int CppFormatter::findLastParenthesis(int line, const QSynEdit *editor)
     {
         PDocument doc = editor->document();
-        QString lineText = doc->lineTextNoLock(line);
+        DocumentLineTokenCursor cursor(doc.get());
+        const LineTokensView v = cursor.get(line);
+        const QString lineText = v.text;
         int leading = editor->leftSpaces(lineText);
         int leftTrim = 0;
         while (leftTrim < lineText.size() && lineText.at(leftTrim).isSpace())
             leftTrim++;
 
         QVarLengthArray<int, 32> posList;
-        auto tl = doc->lineTokensNoLock(line);
-        if (!tl) {
-            for (int i = leftTrim; i < lineText.size(); ++i) {
-                if (lineText.at(i) == QLatin1Char('('))
-                    posList.append(i - leftTrim);
-                else if (lineText.at(i) == QLatin1Char(')') && !posList.isEmpty())
-                    posList.removeLast();
-            }
-            if (posList.isEmpty())
-                return leading;
-            return leading + posList.last();
-        }
-        if (tl) {
-            for (const LineToken &t : tl->tokens) {
+        if (v.tokens) {
+            for (const LineToken &t : *v.tokens) {
                 if (t.kind() == static_cast<uint8_t>(LineTokenKind::LParen)) {
                     posList.append(t.pos - leftTrim);
                 } else if (t.kind() == static_cast<uint8_t>(LineTokenKind::RParen)) {

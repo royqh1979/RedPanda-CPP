@@ -66,14 +66,10 @@ inline int lineTokenEnd(const QVector<LineToken> &tokens, int i, int textLength)
     return (i + 1 < tokens.size()) ? tokens.at(i + 1).pos : textLength;
 }
 
-struct LineTokenList {
-    QVector<LineToken> tokens;
-    ProgrammingLanguage language = ProgrammingLanguage::Unknown;
-};
-
 struct LineTokenSnapshot {
     QString text;
-    std::shared_ptr<const LineTokenList> tokens;
+    QVector<LineToken> tokens;
+    ProgrammingLanguage language = ProgrammingLanguage::Unknown;
     bool cacheable = false;
 };
 
@@ -96,7 +92,6 @@ public:
 private:
     const Document *mDoc;
     PSyntaxer mScanSyn;
-    std::shared_ptr<const LineTokenList> mCurCached;
     QVector<LineToken> mScratch;
     int mLastScannedLine = -2;
 };
@@ -207,8 +202,8 @@ private:
      */
     PSyntaxState mSyntaxState;
     size_t mLineSeq;
-    enum class TokenCacheMark { Unknown, Uncacheable };
-    std::shared_ptr<const LineTokenList> mTokens;
+    enum class TokenCacheMark { Unknown, Valid, Uncacheable };
+    QVector<LineToken> mTokens;
     TokenCacheMark mTokenCacheMark = TokenCacheMark::Unknown;
     static size_t seqCounter;
     friend class Document;
@@ -662,7 +657,7 @@ private:
     }
     QString lineTextNoLock(int line) const;
     size_t lineSeqNoLock(int line) const;
-    std::shared_ptr<const LineTokenList> lineTokensNoLock(int line) const;
+    const QVector<LineToken> *lineTokensNoLock(int line) const;
     void doSetSyntaxState(int line, const PSyntaxState &state);
     void doSetLineText(int line, const QString &s);
     void resetLineTokenCache(int line) const;
@@ -675,6 +670,7 @@ private:
     // with the actually parsed range; returns the stop line (exclusive).
     // Only called by the edit primitives, synchronously and under mMutex.
     int reparseLines(int startLine, int endLine, bool parseToEnd);
+    bool scanLineCollectTokensNoLock(const QString &text, QVector<LineToken> &out);
 public:
     /**
      * @brief emit undoRedoStateChanged(); called by the view that performed

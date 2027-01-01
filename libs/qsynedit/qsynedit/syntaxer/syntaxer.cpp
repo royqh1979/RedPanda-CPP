@@ -277,6 +277,19 @@ TokenScanMeta Syntaxer::currentTokenScanMeta() const
     return m;
 }
 
+TokenScanMeta Syntaxer::currentCacheTokenMeta(int &outPos, int &outLen)
+{
+    outPos = getTokenPos();
+    outLen = getTokenLen();
+    TokenScanMeta m;
+    m.attrSlot = slotForAttribute(getTokenAttribute());
+    m.tokenType = getTokenType();
+    m.lexState = currentSyntaxStateValue();
+    m.tokenDetail = currentTokenDetailByte();
+    m.kind = currentLineTokenKindByte();
+    return m;
+}
+
 PSyntaxState Syntaxer::makeStateFromTokenMeta(int lexState, uint8_t /*tokenDetail*/) const
 {
     PSyntaxState state = std::make_shared<SyntaxState>();

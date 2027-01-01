@@ -927,14 +927,14 @@ PaintHighlightTokenList QSynEditPainter::prepareHighlightTokens(
 
 PaintHighlightTokenList QSynEditPainter::buildCachedWindowTokens(
         const RowPaintContext &ctx,
-        const QString &text, const LineTokenList &tokens, bool fullLine,
+        const QString &text, const QVector<LineToken> &tokens, bool fullLine,
         const QList<int> &glyphStartCharList, const QList<int> &glyphStartXList,
         int lineStartNesting, int &outFirstTokenLeft)
 {
     PaintHighlightTokenList result;
     outFirstTokenLeft = 0;
 
-    const QVector<LineToken> &vec = tokens.tokens;
+    const QVector<LineToken> &vec = tokens;
     int begin = 0;
     int end = vec.size();
     if (!fullLine) {
@@ -1319,6 +1319,8 @@ void QSynEditPainter::paintLines()
     // walk from the anchor: no row-index queries in the paint loop
     const bool usePrepared = mEdit->mPaintHighlightTokensPreparer != nullptr;
     int line, segment;
+    DocumentLineTokenCursor tokenCursor(mDocument);
+    const bool docLangMatchesView = (mDocument->syntaxerLanguage() == mEdit->mSyntaxer->language());
     seekFromAnchor(mFirstRow, line, segment);
     for (int row = mFirstRow; row<=mLastRow; row++) {
         RowPaintContext ctx;
@@ -1454,13 +1456,15 @@ void QSynEditPainter::paintLines()
         if (!recomputeGlyphPositions)
             ctx.lineWidth = wrap.totalWidth;
         bool isLastSegment = (segment+1 == wrap.segmentStartChars.count());
-        LineTokenSnapshot tokenSnap;
-        bool useTokenCache = false;
-        if (!lineTextChanged) {
-            tokenSnap = mDocument->getLineTokenSnapshot(line);
-            useTokenCache = tokenSnap.cacheable && bool(tokenSnap.tokens)
-                    && tokenSnap.tokens->language == mEdit->mSyntaxer->language()
-                    && tokenSnap.text == lineTextWithPreedit;
+        bool useTokenCache = !lineTextChanged && docLangMatchesView;
+        QString tokenLineText;
+        QVector<LineToken> tokenLineTokens;
+        if (useTokenCache) {
+            Document::LockGuard guard(mDocument);
+            const LineTokensView v = tokenCursor.get(line);
+            tokenLineText = v.text;
+            if (v.tokens)
+                tokenLineTokens = *v.tokens;
         }
         if (useTokenCache) {
             const bool rebuild = usePrepared
@@ -1471,7 +1475,7 @@ void QSynEditPainter::paintLines()
                 scanLine = line;
                 scanSegment = segment;
                 scanFromTokenCache = true;
-                scanText = lineTextWithPreedit;
+                scanText = tokenLineText;
                 glyphStartCharList = mDocument->getGlyphStartCharList(line);
                 glyphStartPositionsList = wrap.glyphStartXList;
                 int lineStartNesting = 0;
@@ -1482,7 +1486,7 @@ void QSynEditPainter::paintLines()
                                 + prevState->parenthesisLevel;
                 }
                 scanHighlights = buildCachedWindowTokens(
-                            ctx, tokenSnap.text, *tokenSnap.tokens, usePrepared,
+                            ctx, tokenLineText, tokenLineTokens, usePrepared,
                             glyphStartCharList, wrap.glyphStartXList, lineStartNesting,
                             scanTokenLeft);
                 if (usePrepared) {

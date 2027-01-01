@@ -325,6 +325,17 @@ CppSyntaxer::CppSyntaxer(): Syntaxer()
     CppSyntaxer::resetState();
 
     mHandleLastBackSlash = true;
+
+    const TokenId savedTokenId = mTokenId;
+    const int savedState = mRange.state;
+    mRange.state = rsUnknown;
+    for (int i = 0; i < kTokenIdTableSize; ++i) {
+        mTokenId = static_cast<TokenId>(i);
+        mCacheAttrSlot[i] = slotForAttribute(getTokenAttribute());
+        mCacheTokenType[i] = static_cast<uint8_t>(getTokenType());
+    }
+    mTokenId = savedTokenId;
+    mRange.state = savedState;
 }
 
 void CppSyntaxer::procAndSymbol()
@@ -1736,6 +1747,11 @@ QString CppSyntaxer::getToken() const
 
 uint8_t CppSyntaxer::currentLineTokenKindByte() const
 {
+    return computeLineTokenKind(getTokenLen());
+}
+
+uint8_t CppSyntaxer::computeLineTokenKind(int len) const
+{
     switch (mRange.state) {
     case RangeState::rsDirective:
     case RangeState::rsMultiLineDirective:
@@ -1748,7 +1764,7 @@ uint8_t CppSyntaxer::currentLineTokenKindByte() const
     }
     if (mTokenId == TokenId::Keyword)
         return mKeywordLineKindByte;
-    if (mTokenId == TokenId::Symbol && getTokenLen() == 1) {
+    if (mTokenId == TokenId::Symbol && len == 1) {
         switch (mLine[mTokenPos].unicode()) {
         case '(': return static_cast<uint8_t>(LineTokenKind::LParen);
         case ')': return static_cast<uint8_t>(LineTokenKind::RParen);
@@ -1763,6 +1779,45 @@ uint8_t CppSyntaxer::currentLineTokenKindByte() const
         }
     }
     return 0;
+}
+
+TokenScanMeta CppSyntaxer::currentCacheTokenMeta(int &outPos, int &outLen)
+{
+    switch (mProcessStage) {
+    case ProcessStage::Normal: {
+        outPos = (mTokenPos < mPrevLineLastTokenSize) ? 0 : (mTokenPos - mPrevLineLastTokenSize);
+        const int start = (mTokenPos > mPrevLineLastTokenSize) ? mTokenPos : mPrevLineLastTokenSize;
+        outLen = (mRun > start) ? (mRun - start) : 0;
+        break;
+    }
+    case ProcessStage::LastBackSlash:
+        outPos = mLineSize - mPrevLineLastTokenSize;
+        outLen = 1;
+        break;
+    case ProcessStage::SpacesAfterLastSlash:
+        outPos = mLineSize - mPrevLineLastTokenSize + 1;
+        outLen = mSpacesAfterLastBackSlash.length();
+        break;
+    default:
+        outPos = mTokenPos - mPrevLineLastTokenSize;
+        outLen = 0;
+        break;
+    }
+
+    const int tid = static_cast<int>(mTokenId);
+    TokenScanMeta m;
+    if (tid >= 0 && tid < kTokenIdTableSize) {
+        m.attrSlot = mCacheAttrSlot[tid];
+        m.tokenType = static_cast<TokenType>(mCacheTokenType[tid]);
+    }
+    if ((mRange.state == RangeState::rsDefineRemaining
+         || mRange.stateBeforeLastToken == RangeState::rsDefineRemaining)
+            && mTokenId == TokenId::Directive)
+        m.tokenType = TokenType::Default;
+    m.lexState = mRange.state;
+    m.tokenDetail = static_cast<uint8_t>(mTokenId);
+    m.kind = computeLineTokenKind(outLen);
+    return m;
 }
 
 int CppSyntaxer::getTokenLen() const

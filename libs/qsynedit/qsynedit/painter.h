@@ -24,7 +24,8 @@
 #include "types.h"
 
 namespace QSynedit {
-struct LineTokenList;
+
+struct LineToken;
 struct TokenTextInfo {
     int left;
     QString token;
@@ -138,7 +139,7 @@ private:
             RowPaintContext &row, int line, const QString &lineText);
     PaintHighlightTokenList buildCachedWindowTokens(
             const RowPaintContext &ctx,
-            const QString &text, const LineTokenList &tokens, bool fullLine,
+            const QString &text, const QVector<LineToken> &tokens, bool fullLine,
             const QList<int> &glyphStartCharList, const QList<int> &glyphStartXList,
             int lineStartNesting, int &outFirstTokenLeft);
     friend class TestQSyneditDisplay;

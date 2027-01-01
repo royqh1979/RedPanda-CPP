@@ -1737,14 +1737,14 @@ void verifyCachedLineEqualsExpected(const PDocument &doc, int line)
 {
     LineTokenSnapshot snap = doc->getLineTokenSnapshot(line);
     QVERIFY(snap.cacheable);
-    QVERIFY(snap.tokens != nullptr);
+    QVERIFY(snap.cacheable);
     const QVector<ExpectedTok> exp = scanExpectedTokens(doc, line);
-    QCOMPARE(snap.tokens->tokens.size(), exp.size());
+    QCOMPARE(snap.tokens.size(), exp.size());
     PSyntaxer attrChecker = doc->createSyntaxerInstance();
     for (int i = 0; i < exp.size(); ++i) {
-        const LineToken &t = snap.tokens->tokens.at(i);
+        const LineToken &t = snap.tokens.at(i);
         QCOMPARE(t.pos, exp.at(i).pos);
-        QCOMPARE(lineTokenEnd(snap.tokens->tokens, i, int(snap.text.size())) - t.pos, exp.at(i).len);
+        QCOMPARE(lineTokenEnd(snap.tokens, i, int(snap.text.size())) - t.pos, exp.at(i).len);
         QCOMPARE(static_cast<TokenType>(t.tokenType()), exp.at(i).type);
         QVERIFY(attrChecker->hasAttributeSlot(t.attrSlot()));
         const PTokenAttribute &mapped = attrChecker->attributeForSlot(t.attrSlot());
@@ -1794,12 +1794,12 @@ void TestDocument::test_line_token_kind_field()
 
     auto verifyLine = [](LineTokenSnapshot snap, const QHash<QString, LineTokenKind> &exp) {
         QVERIFY(snap.cacheable);
-        QVERIFY(snap.tokens != nullptr);
-        for (int ti = 0; ti < snap.tokens->tokens.size(); ++ti) {
-            const LineToken &t = snap.tokens->tokens.at(ti);
+        QVERIFY(snap.cacheable);
+        for (int ti = 0; ti < snap.tokens.size(); ++ti) {
+            const LineToken &t = snap.tokens.at(ti);
             if (t.tokenType() == static_cast<uint8_t>(TokenType::Space))
                 continue;
-            const QString tokText = snap.text.mid(t.pos, lineTokenEnd(snap.tokens->tokens, ti, int(snap.text.size())) - t.pos);
+            const QString tokText = snap.text.mid(t.pos, lineTokenEnd(snap.tokens, ti, int(snap.text.size())) - t.pos);
             auto it = exp.constFind(tokText);
             QVERIFY2(it != exp.constEnd(), qPrintable(tokText));
             QCOMPARE(static_cast<LineTokenKind>(t.kind()), it.value());
@@ -1810,8 +1810,8 @@ void TestDocument::test_line_token_kind_field()
     verifyLine(doc->getLineTokenSnapshot(0), expected);
     verifyLine(doc->getLineTokenSnapshot(0), expected);
     LineTokenSnapshot line1 = doc->getLineTokenSnapshot(1);
-    QVERIFY(line1.tokens != nullptr);
-    for (const LineToken &t : line1.tokens->tokens) {
+    QVERIFY(line1.cacheable);
+    for (const LineToken &t : line1.tokens) {
         if (t.tokenType() == static_cast<uint8_t>(TokenType::String)
                 || t.tokenType() == static_cast<uint8_t>(TokenType::Keyword)
                 || t.tokenType() == static_cast<uint8_t>(TokenType::Identifier)
@@ -1871,10 +1871,10 @@ void TestDocument::test_line_token_cursor_matches_cache()
     // Now materialize real cache and compare cold cursor output field by field.
     for (int l = 0; l < doc->count(); ++l) {
         LineTokenSnapshot snap = doc->getLineTokenSnapshot(l);
-        QVERIFY(snap.cacheable && snap.tokens);
+        QVERIFY(snap.cacheable);
         if (coldTokens.contains(l)) {
             QCOMPARE(coldText.value(l), lines.at(l));
-            compareLine(coldTokens.value(l), snap.tokens->tokens);
+            compareLine(coldTokens.value(l), snap.tokens);
         }
     }
 
@@ -1885,7 +1885,7 @@ void TestDocument::test_line_token_cursor_matches_cache()
         for (int l = 0; l < doc->count(); ++l) {
             const LineTokensView v = cursor.get(l);
             QVERIFY(v.tokens != nullptr);
-            compareLine(*v.tokens, doc->getLineTokenSnapshot(l).tokens->tokens);
+            compareLine(*v.tokens, doc->getLineTokenSnapshot(l).tokens);
         }
     }
 
@@ -1914,15 +1914,15 @@ void TestDocument::test_document_token_cache_basic_equivalence()
 
     LineTokenSnapshot first = doc->getLineTokenSnapshot(1);
     LineTokenSnapshot second = doc->getLineTokenSnapshot(1);
-    QCOMPARE(first.tokens.get(), second.tokens.get());
+    QCOMPARE(first.tokens.constData(), second.tokens.constData());
 
     PSyntaxer clone = doc->createSyntaxerInstance();
-    QCOMPARE(first.tokens->language, clone->language());
+    QCOMPARE(first.language, clone->language());
 
     LineTokenSnapshot oob = doc->getLineTokenSnapshot(-1);
-    QVERIFY(!oob.tokens);
+    QVERIFY(!oob.cacheable);
     LineTokenSnapshot oob2 = doc->getLineTokenSnapshot(doc->count() + 5);
-    QVERIFY(!oob2.tokens);
+    QVERIFY(!oob2.cacheable);
 }
 
 void TestDocument::test_document_token_cache_context_invalidation()
@@ -1937,19 +1937,19 @@ void TestDocument::test_document_token_cache_context_invalidation()
     });
     LineTokenSnapshot s1 = doc->getLineTokenSnapshot(1);
     LineTokenSnapshot s2 = doc->getLineTokenSnapshot(2);
-    QVERIFY(s1.tokens && s2.tokens);
+    QVERIFY(s1.cacheable && s2.cacheable);
 
     // Open an unclosed block comment on line 0: downstream text unchanged,
     // but their lexical classification must become Comment after reparse.
     doc->putLine(0, QStringLiteral("int head = 1; /*"), true);
     LineTokenSnapshot afterOpen1 = doc->getLineTokenSnapshot(1);
     LineTokenSnapshot afterOpen2 = doc->getLineTokenSnapshot(2);
-    QVERIFY(afterOpen1.tokens && afterOpen2.tokens);
-    QVERIFY(afterOpen1.tokens.get() != s1.tokens.get());
+    QVERIFY(afterOpen1.cacheable && afterOpen2.cacheable);
+    QVERIFY(afterOpen1.tokens.constData() != s1.tokens.constData());
     verifyCachedLineEqualsExpected(doc, 1);
     verifyCachedLineEqualsExpected(doc, 2);
     bool hasCommentToken = false;
-    for (const LineToken &t : afterOpen1.tokens->tokens) {
+    for (const LineToken &t : afterOpen1.tokens) {
         if (static_cast<TokenType>(t.tokenType()) == TokenType::Comment)
             hasCommentToken = true;
     }
@@ -1975,7 +1975,7 @@ void TestDocument::test_document_token_cache_context_invalidation()
     doc->beginUpdate();
     doc->putLine(0, QStringLiteral("/* mid-batch"), false);
     LineTokenSnapshot mid = doc->getLineTokenSnapshot(1);
-    QVERIFY(mid.tokens != nullptr);
+    QVERIFY(mid.cacheable);
     doc->putLine(1, QStringLiteral(" */ int body_a = 1;"), true);
     doc->endUpdate();
     verifyCachedLineEqualsExpected(doc, 1);
@@ -2031,7 +2031,7 @@ void TestDocument::test_document_token_cache_structural_edits_and_syntaxer_switc
     doc->setSyntaxer(std::make_shared<CppSyntaxer>());
     verifyAll();
     for (int i = 0; i < doc->count(); ++i)
-        QVERIFY(doc->getLineTokenSnapshot(i).tokens->language == doc->syntaxerLanguage());
+        QVERIFY(doc->getLineTokenSnapshot(i).language == doc->syntaxerLanguage());
 }
 
 void TestDocument::test_document_token_cache_special_tokens_and_fallback()
@@ -2049,13 +2049,13 @@ void TestDocument::test_document_token_cache_special_tokens_and_fallback()
     });
     for (int i = 0; i < doc->count(); ++i) {
         LineTokenSnapshot snap = doc->getLineTokenSnapshot(i);
-        if (snap.cacheable && snap.tokens) {
+        if (snap.cacheable) {
             verifyCachedLineEqualsExpected(doc, i);
         } else {
             // Fallback path must be sticky for unchanged text and clear on edit.
             LineTokenSnapshot again = doc->getLineTokenSnapshot(i);
             QCOMPARE(again.cacheable, snap.cacheable);
-            QVERIFY(!again.tokens || snap.cacheable);
+            QVERIFY(!again.cacheable || snap.cacheable);
         }
         const DocumentTokenInfo info = doc->getTokenInfoAt(i, 1, true);
         if (info.cacheUsable && info.found) {
@@ -2069,7 +2069,7 @@ void TestDocument::test_document_token_cache_special_tokens_and_fallback()
     // Clean line edited from cacheable to special and back clears Uncacheable mark.
     doc->putLine(5, QStringLiteral("int clean = 123;"), true);
     LineTokenSnapshot cleanSnap = doc->getLineTokenSnapshot(5);
-    QVERIFY(cleanSnap.tokens != nullptr);
+    QVERIFY(cleanSnap.cacheable);
     verifyCachedLineEqualsExpected(doc, 5);
 }
 
@@ -2091,11 +2091,11 @@ void TestDocument::test_document_token_cache_concurrent_snapshot_reads()
             for (int i = 0; i < 400; ++i) {
                 const int line = (i * 13 + w * 7) % 100;
                 LineTokenSnapshot snap = doc->getLineTokenSnapshot(line);
-                if (snap.cacheable && snap.tokens) {
+                if (snap.cacheable) {
                     int prevEnd = 0;
-                    for (int ti = 0; ti < snap.tokens->tokens.size(); ++ti) {
-                        const LineToken &t = snap.tokens->tokens.at(ti);
-                        const int endPos = lineTokenEnd(snap.tokens->tokens, ti, int(snap.text.size()));
+                    for (int ti = 0; ti < snap.tokens.size(); ++ti) {
+                        const LineToken &t = snap.tokens.at(ti);
+                        const int endPos = lineTokenEnd(snap.tokens, ti, int(snap.text.size()));
                         if (t.pos != prevEnd || endPos <= t.pos || endPos > snap.text.size()
                                 || snap.text.mid(t.pos, endPos - t.pos).size() != endPos - t.pos) {
                             ok.store(false);
@@ -2177,13 +2177,13 @@ void TestDocument::test_level_diff_cascade_matches_full_reparse()
         doc->reparseAll();
         for (int l = 0; l < doc->count(); ++l)
             doc->getLineTokenSnapshot(l);
-        const std::shared_ptr<const LineTokenList> beforeLine2 = doc->getLineTokenSnapshot(2).tokens;
+        const QVector<LineToken> beforeLine2 = doc->getLineTokenSnapshot(2).tokens;
 
         for (const QString &replacement : {QStringLiteral("{ { { {"), QStringLiteral("{")}) {
             doc->putLine(1, replacement, true);
             const LineTokenSnapshot snap = doc->getLineTokenSnapshot(2);
-            QVERIFY(snap.cacheable && snap.tokens);
-            QCOMPARE(snap.tokens.get(), beforeLine2.get());
+            QVERIFY(snap.cacheable);
+            QCOMPARE(snap.tokens.constData(), beforeLine2.constData());
 
             PDocument ref = std::make_shared<Document>();
             ref->setSyntaxer(std::make_shared<CppSyntaxer>());
@@ -2192,11 +2192,10 @@ void TestDocument::test_level_diff_cascade_matches_full_reparse()
             for (int l = 0; l < doc->count(); ++l) {
                 const auto t1 = doc->getLineTokenSnapshot(l).tokens;
                 const auto t2 = ref->getLineTokenSnapshot(l).tokens;
-                QVERIFY(t1 && t2);
-                QCOMPARE(t1->tokens.size(), t2->tokens.size());
-                for (int i = 0; i < t1->tokens.size(); ++i) {
-                    QCOMPARE(t1->tokens[i].pos, t2->tokens[i].pos);
-                    QCOMPARE(t1->tokens[i].meta, t2->tokens[i].meta);
+                    QCOMPARE(t1.size(), t2.size());
+                for (int i = 0; i < t1.size(); ++i) {
+                    QCOMPARE(t1[i].pos, t2[i].pos);
+                    QCOMPARE(t1[i].meta, t2[i].meta);
                 }
             }
         }
@@ -2249,11 +2248,10 @@ void TestDocument::test_level_diff_cascade_matches_full_reparse()
                          qPrintable(QStringLiteral("seed %1 step %2 line %3 state mismatch").arg(seedInit).arg(step).arg(l)));
                 const auto t1 = inc->getLineTokenSnapshot(l).tokens;
                 const auto t2 = ref->getLineTokenSnapshot(l).tokens;
-                QVERIFY2(t1 && t2, qPrintable(QStringLiteral("seed %1 step %2 line %3 null tokens").arg(seedInit).arg(step).arg(l)));
-                QCOMPARE(t1->tokens.size(), t2->tokens.size());
-                for (int i = 0; i < t1->tokens.size(); ++i) {
-                    const LineToken &x = t1->tokens[i];
-                    const LineToken &y = t2->tokens[i];
+                QCOMPARE(t1.size(), t2.size());
+                for (int i = 0; i < t1.size(); ++i) {
+                    const LineToken &x = t1[i];
+                    const LineToken &y = t2[i];
                     QVERIFY2(x.pos == y.pos && x.meta == y.meta,
                              qPrintable(QStringLiteral("seed %1 step %2 line %3 token %4 mismatch").arg(seedInit).arg(step).arg(l).arg(i)));
                 }
