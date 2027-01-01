@@ -511,6 +511,47 @@ LineTokenSnapshot Document::getLineTokenSnapshot(int line) const
     return LineTokenSnapshot{textCopy, list, true};
 }
 
+LineTokensView DocumentLineTokenCursor::get(int line)
+{
+    if (line < 0 || line >= mDoc->mLines.size())
+        return LineTokensView{QString(), nullptr, line};
+    const PDocumentLine lineObj = mDoc->mLines.at(line);
+    mCurCached = mDoc->lineTokensNoLock(line);
+    if (mCurCached)
+        return LineTokensView{lineObj->lineText(), &mCurCached->tokens, line};
+
+    const QString text = lineObj->lineText();
+    mScratch.clear();
+    if (!mScanSyn)
+        mScanSyn = mDoc->createSyntaxerInstance();
+    if (line != mLastScannedLine + 1) {
+        if (line == 0)
+            mScanSyn->resetState();
+        else
+            mScanSyn->setState(mDoc->doGetSyntaxState(line - 1));
+    }
+    mScanSyn->setLine(line, text, lineObj->lineSeq());
+    while (!mScanSyn->eol()) {
+        const int pos = mScanSyn->getTokenPos();
+        const int len = mScanSyn->getTokenLen();
+        if (len > 0) {
+            const TokenScanMeta meta = mScanSyn->currentTokenScanMeta();
+            LineToken t;
+            t.pos = pos;
+            t.len = len;
+            t.attrSlot = static_cast<uint8_t>(meta.attrSlot);
+            t.tokenType = static_cast<uint8_t>(meta.tokenType);
+            t.lexState = static_cast<uint8_t>(meta.lexState);
+            t.tokenDetail = meta.tokenDetail;
+            t.kind = meta.kind;
+            mScratch.append(t);
+        }
+        mScanSyn->next();
+    }
+    mLastScannedLine = line;
+    return LineTokensView{text, &mScratch, line};
+}
+
 DocumentTokenInfo Document::getTokenInfoAt(int line, int ch, bool needState) const
 {
     LineTokenSnapshot snap = getLineTokenSnapshot(line);

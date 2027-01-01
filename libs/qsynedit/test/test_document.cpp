@@ -1819,6 +1819,88 @@ void TestDocument::test_line_token_kind_field()
     }
 }
 
+void TestDocument::test_line_token_cursor_matches_cache()
+{
+    const QStringList lines = {
+        QStringLiteral("void f() {"),
+        QStringLiteral("    if (x > 0 && (y < 2 || z >= 3)) { arr[0] = f(a, b); }"),
+        QStringLiteral("/* multi-line { ( [ comment"),
+        QStringLiteral("   } ) ] inside */ int s = 1;"),
+        QStringLiteral("const char *str = \"} ) ]\\\" {\" ; char c = '{' ;"),
+        QStringLiteral("#define M(x) \\"),
+        QStringLiteral("    do { (void)(x); } while (0) \\"),
+        QStringLiteral("#if defined(FOO) && (BAR > 1)"),
+        QStringLiteral("    return arr[i] + (j * (k + 1));"),
+        QStringLiteral("#endif"),
+        QStringLiteral("}"),
+        QStringLiteral("auto raw = R\"tag({ [ ( raw ) ] })tag\";"),
+        QStringLiteral(""),
+    };
+    PDocument doc = std::make_shared<Document>();
+    doc->setSyntaxer(std::make_shared<CppSyntaxer>());
+    doc->setContents(lines);
+    doc->reparseAll();
+
+    const QList<int> order{0, 6, 2, 8, 1, 10, 4, 6, 12, 0, 5, 3, 9};
+    QMap<int, QString> coldText;
+    QMap<int, QVector<LineToken>> coldTokens;
+    {
+        Document::LockGuard guard(doc.get());
+        DocumentLineTokenCursor cursor(doc.get());
+        // Calling an ordinary locking getter while holding LockGuard must work (recursive mutex).
+        QCOMPARE(doc->getLine(1), lines.at(1));
+        for (int l : order) {
+            const LineTokensView v = cursor.get(l);
+            QVERIFY(v.tokens != nullptr);
+            QVERIFY(v.tokens->size() > 0 || lines.at(l).isEmpty());
+            coldText[l] = v.text;
+            coldTokens[l] = *v.tokens;
+        }
+    }
+
+    auto compareLine = [](const QVector<LineToken> &a, const QVector<LineToken> &b) {
+        QCOMPARE(a.size(), b.size());
+        for (int i = 0; i < a.size(); ++i) {
+            QCOMPARE(a.at(i).pos, b.at(i).pos);
+            QCOMPARE(a.at(i).len, b.at(i).len);
+            QCOMPARE(a.at(i).attrSlot, b.at(i).attrSlot);
+            QCOMPARE(a.at(i).tokenType, b.at(i).tokenType);
+            QCOMPARE(a.at(i).lexState, b.at(i).lexState);
+            QCOMPARE(a.at(i).tokenDetail, b.at(i).tokenDetail);
+            QCOMPARE(a.at(i).kind, b.at(i).kind);
+        }
+    };
+
+    // Now materialize real cache and compare cold cursor output field by field.
+    for (int l = 0; l < doc->count(); ++l) {
+        LineTokenSnapshot snap = doc->getLineTokenSnapshot(l);
+        QVERIFY(snap.cacheable && snap.tokens);
+        if (coldTokens.contains(l)) {
+            QCOMPARE(coldText.value(l), lines.at(l));
+            compareLine(coldTokens.value(l), snap.tokens->tokens);
+        }
+    }
+
+    // Warm cursor takes the cached branch and returns identical tokens.
+    {
+        Document::LockGuard guard(doc.get());
+        DocumentLineTokenCursor cursor(doc.get());
+        for (int l = 0; l < doc->count(); ++l) {
+            const LineTokensView v = cursor.get(l);
+            QVERIFY(v.tokens != nullptr);
+            compareLine(*v.tokens, doc->getLineTokenSnapshot(l).tokens->tokens);
+        }
+    }
+
+    // Out-of-range lines handled cleanly while holding lock.
+    {
+        Document::LockGuard guard(doc.get());
+        DocumentLineTokenCursor cursor(doc.get());
+        QVERIFY(cursor.get(-1).tokens == nullptr);
+        QVERIFY(cursor.get(doc->count() + 5).tokens == nullptr);
+    }
+}
+
 void TestDocument::test_document_token_cache_basic_equivalence()
 {
     PDocument doc = std::make_shared<Document>();

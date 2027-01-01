@@ -34,7 +34,6 @@
 #include "painter.h"
 #include <QClipboard>
 #include <QDebug>
-#include <QVarLengthArray>
 #include <QGuiApplication>
 #include <QInputMethodEvent>
 #include <QPaintEvent>
@@ -992,118 +991,35 @@ CharPos QSynEdit::matchBracketPair(const CharPos &pos, QChar openCh, QChar close
         return CharPos{-1, -1};
 
     int level = 1;
-    PSyntaxer scanSyn;
-    int lastScannedLine = -2;
-    QMutexLocker docLock(&mDocument->mMutex);
+    Document::LockGuard docLock(mDocument.get());
+    DocumentLineTokenCursor cursor(mDocument.get());
+    const int lineCount = mDocument->mLines.size();
+    const int step = forward ? 1 : -1;
 
-    if (forward) {
-        const int lineCount = mDocument->mLines.size();
-        for (int line = pos.line; line < lineCount; ++line) {
-            const int fromCh = (line == pos.line) ? pos.ch + 1 : 0;
-            const QString lineText = mDocument->lineTextNoLock(line);
-            if (fromCh >= lineText.size())
-                continue;
-            if (lineText.indexOf(openCh, fromCh) < 0
-                    && lineText.indexOf(closeCh, fromCh) < 0)
-                continue;
+    for (int line = pos.line; line >= 0 && line < lineCount; line += step) {
+        const QString lineText = mDocument->lineTextNoLock(line);
+        const int fromCh = (forward && line == pos.line) ? pos.ch + 1 : 0;
+        const int toCh = (!forward && line == pos.line) ? pos.ch : lineText.size();
+        if (forward ? (fromCh >= lineText.size()) : (toCh <= 0))
+            continue;
+        const bool hasRaw = forward
+                ? (lineText.indexOf(openCh, fromCh) >= 0 || lineText.indexOf(closeCh, fromCh) >= 0)
+                : (lineText.lastIndexOf(openCh, toCh - 1) >= 0 || lineText.lastIndexOf(closeCh, toCh - 1) >= 0);
+        if (!hasRaw)
+            continue;
 
-            const std::shared_ptr<const LineTokenList> tl = mDocument->lineTokensNoLock(line);
-            if (tl) {
-                const QVector<LineToken> &tokens = tl->tokens;
-                for (int j = 0; j < tokens.size(); ++j) {
-                    const LineToken &t = tokens.at(j);
-                    if (t.pos < fromCh)
-                        continue;
-                    Q_ASSERT(t.pos >= 0 && t.pos + t.len <= lineText.size());
-                    const int m = matchBracketTokenKind(t.kind, openKind, closeKind);
-                    if (m != 0) {
-                        level += m;
-                        if (level == 0)
-                            return CharPos{t.pos, line};
-                    }
-                }
-            } else {
-                if (!scanSyn)
-                    scanSyn = mDocument->createSyntaxerInstance();
-                if (line != lastScannedLine + 1) {
-                    if (line == 0)
-                        scanSyn->resetState();
-                    else
-                        scanSyn->setState(mDocument->doGetSyntaxState(line - 1));
-                }
-                scanSyn->setLine(line, lineText, mDocument->doGetLineSeq(line));
-                while (!scanSyn->eol()) {
-                    const int tp = scanSyn->getTokenPos();
-                    if (tp >= fromCh && scanSyn->getTokenLen() > 0) {
-                        const int m = matchBracketTokenKind(scanSyn->currentLineTokenKind(),
-                                                            openKind, closeKind);
-                        if (m != 0) {
-                            level += m;
-                            if (level == 0)
-                                return CharPos{tp, line};
-                        }
-                    }
-                    scanSyn->next();
-                }
-                lastScannedLine = line;
-            }
-        }
-    } else {
-        for (int line = pos.line; line >= 0; --line) {
-            const QString lineText = mDocument->lineTextNoLock(line);
-            const int toCh = (line == pos.line) ? pos.ch : lineText.size();
-            if (toCh <= 0)
+        const LineTokensView v = cursor.get(line);
+        Q_ASSERT(v.tokens != nullptr);
+        const QVector<LineToken> &tokens = *v.tokens;
+        for (int i = 0; i < tokens.size(); ++i) {
+            const LineToken &t = tokens.at(forward ? i : tokens.size() - 1 - i);
+            if (forward ? (t.pos < fromCh) : (t.pos >= toCh))
                 continue;
-            if (lineText.lastIndexOf(openCh, toCh - 1) < 0
-                    && lineText.lastIndexOf(closeCh, toCh - 1) < 0)
-                continue;
-
-            const std::shared_ptr<const LineTokenList> tl = mDocument->lineTokensNoLock(line);
-            if (tl) {
-                const QVector<LineToken> &tokens = tl->tokens;
-                for (int j = tokens.size() - 1; j >= 0; --j) {
-                    const LineToken &t = tokens.at(j);
-                    if (t.pos >= toCh)
-                        continue;
-                    Q_ASSERT(t.pos >= 0 && t.pos + t.len <= lineText.size());
-                    const int m = matchBracketTokenKind(t.kind, openKind, closeKind);
-                    if (m != 0) {
-                        level -= m;
-                        if (level == 0)
-                            return CharPos{t.pos, line};
-                    }
-                }
-            } else {
-                if (!scanSyn)
-                    scanSyn = mDocument->createSyntaxerInstance();
-                if (line == 0)
-                    scanSyn->resetState();
-                else
-                    scanSyn->setState(mDocument->doGetSyntaxState(line - 1));
-                scanSyn->setLine(line, lineText, mDocument->doGetLineSeq(line));
-                QVarLengthArray<int, 64> foundPos;
-                while (!scanSyn->eol()) {
-                    const int tp = scanSyn->getTokenPos();
-                    if (line == pos.line && tp >= toCh)
-                        break;
-                    if (scanSyn->getTokenLen() > 0
-                            && matchBracketTokenKind(scanSyn->currentLineTokenKind(),
-                                                     openKind, closeKind) != 0)
-                        foundPos.append(tp);
-                    scanSyn->next();
-                }
-                for (int j = foundPos.size() - 1; j >= 0; --j) {
-                    const int tp = foundPos.at(j);
-                    Q_ASSERT(tp >= 0 && tp < lineText.size());
-                    if (lineText.at(tp) == openCh) {
-                        --level;
-                        if (level == 0)
-                            return CharPos{tp, line};
-                    } else {
-                        ++level;
-                    }
-                }
-            }
+            Q_ASSERT(t.pos >= 0 && t.pos + t.len <= v.text.size());
+            const int m = matchBracketTokenKind(t.kind, openKind, closeKind);
+            level += forward ? m : -m;
+            if (level == 0)
+                return CharPos{t.pos, line};
         }
     }
     return CharPos{-1, -1};

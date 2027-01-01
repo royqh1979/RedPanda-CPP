@@ -116,6 +116,7 @@ private slots:
     void test_document_token_cache_structural_edits_and_syntaxer_switch();
     void test_document_token_cache_special_tokens_and_fallback();
     void test_document_token_cache_concurrent_snapshot_reads();
+    void test_line_token_cursor_matches_cache();
 
     void initSignalTest();
     void onChanged();

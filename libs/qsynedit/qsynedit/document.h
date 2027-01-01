@@ -55,6 +55,30 @@ struct LineTokenSnapshot {
     bool cacheable = false;
 };
 
+struct LineTokensView {
+    QString text;
+    const QVector<LineToken> *tokens = nullptr;
+    int line = -1;
+};
+
+class DocumentLineTokenCursor {
+public:
+    explicit DocumentLineTokenCursor(const Document *doc) : mDoc(doc) {}
+
+    // Requires Document::lock() held by the caller. Returns
+    // tokens matching text on the same line; the tokens pointer stays valid
+    // until the next call on this cursor or until the document lock is released.
+    // Does not materialize mTokens into the document cache.
+    LineTokensView get(int line);
+
+private:
+    const Document *mDoc;
+    PSyntaxer mScanSyn;
+    std::shared_ptr<const LineTokenList> mCurCached;
+    QVector<LineToken> mScratch;
+    int mLastScannedLine = -2;
+};
+
 struct DocumentTokenInfo {
     bool cacheUsable = false;
     bool found = false;
@@ -417,6 +441,20 @@ public:
     // lock so text and tokens always match; callers may consume outside mMutex.
     LineTokenSnapshot getLineTokenSnapshot(int line) const;
     DocumentTokenInfo getTokenInfoAt(int line, int ch, bool needState) const;
+
+    // Explicit document lock pair for callers doing multi-step NoLock reads
+    // (e.g. with DocumentLineTokenCursor). Recursive on the calling thread.
+    void lock();
+    void unlock();
+    class LockGuard {
+    public:
+        explicit LockGuard(const Document *doc) : mDoc(doc) { mDoc->mMutex.lock(); }
+        ~LockGuard() { mDoc->mMutex.unlock(); }
+        LockGuard(const LockGuard &) = delete;
+        LockGuard &operator=(const LockGuard &) = delete;
+    private:
+        const Document *mDoc;
+    };
     /**
      * @brief replace the document's syntaxer, reparse the whole document and
      * emit syntaxerChanged(). GUI thread only. Color schemes are a view-side
@@ -578,10 +616,7 @@ private:
     QString doGetLine(int line) const;
     size_t doGetLineSeq(int line) const;
     PSyntaxState doGetSyntaxState(int line) const;
-    // Internal interface for QSynEdit/CppFormatter: batch lock/unlock and
-    // non-locking accessors used only while lock() is held.
-    void lock();
-    void unlock();
+    // Non-locking accessors used only while lock() is held.
     uint32_t lineFlagsNoLock(int line) const
     {
         if (line < 0 || line >= mLines.count())
@@ -665,6 +700,7 @@ private:
     mutable QRecursiveMutex mMutex;
     friend class QSynEdit;
     friend class CppFormatter;
+    friend class DocumentLineTokenCursor;
 };
 
 enum class ChangeReason {
