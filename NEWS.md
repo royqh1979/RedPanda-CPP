@@ -1,5 +1,6 @@
 Red Panda C++ Version 4.0
 
+  - enhancement: Halve cached line-token memory and speed up token consumers by compacting `LineToken` into an 8-byte position-plus-packed-metadata entry (deriving token lengths from adjacent positions over contiguous line tiling).
   - enhancement: Reuse cached line tokens instead of rescanning preceding lines with a syntaxer during cross-line C++ expression extraction for semantic highlighting, hover/completion hints and cursor navigation on open documents.
   - enhancement: Speed up matching-bracket search, bracket highlight and block-start/block-end navigation by reusing cached token kinds under a single document lock (falling back to one shared syntaxer on uncached lines), simplify `getLineTokenSnapshot` to a single lock with no lineSeq bookkeeping, and limit bracket matching to code `()`, `[]` and `{}` (angle brackets `<` and `>` are no longer matched).
   - enhancement: Speed up C++ incremental syntax reparsing and auto-indent by replacing per-line indent-state stacks in C++ syntax states with compact `lineFlags` and per-line raw level deltas, shifting unchanged-text cascade states via level deltas without rescanning text, and keeping the per-line token cache lazy.

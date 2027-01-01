@@ -961,7 +961,7 @@ PaintHighlightTokenList QSynEditPainter::buildCachedWindowTokens(
                 hi = mid;
         }
         begin = lo;
-        if (begin > 0 && vec.at(begin - 1).pos + vec.at(begin - 1).len > charLeft)
+        if (begin > 0 && lineTokenEnd(vec, begin - 1, int(text.length())) > charLeft)
             begin = begin - 1;
 
         lo = 0;
@@ -990,15 +990,15 @@ PaintHighlightTokenList QSynEditPainter::buildCachedWindowTokens(
     int nesting = lineStartNesting;
     if (rainbowOn) {
         for (int i = 0; i < begin; ++i) {
-            const uint8_t k = vec.at(i).kind;
+            const uint8_t k = vec.at(i).kind();
             if (k >= kFirstBracket && k <= kLastBracket)
                 nesting += (k & 1) ? 1 : -1;
         }
     }
     for (int i = begin; i < end; ++i) {
         const LineToken &t = vec.at(i);
-        PTokenAttribute attr = mEdit->mSyntaxer->attributeForSlot(t.attrSlot);
-        const uint8_t k = t.kind;
+        PTokenAttribute attr = mEdit->mSyntaxer->attributeForSlot(t.attrSlot());
+        const uint8_t k = t.kind();
         if (k >= kFirstBracket && k <= kLastBracket) {
             if (rainbowOn) {
                 const int colorLevel = nesting + ((k & 1) ? 1 : 0);
@@ -1011,9 +1011,10 @@ PaintHighlightTokenList QSynEditPainter::buildCachedWindowTokens(
             }
             nesting += (k & 1) ? 1 : -1;
         }
-        const QString tokenText = text.mid(t.pos, t.len);
+        const int tokenEnd = lineTokenEnd(vec, i, int(text.length()));
+        const QString tokenText = text.mid(t.pos, tokenEnd - t.pos);
         result.append(makeHighlightToken(ctx, t.pos, tokenText, attr,
-                                         static_cast<TokenType>(t.tokenType)));
+                                         static_cast<TokenType>(t.tokenType())));
     }
 
     if (!fullLine && begin > 0) {

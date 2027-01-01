@@ -34,15 +34,37 @@ class CppFormatter;
 class Document;
 class QSynEdit;
 
+// Compact line token: int32 start pos + packed 32-bit metadata (8 bytes total, no len).
+// Token lists for a line tile [0, textLength): pos[0] == 0 and pos[i+1] is token i's
+// end (lineTokenEnd gives textLength for the last token).
 struct LineToken {
-    int32_t pos;
-    int32_t len;
-    uint8_t attrSlot;
-    uint8_t tokenType;
-    uint8_t lexState;
-    uint8_t tokenDetail;
-    uint8_t kind;
+    int32_t pos = 0;
+    uint32_t meta = 0;
+
+    uint8_t attrSlot() const { return static_cast<uint8_t>(meta & 0xFFu); }
+    uint8_t tokenType() const { return static_cast<uint8_t>((meta >> 8) & 0xFu); }
+    uint8_t kind() const { return static_cast<uint8_t>((meta >> 12) & 0x1Fu); }
+    uint8_t lexState() const { return static_cast<uint8_t>((meta >> 17) & 0xFFu); }
+    uint8_t tokenDetail() const { return static_cast<uint8_t>((meta >> 25) & 0x1Fu); }
+
+    static uint32_t packMeta(int attrSlot, TokenType tokenType, uint8_t kind, int lexState, uint8_t tokenDetail)
+    {
+        return (uint32_t(attrSlot) & 0xFFu)
+                | ((uint32_t(uint8_t(tokenType)) & 0xFu) << 8)
+                | ((uint32_t(kind) & 0x1Fu) << 12)
+                | ((uint32_t(lexState) & 0xFFu) << 17)
+                | ((uint32_t(tokenDetail) & 0x1Fu) << 25);
+    }
+    static LineToken fromScanMeta(int32_t p, const TokenScanMeta &m)
+    {
+        return LineToken{p, packMeta(m.attrSlot, m.tokenType, m.kind, m.lexState, m.tokenDetail)};
+    }
 };
+
+inline int lineTokenEnd(const QVector<LineToken> &tokens, int i, int textLength)
+{
+    return (i + 1 < tokens.size()) ? tokens.at(i + 1).pos : textLength;
+}
 
 struct LineTokenList {
     QVector<LineToken> tokens;

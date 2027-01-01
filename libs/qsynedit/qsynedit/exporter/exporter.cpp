@@ -93,13 +93,15 @@ void Exporter::exportRange(const std::shared_ptr<const Document>& doc, CharPos s
             if (v.tokens)
                 lineTokens = *v.tokens;
         }
-        for (const LineToken &lt : lineTokens) {
+        for (int ti = 0; ti < lineTokens.size(); ++ti) {
+            const LineToken &lt = lineTokens.at(ti);
+            const int tokEnd = lineTokenEnd(lineTokens, ti, int(lineText.size()));
             PaintHighlightToken token{};
             token.ch = lt.pos;
-            token.text = lineText.mid(lt.pos, lt.len);
-            token.attr = mSyntaxer->hasAttributeSlot(lt.attrSlot)
-                    ? mSyntaxer->attributeForSlot(lt.attrSlot) : PTokenAttribute();
-            token.tokenType = static_cast<TokenType>(lt.tokenType);
+            token.text = lineText.mid(lt.pos, tokEnd - lt.pos);
+            token.attr = mSyntaxer->hasAttributeSlot(lt.attrSlot())
+                    ? mSyntaxer->attributeForSlot(lt.attrSlot()) : PTokenAttribute();
+            token.tokenType = static_cast<TokenType>(lt.tokenType());
             if (token.attr) {
                 token.foreground = token.attr->foreground();
                 token.background = token.attr->background();

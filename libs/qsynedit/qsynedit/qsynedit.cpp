@@ -1023,8 +1023,8 @@ CharPos QSynEdit::matchBracketPair(const CharPos &pos, QChar openCh, QChar close
             const LineToken &t = tokens.at(forward ? i : tokens.size() - 1 - i);
             if (forward ? (t.pos < fromCh) : (t.pos >= toCh))
                 continue;
-            Q_ASSERT(t.pos >= 0 && t.pos + t.len <= v.text.size());
-            const int m = matchBracketTokenKind(t.kind, openKind, closeKind);
+            Q_ASSERT(t.pos >= 0 && t.pos <= v.text.size());
+            const int m = matchBracketTokenKind(t.kind(), openKind, closeKind);
             level += forward ? m : -m;
             if (level == 0)
                 return CharPos{t.pos, line};

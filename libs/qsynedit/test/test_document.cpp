@@ -1744,10 +1744,10 @@ void verifyCachedLineEqualsExpected(const PDocument &doc, int line)
     for (int i = 0; i < exp.size(); ++i) {
         const LineToken &t = snap.tokens->tokens.at(i);
         QCOMPARE(t.pos, exp.at(i).pos);
-        QCOMPARE(t.len, exp.at(i).len);
-        QCOMPARE(static_cast<TokenType>(t.tokenType), exp.at(i).type);
-        QVERIFY(attrChecker->hasAttributeSlot(t.attrSlot));
-        const PTokenAttribute &mapped = attrChecker->attributeForSlot(t.attrSlot);
+        QCOMPARE(lineTokenEnd(snap.tokens->tokens, i, int(snap.text.size())) - t.pos, exp.at(i).len);
+        QCOMPARE(static_cast<TokenType>(t.tokenType()), exp.at(i).type);
+        QVERIFY(attrChecker->hasAttributeSlot(t.attrSlot()));
+        const PTokenAttribute &mapped = attrChecker->attributeForSlot(t.attrSlot());
         QVERIFY(mapped != nullptr);
         QCOMPARE(mapped->name(), exp.at(i).attrName);
     }
@@ -1795,12 +1795,14 @@ void TestDocument::test_line_token_kind_field()
     auto verifyLine = [](LineTokenSnapshot snap, const QHash<QString, LineTokenKind> &exp) {
         QVERIFY(snap.cacheable);
         QVERIFY(snap.tokens != nullptr);
-        for (const LineToken &t : snap.tokens->tokens) {
-            if (t.tokenType == static_cast<uint8_t>(TokenType::Space))
+        for (int ti = 0; ti < snap.tokens->tokens.size(); ++ti) {
+            const LineToken &t = snap.tokens->tokens.at(ti);
+            if (t.tokenType() == static_cast<uint8_t>(TokenType::Space))
                 continue;
-            auto it = exp.constFind(snap.text.mid(t.pos, t.len));
-            QVERIFY2(it != exp.constEnd(), qPrintable(snap.text.mid(t.pos, t.len)));
-            QCOMPARE(static_cast<LineTokenKind>(t.kind), it.value());
+            const QString tokText = snap.text.mid(t.pos, lineTokenEnd(snap.tokens->tokens, ti, int(snap.text.size())) - t.pos);
+            auto it = exp.constFind(tokText);
+            QVERIFY2(it != exp.constEnd(), qPrintable(tokText));
+            QCOMPARE(static_cast<LineTokenKind>(t.kind()), it.value());
         }
     };
 
@@ -1810,11 +1812,11 @@ void TestDocument::test_line_token_kind_field()
     LineTokenSnapshot line1 = doc->getLineTokenSnapshot(1);
     QVERIFY(line1.tokens != nullptr);
     for (const LineToken &t : line1.tokens->tokens) {
-        if (t.tokenType == static_cast<uint8_t>(TokenType::String)
-                || t.tokenType == static_cast<uint8_t>(TokenType::Keyword)
-                || t.tokenType == static_cast<uint8_t>(TokenType::Identifier)
-                || t.tokenType == static_cast<uint8_t>(TokenType::Number)) {
-            QCOMPARE(t.kind, static_cast<uint8_t>(LineTokenKind::None));
+        if (t.tokenType() == static_cast<uint8_t>(TokenType::String)
+                || t.tokenType() == static_cast<uint8_t>(TokenType::Keyword)
+                || t.tokenType() == static_cast<uint8_t>(TokenType::Identifier)
+                || t.tokenType() == static_cast<uint8_t>(TokenType::Number)) {
+            QCOMPARE(t.kind(), static_cast<uint8_t>(LineTokenKind::None));
         }
     }
 }
@@ -1862,12 +1864,7 @@ void TestDocument::test_line_token_cursor_matches_cache()
         QCOMPARE(a.size(), b.size());
         for (int i = 0; i < a.size(); ++i) {
             QCOMPARE(a.at(i).pos, b.at(i).pos);
-            QCOMPARE(a.at(i).len, b.at(i).len);
-            QCOMPARE(a.at(i).attrSlot, b.at(i).attrSlot);
-            QCOMPARE(a.at(i).tokenType, b.at(i).tokenType);
-            QCOMPARE(a.at(i).lexState, b.at(i).lexState);
-            QCOMPARE(a.at(i).tokenDetail, b.at(i).tokenDetail);
-            QCOMPARE(a.at(i).kind, b.at(i).kind);
+            QCOMPARE(a.at(i).meta, b.at(i).meta);
         }
     };
 
@@ -1953,7 +1950,7 @@ void TestDocument::test_document_token_cache_context_invalidation()
     verifyCachedLineEqualsExpected(doc, 2);
     bool hasCommentToken = false;
     for (const LineToken &t : afterOpen1.tokens->tokens) {
-        if (static_cast<TokenType>(t.tokenType) == TokenType::Comment)
+        if (static_cast<TokenType>(t.tokenType()) == TokenType::Comment)
             hasCommentToken = true;
     }
     QVERIFY(hasCommentToken);
@@ -2096,13 +2093,19 @@ void TestDocument::test_document_token_cache_concurrent_snapshot_reads()
                 LineTokenSnapshot snap = doc->getLineTokenSnapshot(line);
                 if (snap.cacheable && snap.tokens) {
                     int prevEnd = 0;
-                    for (const LineToken &t : snap.tokens->tokens) {
-                        if (t.len <= 0 || t.pos < prevEnd || t.pos + t.len > snap.text.size()
-                                || snap.text.mid(t.pos, t.len).size() != t.len) {
+                    for (int ti = 0; ti < snap.tokens->tokens.size(); ++ti) {
+                        const LineToken &t = snap.tokens->tokens.at(ti);
+                        const int endPos = lineTokenEnd(snap.tokens->tokens, ti, int(snap.text.size()));
+                        if (t.pos != prevEnd || endPos <= t.pos || endPos > snap.text.size()
+                                || snap.text.mid(t.pos, endPos - t.pos).size() != endPos - t.pos) {
                             ok.store(false);
                             return;
                         }
-                        prevEnd = t.pos + t.len;
+                        prevEnd = endPos;
+                    }
+                    if (prevEnd != int(snap.text.size())) {
+                        ok.store(false);
+                        return;
                     }
                 }
                 DocumentTokenInfo info = doc->getTokenInfoAt(line % 80, (i * 3) % 25, (i % 2) == 0);
@@ -2193,12 +2196,7 @@ void TestDocument::test_level_diff_cascade_matches_full_reparse()
                 QCOMPARE(t1->tokens.size(), t2->tokens.size());
                 for (int i = 0; i < t1->tokens.size(); ++i) {
                     QCOMPARE(t1->tokens[i].pos, t2->tokens[i].pos);
-                    QCOMPARE(t1->tokens[i].len, t2->tokens[i].len);
-                    QCOMPARE(t1->tokens[i].attrSlot, t2->tokens[i].attrSlot);
-                    QCOMPARE(t1->tokens[i].tokenType, t2->tokens[i].tokenType);
-                    QCOMPARE(t1->tokens[i].lexState, t2->tokens[i].lexState);
-                    QCOMPARE(t1->tokens[i].tokenDetail, t2->tokens[i].tokenDetail);
-                    QCOMPARE(t1->tokens[i].kind, t2->tokens[i].kind);
+                    QCOMPARE(t1->tokens[i].meta, t2->tokens[i].meta);
                 }
             }
         }
@@ -2256,10 +2254,7 @@ void TestDocument::test_level_diff_cascade_matches_full_reparse()
                 for (int i = 0; i < t1->tokens.size(); ++i) {
                     const LineToken &x = t1->tokens[i];
                     const LineToken &y = t2->tokens[i];
-                    QVERIFY2(x.pos == y.pos && x.len == y.len && x.attrSlot == y.attrSlot
-                                 && x.tokenType == y.tokenType
-                                 && x.lexState == y.lexState && x.tokenDetail == y.tokenDetail
-                                 && x.kind == y.kind,
+                    QVERIFY2(x.pos == y.pos && x.meta == y.meta,
                              qPrintable(QStringLiteral("seed %1 step %2 line %3 token %4 mismatch").arg(seedInit).arg(step).arg(l).arg(i)));
                 }
             }

@@ -177,11 +177,13 @@ struct DocumentLineSource {
                 return result;
             const QVector<QSynedit::LineToken> &tokens = *view.tokens;
             result.reserve(tokens.size());
-            for (const QSynedit::LineToken &t : tokens) {
-                const QSynedit::TokenType type = static_cast<QSynedit::TokenType>(t.tokenType);
+            for (int ti = 0; ti < tokens.size(); ++ti) {
+                const QSynedit::LineToken &t = tokens.at(ti);
+                const int endPos = QSynedit::lineTokenEnd(tokens, ti, int(view.text.size()));
+                const QSynedit::TokenType type = static_cast<QSynedit::TokenType>(t.tokenType());
                 if (lineIndex == target.line
                         && t.pos <= target.ch
-                        && target.ch < t.pos + t.len) {
+                        && target.ch < endPos) {
                     if (type == QSynedit::TokenType::Comment
                             || type == QSynedit::TokenType::String) {
                         targetRejected = true;
@@ -191,7 +193,7 @@ struct DocumentLineSource {
                 }
                 if (type != QSynedit::TokenType::Comment
                         && type != QSynedit::TokenType::Space)
-                    result.append(Token{view.text.mid(t.pos, t.len), type, -1});
+                    result.append(Token{view.text.mid(t.pos, endPos - t.pos), type, -1});
             }
         }
         return result;

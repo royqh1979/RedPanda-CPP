@@ -471,6 +471,7 @@ LineTokenSnapshot Document::getLineTokenSnapshot(int line) const
     scan->setLine(line, textCopy, lineObj->lineSeq());
 
     bool cacheable = true;
+    int expectedPos = 0;
     while (!scan->eol()) {
         const int pos = scan->getTokenPos();
         const int len = scan->getTokenLen();
@@ -479,27 +480,21 @@ LineTokenSnapshot Document::getLineTokenSnapshot(int line) const
             continue;
         }
         const TokenScanMeta meta = scan->currentTokenScanMeta();
-        const bool inBounds = (len > 0 && pos >= 0 && pos + len <= textCopy.size());
-        const bool ordered = list->tokens.isEmpty()
-                || pos >= (list->tokens.constLast().pos + list->tokens.constLast().len);
-        if (!inBounds || !ordered || meta.attrSlot < 0 || meta.attrSlot > 255
+        const bool contiguous = (pos == expectedPos && pos >= 0 && pos + len <= textCopy.size());
+        if (!contiguous || meta.attrSlot < 0 || meta.attrSlot > 255
                 || !scan->hasAttributeSlot(meta.attrSlot)
                 || meta.lexState < 0 || meta.lexState > 255
-                || int(meta.tokenType) < 0 || int(meta.tokenType) > 255) {
+                || int(meta.tokenType) < 0 || int(meta.tokenType) >= 16
+                || meta.kind >= 32 || meta.tokenDetail >= 32) {
             cacheable = false;
             break;
         }
-        LineToken t;
-        t.pos = pos;
-        t.len = len;
-        t.attrSlot = static_cast<uint8_t>(meta.attrSlot);
-        t.tokenType = static_cast<uint8_t>(meta.tokenType);
-        t.lexState = static_cast<uint8_t>(meta.lexState);
-        t.tokenDetail = meta.tokenDetail;
-        t.kind = meta.kind;
-        list->tokens.append(t);
+        list->tokens.append(LineToken::fromScanMeta(pos, meta));
+        expectedPos = pos + len;
         scan->next();
     }
+    if (expectedPos != textCopy.size())
+        cacheable = false;
 
     if (!cacheable) {
         if (!inUpdate())
@@ -531,23 +526,21 @@ LineTokensView DocumentLineTokenCursor::get(int line)
             mScanSyn->setState(mDoc->doGetSyntaxState(line - 1));
     }
     mScanSyn->setLine(line, text, lineObj->lineSeq());
+    int expectedPos = 0;
+    const uint32_t spaceFillerMeta = LineToken::packMeta(0, TokenType::Space, 0, 0, 0);
     while (!mScanSyn->eol()) {
         const int pos = mScanSyn->getTokenPos();
         const int len = mScanSyn->getTokenLen();
-        if (len > 0) {
-            const TokenScanMeta meta = mScanSyn->currentTokenScanMeta();
-            LineToken t;
-            t.pos = pos;
-            t.len = len;
-            t.attrSlot = static_cast<uint8_t>(meta.attrSlot);
-            t.tokenType = static_cast<uint8_t>(meta.tokenType);
-            t.lexState = static_cast<uint8_t>(meta.lexState);
-            t.tokenDetail = meta.tokenDetail;
-            t.kind = meta.kind;
-            mScratch.append(t);
+        if (len > 0 && pos >= expectedPos && pos + len <= text.size()) {
+            if (pos > expectedPos)
+                mScratch.append(LineToken{expectedPos, spaceFillerMeta});
+            mScratch.append(LineToken::fromScanMeta(pos, mScanSyn->currentTokenScanMeta()));
+            expectedPos = pos + len;
         }
         mScanSyn->next();
     }
+    if (expectedPos < text.size())
+        mScratch.append(LineToken{expectedPos, spaceFillerMeta});
     mLastScannedLine = line;
     return LineTokensView{text, &mScratch, line};
 }
@@ -577,16 +570,17 @@ DocumentTokenInfo Document::getTokenInfoAt(int line, int ch, bool needState) con
     info.cacheUsable = true;
     if (lo > 0) {
         const LineToken &t = tokens.at(lo - 1);
-        if (ch >= t.pos && ch < t.pos + t.len) {
+        const int endPos = lineTokenEnd(tokens, lo - 1, int(snap.text.size()));
+        if (ch >= t.pos && ch < endPos) {
             info.found = true;
-            if (!mSyntaxer->hasAttributeSlot(t.attrSlot))
+            if (!mSyntaxer->hasAttributeSlot(t.attrSlot()))
                 return info;
             info.start = t.pos;
-            info.text = snap.text.mid(t.pos, t.len);
-            info.attr = mSyntaxer->attributeForSlot(t.attrSlot);
-            info.tokenType = static_cast<TokenType>(t.tokenType);
+            info.text = snap.text.mid(t.pos, endPos - t.pos);
+            info.attr = mSyntaxer->attributeForSlot(t.attrSlot());
+            info.tokenType = static_cast<TokenType>(t.tokenType());
             if (needState)
-                info.syntaxState = mSyntaxer->makeStateFromTokenMeta(t.lexState, t.tokenDetail);
+                info.syntaxState = mSyntaxer->makeStateFromTokenMeta(t.lexState(), t.tokenDetail());
         }
     }
     return info;

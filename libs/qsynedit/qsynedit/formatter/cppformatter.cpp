@@ -110,7 +110,7 @@ namespace QSynedit {
                     continue;
                 const QVector<LineToken> &tv = tl->tokens;
                 for (int i = tv.size() - 1; i >= 0; --i) {
-                    const uint8_t k = tv[i].kind;
+                    const uint8_t k = tv[i].kind();
                     if (k == 0)
                         continue;
                     if (k == kRBrace) {
@@ -398,9 +398,9 @@ namespace QSynedit {
         }
         if (tl) {
             for (const LineToken &t : tl->tokens) {
-                if (t.kind == static_cast<uint8_t>(LineTokenKind::LParen)) {
+                if (t.kind() == static_cast<uint8_t>(LineTokenKind::LParen)) {
                     posList.append(t.pos - leftTrim);
-                } else if (t.kind == static_cast<uint8_t>(LineTokenKind::RParen)) {
+                } else if (t.kind() == static_cast<uint8_t>(LineTokenKind::RParen)) {
                     if (!posList.isEmpty())
                         posList.removeLast();
                 }
