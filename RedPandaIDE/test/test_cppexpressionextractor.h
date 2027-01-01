@@ -17,6 +17,7 @@ private slots:
     void test_display_input();
     void test_completion_trailing_member_operator();
     void test_profile();
+    void test_document_cold_warm_consistency();
 };
 
 #endif // TEST_CPPEXPRESSIONEXTRACTOR_H
