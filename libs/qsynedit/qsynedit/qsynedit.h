@@ -695,6 +695,8 @@ protected:
     void setStatusChanged(StatusChanges changes);
 
 private:
+    CharPos matchBracketPair(const CharPos &pos, QChar openCh, QChar closeCh,
+                             uint8_t openKind, uint8_t closeKind, bool forward) const;
     // pixel-level scroll entry: internal use (scrollbar, smooth scrolling,
     // undo LeftTop). Semantic positioning goes through setTopLineSegment
     int topPos() const;

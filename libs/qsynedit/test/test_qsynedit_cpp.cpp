@@ -1113,6 +1113,59 @@ void TestQSyneditCpp::test_get_block_start_end()
     QCOMPARE(pos, expect);
 }
 
+void TestQSyneditCpp::test_containing_block_cache_consistency()
+{
+    auto counters = std::make_shared<TokenQueryCounters>();
+    QSynEdit editor;
+    editor.setSyntaxer(std::make_shared<CountingCppSyntaxer>(counters));
+    const QStringList lines = {
+        QStringLiteral("void f() {"),
+        QStringLiteral("    int a[2] = {1, 2};"),
+        QStringLiteral("    // } { in comment"),
+        QStringLiteral("#define M(x) \\"),
+        QStringLiteral("        { \\"),
+        QStringLiteral("            (void)(x); \\"),
+        QStringLiteral("        }"),
+        QStringLiteral("    if (a[0]) {"),
+        QStringLiteral("        a[1] = 3;"),
+        QStringLiteral("    }"),
+        QStringLiteral("}"),
+    };
+    editor.loadContent(lines);
+    editor.document()->reparseAll();
+
+    const CharPos innerOpen{lines.at(7).indexOf(QLatin1Char('{')), 7};
+    const CharPos innerClose{lines.at(9).indexOf(QLatin1Char('}')), 9};
+    const CharPos outerOpen{lines.at(0).indexOf(QLatin1Char('{')), 0};
+    const CharPos outerClose{lines.at(10).indexOf(QLatin1Char('}')), 10};
+
+
+    auto queryAll = [](QSynEdit &e) {
+        QVector<CharPos> out;
+        for (const CharPos &p : {CharPos{8, 8}, CharPos{5, 2}}) {
+            CharPos bs, be;
+            const bool okS = e.getContainingBlockStart(p, bs);
+            const bool okE = e.getContainingBlockEnd(p, be);
+            out.append(okS ? bs : CharPos{-1, -1});
+            out.append(okE ? be : CharPos{-1, -1});
+        }
+        return out;
+    };
+
+    const QVector<CharPos> coldResults = queryAll(editor);
+    QCOMPARE(coldResults, QVector<CharPos>({innerOpen, innerClose, outerOpen, outerClose}));
+
+    for (int i = 0; i < editor.lineCount(); ++i)
+        editor.document()->getLineTokenSnapshot(i);
+
+    counters->instances = 0;
+    counters->nextCalls = 0;
+    for (int round = 0; round < 5; ++round)
+        QCOMPARE(queryAll(editor), coldResults);
+    QCOMPARE(counters->instances.load(), 0);
+    QCOMPARE(counters->nextCalls.load(), 0);
+}
+
 void TestQSyneditCpp::test_select_data()
 {
     QTest::addColumn<CharPos>("selBegin");

@@ -980,6 +980,17 @@ CharPos QSynEdit::getMatchingBracket(const CharPos &pos)
     if (!pair)
         return CharPos{-1, -1};
 
+    return matchBracketPair(pos, pair->openCh, pair->closeCh,
+                            pair->openKind, pair->closeKind, forward);
+}
+
+CharPos QSynEdit::matchBracketPair(const CharPos &pos, QChar openCh, QChar closeCh,
+                                   uint8_t openKind, uint8_t closeKind, bool forward) const
+{
+    Q_ASSERT(validInDoc(pos));
+    if (!validInDoc(pos))
+        return CharPos{-1, -1};
+
     int level = 1;
     PSyntaxer scanSyn;
     int lastScannedLine = -2;
@@ -992,8 +1003,8 @@ CharPos QSynEdit::getMatchingBracket(const CharPos &pos)
             const QString lineText = mDocument->lineTextNoLock(line);
             if (fromCh >= lineText.size())
                 continue;
-            if (lineText.indexOf(pair->openCh, fromCh) < 0
-                    && lineText.indexOf(pair->closeCh, fromCh) < 0)
+            if (lineText.indexOf(openCh, fromCh) < 0
+                    && lineText.indexOf(closeCh, fromCh) < 0)
                 continue;
 
             const std::shared_ptr<const LineTokenList> tl = mDocument->lineTokensNoLock(line);
@@ -1004,7 +1015,7 @@ CharPos QSynEdit::getMatchingBracket(const CharPos &pos)
                     if (t.pos < fromCh)
                         continue;
                     Q_ASSERT(t.pos >= 0 && t.pos + t.len <= lineText.size());
-                    const int m = matchBracketTokenKind(t.kind, pair->openKind, pair->closeKind);
+                    const int m = matchBracketTokenKind(t.kind, openKind, closeKind);
                     if (m != 0) {
                         level += m;
                         if (level == 0)
@@ -1025,7 +1036,7 @@ CharPos QSynEdit::getMatchingBracket(const CharPos &pos)
                     const int tp = scanSyn->getTokenPos();
                     if (tp >= fromCh && scanSyn->getTokenLen() > 0) {
                         const int m = matchBracketTokenKind(scanSyn->currentLineTokenKind(),
-                                                            pair->openKind, pair->closeKind);
+                                                            openKind, closeKind);
                         if (m != 0) {
                             level += m;
                             if (level == 0)
@@ -1043,8 +1054,8 @@ CharPos QSynEdit::getMatchingBracket(const CharPos &pos)
             const int toCh = (line == pos.line) ? pos.ch : lineText.size();
             if (toCh <= 0)
                 continue;
-            if (lineText.lastIndexOf(pair->openCh, toCh - 1) < 0
-                    && lineText.lastIndexOf(pair->closeCh, toCh - 1) < 0)
+            if (lineText.lastIndexOf(openCh, toCh - 1) < 0
+                    && lineText.lastIndexOf(closeCh, toCh - 1) < 0)
                 continue;
 
             const std::shared_ptr<const LineTokenList> tl = mDocument->lineTokensNoLock(line);
@@ -1055,7 +1066,7 @@ CharPos QSynEdit::getMatchingBracket(const CharPos &pos)
                     if (t.pos >= toCh)
                         continue;
                     Q_ASSERT(t.pos >= 0 && t.pos + t.len <= lineText.size());
-                    const int m = matchBracketTokenKind(t.kind, pair->openKind, pair->closeKind);
+                    const int m = matchBracketTokenKind(t.kind, openKind, closeKind);
                     if (m != 0) {
                         level -= m;
                         if (level == 0)
@@ -1077,14 +1088,14 @@ CharPos QSynEdit::getMatchingBracket(const CharPos &pos)
                         break;
                     if (scanSyn->getTokenLen() > 0
                             && matchBracketTokenKind(scanSyn->currentLineTokenKind(),
-                                                     pair->openKind, pair->closeKind) != 0)
+                                                     openKind, closeKind) != 0)
                         foundPos.append(tp);
                     scanSyn->next();
                 }
                 for (int j = foundPos.size() - 1; j >= 0; --j) {
                     const int tp = foundPos.at(j);
                     Q_ASSERT(tp >= 0 && tp < lineText.size());
-                    if (lineText.at(tp) == pair->openCh) {
+                    if (lineText.at(tp) == openCh) {
                         --level;
                         if (level == 0)
                             return CharPos{tp, line};
@@ -2117,42 +2128,14 @@ bool QSynEdit::getContainingBlockStart(const CharPos &pos, CharPos &blockStart) 
     if (mSyntaxer->language()!=ProgrammingLanguage::CPP)
         return false;
 
-    PSyntaxer syntaxer = mSyntaxer->createInstance();
-
-    // find begin brace
-    blockStart = fileBegin();
-    int bracketsLevel = 1;
-    for (int line = pos.line;line >= 0;line--) {
-        startParseLine(syntaxer.get(), line);
-        QList<QChar> bracketsFound;
-        QList<int> bracketsPos;
-        while(!syntaxer->eol()) {
-            if (line == pos.line && syntaxer->getTokenPos() >= pos.ch) {
-                break;
-            }
-            TokenType tokenType = syntaxer->getTokenType();
-            if ( tokenType != TokenType::String
-                 && tokenType != TokenType::Character
-                 && tokenType != TokenType::Comment) {
-                if (syntaxer->getToken() == '{' || syntaxer->getToken() == '}') {
-                   bracketsFound.append(syntaxer->getToken()[0]);
-                   bracketsPos.append(syntaxer->getTokenPos());
-                }
-            }
-            syntaxer->next();
-        }
-        for (int i=bracketsFound.length()-1;i>=0;i--) {
-            if (bracketsFound[i] == '}')
-                bracketsLevel++;
-            else if (bracketsFound[i] == '{') {
-                bracketsLevel--;
-                if (bracketsLevel == 0) {
-                    blockStart = CharPos{bracketsPos[i], line};
-                    return true;
-                }
-            }
-        }
+    const CharPos found = matchBracketPair(pos, QLatin1Char('{'), QLatin1Char('}'),
+                                           static_cast<uint8_t>(LineTokenKind::LBrace),
+                                           static_cast<uint8_t>(LineTokenKind::RBrace), false);
+    if (found.isValid()) {
+        blockStart = found;
+        return true;
     }
+    blockStart = fileBegin();
     return false;
 }
 
@@ -2167,39 +2150,14 @@ bool QSynEdit::getContainingBlockEnd(const CharPos &pos, CharPos &blockEnd) cons
     if (mSyntaxer->language()!=ProgrammingLanguage::CPP)
         return false;
 
-    PSyntaxer syntaxer = mSyntaxer->createInstance();
-    // find end brace;
+    const CharPos found = matchBracketPair(pos, QLatin1Char('{'), QLatin1Char('}'),
+                                           static_cast<uint8_t>(LineTokenKind::LBrace),
+                                           static_cast<uint8_t>(LineTokenKind::RBrace), true);
+    if (found.isValid()) {
+        blockEnd = found;
+        return true;
+    }
     blockEnd = fileEnd();
-    int bracketsLevel = 1;
-    if (pos.line == 0) {
-        syntaxer->resetState();
-    } else {
-        syntaxer->setState(mDocument->getSyntaxState(pos.line-1));
-    }
-    for (int line=pos.line;line<mDocument->count();line++) {
-        syntaxer->setLine(line, mDocument->getLine(line), mDocument->getLineSeq(line));
-        while(!syntaxer->eol()) {
-            TokenType tokenType = syntaxer->getTokenType();
-            if (line == pos.line && syntaxer->getTokenPos() <= pos.ch) {
-                goto MOVE_NEXT_2;
-            }
-            if ( tokenType != TokenType::String
-                 && tokenType != TokenType::Character
-                 && tokenType != TokenType::Comment ) {
-                if (syntaxer->getToken() == '{')
-                    ++bracketsLevel;
-                else if (syntaxer->getToken() == '}') {
-                    --bracketsLevel;
-                    if (bracketsLevel == 0) {
-                        blockEnd = CharPos{syntaxer->getTokenPos(), line};
-                        return true;
-                    }
-                }
-            }
-MOVE_NEXT_2:
-            syntaxer->next();
-        }
-    }
     return false;
 }
 
