@@ -1,5 +1,7 @@
 Red Panda C++ Version 4.0
 
+  - enhancement: Cut large-file line syntax-state memory by removing legacy per-line indent stacks from SyntaxState and storing immutable C++ syntax states shared by value (interned snapshots), also speeding up repeated full reparses.
+
   - enhancement: Pack WrapLayout per-glyph pixel start positions and painter/input-method glyph position lists at 1 byte per entry (2 bytes when positions exceed 255, 4 bytes beyond 65535) via PackedIntList, and share a single COW `{0}` initial QVector buffer for single-segment segment-start lists, cutting cached wrap layout memory without position-array unpacking.
   - enhancement: Store glyph start character positions in COW-packed PackedIntList lists (1 byte per entry for lines up to 256 characters, 2 bytes up to 65535, 4 bytes beyond) shared by Document, painter, wrap layout and input-method glyph cache without unpacking or intermediate arrays, halving resident glyph-index memory for typical lines.
   - enhancement: Reduce glyph and wrap-layout position array memory by storing glyph start lists, `WrapLayout` segment/glyph position arrays and glyph position helpers in contiguous `QVector<int>` instead of Qt5 pointer-padded `QList<int>`.

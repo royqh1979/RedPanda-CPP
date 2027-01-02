@@ -1185,9 +1185,7 @@ ProgrammingLanguage LuaSyntaxer::language() const
 
 PSyntaxState LuaSyntaxer::getState() const
 {
-    PSyntaxState syntaxState = std::make_shared<SyntaxState>();
-    *syntaxState = mRange;
-    return syntaxState;
+    return std::make_shared<SyntaxState>(mRange);
 }
 
 bool LuaSyntaxer::isIdentChar(const QChar &ch) const

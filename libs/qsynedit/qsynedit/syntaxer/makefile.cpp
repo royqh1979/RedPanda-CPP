@@ -688,10 +688,10 @@ bool MakefileSyntaxer::isStringNotFinished(const PSyntaxState &/*state*/) const
 
 PSyntaxState MakefileSyntaxer::getState() const
 {
-    PSyntaxState state = std::make_shared<SyntaxState>();
-    state->state = (int)mState;
-    state->hasTrailingSpaces = mHasTrailingSpaces;
-    return state;
+    SyntaxStateData d;
+    d.state = (int)mState;
+    d.hasTrailingSpaces = mHasTrailingSpaces;
+    return std::make_shared<SyntaxState>(d);
 }
 
 void MakefileSyntaxer::setState(const PSyntaxState & rangeState)

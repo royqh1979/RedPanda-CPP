@@ -176,18 +176,54 @@ bool SyntaxState::equals(const std::shared_ptr<SyntaxState> &s2) const
     return s2 != nullptr && equalsFields(*s2);
 }
 
-SyntaxState::SyntaxState():
-    state{0},
-    blockLevel{0},
-    blockStarted{0},
-    blockEnded{0},
-    braceLevel{0},
-    bracketLevel{0},
-    parenthesisLevel{0},
-//    leftBraces(0),
-//    rightBraces(0),
-    hasTrailingSpaces{false},
-    lineFlags{0}
+bool SyntaxStateData::equalsFields(const SyntaxState &o) const
+{
+    return state == o.state
+            && braceLevel == o.braceLevel
+            && bracketLevel == o.bracketLevel
+            && parenthesisLevel == o.parenthesisLevel
+            && blockLevel == o.blockLevel
+            && blockStarted == o.blockStarted
+            && blockEnded == o.blockEnded
+            && blockEvents == o.blockEvents;
+}
+
+SyntaxStateData::SyntaxStateData(const SyntaxState &s)
+{
+    *this = s;
+}
+
+SyntaxStateData &SyntaxStateData::operator=(const SyntaxState &s)
+{
+    blockEvents = s.blockEvents;
+    state = s.state;
+    blockLevel = s.blockLevel;
+    blockStarted = s.blockStarted;
+    blockEnded = s.blockEnded;
+    braceLevel = s.braceLevel;
+    bracketLevel = s.bracketLevel;
+    parenthesisLevel = s.parenthesisLevel;
+    hasTrailingSpaces = s.hasTrailingSpaces;
+    lineFlags = s.lineFlags;
+    return *this;
+}
+
+SyntaxState::SyntaxState()
+    : SyntaxState(SyntaxStateData())
+{
+}
+
+SyntaxState::SyntaxState(const SyntaxStateData &d)
+    : blockEvents(d.blockEvents),
+      state(d.state),
+      blockLevel(d.blockLevel),
+      blockStarted(d.blockStarted),
+      blockEnded(d.blockEnded),
+      braceLevel(d.braceLevel),
+      bracketLevel(d.bracketLevel),
+      parenthesisLevel(d.parenthesisLevel),
+      hasTrailingSpaces(d.hasTrailingSpaces),
+      lineFlags(d.lineFlags)
 {
 }
 
@@ -276,9 +312,9 @@ TokenScanMeta Syntaxer::currentCacheTokenMeta(int &outPos, int &outLen)
 
 PSyntaxState Syntaxer::makeStateFromTokenMeta(int lexState, uint8_t /*tokenDetail*/) const
 {
-    PSyntaxState state = std::make_shared<SyntaxState>();
-    state->state = lexState;
-    return state;
+    SyntaxStateData d;
+    d.state = lexState;
+    return std::make_shared<SyntaxState>(d);
 }
 
 }

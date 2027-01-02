@@ -30,8 +30,9 @@ public:
         Intel
     };
     struct GASSyntaxState : SyntaxState {
-        SyntaxMode syntaxMode;
-        bool prefixRegisterNames;
+        const SyntaxMode syntaxMode;
+        const bool prefixRegisterNames;
+        GASSyntaxState(const SyntaxStateData &base, SyntaxMode mode, bool prefixReg);
         bool equals(const std::shared_ptr<SyntaxState> &s2) const override;
     };
     explicit GASSyntaxer();
@@ -55,7 +56,7 @@ protected:
 public:
     void setLine(int lineNumber, const QString &newLine, size_t lineSeq) override;
     PSyntaxState getState() const override;
-    bool currentStateEquals(const PSyntaxState &other) const override { GASSyntaxState s; s.hasTrailingSpaces = mHasTrailingSpaces; s.syntaxMode = mSyntaxMode; s.prefixRegisterNames = mPrefixRegisterNames; return s.equals(other); }
+    bool currentStateEquals(const PSyntaxState &other) const override { SyntaxStateData d; d.hasTrailingSpaces = mHasTrailingSpaces; GASSyntaxState s(d, mSyntaxMode, mPrefixRegisterNames); return s.equals(other); }
     void setState(const PSyntaxState &rangeState) override;
     void resetState() override;
     QString languageName() const override;

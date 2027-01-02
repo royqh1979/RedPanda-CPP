@@ -129,7 +129,7 @@ private:
     void processChar();
 
 private:
-    SyntaxState mRange;
+    SyntaxStateData mRange;
 //    SynRangeState mSpaceRange;
     QString mLineString;
     const QChar* mLine;

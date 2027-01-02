@@ -138,10 +138,10 @@ bool TextSyntaxer::isStringNotFinished(const PSyntaxState &/*state*/) const
 
 PSyntaxState TextSyntaxer::getState() const
 {
-    PSyntaxState state = std::make_shared<SyntaxState>();
-    state->state = (int)mState;
-    state->hasTrailingSpaces = mHasTrailingSpaces;
-    return state;
+    SyntaxStateData d;
+    d.state = (int)mState;
+    d.hasTrailingSpaces = mHasTrailingSpaces;
+    return std::make_shared<SyntaxState>(d);
 }
 
 void TextSyntaxer::setState(const PSyntaxState & rangeState)

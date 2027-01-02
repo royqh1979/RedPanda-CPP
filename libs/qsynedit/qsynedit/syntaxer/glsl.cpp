@@ -1375,9 +1375,7 @@ ProgrammingLanguage GLSLSyntaxer::language() const
 
 PSyntaxState GLSLSyntaxer::getState() const
 {
-    PSyntaxState pSyntaxState = std::make_shared<SyntaxState>();
-    *pSyntaxState = mRange;
-    return pSyntaxState;
+    return std::make_shared<SyntaxState>(mRange);
 }
 
 QSet<QString> GLSLSyntaxer::keywords() const

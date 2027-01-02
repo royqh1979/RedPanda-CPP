@@ -184,11 +184,9 @@ void GASSyntaxer::setLine(int lineNumber, const QString &newLine, size_t lineSeq
 
 PSyntaxState GASSyntaxer::getState() const
 {
-    auto state = std::make_shared<GASSyntaxState>();
-    state->hasTrailingSpaces = mHasTrailingSpaces;
-    state->syntaxMode = mSyntaxMode;
-    state->prefixRegisterNames = mPrefixRegisterNames;
-    return state;
+    SyntaxStateData d;
+    d.hasTrailingSpaces = mHasTrailingSpaces;
+    return std::make_shared<GASSyntaxState>(d, mSyntaxMode, mPrefixRegisterNames);
 }
 
 void GASSyntaxer::setState(const PSyntaxState &rangeState)
@@ -209,6 +207,11 @@ void GASSyntaxer::resetState()
     mSyntaxMode = SyntaxMode::ATT;
     mPrefixRegisterNames = true;
     mThisLineHasSyntaxDirective = false;
+}
+
+GASSyntaxer::GASSyntaxState::GASSyntaxState(const SyntaxStateData &base, SyntaxMode mode, bool prefixReg)
+    : SyntaxState(base), syntaxMode(mode), prefixRegisterNames(prefixReg)
+{
 }
 
 bool GASSyntaxer::GASSyntaxState::equals(const std::shared_ptr<SyntaxState> &s2) const

@@ -2205,26 +2205,100 @@ PSyntaxState CppSyntaxer::shiftStateByPrevLevelDelta(const PSyntaxState &oldStat
             && prevNewC->initialDCharSeq != oldC->initialDCharSeq)
         return nullptr;
 
-    auto shifted = std::make_shared<CppSyntaxState>(*oldC);
-    shifted->braceLevel = std::max(0, prevNewC->braceLevel + oldC->deltaBraceLevel);
-    shifted->blockLevel = std::max(0, prevNewC->blockLevel + oldC->deltaBlockLevel);
-    shifted->bracketLevel = std::max(0, prevNewC->bracketLevel + oldC->deltaBracketLevel);
-    shifted->parenthesisLevel = std::max(0, prevNewC->parenthesisLevel + oldC->deltaParenthesisLevel);
-    if (shifted->braceLevel == oldC->braceLevel && shifted->blockLevel == oldC->blockLevel
-            && shifted->bracketLevel == oldC->bracketLevel && shifted->parenthesisLevel == oldC->parenthesisLevel)
+    CppSyntaxStateData shifted(*oldC);
+    shifted.braceLevel = std::max(0, prevNewC->braceLevel + oldC->deltaBraceLevel);
+    shifted.blockLevel = std::max(0, prevNewC->blockLevel + oldC->deltaBlockLevel);
+    shifted.bracketLevel = std::max(0, prevNewC->bracketLevel + oldC->deltaBracketLevel);
+    shifted.parenthesisLevel = std::max(0, prevNewC->parenthesisLevel + oldC->deltaParenthesisLevel);
+    if (shifted.braceLevel == oldC->braceLevel && shifted.blockLevel == oldC->blockLevel
+            && shifted.bracketLevel == oldC->bracketLevel && shifted.parenthesisLevel == oldC->parenthesisLevel)
         return oldState;
-    return shifted;
+    return internSnapshot(shifted);
+}
+
+template <typename A, typename B>
+static bool sameCoreSyntaxFields(const A &a, const B &b)
+{
+    return a.state == b.state
+            && a.braceLevel == b.braceLevel
+            && a.bracketLevel == b.bracketLevel
+            && a.parenthesisLevel == b.parenthesisLevel
+            && a.blockLevel == b.blockLevel
+            && a.blockStarted == b.blockStarted
+            && a.blockEnded == b.blockEnded
+            && a.blockEvents == b.blockEvents;
+}
+
+static bool sameSnapshotFields(const CppSyntaxer::CppSyntaxState &a, const CppSyntaxer::CppSyntaxStateData &b)
+{
+    return sameCoreSyntaxFields(a, b)
+            && a.hasTrailingSpaces == b.hasTrailingSpaces
+            && a.lineFlags == b.lineFlags
+            && a.initialDCharSeq == b.initialDCharSeq
+            && a.lastToken == b.lastToken
+            && a.stateBeforeLastToken == b.stateBeforeLastToken
+            && a.tokenId == b.tokenId
+            && a.inAttribute == b.inAttribute
+            && a.mergeWithNextLine == b.mergeWithNextLine
+            && a.deltaBraceLevel == b.deltaBraceLevel
+            && a.deltaBlockLevel == b.deltaBlockLevel
+            && a.deltaBracketLevel == b.deltaBracketLevel
+            && a.deltaParenthesisLevel == b.deltaParenthesisLevel
+            && a.startRangePacked == b.startRangePacked;
+}
+
+static uint64_t snapshotHash(const CppSyntaxer::CppSyntaxStateData &s)
+{
+    uint64_t h = 0x9e3779b97f4a7c15ULL;
+    auto mix = [&h](uint64_t v) { h ^= v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2); };
+    mix(uint32_t(s.state)); mix(uint32_t(s.blockLevel)); mix(uint32_t(s.blockStarted)); mix(uint32_t(s.blockEnded));
+    mix(uint32_t(s.braceLevel)); mix(uint32_t(s.bracketLevel)); mix(uint32_t(s.parenthesisLevel));
+    mix(s.hasTrailingSpaces ? 1u : 0u); mix(s.lineFlags);
+    mix(uint64_t(s.blockEvents.size()));
+    for (const BlockDelimiterEvent &e : s.blockEvents) {
+        mix(uint32_t(e.ch)); mix(e.started ? 1u : 0u); mix(uint32_t(e.kind));
+    }
+    mix(uint64_t(qHash(s.initialDCharSeq))); mix(uint64_t(qHash(s.lastToken)));
+    mix(uint32_t(s.stateBeforeLastToken)); mix(uint32_t(s.tokenId));
+    mix(s.inAttribute ? 1u : 0u); mix(s.mergeWithNextLine ? 1u : 0u);
+    mix(uint32_t(s.deltaBraceLevel)); mix(uint32_t(s.deltaBlockLevel));
+    mix(uint32_t(s.deltaBracketLevel)); mix(uint32_t(s.deltaParenthesisLevel));
+    mix(s.startRangePacked);
+    return h;
+}
+
+PSyntaxState CppSyntaxer::internSnapshot(const CppSyntaxStateData &tmp) const
+{
+    const uint64_t h = snapshotHash(tmp);
+    auto &bucket = mSnapshotIntern[h];
+    for (const std::weak_ptr<SyntaxState> &w : bucket) {
+        if (std::shared_ptr<SyntaxState> locked = w.lock()) {
+            if (sameSnapshotFields(static_cast<const CppSyntaxState &>(*locked), tmp))
+                return locked;
+        }
+    }
+    auto result = std::make_shared<CppSyntaxState>(tmp);
+    bucket.push_back(result);
+    if (++mInternMissCount % 4096 == 0) {
+        for (auto it = mSnapshotIntern.begin(); it != mSnapshotIntern.end();) {
+            auto &v = it->second;
+            for (auto wit = v.begin(); wit != v.end();) {
+                if (wit->expired()) wit = v.erase(wit); else ++wit;
+            }
+            if (v.empty()) it = mSnapshotIntern.erase(it); else ++it;
+        }
+    }
+    return result;
 }
 
 PSyntaxState CppSyntaxer::getState() const
 {
-    std::shared_ptr<CppSyntaxState> syntaxstate = std::make_shared<CppSyntaxState>();
-    *syntaxstate = mRange;
-    syntaxstate->startRangePacked = static_cast<uint32_t>(mLineStartRangeState) | (mRange.inAttribute ? 0x40000000u : 0u);
-    syntaxstate->deltaBraceLevel = mLineRawBraceDelta;
-    syntaxstate->deltaBlockLevel = mLineRawBlockDelta;
-    syntaxstate->deltaBracketLevel = mLineRawBracketDelta;
-    syntaxstate->deltaParenthesisLevel = mLineRawParenDelta;
+    CppSyntaxStateData tmp = mRange;
+    tmp.startRangePacked = static_cast<uint32_t>(mLineStartRangeState) | (mRange.inAttribute ? 0x40000000u : 0u);
+    tmp.deltaBraceLevel = mLineRawBraceDelta;
+    tmp.deltaBlockLevel = mLineRawBlockDelta;
+    tmp.deltaBracketLevel = mLineRawBracketDelta;
+    tmp.deltaParenthesisLevel = mLineRawParenDelta;
     uint32_t flags = mRange.lineFlags;
     auto isNonCodeBody = [](int st) {
         return st == RangeState::rsAnsiCComment || st == RangeState::rsDocstring
@@ -2241,18 +2315,17 @@ PSyntaxState CppSyntaxer::getState() const
         flags |= LineFlagHasOpenBracket;
     if (mLineHeaderState == 2)
         flags |= LineFlagEndsOpenHeader;
-    syntaxstate->lineFlags = flags;
-    syntaxstate->tokenId = mTokenId;
-    return syntaxstate;
-
+    tmp.lineFlags = flags;
+    tmp.tokenId = mTokenId;
+    return internSnapshot(tmp);
 }
 
 PSyntaxState CppSyntaxer::makeStateFromTokenMeta(int lexState, uint8_t tokenDetail) const
 {
-    std::shared_ptr<CppSyntaxState> state = std::make_shared<CppSyntaxState>();
-    state->state = lexState;
-    state->tokenId = static_cast<TokenId>(tokenDetail);
-    return state;
+    CppSyntaxStateData d;
+    d.state = lexState;
+    d.tokenId = static_cast<TokenId>(tokenDetail);
+    return std::make_shared<CppSyntaxState>(d);
 }
 
 bool CppSyntaxer::isIdentChar(const QChar &ch) const
@@ -2279,14 +2352,58 @@ QString CppSyntaxer::foldString(QString endLine)
     return "...}";
 }
 
-static bool sameCppStateFields(const CppSyntaxer::CppSyntaxState &a, const CppSyntaxer::CppSyntaxState &b)
+template <typename A, typename B>
+static bool sameCppStateFields(const A &a, const B &b)
 {
-    return a.SyntaxState::equalsFields(b)
+    return sameCoreSyntaxFields(a, b)
             && a.inAttribute == b.inAttribute
             && a.mergeWithNextLine == b.mergeWithNextLine
             && a.stateBeforeLastToken == b.stateBeforeLastToken
             && a.initialDCharSeq == b.initialDCharSeq
             && a.lastToken == b.lastToken;
+}
+
+CppSyntaxer::CppSyntaxStateData::CppSyntaxStateData(const CppSyntaxState &s)
+{
+    *this = s;
+}
+
+CppSyntaxer::CppSyntaxStateData &CppSyntaxer::CppSyntaxStateData::operator=(const CppSyntaxState &s)
+{
+    SyntaxStateData::operator=(s);
+    initialDCharSeq = s.initialDCharSeq;
+    lastToken = s.lastToken;
+    stateBeforeLastToken = s.stateBeforeLastToken;
+    tokenId = s.tokenId;
+    inAttribute = s.inAttribute;
+    mergeWithNextLine = s.mergeWithNextLine;
+    deltaBraceLevel = s.deltaBraceLevel;
+    deltaBlockLevel = s.deltaBlockLevel;
+    deltaBracketLevel = s.deltaBracketLevel;
+    deltaParenthesisLevel = s.deltaParenthesisLevel;
+    startRangePacked = s.startRangePacked;
+    return *this;
+}
+
+CppSyntaxer::CppSyntaxState::CppSyntaxState()
+    : CppSyntaxState(CppSyntaxStateData())
+{
+}
+
+CppSyntaxer::CppSyntaxState::CppSyntaxState(const CppSyntaxStateData &d)
+    : SyntaxState(d),
+      initialDCharSeq(d.initialDCharSeq),
+      lastToken(d.lastToken),
+      stateBeforeLastToken(d.stateBeforeLastToken),
+      tokenId(d.tokenId),
+      inAttribute(d.inAttribute),
+      mergeWithNextLine(d.mergeWithNextLine),
+      deltaBraceLevel(d.deltaBraceLevel),
+      deltaBlockLevel(d.deltaBlockLevel),
+      deltaBracketLevel(d.deltaBracketLevel),
+      deltaParenthesisLevel(d.deltaParenthesisLevel),
+      startRangePacked(d.startRangePacked)
+{
 }
 
 bool CppSyntaxer::CppSyntaxState::equals(const std::shared_ptr<SyntaxState> &s2) const
