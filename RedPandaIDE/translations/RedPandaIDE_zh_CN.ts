@@ -13438,5 +13438,9 @@ No: switch the style only for future edits.</source>
         <source>extern linkage blocks</source>
         <translation>extern 链接块（如 extern &quot;C&quot;）</translation>
     </message>
+    <message>
+        <source>Align consecutive assignment '=' signs</source>
+        <translation>对齐连续赋值语句的 '='</translation>
+    </message>
 </context>
 </TS>

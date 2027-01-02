@@ -861,6 +861,7 @@ void TestWidgets::test_space_mode_settings_persistence()
         o.ctorInitBreak = CodeFormat::CtorInitBreak::BeforeComma;
         o.breakAfterReturnType = true;
         o.accessBlankBefore = CodeFormat::AccessBlankBefore::BeforeEachExceptFirst;
+        o.alignConsecutiveAssignments = true;
         cs.setFormatOptions(o);
         cs.save();
     }
@@ -884,6 +885,7 @@ void TestWidgets::test_space_mode_settings_persistence()
         QCOMPARE(o.ctorInitBreak, CodeFormat::CtorInitBreak::BeforeComma);
         QVERIFY(o.breakAfterReturnType);
         QCOMPARE(o.accessBlankBefore, CodeFormat::AccessBlankBefore::BeforeEachExceptFirst);
+        QVERIFY(o.alignConsecutiveAssignments);
     }
 }
 
