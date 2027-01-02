@@ -40,6 +40,10 @@
 #include "src/settingsdialog/editorcolorschemewidget.h"
 #include "src/settingsdialog/formattergeneralwidget.h"
 #include "src/settingsdialog/autoformatwidget.h"
+#include "src/settingsdialog/formatterblanklineswidget.h"
+#include <QPlainTextEdit>
+#include <QClipboard>
+#include <QGuiApplication>
 #include "src/settings/codeformattersettings.h"
 #include "src/settings/editorsettings.h"
 #include "src/utils.h"
@@ -296,6 +300,227 @@ void TestWidgets::init()
     }, [](const QString &) { return 1; });
     mParser->addProjectFile(mMainFile);
     parseFileBlockingForTest(mParser, mMainFile, "");
+}
+
+namespace {
+std::unique_ptr<Editor> makeBlankTestEditor(EditorSettings *ed, CodeCompletionSettings *cc,
+                                            ColorManager *cm)
+{
+    auto editor = std::make_unique<Editor>();
+    editor->setEditorSettings(ed);
+    editor->setCodeCompletionSettings(cc);
+    editor->setColorManager(cm);
+    editor->setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
+    editor->setIndenter(std::make_shared<QSynedit::CppIndenter>());
+    editor->applySettings();
+    editor->setFileType(FileType::CppSource, false);
+    editor->setIndentStyle(QSynedit::IndentStyleType::Spaces, 4);
+    editor->setTabSize(4);
+    editor->setAutoReparseEnabled(false);
+    return editor;
+}
+}
+
+void TestWidgets::test_enter_auto_format_ignores_blank_line_options()
+{
+    const CodeFormat::FormatOptions oldFmt = pSettings->codeFormatter().formatOptions();
+    auto restore = finally([&] {
+        pSettings->codeFormatter().setFormatOptions(oldFmt);
+    });
+    Q_UNUSED(restore);
+
+    // Aggressive Allman (preserveBraces=false) + compress all blanks + Remove all category gaps:
+    // Enter line auto-format must ignore ALL of these.
+    CodeFormat::FormatOptions opt = CodeFormat::FormatOptions::presetAllman();
+    opt.indentFromEditor = true;
+    opt.compressBlankLines = true;
+    opt.maxBlankLines = 1;
+    opt.afterDefBlank.fill(CodeFormat::AfterDefBlankMode::Remove);
+    pSettings->codeFormatter().setFormatOptions(opt);
+
+    auto editor = makeBlankTestEditor(&pSettings->editor(), &pSettings->codeCompletion(), mColorManager.get());
+    const QStringList orig{QStringLiteral("void f(){"), QString(), QString(), QString(),
+                           QStringLiteral("    int a=1;"), QStringLiteral("int nextLine=2;"),
+                           QStringLiteral("}")};
+    editor->loadContent(orig);
+    editor->setIndentStyle(QSynedit::IndentStyleType::Spaces, 4);
+    editor->setTabSize(4);
+    editor->setAutoReparseEnabled(false);
+    editor->setCaretPos(QSynedit::CharPos{editor->lineText(4).size(), 4});
+    editor->processCommand(QSynedit::EditCommand::LineBreak);
+
+    QCOMPARE(editor->lineCount(), orig.size() + 1);
+    QCOMPARE(editor->lineText(4), QStringLiteral("    int a = 1;"));
+    QStringList rest = editor->content();
+    rest.removeAt(5); // skip the new line created by Enter itself
+    const QStringList expectedOrig{QStringLiteral("void f(){"), QString(), QString(), QString(),
+                                   QStringLiteral("    int a = 1;"), QStringLiteral("int nextLine=2;"),
+                                   QStringLiteral("}")};
+    QCOMPARE(rest, expectedOrig); // all 3 blank lines above preserved, all other lines exact
+
+    // Now all categories Ensure (try to add blank lines after function): Enter still adds none.
+    opt.afterDefBlank.fill(CodeFormat::AfterDefBlankMode::Ensure);
+    pSettings->codeFormatter().setFormatOptions(opt);
+    const QStringList orig2{QStringLiteral("void g(){"), QStringLiteral("}"), QStringLiteral("int after=0;")};
+    editor->loadContent(orig2);
+    editor->setAutoReparseEnabled(false);
+    editor->setCaretPos(QSynedit::CharPos{editor->lineText(1).size(), 1});
+    editor->processCommand(QSynedit::EditCommand::LineBreak);
+    QCOMPARE(editor->lineCount(), 4);
+    QStringList rest2 = editor->content();
+    rest2.removeAt(2); // skip the Enter-created line (new caret line index 2)
+    QCOMPARE(rest2, orig2);
+}
+
+void TestWidgets::test_paste_applies_blank_line_options_and_undo()
+{
+    QClipboard *clip = QGuiApplication::clipboard();
+    QVERIFY(clip != nullptr);
+    const QString oldClip = clip->text();
+    const CodeFormat::FormatOptions oldFmt = pSettings->codeFormatter().formatOptions();
+    auto restore = finally([&] {
+        clip->setText(oldClip);
+        pSettings->codeFormatter().setFormatOptions(oldFmt);
+    });
+    Q_UNUSED(restore);
+
+    // Ensure triggers paste's AutoFormat path in QSynEdit (action = AutoFormat, onPaste = true).
+    QSynedit::InputFormatOptions pol = pSettings->editor().inputFormatOptions();
+    pol.onPaste = true;
+    pol.action = QSynedit::InputFormatAction::AutoFormat;
+    const bool oldMaster = pSettings->editor().autoIndent();
+    pSettings->editor().setAutoIndent(true);
+    pSettings->editor().setInputFormatOptions(pol);
+    auto restorePol = finally([&] {
+        pSettings->editor().setAutoIndent(oldMaster);
+        pSettings->editor().setInputFormatOptions(pol);
+    });
+    Q_UNUSED(restorePol);
+
+    CodeFormat::FormatOptions opt = CodeFormat::FormatOptions::defaults();
+    opt.indentFromEditor = true;
+    opt.compressBlankLines = true;
+    opt.maxBlankLines = 1;
+    opt.afterDefBlank.fill(CodeFormat::AfterDefBlankMode::Keep);
+    opt.afterDefBlank[size_t(CodeFormat::DefBlankCategory::Function)] = CodeFormat::AfterDefBlankMode::Ensure;
+    pSettings->codeFormatter().setFormatOptions(opt);
+
+    auto editor = makeBlankTestEditor(&pSettings->editor(), &pSettings->codeCompletion(), mColorManager.get());
+    editor->loadContent(QStringList{QString()});
+    editor->setCaretPos(QSynedit::CharPos{0, 0});
+    editor->setAutoReparseEnabled(false);
+
+    // f1, f2 functions adjacent (Ensure adds blank), variables a and b separated by 3 blanks (cap to 1).
+    clip->setText(QStringLiteral("int f1(){return 1;}\nint f2(){return 2;}\nint a=1;\n\n\n\nint b=2;"));
+    editor->pasteFromClipboard();
+
+    const QStringList out = editor->content();
+    const QString joined = out.join(QLatin1Char('\n'));
+    QVERIFY2(!joined.contains(QStringLiteral("int a=1;")), qPrintable(joined));
+    QVERIFY2(joined.contains(QStringLiteral("int a = 1;")), qPrintable(joined));
+    QVERIFY2(joined.contains(QStringLiteral("int b = 2;")), qPrintable(joined));
+
+    // Count empty-only lines: expect exactly 3 (after f1, after f2, between a and b), no double empty lines.
+    int emptyCount = 0;
+    for (int i = 0; i < out.size(); ++i) {
+        if (out[i].trimmed().isEmpty()) {
+            ++emptyCount;
+            if (i + 1 < out.size())
+                QVERIFY2(!out[i + 1].trimmed().isEmpty(), qPrintable(joined));
+        }
+    }
+    QCOMPARE(emptyCount, 3);
+
+    // One undo reverts paste + formatting together.
+    editor->undo();
+    QCOMPARE(editor->content(), QStringList{QString()});
+}
+
+void TestWidgets::test_blank_lines_settings_and_widget()
+{
+    // Direct ini round-trip of CodeFormatterSettings.
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString iniPath = tmp.filePath("fmt_blank.ini");
+    {
+        SettingsPersistor p1(iniPath);
+        CodeFormatterSettings s1(&p1);
+        s1.load();
+        QVERIFY(!s1.formatOptions().compressBlankLines);
+        QCOMPARE(s1.formatOptions().maxBlankLines, 1);
+        for (int i = 0; i < int(CodeFormat::DefBlankCategory::Count); ++i)
+            QCOMPARE(int(s1.formatOptions().afterDefBlank[size_t(i)]), int(CodeFormat::AfterDefBlankMode::Keep));
+
+        CodeFormat::FormatOptions opt = s1.formatOptions();
+        opt.compressBlankLines = true;
+        opt.maxBlankLines = 3;
+        for (int i = 0; i < int(CodeFormat::DefBlankCategory::Count); ++i)
+            opt.afterDefBlank[size_t(i)] = static_cast<CodeFormat::AfterDefBlankMode>((i % 3));
+        s1.setFormatOptions(opt);
+        s1.save();
+    }
+    {
+        SettingsPersistor p2(iniPath);
+        CodeFormatterSettings s2(&p2);
+        s2.load();
+        const CodeFormat::FormatOptions got = s2.formatOptions();
+        QVERIFY(got.compressBlankLines);
+        QCOMPARE(got.maxBlankLines, 3);
+        for (int i = 0; i < int(CodeFormat::DefBlankCategory::Count); ++i)
+            QCOMPARE(int(got.afterDefBlank[size_t(i)]), i % 3);
+    }
+
+    // Widget reads/writes global pSettings codeFormatter settings and ini keys.
+    const CodeFormat::FormatOptions oldFmt = pSettings->codeFormatter().formatOptions();
+    auto restore = finally([&] {
+        pSettings->codeFormatter().setFormatOptions(oldFmt);
+        pSettings->codeFormatter().save();
+    });
+    Q_UNUSED(restore);
+
+    CodeFormat::FormatOptions start = oldFmt;
+    start.compressBlankLines = false;
+    start.afterDefBlank.fill(CodeFormat::AfterDefBlankMode::Keep);
+    pSettings->codeFormatter().setFormatOptions(start);
+
+    FormatterBlankLinesWidget w(nullptr, QStringLiteral("Blank Lines"),
+                                QStringLiteral("Code Formatter"), nullptr);
+    w.load();
+    auto *chk = w.findChild<QCheckBox *>(QStringLiteral("chkCompressBlankLines"));
+    auto *spin = w.findChild<QSpinBox *>(QStringLiteral("spinMaxBlankLines"));
+    auto *demo = w.findChild<QPlainTextEdit *>(QStringLiteral("editDemo"));
+    const QList<QComboBox *> combos = w.findChildren<QComboBox *>();
+    QVERIFY(chk && spin && demo);
+    QCOMPARE(combos.size(), int(CodeFormat::DefBlankCategory::Count));
+
+    QVERIFY(!chk->isChecked());
+    QVERIFY(!spin->isEnabled());
+    chk->setChecked(true);
+    QVERIFY(spin->isEnabled());
+    spin->setValue(2);
+    for (int i = 0; i < combos.size(); ++i)
+        combos[i]->setCurrentIndex(combos[i]->findData(i % 3));
+    w.save();
+
+    const CodeFormat::FormatOptions saved = pSettings->codeFormatter().formatOptions();
+    QVERIFY(saved.compressBlankLines);
+    QCOMPARE(saved.maxBlankLines, 2);
+    for (int i = 0; i < int(CodeFormat::DefBlankCategory::Count); ++i)
+        QCOMPARE(int(saved.afterDefBlank[size_t(i)]), i % 3);
+
+    QSettings ini(QStringLiteral("test-widgets.ini"), QSettings::IniFormat);
+    QVERIFY(ini.value(QStringLiteral("CodeFormatter/format_compress_blank_lines")).toBool());
+    QCOMPARE(ini.value(QStringLiteral("CodeFormatter/format_max_blank_lines")).toInt(), 2);
+    QCOMPARE(ini.value(QStringLiteral("CodeFormatter/format_after_blank_class")).toInt(), 1);
+
+    // Preview reflects compress rules via 250ms debounce timer.
+    for (int i = 0; i < combos.size(); ++i)
+        combos[i]->setCurrentIndex(combos[i]->findData(int(CodeFormat::AfterDefBlankMode::Keep)));
+    spin->setValue(1);
+    QTest::qWait(300);
+    QVERIFY(!demo->toPlainText().isEmpty());
+    QVERIFY2(!demo->toPlainText().contains(QStringLiteral("\n\n\n")),
+             qPrintable(demo->toPlainText()));
 }
 
 void TestWidgets::test_input_format_options_widget()

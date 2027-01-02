@@ -231,9 +231,8 @@ struct SpaceDecision {
 
 class BatchFSM {
 public:
-    BatchFSM(const FormatRequest &req, const QVector<int> &incompletePrefix,
-             const QVector<bool> &lineAllWs)
-        : mReq(req), mOpt(req.options), mIncompPrefix(incompletePrefix), mLineAllWs(lineAllWs)
+    BatchFSM(const FormatRequest &req, const QVector<int> &incompletePrefix)
+        : mReq(req), mOpt(req.options), mIncompPrefix(incompletePrefix)
     {
         int totalEst = 0;
         for (const LineTokensInput &in : mReq.lines)
@@ -259,6 +258,7 @@ public:
     QVector<TextReplacement> run()
     {
         annotate();
+        computeAfterDefCategories();
         QVector<TextReplacement> edits;
         if (mToks.isEmpty() || !mRangeValid)
             return edits;
@@ -291,6 +291,25 @@ public:
                     bDec = decideBreak(prevIndex, i, stack, stmt, delimDepth);
             }
 
+            if (bEligible && !(mToks[prevIndex].dir || cur.dir)) {
+                const int origBlank = cur.line - mToks[prevIndex].line - 1;
+                const int cat = mAfterDefCat.value(prevIndex, -1);
+                const AfterDefBlankMode mode = (cat >= 0) ? mOpt.afterDefBlank[size_t(cat)]
+                                                          : AfterDefBlankMode::Keep;
+                if (mode == AfterDefBlankMode::Remove) {
+                    bDec = SpaceDecision{true, QStringLiteral("\n")};
+                } else if (mode == AfterDefBlankMode::Ensure) {
+                    int want = std::max(origBlank, 1);
+                    if (mOpt.compressBlankLines)
+                        want = std::min(want, std::max(1, mOpt.maxBlankLines));
+                    bDec = SpaceDecision{true, QString(want + 1, QLatin1Char('\n'))};
+                } else if (mOpt.compressBlankLines && !bDec.change) {
+                    const int maxB = std::max(1, mOpt.maxBlankLines);
+                    if (origBlank > maxB)
+                        bDec = SpaceDecision{true, QString(maxB + 1, QLatin1Char('\n'))};
+                }
+            }
+
             // Piece A: leading horizontal whitespace on cur.line
             const bool aEligible = firstOnLine && lineInRange(cur.line)
                     && curTokensComplete(cur.line)
@@ -320,6 +339,19 @@ public:
                     const int projCol = advanceColsRange(prevEndOutCol, curLineText(cur.line),
                                                          prev.end, cur.start, mTabW);
                     cDec = decideInline(prevIndex, i, ternary, stack, stmt, projCol, delimDepth);
+                    // Same-line pairs that decideInline breaks onto new lines must get the
+                    // same Ensure layout on pass 1 so pass 2 (now Piece B) is a fixed point.
+                    if (cDec.change && cDec.text.contains(QLatin1Char('\n'))) {
+                        const int cat = mAfterDefCat.value(prevIndex, -1);
+                        if (cat >= 0
+                                && mOpt.afterDefBlank[size_t(cat)] == AfterDefBlankMode::Ensure) {
+                            int want = 1;
+                            if (mOpt.compressBlankLines)
+                                want = std::min(want, std::max(1, mOpt.maxBlankLines));
+                            const int nlPos = cDec.text.indexOf(QLatin1Char('\n'));
+                            cDec.text = QString(want + 1, QLatin1Char('\n')) + cDec.text.mid(nlPos + 1);
+                        }
+                    }
                 }
             }
 
@@ -386,8 +418,8 @@ private:
     const FormatRequest &mReq;
     const FormatOptions &mOpt;
     const QVector<int> &mIncompPrefix;
-    const QVector<bool> &mLineAllWs;
     QVector<FTok> mToks;
+    QVector<int> mAfterDefCat;
     int mRangeStart = 0;
     int mRangeEnd = -1;
     bool mRangeValid = false;
@@ -748,6 +780,112 @@ private:
                 else
                     expectOperand = true;
             }
+        }
+    }
+
+    void computeAfterDefCategories()
+    {
+        const int n = mToks.size();
+        mAfterDefCat = QVector<int>(n, -1);
+
+        auto isTypeEndingSemi = [](int c) {
+            return c == int(DefBlankCategory::Class) || c == int(DefBlankCategory::Struct)
+                    || c == int(DefBlankCategory::Union) || c == int(DefBlankCategory::Enum);
+        };
+
+        auto isLambdaHeader = [&](int openIdx) {
+            const int lower = std::max(0, openIdx - 40);
+            for (int j = openIdx - 1; j >= lower; --j) {
+                const uint8_t k = mToks[j].kind;
+                if (k == kK(LineTokenKind::Semicolon) || k == kK(LineTokenKind::LBrace)
+                        || k == kK(LineTokenKind::RBrace))
+                    break;
+                if (k == kK(LineTokenKind::RBracket) && mToks[j].match >= 0) {
+                    const int openSq = mToks[j].match;
+                    if (openSq >= lower) {
+                        if (openSq == 0)
+                            return true;
+                        const FTok &beforeSq = mToks[openSq - 1];
+                        const bool subscript = beforeSq.type == kT(TokenType::Identifier)
+                                || beforeSq.type == kT(TokenType::Number)
+                                || beforeSq.kind == kK(LineTokenKind::RParen)
+                                || beforeSq.kind == kK(LineTokenKind::RBracket)
+                                || beforeSq.sv == QLatin1String(">");
+                        if (!subscript)
+                            return true;
+                    }
+                }
+            }
+            return false;
+        };
+
+        auto classHeaderCategory = [&](int openIdx) -> DefBlankCategory {
+            const int lower = std::max(0, openIdx - 80);
+            for (int k = openIdx - 1; k >= lower; --k) {
+                const uint8_t kind = mToks[k].kind;
+                if (kind == kK(LineTokenKind::Semicolon) || kind == kK(LineTokenKind::LBrace)
+                        || kind == kK(LineTokenKind::RBrace))
+                    break;
+                if (mToks[k].type == kT(TokenType::Keyword)) {
+                    const QStringView w = mToks[k].sv;
+                    if (w == QLatin1String("struct"))
+                        return DefBlankCategory::Struct;
+                    if (w == QLatin1String("union"))
+                        return DefBlankCategory::Union;
+                    if (w == QLatin1String("class"))
+                        return DefBlankCategory::Class;
+                }
+            }
+            return DefBlankCategory::Class;
+        };
+
+        for (int i = 0; i < n; ++i) {
+            const FTok &t = mToks[i];
+            if (t.kind != kK(LineTokenKind::RBrace) || t.match < 0)
+                continue;
+            const FTok &open = mToks[t.match];
+            if (!(open.role & RoleBlockBrace))
+                continue;
+            int cat = -1;
+            if (open.bcat == BraceCat::Enum) {
+                cat = int(DefBlankCategory::Enum);
+            } else if (open.bcat == BraceCat::Class) {
+                cat = int(classHeaderCategory(t.match));
+            } else if (open.bcat == BraceCat::Namespace) {
+                cat = int(DefBlankCategory::Namespace);
+            } else if (open.bcat == BraceCat::Extern) {
+                cat = int(DefBlankCategory::ExternBlock);
+            } else if (open.bcat == BraceCat::Function && !isLambdaHeader(t.match)) {
+                cat = int(DefBlankCategory::Function);
+            }
+            if (cat < 0)
+                continue;
+
+            int anchor = -1;
+            if (isTypeEndingSemi(cat)) {
+                int d = 0;
+                for (int j = i + 1; j < std::min(n, i + 65); ++j) {
+                    const uint8_t k = mToks[j].kind;
+                    if (k == kK(LineTokenKind::LParen) || k == kK(LineTokenKind::LBracket)) {
+                        ++d;
+                    } else if (k == kK(LineTokenKind::RParen) || k == kK(LineTokenKind::RBracket)) {
+                        if (d <= 0)
+                            break;
+                        --d;
+                    } else if (k == kK(LineTokenKind::LBrace) || k == kK(LineTokenKind::RBrace)) {
+                        break;
+                    } else if (k == kK(LineTokenKind::Semicolon) && d == 0) {
+                        anchor = j;
+                        break;
+                    }
+                }
+            } else {
+                anchor = i;
+                if (anchor + 1 < n && mToks[anchor + 1].kind == kK(LineTokenKind::Semicolon))
+                    ++anchor;
+            }
+            if (anchor >= 0 && anchor < n && mAfterDefCat[anchor] < 0)
+                mAfterDefCat[anchor] = cat;
         }
     }
 
@@ -1252,31 +1390,12 @@ QVector<int> buildIncompletePrefix(const QVector<LineTokensInput> &lines)
     return p;
 }
 
-QVector<bool> buildLineAllWs(const QVector<LineTokensInput> &lines)
-{
-    QVector<bool> all(lines.size(), true);
-    for (int i = 0; i < lines.size(); ++i) {
-        const QString &s = lines[i].text;
-        bool ok = true;
-        for (int k = 0; k < s.size(); ++k) {
-            const QChar ch = s.at(k);
-            if (ch != QLatin1Char(' ') && ch != QLatin1Char('\t')) {
-                ok = false;
-                break;
-            }
-        }
-        all[i] = ok;
-    }
-    return all;
-}
-
 } // namespace
 
 QVector<TextReplacement> formatLines(const FormatRequest &req)
 {
     const QVector<int> incompPrefix = buildIncompletePrefix(req.lines);
-    const QVector<bool> lineAllWs = buildLineAllWs(req.lines);
-    BatchFSM fsm(req, incompPrefix, lineAllWs);
+    BatchFSM fsm(req, incompPrefix);
     return fsm.run();
 }
 

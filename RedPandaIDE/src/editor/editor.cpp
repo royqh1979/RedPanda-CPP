@@ -5466,8 +5466,12 @@ void Editor::autoFormatLineRange(int firstLine, int lastLine, bool singleLineOnl
 
     CodeFormat::FormatOptions opt = effectiveFormatOptions();
     if (singleLineOnly) {
+        // Enter auto-format may only change indentation and inline spaces of the
+        // completed line: never break/join lines or add/remove blank lines.
         opt.preserveBraces = true;
         opt.reflowMode = CodeFormat::ReflowMode::KeepUserBreaks;
+        opt.compressBlankLines = false;
+        opt.afterDefBlank.fill(CodeFormat::AfterDefBlankMode::Keep);
     }
 
     // Context window above the target range supplies brace-stack indent context;

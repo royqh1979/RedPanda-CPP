@@ -322,6 +322,272 @@ void TestCodeFormatter::test_apply_indent_settings_mapping()
     QVERIFY(out.contains(QStringLiteral("\n\tint a = 1;\n")));
 }
 
+void TestCodeFormatter::test_compress_blank_lines_option()
+{
+    const QString input = QStringLiteral(
+        "void f(){\n"
+        "\n\n\n"
+        "int a=1;\n"
+        "\n\n"
+        "int b=2;\n"
+        "\n"
+        "}");
+    // Default option keeps all blank lines untouched.
+    {
+        QString out;
+        runFormatAndVerify(input, FormatOptions::defaults(), out);
+        QCOMPARE(out.split(QLatin1Char('\n'), Qt::KeepEmptyParts).size(), 10);
+        QCOMPARE(out.split(QLatin1Char('\n'), Qt::KeepEmptyParts).count(QString()), 6);
+    }
+    // Compress to at most 1 blank line.
+    {
+        FormatOptions opt = FormatOptions::defaults();
+        opt.compressBlankLines = true;
+        opt.maxBlankLines = 1;
+        QString out;
+        runFormatAndVerify(input, opt, out);
+        QCOMPARE(out, QStringLiteral("void f() {\n\n    int a = 1;\n\n    int b = 2;\n\n}"));
+    }
+    // Compress to at most 2 blank lines.
+    {
+        FormatOptions opt = FormatOptions::defaults();
+        opt.compressBlankLines = true;
+        opt.maxBlankLines = 2;
+        QString out;
+        runFormatAndVerify(input, opt, out);
+        QCOMPARE(out, QStringLiteral("void f() {\n\n\n    int a = 1;\n\n\n    int b = 2;\n\n}"));
+    }
+    // Across presets with different preserveBraces / braceWrap modes.
+    for (const FormatOptions &base : {FormatOptions::defaults(), FormatOptions::presetLLVM(),
+                                      FormatOptions::presetAllman(), FormatOptions::presetGoogle()}) {
+        for (int maxB : {1, 2}) {
+            FormatOptions opt = base;
+            opt.compressBlankLines = true;
+            opt.maxBlankLines = maxB;
+            QString out;
+            runFormatAndVerify(input, opt, out);
+        }
+    }
+}
+
+namespace {
+QStringList nonEmptyLinesOf(const QString &text)
+{
+    QStringList res;
+    const QStringList all = text.split(QLatin1Char('\n'), Qt::KeepEmptyParts);
+    for (const QString &l : all) {
+        if (!l.isEmpty())
+            res.append(l);
+    }
+    return res;
+}
+}
+
+void TestCodeFormatter::test_after_definition_blank_rules_each_category()
+{
+    const QStringList items{
+        QStringLiteral("class C { public: int m() { return 1; } };"),
+        QStringLiteral("struct S { int x; } s1, s2;"),
+        QStringLiteral("union U { int i; };"),
+        QStringLiteral("enum class E { A, B };"),
+        QStringLiteral("namespace N { int x; }"),
+        QStringLiteral("extern \"C\" { int g(); }"),
+        QStringLiteral("void freeFn() { int a = 0; }"),
+        QStringLiteral("auto lam = []{ return 1; };"),
+        QStringLiteral("int afterVar = 0;")
+    };
+    // Index of anchor original line for each DefBlankCategory order.
+    const QVector<int> anchorLineForCat{6, 0, 1, 2, 3, 4, 5};
+    QCOMPARE(anchorLineForCat.size(), int(DefBlankCategory::Count));
+
+    const QString compactInput = items.join(QLatin1Char('\n'));
+    const QString gapInput = items.join(QStringLiteral("\n\n\n")); // 2 blank lines everywhere
+
+    // 1) Each category Ensure independently on input with zero blank lines.
+    {
+        QString baseOut;
+        runFormatAndVerify(compactInput, FormatOptions::defaults(), baseOut);
+        const QStringList baseLines = baseOut.split(QLatin1Char('\n'), Qt::KeepEmptyParts);
+        QCOMPARE(baseLines.size(), items.size());
+        for (int c = 0; c < int(DefBlankCategory::Count); ++c) {
+            FormatOptions opt = FormatOptions::defaults();
+            opt.afterDefBlank[size_t(c)] = AfterDefBlankMode::Ensure;
+            QString out;
+            runFormatAndVerify(compactInput, opt, out);
+            QStringList expected = baseLines;
+            expected.insert(anchorLineForCat[c] + 1, QString());
+            QCOMPARE(out.split(QLatin1Char('\n'), Qt::KeepEmptyParts), expected);
+        }
+    }
+
+    // 2) Each category Remove independently on input with 2 blank lines everywhere.
+    {
+        QString baseOut;
+        runFormatAndVerify(gapInput, FormatOptions::defaults(), baseOut);
+        const QStringList baseNonEmpty = nonEmptyLinesOf(baseOut);
+        QCOMPARE(baseNonEmpty.size(), items.size());
+        for (int c = 0; c < int(DefBlankCategory::Count); ++c) {
+            FormatOptions opt = FormatOptions::defaults();
+            opt.afterDefBlank[size_t(c)] = AfterDefBlankMode::Remove;
+            QString out;
+            runFormatAndVerify(gapInput, opt, out);
+            QStringList expected;
+            for (int k = 0; k < baseNonEmpty.size(); ++k) {
+                expected.append(baseNonEmpty[k]);
+                if (k < baseNonEmpty.size() - 1) {
+                    const int blanksAfter = (k == anchorLineForCat[c]) ? 0 : 2;
+                    for (int b = 0; b < blanksAfter; ++b)
+                        expected.append(QString());
+                }
+            }
+            QCOMPARE(out.split(QLatin1Char('\n'), Qt::KeepEmptyParts), expected);
+        }
+    }
+
+    // 3) Ensure semantics = minimum 1 (does not remove extra blanks); Remove + global cap
+    // and Ensure + global cap precedence.
+    {
+        const QString extraInput = QStringLiteral("void f() {\n    int a = 1;\n}\n\n\n\nint g() {\n    return 2;\n}");
+        FormatOptions opt = FormatOptions::defaults();
+        opt.afterDefBlank[size_t(DefBlankCategory::Function)] = AfterDefBlankMode::Ensure;
+        QString out;
+        runFormatAndVerify(extraInput, opt, out);
+        // Extra blank lines preserved when global compress is off and blank >= 1.
+        QVERIFY(out.contains(QStringLiteral("}\n\n\n\nint g")));
+
+        // With compress max 2, extra blanks above are capped to 2 while 0-blank gaps get 1.
+        const QString twoGaps = QStringLiteral("void f() {\n    int a = 1;\n}\n\n\n\nint g() {\n    return 2;\n}\nint h() {\n    return 3;\n}");
+        FormatOptions optCap = opt;
+        optCap.compressBlankLines = true;
+        optCap.maxBlankLines = 2;
+        runFormatAndVerify(twoGaps, optCap, out);
+        QVERIFY(out.contains(QStringLiteral("}\n\n\nint g")));
+        QVERIFY(out.contains(QStringLiteral("}\n\nint h")));
+
+        // Remove stays 0 even if global cap is larger.
+        FormatOptions optRem = FormatOptions::defaults();
+        optRem.afterDefBlank[size_t(DefBlankCategory::Function)] = AfterDefBlankMode::Remove;
+        optRem.compressBlankLines = true;
+        optRem.maxBlankLines = 5;
+        runFormatAndVerify(extraInput, optRem, out);
+        QVERIFY(out.contains(QStringLiteral("}\nint g")));
+    }
+}
+
+void TestCodeFormatter::test_blank_rules_edge_cases_and_cross_presets()
+{
+    // typedef anonymous struct with declarator name belongs to Struct, not Class.
+    const QString td = QStringLiteral("typedef struct { int a; } Foo;\nint x=1;\n");
+    {
+        FormatOptions optS = FormatOptions::defaults();
+        optS.afterDefBlank[size_t(DefBlankCategory::Struct)] = AfterDefBlankMode::Ensure;
+        QString out;
+        runFormatAndVerify(td, optS, out);
+        QCOMPARE(out, QStringLiteral("typedef struct { int a; } Foo;\n\nint x = 1;\n"));
+
+        FormatOptions optC = FormatOptions::defaults();
+        optC.afterDefBlank[size_t(DefBlankCategory::Class)] = AfterDefBlankMode::Ensure;
+        runFormatAndVerify(td, optC, out);
+        QCOMPARE(out, QStringLiteral("typedef struct { int a; } Foo;\nint x = 1;\n"));    }
+
+    // Type anchor is ';' even if ';' sits on its own line: no blank inserted before ';'.
+    {
+        const QString splitSemi = QStringLiteral("class C {\n}\n;\nint x = 1;\n");
+        FormatOptions opt = FormatOptions::defaults();
+        opt.afterDefBlank[size_t(DefBlankCategory::Class)] = AfterDefBlankMode::Ensure;
+        QString out;
+        runFormatAndVerify(splitSemi, opt, out);
+        const QStringList ls = out.split(QLatin1Char('\n'), Qt::KeepEmptyParts);
+        int semiLine = -1;
+        for (int i = 0; i < ls.size(); ++i) {
+            if (ls[i].trimmed() == QLatin1String(";")) {
+                semiLine = i;
+                break;
+            }
+        }
+        QVERIFY(semiLine > 0);
+        QCOMPARE(ls[semiLine - 1].trimmed(), QStringLiteral("}"));
+        QVERIFY(ls[semiLine + 1].isEmpty());
+    }
+
+    // Anonymous namespace and multi-line member function body classification.
+    {
+        const QString anon = QStringLiteral("namespace {\nint a = 1;\n}\nint b = 2;\n");
+        FormatOptions opt = FormatOptions::defaults();
+        opt.afterDefBlank[size_t(DefBlankCategory::Namespace)] = AfterDefBlankMode::Ensure;
+        QString out;
+        runFormatAndVerify(anon, opt, out);
+        const QStringList ls = out.split(QLatin1Char('\n'), Qt::KeepEmptyParts);
+        int closeLine = -1;
+        for (int i = 0; i < ls.size(); ++i)
+            if (ls[i].trimmed() == QLatin1String("}")) { closeLine = i; break; }
+        QVERIFY(closeLine >= 0);
+        QVERIFY(ls[closeLine + 1].isEmpty());
+        QVERIFY(ls[closeLine + 2].contains(QStringLiteral("int b")));
+
+        const QString memberFn = QStringLiteral("class K {\nvoid f() {\nint a = 1;\n}\nint x = 2;\n};\n");
+        FormatOptions mOpt = FormatOptions::defaults();
+        mOpt.afterDefBlank[size_t(DefBlankCategory::Function)] = AfterDefBlankMode::Ensure;
+        mOpt.afterDefBlank[size_t(DefBlankCategory::Class)] = AfterDefBlankMode::Remove;
+        runFormatAndVerify(memberFn, mOpt, out);
+        const QStringList mls = out.split(QLatin1Char('\n'), Qt::KeepEmptyParts);
+        // Member function close gets a blank after it; class terminating ';' ends block without trailing blank addition.
+        bool foundBlankAfterFn = false;
+        for (int i = 0; i + 2 < mls.size(); ++i) {
+            if (mls[i].trimmed() == QLatin1String("}") && mls[i + 1].isEmpty()
+                    && mls[i + 2].contains(QStringLiteral("int x")))
+                foundBlankAfterFn = true;
+        }
+        QVERIFY(foundBlankAfterFn);
+    }
+
+    // Cross-preset invariants + idempotence with mixed per-category rules, compress,
+    // declarator lists, comments and directives; also determinism with parser hints.
+    const QVector<QString> snippets{
+        QStringLiteral("void a(){int x=1;}\n\n\nvoid b(){int y=2;}\nclass C{};\nstruct S{}s;\nunion U{}u;\nenum E{A};\nnamespace N{}\nextern \"C\"{int f();}\n"),
+        QStringLiteral("template<typename T>class Box{T v;};typedef struct {int x;} Alias;\nauto f=[](){return 1;};\n"),
+        QStringLiteral("#if 1\nvoid a(){}\n\n\n#endif\n// comment\n\n\nvoid b(){}\n"),
+        QStringLiteral("namespace {\nvoid local(){}\n}\nnamespace N { class D { public: void m(){int z=0;} }; }\n")
+    };
+    QVector<FormatOptions> combos;
+    for (const FormatOptions &base : {FormatOptions::defaults(), FormatOptions::presetLLVM(),
+                                      FormatOptions::presetAllman(), FormatOptions::presetAttach()}) {
+        FormatOptions c1 = base;
+        c1.compressBlankLines = true;
+        c1.maxBlankLines = 1;
+        combos.append(c1);
+
+        FormatOptions c2 = base;
+        c2.compressBlankLines = true;
+        c2.maxBlankLines = 2;
+        for (int k = 0; k < int(DefBlankCategory::Count); ++k)
+            c2.afterDefBlank[size_t(k)] = (k % 3 == 0) ? AfterDefBlankMode::Ensure
+                    : ((k % 3 == 1) ? AfterDefBlankMode::Remove : AfterDefBlankMode::Keep);
+        combos.append(c2);
+
+        FormatOptions c3 = base;
+        for (int k = 0; k < int(DefBlankCategory::Count); ++k)
+            c3.afterDefBlank[size_t(k)] = (k % 2 == 0) ? AfterDefBlankMode::Remove
+                    : AfterDefBlankMode::Ensure;
+        combos.append(c3);
+    }
+    for (const FormatOptions &opt : combos) {
+        for (const QString &s : snippets) {
+            QString out;
+            runFormatAndVerify(s, opt, out);
+        }
+    }
+
+    SemanticHints hints;
+    hints.braceKinds.insert(hintKey(0, 7), uint8_t(HintBraceKind::Function));
+    FormatOptions hOpt = FormatOptions::defaults();
+    hOpt.afterDefBlank[size_t(DefBlankCategory::Function)] = AfterDefBlankMode::Ensure;
+    QString hOut1, hOut2;
+    runFormatAndVerify(snippets.at(0), hOpt, hOut1, LineRange{}, &hints);
+    runFormatAndVerify(snippets.at(0), hOpt, hOut2, LineRange{}, &hints);
+    QCOMPARE(hOut1, hOut2);
+}
+
 void TestCodeFormatter::test_cross_preset_invariants_and_idempotence()
 {
     const QVector<QString> snippets{

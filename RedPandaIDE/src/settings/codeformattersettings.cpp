@@ -18,6 +18,18 @@
 
 using namespace CodeFormat;
 
+namespace {
+const char *const kAfterBlankKeys[int(DefBlankCategory::Count)] = {
+    "format_after_blank_function",
+    "format_after_blank_class",
+    "format_after_blank_struct",
+    "format_after_blank_union",
+    "format_after_blank_enum",
+    "format_after_blank_namespace",
+    "format_after_blank_extern"
+};
+}
+
 CodeFormatterSettings::CodeFormatterSettings(SettingsPersistor *persistor):
     BaseSettings{persistor, SETTING_CODE_FORMATTER},
     mOptions(FormatOptions::defaults())
@@ -90,6 +102,12 @@ void CodeFormatterSettings::doLoad()
     mOptions.keepOneLineBlocks = boolValue("format_keep_one_line_blocks", mOptions.keepOneLineBlocks);
     mOptions.keepOneLineStatements = boolValue("format_keep_one_line_stmts", mOptions.keepOneLineStatements);
     mOptions.useParserSemantics = boolValue("format_use_parser_semantics", mOptions.useParserSemantics);
+    mOptions.compressBlankLines = boolValue("format_compress_blank_lines", mOptions.compressBlankLines);
+    mOptions.maxBlankLines = qBound(1, intValue("format_max_blank_lines", mOptions.maxBlankLines), 10);
+    for (int i = 0; i < int(DefBlankCategory::Count); ++i) {
+        const int m = qBound(0, intValue(kAfterBlankKeys[i], int(mOptions.afterDefBlank[size_t(i)])), 2);
+        mOptions.afterDefBlank[size_t(i)] = static_cast<AfterDefBlankMode>(m);
+    }
 }
 
 void CodeFormatterSettings::doSave()
@@ -121,4 +139,8 @@ void CodeFormatterSettings::doSave()
     saveValue("format_keep_one_line_blocks", mOptions.keepOneLineBlocks);
     saveValue("format_keep_one_line_stmts", mOptions.keepOneLineStatements);
     saveValue("format_use_parser_semantics", mOptions.useParserSemantics);
+    saveValue("format_compress_blank_lines", mOptions.compressBlankLines);
+    saveValue("format_max_blank_lines", mOptions.maxBlankLines);
+    for (int i = 0; i < int(DefBlankCategory::Count); ++i)
+        saveValue(kAfterBlankKeys[i], int(mOptions.afterDefBlank[size_t(i)]));
 }

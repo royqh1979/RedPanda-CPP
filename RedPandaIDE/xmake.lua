@@ -239,6 +239,7 @@ target("RedPandaIDE")
         "src/settingsdialog/executorgeneralwidget",
         "src/settingsdialog/executorproblemsetwidget",
         "src/settingsdialog/autoformatwidget",
+        "src/settingsdialog/formatterblanklineswidget",
         "src/settingsdialog/formattergeneralwidget",
         "src/settingsdialog/languageasmgenerationwidget",
         "src/settingsdialog/projectcompileparamaterswidget",

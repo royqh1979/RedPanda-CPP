@@ -22,6 +22,9 @@ private slots:
     void test_partial_and_wrong_hints_keep_token_invariants();
     void test_real_parser_hints_with_missing_header_and_errors();
     void test_apply_indent_settings_mapping();
+    void test_compress_blank_lines_option();
+    void test_after_definition_blank_rules_each_category();
+    void test_blank_rules_edge_cases_and_cross_presets();
     void test_cross_preset_invariants_and_idempotence();
 };
 

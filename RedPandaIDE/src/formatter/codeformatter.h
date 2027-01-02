@@ -20,6 +20,7 @@
 #include <QString>
 #include <QHash>
 #include <QVector>
+#include <array>
 #include <memory>
 
 class CppParser;
@@ -30,6 +31,21 @@ namespace CodeFormat {
 enum class BraceWrap { Attach, Break };
 enum class ReflowMode { KeepUserBreaks, ReflowToColumnLimit };
 enum class PointerAlign { LeftStar, MiddleStar, RightStar }; // int* p / int * p / int *p
+
+// Blank-line rule applied after a definition's closing anchor (types anchor after
+// their terminating ';', functions/namespaces/extern blocks after closing '}').
+enum class AfterDefBlankMode : uint8_t { Keep = 0, Ensure = 1, Remove = 2 };
+
+enum class DefBlankCategory : size_t {
+    Function = 0,  // non-lambda function bodies
+    Class,         // class keyword
+    Struct,        // struct keyword
+    Union,         // union keyword
+    Enum,          // enum / enum class
+    Namespace,     // named or anonymous namespace
+    ExternBlock,   // extern "C" etc. linkage blocks
+    Count
+};
 
 struct BraceWrapRules {
     BraceWrap function = BraceWrap::Attach;
@@ -66,6 +82,11 @@ struct FormatOptions {
     bool keepOneLineBlocks = false;
     bool keepOneLineStatements = true;
     bool useParserSemantics = true;
+    // Compress runs of blank lines between code tokens to at most maxBlankLines (1..10).
+    bool compressBlankLines = false;
+    int maxBlankLines = 1;
+    // Per-category rule after definitions; default Keep leaves boundaries untouched.
+    std::array<AfterDefBlankMode, size_t(DefBlankCategory::Count)> afterDefBlank{};
 
     static FormatOptions defaults();
     static FormatOptions presetLLVM();

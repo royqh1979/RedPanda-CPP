@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>FormatterBlankLinesWidget</class>
+ <widget class="QWidget" name="FormatterBlankLinesWidget">
+  <layout class="QVBoxLayout" name="verticalLayout">
+   <item>
+    <widget class="QGroupBox" name="grpCompress">
+     <property name="title">
+      <string>Consecutive blank lines</string>
+     </property>
+     <layout class="QHBoxLayout" name="compressLayout">
+      <item>
+       <widget class="QCheckBox" name="chkCompressBlankLines">
+        <property name="text">
+         <string>Compress consecutive blank lines to at most</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QSpinBox" name="spinMaxBlankLines">
+        <property name="minimum"><number>1</number></property>
+        <property name="maximum"><number>10</number></property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLabel" name="labelBlankUnit">
+        <property name="text">
+         <string>blank line(s)</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QGroupBox" name="grpAfterDefs">
+     <property name="title">
+      <string>Blank lines after definitions</string>
+     </property>
+     <layout class="QFormLayout" name="afterDefLayout">
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="labelDemo">
+     <property name="text">
+      <string>Preview (not applied on Enter line auto-format):</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QPlainTextEdit" name="editDemo">
+     <property name="readOnly"><bool>true</bool></property>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

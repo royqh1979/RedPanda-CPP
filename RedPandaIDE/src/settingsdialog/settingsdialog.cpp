@@ -44,6 +44,7 @@
 #include "debuggeneralwidget.h"
 #include "formattergeneralwidget.h"
 #include "autoformatwidget.h"
+#include "formatterblanklineswidget.h"
 #include "languageasmgenerationwidget.h"
 #include "projectgeneralwidget.h"
 #include "projectfileswidget.h"
@@ -234,6 +235,9 @@ PSettingsDialog SettingsDialog::optionDialog(ColorManager *colorManager, IconsMa
     dialog->addWidget(widget);
 
     widget = new FormatterGeneralWidget(colorManager, tr("General"),tr("Code Formatter"),iconsManager);
+    dialog->addWidget(widget);
+
+    widget = new FormatterBlankLinesWidget(colorManager, tr("Blank Lines"),tr("Code Formatter"),iconsManager);
     dialog->addWidget(widget);
 
     widget = new ToolsGeneralWidget(tr("General"),tr("Tools"),iconsManager);
