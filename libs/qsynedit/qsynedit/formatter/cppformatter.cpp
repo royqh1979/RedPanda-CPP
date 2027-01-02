@@ -4,6 +4,7 @@
 #include "../syntaxer/cpp.h"
 #include <QDebug>
 #include <QVarLengthArray>
+#include <algorithm>
 
 namespace QSynedit {
     CppFormatter::CppFormatter()
@@ -16,6 +17,122 @@ namespace QSynedit {
         return ProgrammingLanguage::CPP;
     }
 
+    int CppFormatter::findInnermostOpenBraceLine(int fromLine, const PDocument &doc)
+    {
+        int depth = 0;
+        for (int l = fromLine; l >= 0; --l) {
+            const uint32_t fl = doc->lineFlagsNoLock(l);
+            if (!(fl & (LineFlagHasOpenBrace | LineFlagHasCloseBrace)))
+                continue;
+            const SyntaxState *st = doc->syntaxStatePtrNoLock(l);
+            if (!st)
+                continue;
+            if (!(fl & LineFlagHasCloseBrace)) {
+                // Pure '{' open line: net unclosed '{' count is braceLevel delta.
+                const SyntaxState *prevSt = l > 0 ? doc->syntaxStatePtrNoLock(l - 1) : nullptr;
+                const int prevLevel = prevSt ? prevSt->braceLevel : 0;
+                const int ownOpenLeft = st->braceLevel - prevLevel;
+                if (depth < ownOpenLeft)
+                    return l;
+                depth -= ownOpenLeft;
+                continue;
+            }
+            if (!(fl & LineFlagHasOpenBrace)) {
+                // Pure closer of earlier '{': all '{' on this line pair below on this line.
+                const SyntaxState *prevSt = l > 0 ? doc->syntaxStatePtrNoLock(l - 1) : nullptr;
+                const int prevLevel = prevSt ? prevSt->braceLevel : 0;
+                depth += std::max(1, prevLevel - st->braceLevel);
+                continue;
+            }
+            const QVector<BlockDelimiterEvent> &evs = st->blockEvents;
+            for (int j = evs.size() - 1; j >= 0; --j) {
+                const BlockDelimiterEvent &e = evs[j];
+                if (e.kind != CodeBlockKind::Code)
+                    continue;
+                if (e.started) {
+                    if (depth == 0)
+                        return l;
+                    --depth;
+                } else {
+                    ++depth;
+                }
+            }
+        }
+        return -1;
+    }
+
+    int CppFormatter::resolveOpenBraceLine(int anchorLine, uint32_t anchorFlags, int anchorBraceLevel,
+                                           const PDocument &doc, IndentCalcCache *cache, bool updateCache)
+    {
+        int openBraceLine = -1;
+        if (!(anchorFlags & LineFlagHasCloseBrace) && (anchorFlags & LineFlagHasOpenBrace)) {
+            openBraceLine = anchorLine;
+        } else if (cache && cache->ctxLine == anchorLine - 1
+                && doc->lineSeqNoLock(anchorLine - 1) == cache->ctxLineSeq
+                && !(anchorFlags & LineFlagHasCloseBrace)) {
+            openBraceLine = cache->openBraceLine;
+        } else if (anchorBraceLevel > 0) {
+            openBraceLine = findInnermostOpenBraceLine(anchorLine, doc);
+        }
+        if (updateCache && cache) {
+            cache->ctxLine = anchorLine;
+            cache->ctxLineSeq = doc->lineSeqNoLock(anchorLine);
+            cache->openBraceLine = openBraceLine;
+        }
+        return openBraceLine;
+    }
+
+    int CppFormatter::blockBodyIndentSpaces(int openBraceLine, const QSynEdit *editor,
+                                            const PDocument &doc, int step)
+    {
+        return openBraceLine >= 0
+                ? editor->leftSpaces(doc->lineTextNoLock(openBraceLine)) + step : 0;
+    }
+
+    int CppFormatter::findMatchingIfLineForElse(int line, const PDocument &doc)
+    {
+        const uint8_t kLBrace = static_cast<uint8_t>(LineTokenKind::LBrace);
+        const uint8_t kRBrace = static_cast<uint8_t>(LineTokenKind::RBrace);
+        const uint8_t kIf = static_cast<uint8_t>(LineTokenKind::If);
+        const uint8_t kElse = static_cast<uint8_t>(LineTokenKind::Else);
+
+        int pendingElse = 1;
+        int braceDepth = 0;
+        const uint32_t matchMask = LineFlagHasIfKw | LineFlagHasElseKw
+                | LineFlagHasOpenBrace | LineFlagHasCloseBrace;
+        DocumentLineTokenCursor cursor(doc.get());
+        for (int l = line - 1; l >= 0; --l) {
+            const uint32_t fl = doc->lineFlagsNoLock(l);
+            if ((fl & LineFlagPureNonCode) || !(fl & matchMask))
+                continue;
+            const LineTokensView v = cursor.get(l);
+            if (!v.tokens || v.tokens->isEmpty())
+                continue;
+            const QVector<LineToken> &tv = *v.tokens;
+            for (int i = tv.size() - 1; i >= 0; --i) {
+                const uint8_t k = tv[i].kind();
+                if (k == 0)
+                    continue;
+                if (k == kRBrace) {
+                    ++braceDepth;
+                } else if (k == kLBrace) {
+                    if (braceDepth == 0)
+                        return -1;
+                    --braceDepth;
+                } else if (braceDepth == 0) {
+                    if (k == kElse)
+                        ++pendingElse;
+                    else if (k == kIf) {
+                        if (pendingElse <= 1)
+                            return l;
+                        --pendingElse;
+                    }
+                }
+            }
+        }
+        return -1;
+    }
+
     int CppFormatter::calcIndentSpaces(int line, const QString &lineText, bool addIndent,
                                               const QSynEdit *editor, IndentCalcCache *cache)
     {
@@ -26,28 +143,22 @@ namespace QSynedit {
         std::shared_ptr<const CppSyntaxer> cppSyntaxer = std::dynamic_pointer_cast<const CppSyntaxer>(editor->syntaxer());
         if (!cppSyntaxer)
             return std::max(0, editor->leftSpaces(lineText));
-        // test if previous line ending with '\', keep originalSpaces
-        if (line>=1) {
-            PSyntaxState  statePrevLine = editor->lineSyntaxState(line-1);
-            if (cppSyntaxer->mergeWithNextLine(statePrevLine))
-                return editor->leftSpaces(lineText);
-        }
-        // test if last line is non-end string
-        int lastLine = line-1;
-        if (lastLine>=0) {
-            PSyntaxState rangeLastLine = editor->lineSyntaxState(lastLine);
-            if (cppSyntaxer->isStringNotFinished(rangeLastLine) )
-                return editor->leftSpaces(lineText);
-        }
-        // find the first non-empty preceeding line
+
+        PDocument doc = editor->document();
+        const PSyntaxState &prevEndState = doc->lineSyntaxStateNoLock(line - 1);
+        if (cppSyntaxer->mergeWithNextLine(prevEndState))
+            return editor->leftSpaces(lineText);
+        if (cppSyntaxer->isStringNotFinished(prevEndState))
+            return editor->leftSpaces(lineText);
+
         int startLine = line-1;
         if (cache && cache->validLine == line - 1) {
-            const QString prevLineText = editor->lineText(line - 1);
+            const QString prevLineText = doc->lineTextNoLock(line - 1);
             if (prevLineText.startsWith('#') || prevLineText.trimmed().isEmpty())
                 startLine = cache->startLine;
         } else {
             while (startLine>=0) {
-                const QString text = editor->lineText(startLine);
+                const QString text = doc->lineTextNoLock(startLine);
                 if (!text.startsWith('#') && !text.trimmed().isEmpty()) {
                     break;
                 }
@@ -58,19 +169,20 @@ namespace QSynedit {
             cache->startLine = startLine;
             cache->validLine = line;
         }
+
         int indentSpaces = 0;
-        if (startLine>=0) {
-            //calculate the indents of last statement;
-            QString startLineText = editor->lineText(startLine);
+        if (startLine >= 0) {
+            QString startLineText = doc->lineTextNoLock(startLine);
             indentSpaces = editor->leftSpaces(startLineText);
-            PSyntaxState rangePreceeding = editor->lineSyntaxState(startLine);
+            const PSyntaxState &rangePreceeding = (startLine == line - 1) ? prevEndState
+                                                                        : doc->lineSyntaxStateNoLock(startLine);
             if (rangePreceeding->state == CppSyntaxer::RangeState::rsRawStringNotEscaping)
                 return 0;
 
-            if (rangePreceeding->getLastIndentType() == IndentType::Parenthesis) {
+            if (rangePreceeding->parenthesisLevel > 0) {
                 bool lastLineHasLastParentheis = true;
                 if (startLine > 0) {
-                    PSyntaxState synState = editor->lineSyntaxState(startLine - 1);
+                    const PSyntaxState &synState = doc->lineSyntaxStateNoLock(startLine - 1);
                     lastLineHasLastParentheis = rangePreceeding->parenthesisLevel > synState->parenthesisLevel;
                 }
                 if (lastLineHasLastParentheis) {
@@ -80,6 +192,7 @@ namespace QSynedit {
                 }
                 return indentSpaces;
             }
+
             if (addIndent) {
                 QString trimmedLineText = lineText.trimmed();
                 bool isLabelPrefix = lineText.endsWith(':')
@@ -88,16 +201,15 @@ namespace QSynedit {
                             || trimmedLineText.startsWith(QLatin1String("protected"))
                             || trimmedLineText.startsWith(QLatin1String("case"))
                             || trimmedLineText.startsWith(QLatin1String("default")));
-                bool needScan = isLabelPrefix
-                        || trimmedLineText.startsWith(QLatin1Char('#'))
-                        || trimmedLineText.startsWith(QLatin1Char('}'))
-                        || trimmedLineText.startsWith(QLatin1Char('{'))
-                        || trimmedLineText.startsWith(QLatin1String("else"));
+                bool isPreprocLine = trimmedLineText.startsWith(QLatin1Char('#'));
+                bool isCloseBraceLine = trimmedLineText.startsWith(QLatin1Char('}'));
+                bool isOpenBraceLine = trimmedLineText.startsWith(QLatin1Char('{'));
+                bool isElseLine = trimmedLineText.startsWith(QLatin1String("else"))
+                        && (trimmedLineText.size() == 4
+                            || !cppSyntaxer->isIdentChar(trimmedLineText.at(4)));
 
-                PSyntaxState rangeAfterFirstToken;
-                QString firstToken;
                 bool isPreprocAttr = false;
-                if (needScan) {
+                if (isPreprocLine) {
                     struct IndentScanCache {
                         CppSyntaxer syntaxer;
                         QSet<QString> customKeywords;
@@ -109,83 +221,53 @@ namespace QSynedit {
                         scanCache.syntaxer.setCustomTypeKeywords(customKw);
                         scanCache.customKeywords = customKw;
                     }
-
                     scanCache.syntaxer.setState(rangePreceeding);
-                    scanCache.syntaxer.setLine(line, trimmedLineText, editor->lineSeq(line));
-                    PSyntaxState scannedState = scanCache.syntaxer.getState();
-                    QString scannedToken = scanCache.syntaxer.getToken();
-                    bool isAccessOrCaseLabel = (scanCache.syntaxer.getTokenType() == TokenType::Keyword
-                            && lineText.endsWith(':')
-                            && (scannedToken == QLatin1String("public") || scannedToken == QLatin1String("private")
-                                || scannedToken == QLatin1String("protected")
-                                || scannedToken == QLatin1String("case") || scannedToken == QLatin1String("default")));
-                    if (isAccessOrCaseLabel) {
-                        // public: private: protected: case: default: indent like the parent statement
-                        scanCache.syntaxer.setState(rangePreceeding);
-                        scanCache.syntaxer.setLine(line, QStringLiteral("}"), 0);
-                        rangeAfterFirstToken = scanCache.syntaxer.getState();
-                        firstToken = scanCache.syntaxer.getToken();
-                    } else {
-                        rangeAfterFirstToken = scannedState;
-                        firstToken = scannedToken;
-                    }
-                    if (trimmedLineText.startsWith(QLatin1Char('#')))
-                        isPreprocAttr = (scanCache.syntaxer.getTokenAttribute() == scanCache.syntaxer.preprocessorAttribute());
+                    scanCache.syntaxer.setLine(line, trimmedLineText, doc->lineSeqNoLock(line));
+                    (void)scanCache.syntaxer.getToken();
+                    isPreprocAttr = (scanCache.syntaxer.getTokenAttribute() == scanCache.syntaxer.preprocessorAttribute());
                 }
 
-                if (needScan && trimmedLineText.startsWith(QLatin1Char('#')) && isPreprocAttr) {
-                    indentSpaces=0;
+                const int step = editor->indentStepWidth();
+                const int anchorLine = (startLine == line - 1) ? line - 1 : startLine;
+                const PSyntaxState &anchorEndState = (anchorLine == line - 1) ? prevEndState : rangePreceeding;
+                const uint32_t anchorFlags = anchorEndState->lineFlags;
+                const int anchorBraceLevel = anchorEndState->braceLevel;
+                const bool updateCache = anchorLine == line - 1;
+
+                if (isPreprocLine && isPreprocAttr) {
+                    indentSpaces = 0;
                 } else if (cppSyntaxer->isDocstringNotFinished(rangePreceeding)) {
                     if (trimmedLineText.startsWith(QLatin1Char('*'))) {
                         int commentStartLine = findCommentStartLine(startLine,editor);
-                        indentSpaces = editor->leftSpaces(editor->lineText(commentStartLine))+1;
+                        indentSpaces = editor->leftSpaces(doc->lineTextNoLock(commentStartLine))+1;
                     } else {
                         int commentStartLine = findCommentStartLine(startLine,editor);
-                        indentSpaces = editor->leftSpaces(editor->lineText(commentStartLine))+2;
+                        indentSpaces = editor->leftSpaces(doc->lineTextNoLock(commentStartLine))+2;
                     }
-                } else if (needScan && rangeAfterFirstToken->lastUnindent.type!=IndentType::None
-                           && firstToken == QLatin1String("}")) {
-                    IndentInfo matchingIndents = rangeAfterFirstToken->lastUnindent;
-                    QString matchingLineText;
-                    if (editor->findLineTextBySeq(matchingIndents.lineSeq, matchingLineText)) {
-                        indentSpaces = editor->leftSpaces(matchingLineText);
-                    }
-                } else if (needScan && firstToken == QLatin1String("{")) {
-                    IndentInfo matchingIndents = rangeAfterFirstToken->getLastIndent();
-                    QString matchingLineText;
-                    if (editor->lineSeq(line) != matchingIndents.lineSeq
-                            && editor->findLineTextBySeq(matchingIndents.lineSeq, matchingLineText)) {
-                        indentSpaces = editor->leftSpaces(matchingLineText);
-                    } else if (rangeAfterFirstToken->indents.count()>=2){
-                        IndentInfo info = rangeAfterFirstToken->indents[rangeAfterFirstToken->indents.count()-2];
-                        QString infoLineText;
-                        if (editor->findLineTextBySeq(info.lineSeq,infoLineText)) {
-                            indentSpaces = editor->leftSpaces(infoLineText)+editor->indentStepWidth();
-                        }
-                    } else {
-                        indentSpaces = 0;
-                    }
-                } else if (needScan && firstToken == QLatin1String("else")) {
-                    IndentInfo matchingIndents = rangeAfterFirstToken->getLastIndent();
-                    if (matchingIndents.lineSeq == editor->lineSeq(line)) {
-                        if (rangeAfterFirstToken->indents.count()>=2){
-                            IndentInfo info = rangeAfterFirstToken->indents[rangeAfterFirstToken->indents.count()-2];
-                            QString infoLineText;
-                            if (editor->findLineTextBySeq(info.lineSeq, infoLineText)) {
-                                indentSpaces = editor->leftSpaces(infoLineText)+editor->indentStepWidth();
-                            }
-                        } else {
-                            indentSpaces = 0;
-                        }
-                    }
-                } else if (rangePreceeding->getLastIndentType()!=IndentType::None) {
-                    IndentInfo matchingIndents = rangePreceeding->getLastIndent();
-                    QString matchingLineText;
-                    if (editor->findLineTextBySeq(matchingIndents.lineSeq, matchingLineText)) {
-                        indentSpaces = editor->leftSpaces(matchingLineText)+editor->indentStepWidth();
-                    }
+                } else if (isCloseBraceLine || isLabelPrefix) {
+                    const int openBraceLine = resolveOpenBraceLine(anchorLine, anchorFlags, anchorBraceLevel,
+                                                                   doc, cache, updateCache);
+                    indentSpaces = openBraceLine >= 0 ? editor->leftSpaces(doc->lineTextNoLock(openBraceLine)) : 0;
+                } else if (isOpenBraceLine) {
+                    if (doc->lineFlagsNoLock(startLine) & LineFlagEndsOpenHeader)
+                        indentSpaces = editor->leftSpaces(startLineText);
+                    else
+                        indentSpaces = blockBodyIndentSpaces(resolveOpenBraceLine(anchorLine, anchorFlags, anchorBraceLevel,
+                                                                                doc, cache, updateCache),
+                                                             editor, doc, step);
+                } else if (isElseLine) {
+                    int ifLine = findMatchingIfLineForElse(line, doc);
+                    indentSpaces = ifLine >= 0 ? editor->leftSpaces(doc->lineTextNoLock(ifLine))
+                                              : blockBodyIndentSpaces(resolveOpenBraceLine(anchorLine, anchorFlags, anchorBraceLevel,
+                                                                                      doc, cache, updateCache),
+                                                                      editor, doc, step);
                 } else {
-                    indentSpaces = 0;
+                    if (doc->lineFlagsNoLock(startLine) & LineFlagEndsOpenHeader)
+                        indentSpaces = editor->leftSpaces(startLineText) + step;
+                    else
+                        indentSpaces = blockBodyIndentSpaces(resolveOpenBraceLine(anchorLine, anchorFlags, anchorBraceLevel,
+                                                                                doc, cache, updateCache),
+                                                             editor, doc, step);
                 }
             }
         }
@@ -230,19 +312,21 @@ namespace QSynedit {
 
     int CppFormatter::findLastParenthesis(int line, const QSynEdit *editor)
     {
-        QString lineText = editor->lineText(line);
+        PDocument doc = editor->document();
+        DocumentLineTokenCursor cursor(doc.get());
+        const LineTokensView v = cursor.get(line);
+        const QString lineText = v.text;
         int leading = editor->leftSpaces(lineText);
         int leftTrim = 0;
         while (leftTrim < lineText.size() && lineText.at(leftTrim).isSpace())
             leftTrim++;
 
         QVarLengthArray<int, 32> posList;
-        LineTokenSnapshot snap = editor->document()->getLineTokenSnapshot(line);
-        if (snap.tokens) {
-            for (const LineToken &t : snap.tokens->tokens) {
-                if (t.kind == static_cast<uint8_t>(LineTokenKind::LParen)) {
+        if (v.tokens) {
+            for (const LineToken &t : *v.tokens) {
+                if (t.kind() == static_cast<uint8_t>(LineTokenKind::LParen)) {
                     posList.append(t.pos - leftTrim);
-                } else if (t.kind == static_cast<uint8_t>(LineTokenKind::RParen)) {
+                } else if (t.kind() == static_cast<uint8_t>(LineTokenKind::RParen)) {
                     if (!posList.isEmpty())
                         posList.removeLast();
                 }

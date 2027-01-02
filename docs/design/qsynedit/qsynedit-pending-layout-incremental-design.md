@@ -75,7 +75,7 @@
 
 ### Delete
 
-Delete 不删除其它现存行的缓存，但已删除 seq 不得留在 missing。处理 Delete 时仅在 missing 非空的情况下遍历该集合，通过 `findLineBySeq()` 移除已不存在的项。普通缓存完整时集合为空，删除不增加扫描。
+Delete 不删除其它现存行的缓存，但已删除 seq 不得留在 missing。处理 Delete 时仅在 missing 非空的情况下遍历该集合，通过 `isLineSeqExistsNoLock()`（持 `LockGuard` 批量判活）移除已不存在的项。普通缓存完整时集合为空，删除不增加扫描。
 
 ### Move
 

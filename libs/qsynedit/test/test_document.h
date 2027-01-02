@@ -101,6 +101,8 @@ private slots:
     void test_insert_lines_deferred_reparse();
     void test_gas_directive_state_cascade();
     void test_find_last_line_by_seq();
+    void test_line_seq_index_compaction();
+    void test_glyph_char_list_packed_widths();
 
     void test_crash_on_debian_amd_64();
 
@@ -110,11 +112,13 @@ private slots:
     void test_content_version();
     void test_token_scan_meta_contract_all_languages();
     void test_line_token_kind_field();
+    void test_level_diff_cascade_matches_full_reparse();
     void test_document_token_cache_basic_equivalence();
     void test_document_token_cache_context_invalidation();
     void test_document_token_cache_structural_edits_and_syntaxer_switch();
     void test_document_token_cache_special_tokens_and_fallback();
     void test_document_token_cache_concurrent_snapshot_reads();
+    void test_line_token_cursor_matches_cache();
 
     void initSignalTest();
     void onChanged();

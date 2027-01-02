@@ -43,9 +43,13 @@ private slots:
 
     void test_match_brackets_data();
     void test_match_brackets();
+    void test_match_brackets_extended();
+    void test_match_brackets_cache_sync();
+    void test_auto_indent_cold_warm_cache_consistency();
 
     void test_get_block_start_end_data();
     void test_get_block_start_end();
+    void test_containing_block_cache_consistency();
 
     void test_select_data();
     void test_select();

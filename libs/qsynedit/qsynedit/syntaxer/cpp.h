@@ -72,12 +72,18 @@ public:
 
     struct CppSyntaxState: SyntaxState {
         QString initialDCharSeq;
-        QList<size_t> ancestorsForIf;
         QString lastToken;
         RangeState stateBeforeLastToken;
         TokenId tokenId;
         bool inAttribute;
         bool mergeWithNextLine;
+        // Raw per-line level deltas (+1 per open, -1 per close on this line); new end level on
+        // a cascade line = prev line's end level + this delta. Entry range state for reuse check.
+        int deltaBraceLevel = 0;
+        int deltaBlockLevel = 0;
+        int deltaBracketLevel = 0;
+        int deltaParenthesisLevel = 0;
+        uint32_t startRangePacked = 0;
 
         bool equals(const std::shared_ptr<SyntaxState>& s2) const override;
     };
@@ -191,9 +197,6 @@ private:
     void procUnknown();
     void procXor();
     void processChar();
-    void popIndents(IndentType indentType);
-    void pushIndents(IndentType indentType, size_t lineSeq, IndentKeyword keyword = IndentKeyword::None);
-    void popStatementIndents();
 
     bool isValidDChar(const QChar& ch);
 
@@ -202,7 +205,6 @@ private:
     QString mLineString;
     const QChar *mLine = nullptr;
     int mLineSize;
-    size_t mLineSeq;
 
     int mPrevLineLastTokenSize;
     QString mOrigLine;
@@ -221,8 +223,20 @@ private:
 
     bool mHandleLastBackSlash;
 
-    bool mLastKeywordIsElse = false;
     uint8_t mKeywordLineKindByte = 0;
+    static constexpr int kTokenIdTableSize = static_cast<int>(TokenId::SpaceAfterBackSlash) + 1;
+    int mCacheAttrSlot[kTokenIdTableSize];
+    uint8_t mCacheTokenType[kTokenIdTableSize];
+    int mLineStartRangeState = 0;
+    int mLineBraceOwnOpen = 0;
+    int mLineParenOwnOpen = 0;
+    int mLineBracketOwnOpen = 0;
+    int mLineRawBraceDelta = 0;
+    int mLineRawBlockDelta = 0;
+    int mLineRawBracketDelta = 0;
+    int mLineRawParenDelta = 0;
+    int mLineHeaderState = 0;
+    int mLineHeaderParen = 0;
 
     QSet<QString> mCustomTypeKeywords;
     QStringViewHashMap<char> mCustomKeywordIndex;
@@ -263,6 +277,8 @@ public:
     ProgrammingLanguage language() const override;
 
     PSyntaxState getState() const override;
+    PSyntaxState shiftStateByPrevLevelDelta(const PSyntaxState &oldState,
+                                             const PSyntaxState &prevNewState) const override;
     bool isIdentChar(const QChar &ch) const override;
     bool isIdentStartChar(const QChar &ch) const override;
     QSet<QString> keywords() const override;
@@ -280,14 +296,17 @@ public:
     bool handleLastBackSlash() const;
     void setHandleLastBackSlash(bool newHandleLastBackSlash);
     bool isSpaceChar(const QChar& ch) const override { return ch == ' ' || ch == '\t'; }
+    void copySettingsTo(Syntaxer *target) const override;
     virtual PSyntaxer createInstance() const override;
     PSyntaxState makeStateFromTokenMeta(int lexState, uint8_t tokenDetail) const override;
+    TokenScanMeta currentCacheTokenMeta(int &outPos, int &outLen) override;
     bool currentStateEquals(const PSyntaxState &other) const override;
 
 protected:
     int currentSyntaxStateValue() const override { return mRange.state; }
     uint8_t currentTokenDetailByte() const override { return static_cast<uint8_t>(mTokenId); }
     uint8_t currentLineTokenKindByte() const override;
+    uint8_t computeLineTokenKind(int len) const;
     int currentBracketNestingSum() const override {
         return mRange.bracketLevel + mRange.braceLevel + mRange.parenthesisLevel;
     }

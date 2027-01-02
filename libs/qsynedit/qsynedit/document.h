@@ -20,39 +20,82 @@
 #include <QStringList>
 #include <QMutex>
 #include <QVector>
+#include <QByteArray>
 #include <atomic>
 #include <cstdint>
 #include <memory>
 #include <QFile>
 #include "miscprocs.h"
+#include "glyphcalculator.h"
 #include "types.h"
 #include "qt_utils/utils.h"
 
 namespace QSynedit {
 
+class CppFormatter;
 class Document;
+class QSynEdit;
 
+// Compact line token: int32 start pos + packed 32-bit metadata (8 bytes total, no len).
+// Token lists for a line tile [0, textLength): pos[0] == 0 and pos[i+1] is token i's
+// end (lineTokenEnd gives textLength for the last token).
 struct LineToken {
-    int32_t pos;
-    int32_t len;
-    uint8_t attrSlot;
-    uint8_t tokenType;
-    uint8_t rainbowAttrIndex;
-    uint8_t lexState;
-    uint8_t tokenDetail;
-    uint8_t kind;
+    int32_t pos = 0;
+    uint32_t meta = 0;
+
+    uint8_t attrSlot() const { return static_cast<uint8_t>(meta & 0xFFu); }
+    uint8_t tokenType() const { return static_cast<uint8_t>((meta >> 8) & 0xFu); }
+    uint8_t kind() const { return static_cast<uint8_t>((meta >> 12) & 0x1Fu); }
+    uint8_t lexState() const { return static_cast<uint8_t>((meta >> 17) & 0xFFu); }
+    uint8_t tokenDetail() const { return static_cast<uint8_t>((meta >> 25) & 0x1Fu); }
+
+    static uint32_t packMeta(int attrSlot, TokenType tokenType, uint8_t kind, int lexState, uint8_t tokenDetail)
+    {
+        return (uint32_t(attrSlot) & 0xFFu)
+                | ((uint32_t(uint8_t(tokenType)) & 0xFu) << 8)
+                | ((uint32_t(kind) & 0x1Fu) << 12)
+                | ((uint32_t(lexState) & 0xFFu) << 17)
+                | ((uint32_t(tokenDetail) & 0x1Fu) << 25);
+    }
+    static LineToken fromScanMeta(int32_t p, const TokenScanMeta &m)
+    {
+        return LineToken{p, packMeta(m.attrSlot, m.tokenType, m.kind, m.lexState, m.tokenDetail)};
+    }
 };
 
-struct LineTokenList {
-    QVector<LineToken> tokens;
-    ProgrammingLanguage language = ProgrammingLanguage::Unknown;
-};
+inline int lineTokenEnd(const QVector<LineToken> &tokens, int i, int textLength)
+{
+    return (i + 1 < tokens.size()) ? tokens.at(i + 1).pos : textLength;
+}
 
 struct LineTokenSnapshot {
     QString text;
-    std::shared_ptr<const LineTokenList> tokens;
-    size_t lineSeq = 0;
+    QVector<LineToken> tokens;
+    ProgrammingLanguage language = ProgrammingLanguage::Unknown;
     bool cacheable = false;
+};
+
+struct LineTokensView {
+    QString text;
+    const QVector<LineToken> *tokens = nullptr;
+    int line = -1;
+};
+
+class DocumentLineTokenCursor {
+public:
+    explicit DocumentLineTokenCursor(const Document *doc) : mDoc(doc) {}
+
+    // Requires Document::lock() held by the caller. Returns
+    // tokens matching text on the same line; the tokens pointer stays valid
+    // until the next call on this cursor or until the document lock is released.
+    // Does not materialize mTokens into the document cache.
+    LineTokensView get(int line);
+
+private:
+    const Document *mDoc;
+    PSyntaxer mScanSyn;
+    QVector<LineToken> mScratch;
+    int mLastScannedLine = -2;
 };
 
 struct DocumentTokenInfo {
@@ -102,13 +145,13 @@ private:
      *
      * @return the glyphs count
      */
-    int glyphsCount() const { return mGlyphStartCharList.length(); }
+    int glyphsCount() const { return mGlyphStartCharList.size(); }
 
     /**
-     * @brief get list of start index of the glyphs in the line text
-     * @return start indice of the glyph.
+     * @brief packed start indices of the glyphs in the line text
+     * @return const reference to the COW packed glyph start list
      */
-    const QList<int>& glyphStartCharList() const { return mGlyphStartCharList; }
+    const PackedIntList& glyphStartCharList() const { return mGlyphStartCharList; }
 
     /**
      * @brief get start index of the chars representing the specified glyph.
@@ -146,14 +189,6 @@ private:
 private:
     QString mLineText; /* the unicode code points of the text */
     /**
-     * @brief Start positions of glyphs in mLineText
-     *
-     * A glyph may be defined by more than one code points.
-     * Each lement of mGlyphStartCharList (position) is the start index
-     *  of the code points in the mLineText.
-     */
-    QList<int> mGlyphStartCharList;
-    /**
      * @brief state of the syntax highlighter after this line is parsed
      *
      * QSynedit use this state to speed up syntax highlight parsing.
@@ -161,9 +196,19 @@ private:
      */
     PSyntaxState mSyntaxState;
     size_t mLineSeq;
-    enum class TokenCacheMark { Unknown, Uncacheable };
-    std::shared_ptr<const LineTokenList> mTokens;
+    enum class TokenCacheMark { Unknown, Valid, Uncacheable };
+    QVector<LineToken> mTokens;
     TokenCacheMark mTokenCacheMark = TokenCacheMark::Unknown;
+    /**
+     * @brief Start positions of glyphs in mLineText
+     *
+     * A glyph may be defined by more than one code points.
+     * Each element (position) is the start index of the code points in
+     * mLineText, stored packed in PackedIntList (2 bytes per entry for lines
+     * up to 65535 chars, 4 bytes otherwise).
+     * Kept last so other DocumentLine members keep their offsets.
+     */
+    PackedIntList mGlyphStartCharList;
     static size_t seqCounter;
     friend class Document;
 };
@@ -413,10 +458,26 @@ public:
      */
     ProgrammingLanguage syntaxerLanguage() const;
 
-    // Thread-safe line token cache access. Snapshots hold their own immutable
-    // text and token copies so callers may consume them outside mMutex.
+    // Thread-safe line token cache access. Built and returned under one mMutex
+    // lock so text and tokens always match; callers may consume outside mMutex.
     LineTokenSnapshot getLineTokenSnapshot(int line) const;
     DocumentTokenInfo getTokenInfoAt(int line, int ch, bool needState) const;
+
+    // Explicit document lock pair for callers doing multi-step NoLock reads
+    // (e.g. with DocumentLineTokenCursor). Recursive on the calling thread.
+    void lock();
+    void unlock();
+    class LockGuard {
+    public:
+        explicit LockGuard(const Document *doc) : mDoc(doc) { mDoc->mMutex.lock(); }
+        ~LockGuard() { mDoc->mMutex.unlock(); }
+        LockGuard(const LockGuard &) = delete;
+        LockGuard &operator=(const LockGuard &) = delete;
+    private:
+        const Document *mDoc;
+    };
+    // O(1) lineSeq existence probe; caller must hold the document lock (e.g. LockGuard)
+    bool isLineSeqExistsNoLock(size_t lineSeq) const;
     /**
      * @brief replace the document's syntaxer, reparse the whole document and
      * emit syntaxerChanged(). GUI thread only. Color schemes are a view-side
@@ -452,7 +513,6 @@ public:
     // line: create the lines and record Insert without reparsing empty text.
     void insertLinesDeferred(int index, int numLines);
 
-    PDocumentLine findLineBySeq(size_t lineSeq) const;
 
     void loadFromFile(const QString& filename, const QByteArray& encoding, QByteArray& realEncoding);
     void saveToFile(QFile& file, const QByteArray& encoding, QByteArray& realEncoding) const;
@@ -504,8 +564,8 @@ public:
      *
      * It's thread safe.
      */
-    QList<int> getGlyphStartCharList(int line, const QString &lineText) const;
-    QList<int> getGlyphStartCharList(int line) const;
+    PackedIntList getGlyphStartCharList(int line, const QString &lineText) const;
+    PackedIntList getGlyphStartCharList(int line) const;
 
     bool getAppendNewLineAtEOF() const;
     void setAppendNewLineAtEOF(bool appendNewLineAtEOF);
@@ -519,7 +579,7 @@ public:
     bool empty() const;
 
 #ifdef QSYNEDIT_TEST
-    QList<int> getGlyphStartCharListForTest(int line) const;
+    QVector<int> getGlyphStartCharListForTest(int line) const;
 #endif
 
 signals:
@@ -578,11 +638,35 @@ private:
     QString doGetLine(int line) const;
     size_t doGetLineSeq(int line) const;
     PSyntaxState doGetSyntaxState(int line) const;
+    // Non-locking accessors used only while lock() is held.
+    uint32_t lineFlagsNoLock(int line) const
+    {
+        if (line < 0 || line >= mLines.count())
+            return LineFlagPureNonCode;
+        const PSyntaxState &sp = mLines.at(line)->mSyntaxState;
+        return sp ? sp->lineFlags : 0;
+    }
+    const SyntaxState *syntaxStatePtrNoLock(int line) const
+    {
+        if (line < 0 || line >= mLines.count())
+            return nullptr;
+        return mLines.at(line)->mSyntaxState.get();
+    }
+    const PSyntaxState &lineSyntaxStateNoLock(int line) const
+    {
+        static const PSyntaxState fallback = std::make_shared<SyntaxState>();
+        if (line < 0 || line >= mLines.count())
+            return fallback;
+        const PSyntaxState &sp = mLines.at(line)->mSyntaxState;
+        return sp ? sp : fallback;
+    }
+    QString lineTextNoLock(int line) const;
+    size_t lineSeqNoLock(int line) const;
+    const QVector<LineToken> *lineTokensNoLock(int line) const;
     void doSetSyntaxState(int line, const PSyntaxState &state);
     void doSetLineText(int line, const QString &s);
     void resetLineTokenCache(int line) const;
     void clearTokenCacheFrom(int startLine) const;
-    void storeLineTokenCache(int line, const std::shared_ptr<LineTokenList> &list) const;
     void recordChange(DocumentChangeKind kind, int line, int count,
                       int startCh, int endCh, bool wholeLine);
     // reparse lines [startLine, endLine) with mSyntaxer and store the states;
@@ -591,14 +675,14 @@ private:
     // with the actually parsed range; returns the stop line (exclusive).
     // Only called by the edit primitives, synchronously and under mMutex.
     int reparseLines(int startLine, int endLine, bool parseToEnd);
+    bool scanLineCollectTokensNoLock(const QString &text, QVector<LineToken> &out);
 public:
     /**
      * @brief emit undoRedoStateChanged(); called by the view that performed
      * an undo/redo so every attached view re-syncs its modified status
      */
     void notifyUndoRedoStateChanged();
-    int charToGlyphIndex(const QString& str, const QList<int> &glyphStartCharList, int charPos) const;
-    QList<int> getGlyphStartPositionList(int line);
+    int charToGlyphIndex(const QString& str, const PackedIntList &glyphStartCharList, int charPos) const;
     bool tryLoadFileByEncoding(QByteArray encodingName, QFile& file);
     /**
      * @brief whether the stored syntax state of `line` carries
@@ -611,7 +695,15 @@ public:
     void updateNewlineTypeFromText(const QString &text);
 private:
     DocumentLines mLines;
-    QMap<size_t,PDocumentLine> mLineSeqIndice;
+    // Alive bitmap indexed by bit (lineSeq - mLineSeqBase), kept compact on rebuild
+    QVector<quint32> mLineSeqBits;
+    size_t mLineSeqBase = 0;
+    int mLineSeqAliveCount = 0;
+    int mLineSeqDeletesSinceCompact = 0;
+    void insertLineSeqNoLock(size_t lineSeq);
+    void removeLineSeqNoLock(size_t lineSeq);
+    void compactLineSeqIndexIfNeededNoLock();
+    void rebuildLineSeqIndexNoLock();
 
     NewlineType mNewlineType;
     IndentStyleType mIndentType;
@@ -636,6 +728,9 @@ private:
     bool mModified = false;
 
     mutable QRecursiveMutex mMutex;
+    friend class QSynEdit;
+    friend class CppFormatter;
+    friend class DocumentLineTokenCursor;
 };
 
 enum class ChangeReason {

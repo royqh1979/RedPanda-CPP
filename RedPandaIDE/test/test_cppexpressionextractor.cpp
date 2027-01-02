@@ -454,6 +454,63 @@ void TestCppExpressionExtractor::test_completion_trailing_member_operator()
     }
 }
 
+void TestCppExpressionExtractor::test_document_cold_warm_consistency()
+{
+    const QStringList lines = {
+        QStringLiteral("void f() {"),
+        QStringLiteral("    auto r = obj"),
+        QStringLiteral("        ->member"),
+        QStringLiteral("        .call(x,"),
+        QStringLiteral("              y) + other"),
+        QStringLiteral("        .field;"),
+        QStringLiteral("    const char *s = \"a->b.c(\";"),
+        QStringLiteral("    foo(obj->x,"),
+        QStringLiteral("        p->y);"),
+        QStringLiteral("}"),
+    };
+    QSynedit::QSynEdit editor;
+    editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
+    editor.loadContent(lines);
+    editor.document()->reparseAll();
+
+    QVector<QSynedit::CharPos> positions;
+    positions.append({lines.at(1).indexOf("obj"), 1});
+    positions.append({lines.at(2).indexOf("member"), 2});
+    positions.append({lines.at(3).indexOf("call"), 3});
+    positions.append({lines.at(5).indexOf("field"), 5});
+    positions.append({lines.at(7).indexOf("x,"), 7});
+
+    QVector<QStringList> coldExtracts;
+    for (const auto &p : positions)
+        coldExtracts.append(CppExpressionExtractor::extract(&editor, editor.syntaxer(), p));
+
+    QVector<QVector<CppExpressionUnit>> coldUnits(lines.size());
+    for (int l = 0; l < lines.size(); ++l) {
+        QVector<CppExpressionInputToken> input = readExpressionTokens(editor, l);
+        coldUnits[l] = CppExpressionExtractor::extractLine(&editor, editor.syntaxer(), l, input);
+    }
+
+    for (int i = 0; i < editor.lineCount(); ++i)
+        editor.document()->getLineTokenSnapshot(i);
+
+    for (int i = 0; i < positions.size(); ++i)
+        QCOMPARE(CppExpressionExtractor::extract(&editor, editor.syntaxer(), positions.at(i)),
+                 coldExtracts.at(i));
+
+    for (int l = 0; l < lines.size(); ++l) {
+        QVector<CppExpressionInputToken> input = readExpressionTokens(editor, l);
+        const QVector<CppExpressionUnit> warmUnits = CppExpressionExtractor::extractLine(
+                    &editor, editor.syntaxer(), l, input);
+        QCOMPARE(warmUnits.size(), coldUnits.at(l).size());
+        for (int u = 0; u < warmUnits.size(); ++u) {
+            QCOMPARE(warmUnits.at(u).targetTokenIndex, coldUnits.at(l).at(u).targetTokenIndex);
+            QCOMPARE(warmUnits.at(u).expression, coldUnits.at(l).at(u).expression);
+            QCOMPARE(warmUnits.at(u).tokenTypes, coldUnits.at(l).at(u).tokenTypes);
+            QCOMPARE(warmUnits.at(u).inputTokenIndexes, coldUnits.at(l).at(u).inputTokenIndexes);
+        }
+    }
+}
+
 void TestCppExpressionExtractor::test_profile()
 {
     QString fileName = qEnvironmentVariable("REDPANDA_EXPRESSION_PROFILE_FILE");

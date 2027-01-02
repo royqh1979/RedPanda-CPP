@@ -76,30 +76,32 @@ void Exporter::exportRange(const std::shared_ptr<const Document>& doc, CharPos s
         baseStartLine += start.line;
     if (mExportLineNumber)
         addData(getStartLineNumberString(start.line-baseStartLine, end.line-baseStartLine));
-    if (start.line == 0)
-        mSyntaxer->resetState();
-    else
-        mSyntaxer->setState(doc->getSyntaxState(start.line-1));
+    DocumentLineTokenCursor cursor(doc.get());
     PaintHighlightTokenList tokens;
     tokens.reserve(16);
     for (int i = start.line; i<=end.line; i++) {
         tokens.clear();
         if (mExportLineNumber)
             addData(getLineNumberString(i-baseStartLine));
-        QString lineText = doc->getLine(i);
-        // export the line
-        mSyntaxer->setLine(i, lineText, 0);
-        while (!mSyntaxer->eol()) {
-            QString tokenText = mSyntaxer->getToken();
-            if (tokenText.isEmpty()) {
-                mSyntaxer->next();
-                continue;
-            }
+        QString lineText;
+        QVector<LineToken> lineTokens;
+        {
+            // Read without writing back into document cache; copy out before formatting.
+            Document::LockGuard guard(doc.get());
+            const LineTokensView v = cursor.get(i);
+            lineText = v.text;
+            if (v.tokens)
+                lineTokens = *v.tokens;
+        }
+        for (int ti = 0; ti < lineTokens.size(); ++ti) {
+            const LineToken &lt = lineTokens.at(ti);
+            const int tokEnd = lineTokenEnd(lineTokens, ti, int(lineText.size()));
             PaintHighlightToken token{};
-            token.ch = mSyntaxer->getTokenPos();
-            token.text = tokenText;
-            token.attr = mSyntaxer->getTokenAttribute();
-            token.tokenType = mSyntaxer->getTokenType();
+            token.ch = lt.pos;
+            token.text = lineText.mid(lt.pos, tokEnd - lt.pos);
+            token.attr = mSyntaxer->hasAttributeSlot(lt.attrSlot())
+                    ? mSyntaxer->attributeForSlot(lt.attrSlot()) : PTokenAttribute();
+            token.tokenType = static_cast<TokenType>(lt.tokenType());
             if (token.attr) {
                 token.foreground = token.attr->foreground();
                 token.background = token.attr->background();
@@ -109,7 +111,6 @@ void Exporter::exportRange(const std::shared_ptr<const Document>& doc, CharPos s
                 token.background = mBackgroundColor;
             }
             tokens.append(std::move(token));
-            mSyntaxer->next();
         }
         if (mOnFormatTokens)
             mOnFormatTokens(i, tokens);

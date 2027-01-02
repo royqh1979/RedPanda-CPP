@@ -164,7 +164,7 @@ void TestDocument::test_load_from_file2()
 
     QCOMPARE(mDoc->getLine(0), "#include <iostream>");
     QCOMPARE(mDoc->getGlyphStartCharListForTest(0),
-             QList<int>({0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18}));
+             QVector<int>({0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18}));
 }
 
 void TestDocument::test_load_from_empty_file()
@@ -649,7 +649,7 @@ void TestDocument::test_add_lines()
 void TestDocument::test_search_segment_index()
 {
     QString lineText = "#include <iostream>";
-    QList<int> glyphStartCharList({0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18});
+    QVector<int> glyphStartCharList({0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18});
     QCOMPARE(searchForSegmentIdx(glyphStartCharList,lineText.length(),0),0);
 
 }
@@ -1173,10 +1173,210 @@ void TestDocument::test_find_last_line_by_seq()
     mDoc->loadFromFile("resources/test1.cpp",ENCODING_AUTO_DETECT,encoding);
     QCOMPARE(mDoc->count(),6);
     size_t seq = mDoc->getLineSeq(1);
-    PDocumentLine line = mDoc->findLineBySeq(seq);
-    QVERIFY(line!=nullptr);
-    QCOMPARE(line->lineText(), mDoc->getLine(1));
-    QCOMPARE(line->lineSeq(), seq);
+    {
+        Document::LockGuard guard(mDoc.get());
+        QVERIFY(mDoc->isLineSeqExistsNoLock(seq));
+        QVERIFY(!mDoc->isLineSeqExistsNoLock(seq + 1000000));
+    }
+    const size_t nextSeq = mDoc->getLineSeq(2);
+    mDoc->deleteLine(1, false);
+    {
+        Document::LockGuard guard(mDoc.get());
+        QVERIFY(!mDoc->isLineSeqExistsNoLock(seq));
+        QVERIFY(mDoc->isLineSeqExistsNoLock(nextSeq));
+    }
+}
+
+void TestDocument::test_line_seq_index_compaction()
+{
+    mDoc = std::make_shared<Document>();
+    {
+        Document::LockGuard guard(mDoc.get());
+        QVERIFY(!mDoc->isLineSeqExistsNoLock(0));
+    }
+    QStringList lines;
+    const int total = 3000;
+    for (int i = 0; i < total; ++i)
+        lines.append(QStringLiteral("line %1").arg(i));
+    mDoc->setContents(lines);
+    QCOMPARE(mDoc->count(), total);
+
+    QVector<size_t> seqs;
+    seqs.reserve(total);
+    {
+        Document::LockGuard guard(mDoc.get());
+        for (int i = 0; i < total; ++i) {
+            seqs.append(mDoc->getLineSeq(i));
+            QVERIFY(mDoc->isLineSeqExistsNoLock(seqs.last()));
+        }
+        QVERIFY(!mDoc->isLineSeqExistsNoLock(seqs.first() - 1));
+    }
+
+    mDoc->deleteLines(400, 2400, false);
+    QCOMPARE(mDoc->count(), 600);
+    {
+        Document::LockGuard guard(mDoc.get());
+        for (int i = 0; i < total; ++i) {
+            const bool expected = i < 400 || i >= 2800;
+            QCOMPARE(mDoc->isLineSeqExistsNoLock(seqs[i]), expected);
+        }
+    }
+
+    const size_t firstSurviving = seqs[10];
+    mDoc->insertLine(1, "inserted", false);
+    {
+        Document::LockGuard guard(mDoc.get());
+        QVERIFY(mDoc->isLineSeqExistsNoLock(mDoc->getLineSeq(1)));
+        QVERIFY(mDoc->isLineSeqExistsNoLock(firstSurviving));
+    }
+
+    mDoc->moveLine(1, 100, false);
+    {
+        Document::LockGuard guard(mDoc.get());
+        QVERIFY(mDoc->isLineSeqExistsNoLock(mDoc->getLineSeq(100)));
+    }
+
+    const int countBeforeDeferred = mDoc->count();
+    mDoc->insertLinesDeferred(0, 150);
+    QCOMPARE(mDoc->count(), countBeforeDeferred + 150);
+    {
+        Document::LockGuard guard(mDoc.get());
+        for (int i = 0; i < 150; ++i)
+            QVERIFY(mDoc->isLineSeqExistsNoLock(mDoc->getLineSeq(i)));
+        QVERIFY(mDoc->isLineSeqExistsNoLock(mDoc->getLineSeq(150)));
+    }
+
+    mDoc->setText("only one line");
+    QCOMPARE(mDoc->count(), 1);
+    {
+        Document::LockGuard guard(mDoc.get());
+        for (size_t seq : seqs)
+            QVERIFY(!mDoc->isLineSeqExistsNoLock(seq));
+    }
+}
+
+void TestDocument::test_glyph_char_list_packed_widths()
+{
+    mDoc = std::make_shared<Document>();
+    QString pattern;
+    pattern.append(QLatin1Char('a'));
+    pattern.append(QChar(QChar::highSurrogate(0x1F642)));
+    pattern.append(QChar(QChar::lowSurrogate(0x1F642)));
+    pattern.append(QLatin1Char('e'));
+    pattern.append(QChar(0x0301));
+
+    const QList<int> lengths{0, 1, 2, 200, 255, 256, 257, 65534, 65535, 65536, 70000};
+    for (int targetLen : lengths) {
+        QString text;
+        while (text.length() + pattern.length() <= targetLen)
+            text.append(pattern);
+        if (text.length() < targetLen)
+            text.append(QString(targetLen - text.length(), QLatin1Char('z')));
+        QCOMPARE(text.length(), targetLen);
+
+        if (mDoc->count() == 0)
+            mDoc->setContents(QStringList{text});
+        else
+            mDoc->putLine(0, text, false);
+
+        const PackedIntList expectedList = calcGlyphStartCharList(text);
+        const QVector<int> expected = expectedList.toVector();
+        QCOMPARE(mDoc->getGlyphStartCharList(0).toVector(), expected);
+        QCOMPARE(mDoc->getGlyphStartCharList(0, text).toVector(), expected);
+        QCOMPARE(mDoc->glyphCount(0), expected.size());
+
+        const int glyphSteps = qMax(1, expected.size() / 40);
+        for (int gi = 0; gi < expected.size(); gi += glyphSteps) {
+            QCOMPARE(mDoc->glyphStartChar(0, gi), expected[gi]);
+            const int expectedLen = (gi + 1 < expected.size())
+                    ? expected[gi + 1] - expected[gi]
+                    : targetLen - expected[gi];
+            QCOMPARE(mDoc->glyphLength(0, gi), expectedLen);
+            QCOMPARE(mDoc->glyphEndChar(0, gi), expected[gi] + expectedLen);
+        }
+
+        QList<int> charPositions{0, qMax(0, targetLen - 1), targetLen};
+        for (int ch = 0; ch <= targetLen; ch += qMax(1, targetLen / 60))
+            charPositions.append(ch);
+        for (int ch : charPositions) {
+            const int gIdx = searchForSegmentIdx(expected, targetLen, ch);
+            QCOMPARE(mDoc->charToGlyphIndex(0, ch), gIdx);
+            QCOMPARE(mDoc->charToGlyphStartChar(0, ch), expected.value(gIdx, targetLen));
+        }
+    }
+
+    // COW detach on plain append into reserved capacity
+    PackedIntList plainA;
+    for (int i = 0; i < 50; ++i)
+        plainA.append(i * 2);
+    PackedIntList plainB = plainA;
+    plainB.append(200);
+    QCOMPARE(plainA.length(), 50);
+    QCOMPARE(plainA[49], 98);
+    QCOMPARE(plainB.length(), 51);
+    QCOMPARE(plainB[50], 200);
+    QVERIFY(plainB != plainA);
+    plainB.set(0, 77);
+    QCOMPARE(plainB[0], 77);
+    QCOMPARE(plainA[0], 0);
+    plainB.set(1, 300); // set() also widens from 1B to 2B on a separate COW buffer
+    QCOMPARE(plainB[1], 300);
+    QCOMPARE(plainA[1], 2);
+    plainA.append(100);
+    QCOMPARE(plainA.length(), 51);
+    plainB.clear();
+    QVERIFY(plainB.isEmpty());
+
+    // COW snapshots and append auto-widening stay value-independent
+    mDoc->putLine(0, QString(70000, QLatin1Char('x')), false);
+    PackedIntList docCopy = mDoc->getGlyphStartCharList(0);
+    PackedIntList narrow = calcGlyphStartCharList(QString(100, QLatin1Char('a')));
+    PackedIntList narrowCopy = narrow;
+    expandGlyphStartCharList(QString(70000, QLatin1Char('b')), 70000, narrow);
+    QCOMPARE(narrowCopy.length(), 100);
+    QCOMPARE(narrowCopy[99], 99);
+    QCOMPARE(narrow.length(), narrowCopy.length() + 70000);
+    for (int i = narrowCopy.length(); i < narrow.length(); i += 5000)
+        QCOMPARE(narrow[i], 70000 + i - narrowCopy.length());
+    expandGlyphStartCharList(QString(), 0, narrow);
+    PackedIntList singleAppend;
+    singleAppend.append(10);
+    singleAppend.append(255);
+    singleAppend.append(256);
+    singleAppend.append(65535);
+    singleAppend.append(65536);
+    QCOMPARE(singleAppend.length(), 5);
+    QCOMPARE(singleAppend[0], 10);
+    QCOMPARE(singleAppend[1], 255);
+    QCOMPARE(singleAppend[2], 256);
+    QCOMPARE(singleAppend[3], 65535);
+    QCOMPARE(singleAppend[4], 65536);
+
+    // Mid-loop 1B -> 2B widening in expandGlyphStartCharList
+    PackedIntList cross256 = calcGlyphStartCharList(QString(10, QLatin1Char('a')));
+    expandGlyphStartCharList(QString(600, QLatin1Char('b')), 200, cross256);
+    QCOMPARE(cross256.length(), 610);
+    for (int i = 0; i < cross256.length(); ++i) {
+        const int expected = (i < 10) ? i : 200 + (i - 10);
+        QCOMPARE(cross256[i], expected);
+    }
+
+    // Logical equality holds across different storage widths
+    PackedIntList narrowEq;
+    narrowEq.append(1);
+    narrowEq.append(2);
+    PackedIntList wideEq;
+    wideEq.append(1);
+    wideEq.append(70000);
+    wideEq.set(1, 2);
+    QVERIFY(narrowEq == wideEq);
+    mDoc->putLine(0, QString(10, QLatin1Char('y')), false);
+    QCOMPARE(docCopy.length(), 70000);
+    QCOMPARE(docCopy[69999], 69999);
+
+    mDoc->setText("");
+    QVERIFY(mDoc->getGlyphStartCharList(0).isEmpty());
+    QCOMPARE(mDoc->glyphCount(0), 0);
 }
 
 void TestDocument::test_crash_on_debian_amd_64()
@@ -1381,16 +1581,16 @@ void TestDocument::onChanged()
 void TestDocumentHelpers::test_calcGlyphStartCharList()
 {
     QString s{"int 测试();"};
-    QList<int> startChars = calcGlyphStartCharList(s);
-    QList<int> expects{0,1,2,3,4,5,6,7,8};
+    QVector<int> startChars = calcGlyphStartCharList(s).toVector();
+    QVector<int> expects{0,1,2,3,4,5,6,7,8};
     QCOMPARE(startChars, expects);
 }
 
 void TestDocumentHelpers::test_calcSegmentInterval()
 {
-    QList<int> segments{0,3,11,20};
+    QVector<int> segments{0,3,11,20};
     int maxVal=25;
-    QList<int> expects{3,8,9,5};
+    QVector<int> expects{3,8,9,5};
     for(int i=0;i<segments.length();i++) {
         QCOMPARE(calcSegmentInterval(segments,maxVal,i), expects[i]);
     }
@@ -1398,9 +1598,9 @@ void TestDocumentHelpers::test_calcSegmentInterval()
 
 void TestDocumentHelpers::test_segmentIntervalStart()
 {
-    QList<int> segments{0,3,11,20};
+    QVector<int> segments{0,3,11,20};
     int maxVal=25;
-    QList<int> expects{0,3,11,20,25};
+    QVector<int> expects{0,3,11,20,25};
     for(int i=0;i<expects.length();i++) {
         QCOMPARE(segmentIntervalStart(segments,maxVal,i), expects[i]);
     }
@@ -1408,7 +1608,7 @@ void TestDocumentHelpers::test_segmentIntervalStart()
 
 void TestDocumentHelpers::test_searchForSegmentIdx()
 {
-    QList<int> segments{0,3,11};
+    QVector<int> segments{0,3,11};
     int maxVal=15;
     QCOMPARE(searchForSegmentIdx(segments,maxVal,0), 0);
     QCOMPARE(searchForSegmentIdx(segments,maxVal,1), 0);
@@ -1705,7 +1905,6 @@ struct ExpectedTok {
     int pos;
     int len;
     TokenType type;
-    uint8_t rainbow;
     QString attrName;
 };
 
@@ -1724,19 +1923,9 @@ QVector<ExpectedTok> scanExpectedTokens(const PDocument &doc, int line)
         const int pos = s->getTokenPos();
         const int len = s->getTokenLen();
         const TokenType type = s->getTokenType();
-        uint8_t rainbow = 0xFF;
-        if (type == TokenType::Symbol && tok.length() == 1
-                && (tok == "(" || tok == ")" || tok == "[" || tok == "]" || tok == "{" || tok == "}")) {
-            const bool closing = (tok == ")" || tok == "]" || tok == "}");
-            PSyntaxState st = s->getState();
-            const int sum = st->bracketLevel + st->braceLevel
-                            + st->parenthesisLevel + (closing ? 1 : 0);
-            if (sum >= 0)
-                rainbow = static_cast<uint8_t>(sum % 4);
-        }
         if (len > 0) {
             const PTokenAttribute attr = s->getTokenAttribute();
-            ExpectedTok e{pos, len, type, rainbow, attr ? attr->name() : QString()};
+            ExpectedTok e{pos, len, type, attr ? attr->name() : QString()};
             out.append(e);
         }
         s->next();
@@ -1748,18 +1937,17 @@ void verifyCachedLineEqualsExpected(const PDocument &doc, int line)
 {
     LineTokenSnapshot snap = doc->getLineTokenSnapshot(line);
     QVERIFY(snap.cacheable);
-    QVERIFY(snap.tokens != nullptr);
+    QVERIFY(snap.cacheable);
     const QVector<ExpectedTok> exp = scanExpectedTokens(doc, line);
-    QCOMPARE(snap.tokens->tokens.size(), exp.size());
+    QCOMPARE(snap.tokens.size(), exp.size());
     PSyntaxer attrChecker = doc->createSyntaxerInstance();
     for (int i = 0; i < exp.size(); ++i) {
-        const LineToken &t = snap.tokens->tokens.at(i);
+        const LineToken &t = snap.tokens.at(i);
         QCOMPARE(t.pos, exp.at(i).pos);
-        QCOMPARE(t.len, exp.at(i).len);
-        QCOMPARE(static_cast<TokenType>(t.tokenType), exp.at(i).type);
-        QCOMPARE(t.rainbowAttrIndex, exp.at(i).rainbow);
-        QVERIFY(attrChecker->hasAttributeSlot(t.attrSlot));
-        const PTokenAttribute &mapped = attrChecker->attributeForSlot(t.attrSlot);
+        QCOMPARE(lineTokenEnd(snap.tokens, i, int(snap.text.size())) - t.pos, exp.at(i).len);
+        QCOMPARE(static_cast<TokenType>(t.tokenType()), exp.at(i).type);
+        QVERIFY(attrChecker->hasAttributeSlot(t.attrSlot()));
+        const PTokenAttribute &mapped = attrChecker->attributeForSlot(t.attrSlot());
         QVERIFY(mapped != nullptr);
         QCOMPARE(mapped->name(), exp.at(i).attrName);
     }
@@ -1806,13 +1994,15 @@ void TestDocument::test_line_token_kind_field()
 
     auto verifyLine = [](LineTokenSnapshot snap, const QHash<QString, LineTokenKind> &exp) {
         QVERIFY(snap.cacheable);
-        QVERIFY(snap.tokens != nullptr);
-        for (const LineToken &t : snap.tokens->tokens) {
-            if (t.tokenType == static_cast<uint8_t>(TokenType::Space))
+        QVERIFY(snap.cacheable);
+        for (int ti = 0; ti < snap.tokens.size(); ++ti) {
+            const LineToken &t = snap.tokens.at(ti);
+            if (t.tokenType() == static_cast<uint8_t>(TokenType::Space))
                 continue;
-            auto it = exp.constFind(snap.text.mid(t.pos, t.len));
-            QVERIFY2(it != exp.constEnd(), qPrintable(snap.text.mid(t.pos, t.len)));
-            QCOMPARE(static_cast<LineTokenKind>(t.kind), it.value());
+            const QString tokText = snap.text.mid(t.pos, lineTokenEnd(snap.tokens, ti, int(snap.text.size())) - t.pos);
+            auto it = exp.constFind(tokText);
+            QVERIFY2(it != exp.constEnd(), qPrintable(tokText));
+            QCOMPARE(static_cast<LineTokenKind>(t.kind()), it.value());
         }
     };
 
@@ -1820,14 +2010,91 @@ void TestDocument::test_line_token_kind_field()
     verifyLine(doc->getLineTokenSnapshot(0), expected);
     verifyLine(doc->getLineTokenSnapshot(0), expected);
     LineTokenSnapshot line1 = doc->getLineTokenSnapshot(1);
-    QVERIFY(line1.tokens != nullptr);
-    for (const LineToken &t : line1.tokens->tokens) {
-        if (t.tokenType == static_cast<uint8_t>(TokenType::String)
-                || t.tokenType == static_cast<uint8_t>(TokenType::Keyword)
-                || t.tokenType == static_cast<uint8_t>(TokenType::Identifier)
-                || t.tokenType == static_cast<uint8_t>(TokenType::Number)) {
-            QCOMPARE(t.kind, static_cast<uint8_t>(LineTokenKind::None));
+    QVERIFY(line1.cacheable);
+    for (const LineToken &t : line1.tokens) {
+        if (t.tokenType() == static_cast<uint8_t>(TokenType::String)
+                || t.tokenType() == static_cast<uint8_t>(TokenType::Keyword)
+                || t.tokenType() == static_cast<uint8_t>(TokenType::Identifier)
+                || t.tokenType() == static_cast<uint8_t>(TokenType::Number)) {
+            QCOMPARE(t.kind(), static_cast<uint8_t>(LineTokenKind::None));
         }
+    }
+}
+
+void TestDocument::test_line_token_cursor_matches_cache()
+{
+    const QStringList lines = {
+        QStringLiteral("void f() {"),
+        QStringLiteral("    if (x > 0 && (y < 2 || z >= 3)) { arr[0] = f(a, b); }"),
+        QStringLiteral("/* multi-line { ( [ comment"),
+        QStringLiteral("   } ) ] inside */ int s = 1;"),
+        QStringLiteral("const char *str = \"} ) ]\\\" {\" ; char c = '{' ;"),
+        QStringLiteral("#define M(x) \\"),
+        QStringLiteral("    do { (void)(x); } while (0) \\"),
+        QStringLiteral("#if defined(FOO) && (BAR > 1)"),
+        QStringLiteral("    return arr[i] + (j * (k + 1));"),
+        QStringLiteral("#endif"),
+        QStringLiteral("}"),
+        QStringLiteral("auto raw = R\"tag({ [ ( raw ) ] })tag\";"),
+        QStringLiteral(""),
+    };
+    PDocument doc = std::make_shared<Document>();
+    doc->setSyntaxer(std::make_shared<CppSyntaxer>());
+    doc->setContents(lines);
+    doc->reparseAll();
+
+    const QList<int> order{0, 6, 2, 8, 1, 10, 4, 6, 12, 0, 5, 3, 9};
+    QMap<int, QString> coldText;
+    QMap<int, QVector<LineToken>> coldTokens;
+    {
+        Document::LockGuard guard(doc.get());
+        DocumentLineTokenCursor cursor(doc.get());
+        // Calling an ordinary locking getter while holding LockGuard must work (recursive mutex).
+        QCOMPARE(doc->getLine(1), lines.at(1));
+        for (int l : order) {
+            const LineTokensView v = cursor.get(l);
+            QVERIFY(v.tokens != nullptr);
+            QVERIFY(v.tokens->size() > 0 || lines.at(l).isEmpty());
+            coldText[l] = v.text;
+            coldTokens[l] = *v.tokens;
+        }
+    }
+
+    auto compareLine = [](const QVector<LineToken> &a, const QVector<LineToken> &b) {
+        QCOMPARE(a.size(), b.size());
+        for (int i = 0; i < a.size(); ++i) {
+            QCOMPARE(a.at(i).pos, b.at(i).pos);
+            QCOMPARE(a.at(i).meta, b.at(i).meta);
+        }
+    };
+
+    // Now materialize real cache and compare cold cursor output field by field.
+    for (int l = 0; l < doc->count(); ++l) {
+        LineTokenSnapshot snap = doc->getLineTokenSnapshot(l);
+        QVERIFY(snap.cacheable);
+        if (coldTokens.contains(l)) {
+            QCOMPARE(coldText.value(l), lines.at(l));
+            compareLine(coldTokens.value(l), snap.tokens);
+        }
+    }
+
+    // Warm cursor takes the cached branch and returns identical tokens.
+    {
+        Document::LockGuard guard(doc.get());
+        DocumentLineTokenCursor cursor(doc.get());
+        for (int l = 0; l < doc->count(); ++l) {
+            const LineTokensView v = cursor.get(l);
+            QVERIFY(v.tokens != nullptr);
+            compareLine(*v.tokens, doc->getLineTokenSnapshot(l).tokens);
+        }
+    }
+
+    // Out-of-range lines handled cleanly while holding lock.
+    {
+        Document::LockGuard guard(doc.get());
+        DocumentLineTokenCursor cursor(doc.get());
+        QVERIFY(cursor.get(-1).tokens == nullptr);
+        QVERIFY(cursor.get(doc->count() + 5).tokens == nullptr);
     }
 }
 
@@ -1847,16 +2114,15 @@ void TestDocument::test_document_token_cache_basic_equivalence()
 
     LineTokenSnapshot first = doc->getLineTokenSnapshot(1);
     LineTokenSnapshot second = doc->getLineTokenSnapshot(1);
-    QCOMPARE(first.tokens.get(), second.tokens.get());
-    QCOMPARE(first.lineSeq, second.lineSeq);
+    QCOMPARE(first.tokens.constData(), second.tokens.constData());
 
     PSyntaxer clone = doc->createSyntaxerInstance();
-    QCOMPARE(first.tokens->language, clone->language());
+    QCOMPARE(first.language, clone->language());
 
     LineTokenSnapshot oob = doc->getLineTokenSnapshot(-1);
-    QVERIFY(!oob.tokens);
+    QVERIFY(!oob.cacheable);
     LineTokenSnapshot oob2 = doc->getLineTokenSnapshot(doc->count() + 5);
-    QVERIFY(!oob2.tokens);
+    QVERIFY(!oob2.cacheable);
 }
 
 void TestDocument::test_document_token_cache_context_invalidation()
@@ -1871,20 +2137,20 @@ void TestDocument::test_document_token_cache_context_invalidation()
     });
     LineTokenSnapshot s1 = doc->getLineTokenSnapshot(1);
     LineTokenSnapshot s2 = doc->getLineTokenSnapshot(2);
-    QVERIFY(s1.tokens && s2.tokens);
+    QVERIFY(s1.cacheable && s2.cacheable);
 
     // Open an unclosed block comment on line 0: downstream text unchanged,
     // but their lexical classification must become Comment after reparse.
     doc->putLine(0, QStringLiteral("int head = 1; /*"), true);
     LineTokenSnapshot afterOpen1 = doc->getLineTokenSnapshot(1);
     LineTokenSnapshot afterOpen2 = doc->getLineTokenSnapshot(2);
-    QVERIFY(afterOpen1.tokens && afterOpen2.tokens);
-    QVERIFY(afterOpen1.tokens.get() != s1.tokens.get());
+    QVERIFY(afterOpen1.cacheable && afterOpen2.cacheable);
+    QVERIFY(afterOpen1.tokens.constData() != s1.tokens.constData());
     verifyCachedLineEqualsExpected(doc, 1);
     verifyCachedLineEqualsExpected(doc, 2);
     bool hasCommentToken = false;
-    for (const LineToken &t : afterOpen1.tokens->tokens) {
-        if (static_cast<TokenType>(t.tokenType) == TokenType::Comment)
+    for (const LineToken &t : afterOpen1.tokens) {
+        if (static_cast<TokenType>(t.tokenType()) == TokenType::Comment)
             hasCommentToken = true;
     }
     QVERIFY(hasCommentToken);
@@ -1909,7 +2175,7 @@ void TestDocument::test_document_token_cache_context_invalidation()
     doc->beginUpdate();
     doc->putLine(0, QStringLiteral("/* mid-batch"), false);
     LineTokenSnapshot mid = doc->getLineTokenSnapshot(1);
-    QVERIFY(mid.tokens != nullptr);
+    QVERIFY(mid.cacheable);
     doc->putLine(1, QStringLiteral(" */ int body_a = 1;"), true);
     doc->endUpdate();
     verifyCachedLineEqualsExpected(doc, 1);
@@ -1965,7 +2231,7 @@ void TestDocument::test_document_token_cache_structural_edits_and_syntaxer_switc
     doc->setSyntaxer(std::make_shared<CppSyntaxer>());
     verifyAll();
     for (int i = 0; i < doc->count(); ++i)
-        QVERIFY(doc->getLineTokenSnapshot(i).tokens->language == doc->syntaxerLanguage());
+        QVERIFY(doc->getLineTokenSnapshot(i).language == doc->syntaxerLanguage());
 }
 
 void TestDocument::test_document_token_cache_special_tokens_and_fallback()
@@ -1983,13 +2249,13 @@ void TestDocument::test_document_token_cache_special_tokens_and_fallback()
     });
     for (int i = 0; i < doc->count(); ++i) {
         LineTokenSnapshot snap = doc->getLineTokenSnapshot(i);
-        if (snap.cacheable && snap.tokens) {
+        if (snap.cacheable) {
             verifyCachedLineEqualsExpected(doc, i);
         } else {
             // Fallback path must be sticky for unchanged text and clear on edit.
             LineTokenSnapshot again = doc->getLineTokenSnapshot(i);
             QCOMPARE(again.cacheable, snap.cacheable);
-            QVERIFY(!again.tokens || snap.cacheable);
+            QVERIFY(!again.cacheable || snap.cacheable);
         }
         const DocumentTokenInfo info = doc->getTokenInfoAt(i, 1, true);
         if (info.cacheUsable && info.found) {
@@ -2003,7 +2269,7 @@ void TestDocument::test_document_token_cache_special_tokens_and_fallback()
     // Clean line edited from cacheable to special and back clears Uncacheable mark.
     doc->putLine(5, QStringLiteral("int clean = 123;"), true);
     LineTokenSnapshot cleanSnap = doc->getLineTokenSnapshot(5);
-    QVERIFY(cleanSnap.tokens != nullptr);
+    QVERIFY(cleanSnap.cacheable);
     verifyCachedLineEqualsExpected(doc, 5);
 }
 
@@ -2025,15 +2291,21 @@ void TestDocument::test_document_token_cache_concurrent_snapshot_reads()
             for (int i = 0; i < 400; ++i) {
                 const int line = (i * 13 + w * 7) % 100;
                 LineTokenSnapshot snap = doc->getLineTokenSnapshot(line);
-                if (snap.cacheable && snap.tokens) {
+                if (snap.cacheable) {
                     int prevEnd = 0;
-                    for (const LineToken &t : snap.tokens->tokens) {
-                        if (t.len <= 0 || t.pos < prevEnd || t.pos + t.len > snap.text.size()
-                                || snap.text.mid(t.pos, t.len).size() != t.len) {
+                    for (int ti = 0; ti < snap.tokens.size(); ++ti) {
+                        const LineToken &t = snap.tokens.at(ti);
+                        const int endPos = lineTokenEnd(snap.tokens, ti, int(snap.text.size()));
+                        if (t.pos != prevEnd || endPos <= t.pos || endPos > snap.text.size()
+                                || snap.text.mid(t.pos, endPos - t.pos).size() != endPos - t.pos) {
                             ok.store(false);
                             return;
                         }
-                        prevEnd = t.pos + t.len;
+                        prevEnd = endPos;
+                    }
+                    if (prevEnd != int(snap.text.size())) {
+                        ok.store(false);
+                        return;
                     }
                 }
                 DocumentTokenInfo info = doc->getTokenInfoAt(line % 80, (i * 3) % 25, (i % 2) == 0);
@@ -2069,6 +2341,123 @@ void TestDocument::test_document_token_cache_concurrent_snapshot_reads()
     QVERIFY(!doc->inUpdate());
     for (int i = 0; i < doc->count(); ++i)
         verifyCachedLineEqualsExpected(doc, i);
+}
+
+void TestDocument::test_level_diff_cascade_matches_full_reparse()
+{
+    const QStringList base{
+        QStringLiteral("int t() {"), QStringLiteral(" int x;"), QStringLiteral("}"),
+        QStringLiteral("int main() {"), QStringLiteral("\tint a;"), QStringLiteral("\tif (a>0) {"),
+        QStringLiteral("\t\ta++;"), QStringLiteral("\t}"), QStringLiteral("}"),
+        QStringLiteral("void g() {"), QStringLiteral(" if (a)"), QStringLiteral("  a++;"),
+        QStringLiteral(" else"), QStringLiteral("  a--;"), QStringLiteral("}"),
+        QStringLiteral("/* multi"), QStringLiteral(" comment"), QStringLiteral("*/"), QStringLiteral("}")
+    };
+    const QStringList pool{
+        QStringLiteral("{"), QStringLiteral("}"), QStringLiteral("}}"), QStringLiteral("} {"),
+        QStringLiteral("} else {"), QStringLiteral("if (x) {"), QStringLiteral("/* open"),
+        QStringLiteral("close */"), QStringLiteral("const char* s = R\"d("), QStringLiteral(")d\";"),
+        QStringLiteral("#if X"), QStringLiteral("#else"), QStringLiteral("#endif"),
+        QStringLiteral("for (int i=0;"), QStringLiteral("i<10; i++)"), QStringLiteral("foo(a,"),
+        QStringLiteral("b);"), QStringLiteral("int v = 0;"), QStringLiteral(")"),
+        QStringLiteral("]"), QStringLiteral("("), QStringLiteral("["), QString()
+    };
+
+    // Pure level-diff lines must reuse the resident token cache pointer unchanged
+    // (for any level shift) and stay field-identical to fresh tokens.
+    {
+        PDocument doc = std::make_shared<Document>();
+        doc->setSyntaxer(std::make_shared<CppSyntaxer>());
+        doc->setContents(QStringList{
+            QStringLiteral("void f() {"),
+            QStringLiteral("int a = 0;"),
+            QStringLiteral("int b = (a[0] + 1);"),
+            QStringLiteral("}")
+        });
+        doc->reparseAll();
+        for (int l = 0; l < doc->count(); ++l)
+            doc->getLineTokenSnapshot(l);
+        const QVector<LineToken> beforeLine2 = doc->getLineTokenSnapshot(2).tokens;
+
+        for (const QString &replacement : {QStringLiteral("{ { { {"), QStringLiteral("{")}) {
+            doc->putLine(1, replacement, true);
+            const LineTokenSnapshot snap = doc->getLineTokenSnapshot(2);
+            QVERIFY(snap.cacheable);
+            QCOMPARE(snap.tokens.constData(), beforeLine2.constData());
+
+            PDocument ref = std::make_shared<Document>();
+            ref->setSyntaxer(std::make_shared<CppSyntaxer>());
+            ref->setContents(doc->content());
+            ref->reparseAll();
+            for (int l = 0; l < doc->count(); ++l) {
+                const auto t1 = doc->getLineTokenSnapshot(l).tokens;
+                const auto t2 = ref->getLineTokenSnapshot(l).tokens;
+                    QCOMPARE(t1.size(), t2.size());
+                for (int i = 0; i < t1.size(); ++i) {
+                    QCOMPARE(t1[i].pos, t2[i].pos);
+                    QCOMPARE(t1[i].meta, t2[i].meta);
+                }
+            }
+        }
+    }
+
+    for (quint32 seedInit = 1; seedInit <= 4; ++seedInit) {
+        quint32 seed = 246813579u * seedInit + 12345u;
+        PDocument inc = std::make_shared<Document>();
+        inc->setSyntaxer(std::make_shared<CppSyntaxer>());
+        inc->setContents(base);
+        inc->reparseAll();
+        for (int l = 0; l < inc->count(); ++l)
+            inc->getLineTokenSnapshot(l);
+
+        for (int step = 1; step <= 300; ++step) {
+            const bool batch = (step % 3 == 0);
+            if (batch)
+                inc->beginUpdate();
+            const int nOps = batch ? (2 + int(step % 4)) : 1;
+            for (int k = 0; k < nOps; ++k) {
+                seed = seed * 1664525u + 1013904223u;
+                const int op = (seed >> 28) % 5;
+                const int line = 1 + int((seed >> 8) % quint32(std::max(1, inc->count() - 1)));
+                if (op == 0 || op == 4) {
+                    inc->putLine(line, pool[(seed >> 12) % quint32(pool.size())], true);
+                } else if (op == 1) {
+                    inc->insertLine(line, pool[step % quint32(pool.size())], true);
+                } else if (op == 2 && inc->count() > 3) {
+                    inc->deleteLine(line, true);
+                } else if (inc->count() > 3) {
+                    const int to = 1 + int((seed >> 20) % quint32(std::max(1, inc->count() - 2)));
+                    inc->moveLine(line, to, true);
+                }
+            }
+            if (batch)
+                inc->endUpdate();
+
+            QStringList textLines;
+            for (int i = 0; i < inc->count(); ++i)
+                textLines << inc->getLine(i);
+            PDocument ref = std::make_shared<Document>();
+            ref->setSyntaxer(std::make_shared<CppSyntaxer>());
+            ref->setContents(textLines);
+            ref->reparseAll();
+
+            for (int l = 0; l < inc->count(); ++l) {
+                PSyntaxState a = inc->getSyntaxState(l);
+                PSyntaxState b = ref->getSyntaxState(l);
+                QVERIFY2(a && b && a->equals(b) && a->lineFlags == b->lineFlags,
+                         qPrintable(QStringLiteral("seed %1 step %2 line %3 state mismatch").arg(seedInit).arg(step).arg(l)));
+                const auto t1 = inc->getLineTokenSnapshot(l).tokens;
+                const auto t2 = ref->getLineTokenSnapshot(l).tokens;
+                QCOMPARE(t1.size(), t2.size());
+                for (int i = 0; i < t1.size(); ++i) {
+                    const LineToken &x = t1[i];
+                    const LineToken &y = t2[i];
+                    QVERIFY2(x.pos == y.pos && x.meta == y.meta,
+                             qPrintable(QStringLiteral("seed %1 step %2 line %3 token %4 mismatch").arg(seedInit).arg(step).arg(l).arg(i)));
+                }
+            }
+        }
+    }
 }
 
 }

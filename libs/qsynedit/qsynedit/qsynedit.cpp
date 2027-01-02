@@ -562,11 +562,14 @@ void QSynEdit::onWrapLayoutBatch(const WrapLayoutBatch &batch)
         // drop dirty entries of lines that no longer exist (their content
         // can never be recomputed, e.g. edits followed by a wholesale
         // reload or by deleting the edited lines)
-        for (auto it = mWrapDirtySeqs.begin(); it != mWrapDirtySeqs.end();) {
-            if (!mDocument->findLineBySeq(it.key()))
-                it = mWrapDirtySeqs.erase(it);
-            else
-                ++it;
+        {
+            Document::LockGuard guard(mDocument.get());
+            for (auto it = mWrapDirtySeqs.begin(); it != mWrapDirtySeqs.end();) {
+                if (!mDocument->isLineSeqExistsNoLock(it.key()))
+                    it = mWrapDirtySeqs.erase(it);
+                else
+                    ++it;
+            }
         }
         mWrapAllComputed = mWrapMissingSeqs.isEmpty();
         updateVScrollbar();
@@ -607,15 +610,26 @@ static void startParseLineForDocument(Syntaxer *syntaxer, const PDocument &docum
     syntaxer->setLine(line, text, document->getLineSeq(line));
 }
 
+// Deliberately scans directly with `syntaxer` on local `text` instead of using
+// DocumentLineTokenCursor: layout must visit and measure every glyph of every line
+// (no character/line prefilter can skip uncached work), so a token cursor still has
+// to run a full syntaxer pass per uncached line and would only add LineToken vector
+// materialization and COW scratch copies. Using this syntaxer's getTokenAttribute()
+// also binds font styles and token positions to one pass over the same `text` whose
+// glyphs we slice, without scratch lifetimes or per-line lock/copy handling on the
+// background WrapLayoutJob thread.
 WrapLayout computeWrapLayoutForLine(const PDocument &document, int line,
                                     Syntaxer *syntaxer,
                                     const GlyphCalculator &glyphCalculator,
                                     const QFont &baseFont, int wrapWidth,
                                     bool wordWrap)
 {
+    // COW-shared {0} start lists: 1-segment lines share one buffer and only
+    // allocate their own segment arrays when a second segment is appended.
+    static const QVector<int> sharedZeroStarts{0};
     WrapLayout result;
-    result.segmentStartChars.append(0);
-    result.segmentStartXs.append(0);
+    result.segmentStartChars = sharedZeroStarts;
+    result.segmentStartXs = sharedZeroStarts;
     QString text = document->getLine(line);
     if (text.isEmpty())
         return result;
@@ -626,7 +640,8 @@ WrapLayout computeWrapLayoutForLine(const PDocument &document, int line,
     // a later resize re-invalidates when word wrap is on.
     // snapshot-consistent with the parsed text: if the line was edited in
     // between, the list is computed for the text we parse, not the newer one
-    QList<int> glyphStartCharList = document->getGlyphStartCharList(line, text);
+    PackedIntList glyphStartCharList = document->getGlyphStartCharList(line, text);
+    result.glyphStartXList.reserve(glyphStartCharList.length());
     // exact per-token styled measurement (same font logic as the painter):
     // every layout is exact, there is no base-font estimate path
     startParseLineForDocument(syntaxer, document, line, text);
@@ -768,54 +783,15 @@ static bool doGetTokenAttrImpl(const PDocument &document, const CharPos &pos,
 {
     const DocumentTokenInfo info = document->getTokenInfoAt(
                 pos.line, pos.ch, stateOut != nullptr);
-    if (info.cacheUsable) {
-        if (info.found) {
-            start = info.start;
-            token = info.text;
-            attr = info.attr;
-            if (stateOut)
-                *stateOut = info.syntaxState;
-            if (tokenType)
-                *tokenType = info.tokenType;
-            return true;
-        }
-        token = QString();
-        attr = PTokenAttribute();
-        return false;
-    }
-
-    const int lineIdx = pos.line;
-    const int chIdx = pos.ch;
-    if ((lineIdx >= 0) && (lineIdx < document->count())) {
-        const QString lineText = document->getLine(lineIdx);
-        if ((chIdx >= 0) && (chIdx < lineText.length())) {
-            // Fallback path clones from the document's syntaxer (created under
-            // the document lock): also called from the compiler thread via
-            // WORDXY, so it must not touch the view's mSyntaxer.
-            PSyntaxer syntaxer = document->createSyntaxerInstance();
-            if (lineIdx == 0) {
-                syntaxer->resetState();
-            } else {
-                syntaxer->setState(document->getSyntaxState(lineIdx-1));
-            }
-            syntaxer->setLine(lineIdx, lineText, document->getLineSeq(lineIdx));
-            while (!syntaxer->eol()) {
-                const int tokenStart = syntaxer->getTokenPos();
-                const QString tokenText = syntaxer->getToken();
-                const int endPos = tokenStart + tokenText.length();
-                if ((chIdx >= tokenStart) && (chIdx < endPos)) {
-                    start = tokenStart;
-                    token = tokenText;
-                    attr = syntaxer->getTokenAttribute();
-                    if (stateOut)
-                        *stateOut = syntaxer->getState();
-                    if (tokenType)
-                        *tokenType = syntaxer->getTokenType();
-                    return true;
-                }
-                syntaxer->next();
-            }
-        }
+    if (info.cacheUsable && info.found) {
+        start = info.start;
+        token = info.text;
+        attr = info.attr;
+        if (stateOut)
+            *stateOut = info.syntaxState;
+        if (tokenType)
+            *tokenType = info.tokenType;
+        return true;
     }
     token = QString();
     attr = PTokenAttribute();
@@ -930,6 +906,15 @@ void QSynEdit::doTrimTrailingSpaces()
     } 
 }
 
+static int matchBracketTokenKind(uint8_t kind, uint8_t openKind, uint8_t closeKind)
+{
+    if (kind == openKind)
+        return 1;
+    if (kind == closeKind)
+        return -1;
+    return 0;
+}
+
 CharPos QSynEdit::getMatchingBracket()
 {
     return getMatchingBracket(caretPos());
@@ -937,94 +922,83 @@ CharPos QSynEdit::getMatchingBracket()
 
 CharPos QSynEdit::getMatchingBracket(const CharPos &pos)
 {
-    QChar brackets[] = {'(', ')', '[', ']', '{', '}', '<', '>'};
-    int bracketCount = sizeof(brackets) / sizeof(QChar);
-
     Q_ASSERT(validInDoc(pos));
     if (!validInDoc(pos))
-        return CharPos{-1,-1};
+        return CharPos{-1, -1};
 
-    PSyntaxer syntaxer = mSyntaxer->createInstance();
-    // get char at caret
-    QChar testCh = charAt(pos);
-    // is it one of the recognized brackets?
-    for (int i = 0; i<bracketCount; i++) {
-        if (testCh == brackets[i]) {
-            // this is the bracket, get the matching one and the direction
-            QChar bracketOpen = brackets[i];
-            QChar bracketClose = brackets[i ^ 1]; // 0 -> 1, 1 -> 0, ...
-            // search for the matching bracket (that is until NumBrackets = 0)
-            int bracketsLevel = 1;
-            QString dummy;
-            PTokenAttribute attr;
-            CharPos p;
-            if (i%2==1) {
-                //search backward
-                for (int line = pos.line;line >= 0;line--) {
-                    startParseLine(syntaxer.get(), line);
-                    QList<QChar> bracketsFound;
-                    QList<int> bracketsPos;
-                    while(!syntaxer->eol()) {
-                        if (line == pos.line && syntaxer->getTokenPos() >= pos.ch) {
-                            break;
-                        }
-                        TokenType tokenType = syntaxer->getTokenType();
-                        if ( tokenType != TokenType::String
-                             && tokenType != TokenType::Character
-                             && tokenType != TokenType::Comment ) {
-                            if (syntaxer->getToken() == bracketOpen
-                                    || syntaxer->getToken() == bracketClose) {
-                               bracketsFound.append(syntaxer->getToken()[0]);
-                               bracketsPos.append(syntaxer->getTokenPos());
-                            }
-                        }
-                        syntaxer->next();
-                    }
-                    for (int j=bracketsFound.length()-1;j>=0;j--) {
-                        if (bracketsFound[j] == bracketOpen)
-                            bracketsLevel++;
-                        else if (bracketsFound[j] == bracketClose) {
-                            bracketsLevel--;
-                            if (bracketsLevel == 0)
-                                return CharPos{bracketsPos[j], line};
-                        }
-                    }
-                }
-            } else {
-                // search until end of line
-                if (pos.line == 0) {
-                    syntaxer->resetState();
-                } else {
-                    syntaxer->setState(mDocument->getSyntaxState(pos.line-1));
-                }
-                for (int line=pos.line;line<mDocument->count();line++) {
-                    syntaxer->setLine(line, mDocument->getLine(line), mDocument->getLineSeq(line));
-                    while(!syntaxer->eol()) {
-                        TokenType tokenType = syntaxer->getTokenType();
-                        if (line == pos.line && syntaxer->getTokenPos() <= pos.ch) {
-                            goto MOVE_NEXT_2;
-                        }
-                        if ( tokenType != TokenType::String
-                             && tokenType != TokenType::Character
-                             && tokenType != TokenType::Comment ) {
-                            if (syntaxer->getToken() == bracketOpen)
-                                ++bracketsLevel;
-                            else if (syntaxer->getToken() == bracketClose) {
-                                --bracketsLevel;
-                                if (bracketsLevel == 0)
-                                    return CharPos{syntaxer->getTokenPos(), line};
-                            }
-                        }
-MOVE_NEXT_2:
-                        syntaxer->next();
-                    }
-                }
-            }
-            // don't test the other brackets, we're done
+    const QChar testCh = charAt(pos);
+    struct BracketPair {
+        QChar openCh;
+        QChar closeCh;
+        uint8_t openKind;
+        uint8_t closeKind;
+    };
+    static const BracketPair pairs[] = {
+        { QLatin1Char('('), QLatin1Char(')'), static_cast<uint8_t>(LineTokenKind::LParen), static_cast<uint8_t>(LineTokenKind::RParen) },
+        { QLatin1Char('['), QLatin1Char(']'), static_cast<uint8_t>(LineTokenKind::LBracket), static_cast<uint8_t>(LineTokenKind::RBracket) },
+        { QLatin1Char('{'), QLatin1Char('}'), static_cast<uint8_t>(LineTokenKind::LBrace), static_cast<uint8_t>(LineTokenKind::RBrace) },
+    };
+    const BracketPair *pair = nullptr;
+    bool forward = false;
+    for (const BracketPair &p : pairs) {
+        if (testCh == p.openCh) {
+            pair = &p;
+            forward = true;
+            break;
+        }
+        if (testCh == p.closeCh) {
+            pair = &p;
+            forward = false;
             break;
         }
     }
-    return CharPos{-1,-1};
+    if (!pair)
+        return CharPos{-1, -1};
+
+    return matchBracketPair(pos, pair->openCh, pair->closeCh,
+                            pair->openKind, pair->closeKind, forward);
+}
+
+CharPos QSynEdit::matchBracketPair(const CharPos &pos, QChar openCh, QChar closeCh,
+                                   uint8_t openKind, uint8_t closeKind, bool forward) const
+{
+    Q_ASSERT(validInDoc(pos));
+    if (!validInDoc(pos))
+        return CharPos{-1, -1};
+
+    int level = 1;
+    Document::LockGuard docLock(mDocument.get());
+    DocumentLineTokenCursor cursor(mDocument.get());
+    const int lineCount = mDocument->mLines.size();
+    const int step = forward ? 1 : -1;
+
+    for (int line = pos.line; line >= 0 && line < lineCount; line += step) {
+        const QString lineText = mDocument->lineTextNoLock(line);
+        const int fromCh = (forward && line == pos.line) ? pos.ch + 1 : 0;
+        const int toCh = (!forward && line == pos.line) ? pos.ch : lineText.size();
+        if (forward ? (fromCh >= lineText.size()) : (toCh <= 0))
+            continue;
+        const bool hasRaw = forward
+                ? (lineText.indexOf(openCh, fromCh) >= 0 || lineText.indexOf(closeCh, fromCh) >= 0)
+                : (lineText.lastIndexOf(openCh, toCh - 1) >= 0 || lineText.lastIndexOf(closeCh, toCh - 1) >= 0);
+        if (!hasRaw)
+            continue;
+
+        const LineTokensView v = cursor.get(line);
+        Q_ASSERT(v.tokens != nullptr);
+        const QVector<LineToken> &tokens = *v.tokens;
+        for (int i = 0; i < tokens.size(); ++i) {
+            const LineToken &t = tokens.at(forward ? i : tokens.size() - 1 - i);
+            if (forward ? (t.pos < fromCh) : (t.pos >= toCh))
+                continue;
+            Q_ASSERT(t.pos >= 0 && t.pos <= v.text.size());
+            const int m = matchBracketTokenKind(t.kind(), openKind, closeKind);
+            level += forward ? m : -m;
+            if (level == 0)
+                return CharPos{t.pos, line};
+        }
+    }
+    return CharPos{-1, -1};
 }
 
 QStringList QSynEdit::content()
@@ -1302,15 +1276,13 @@ int QSynEdit::xposToGlyphStartChar(int line, int xpos) const
 int QSynEdit::xposToGlyphStartChar(int line, const QString &s, int xpos) const
 {
     Q_ASSERT(line>=0 && line < mDocument->count());
-    QList<int> glyphPositionList;
-    int width;
     if (mDocument->getLine(line) == s) {
         const WrapLayout &layout = wrapLayout(line);
-        glyphPositionList = layout.glyphStartXList;
-        width = layout.totalWidth;
-    } else {
-        glyphPositionList = mGlyphCalculator.calcGlyphPositionList(s, width);
+        int glyphIdx = searchForSegmentIdx(layout.glyphStartXList, layout.totalWidth, xpos);
+        return mDocument->glyphStartChar(line, glyphIdx);
     }
+    int width;
+    QVector<int> glyphPositionList = mGlyphCalculator.calcGlyphPositionList(s, width);
     int glyphIdx = searchForSegmentIdx(glyphPositionList, width, xpos);
     return mDocument->glyphStartChar(line, glyphIdx);
 }
@@ -1366,7 +1338,7 @@ int QSynEdit::maxLineWidth() const
     return -1;
 }
 
-QList<int> QSynEdit::glyphStartXList(int line) const
+PackedIntList QSynEdit::glyphStartXList(int line) const
 {
     return wrapLayout(line).glyphStartXList;
 }
@@ -1409,7 +1381,7 @@ int QSynEdit::charToGlyphStartX(int line, int charPos) const
     if (line<0 || line>=mDocument->count())
         return 0;
     QString lineText = mDocument->getLine(line);
-    QList<int> glyphStartCharList = mDocument->getGlyphStartCharList(line, lineText);
+    PackedIntList glyphStartCharList = mDocument->getGlyphStartCharList(line, lineText);
     int glyphIdx = searchForSegmentIdx(glyphStartCharList, lineText.length(), charPos);
     return glyphStartX(line, glyphIdx);
 }
@@ -1418,10 +1390,10 @@ int QSynEdit::charToGlyphStartX(int line, const QString &newStr, int charPos) co
 {
     if (line>=0 && line<mDocument->count() && mDocument->getLine(line) == newStr)
         return charToGlyphStartX(line, charPos);
-    QList<int> glyphStartCharList = calcGlyphStartCharList(newStr);
+    PackedIntList glyphStartCharList = calcGlyphStartCharList(newStr);
     int glyphIdx = searchForSegmentIdx(glyphStartCharList, newStr.length(), charPos);
     int width;
-    QList<int> glyphStartXList = mGlyphCalculator.calcGlyphPositionList(newStr, width);
+    QVector<int> glyphStartXList = mGlyphCalculator.calcGlyphPositionList(newStr, width);
     if (glyphIdx<glyphStartCharList.length())
         return glyphStartXList[glyphIdx];
     return width;
@@ -1462,8 +1434,9 @@ void QSynEdit::compactLineMetrics()
     // entries of deleted lines are unreachable (seqs are never reused) but
     // would leak; rebuild when the map grows well past the line count
     if (mWrapLayouts.size() > 2*mDocument->count()+64) {
+        Document::LockGuard guard(mDocument.get());
         for (auto it = mWrapLayouts.begin(); it != mWrapLayouts.end();) {
-            if (!mDocument->findLineBySeq(it.key()))
+            if (!mDocument->isLineSeqExistsNoLock(it.key()))
                 it = mWrapLayouts.erase(it);
             else
                 ++it;
@@ -2046,42 +2019,14 @@ bool QSynEdit::getContainingBlockStart(const CharPos &pos, CharPos &blockStart) 
     if (mSyntaxer->language()!=ProgrammingLanguage::CPP)
         return false;
 
-    PSyntaxer syntaxer = mSyntaxer->createInstance();
-
-    // find begin brace
-    blockStart = fileBegin();
-    int bracketsLevel = 1;
-    for (int line = pos.line;line >= 0;line--) {
-        startParseLine(syntaxer.get(), line);
-        QList<QChar> bracketsFound;
-        QList<int> bracketsPos;
-        while(!syntaxer->eol()) {
-            if (line == pos.line && syntaxer->getTokenPos() >= pos.ch) {
-                break;
-            }
-            TokenType tokenType = syntaxer->getTokenType();
-            if ( tokenType != TokenType::String
-                 && tokenType != TokenType::Character
-                 && tokenType != TokenType::Comment) {
-                if (syntaxer->getToken() == '{' || syntaxer->getToken() == '}') {
-                   bracketsFound.append(syntaxer->getToken()[0]);
-                   bracketsPos.append(syntaxer->getTokenPos());
-                }
-            }
-            syntaxer->next();
-        }
-        for (int i=bracketsFound.length()-1;i>=0;i--) {
-            if (bracketsFound[i] == '}')
-                bracketsLevel++;
-            else if (bracketsFound[i] == '{') {
-                bracketsLevel--;
-                if (bracketsLevel == 0) {
-                    blockStart = CharPos{bracketsPos[i], line};
-                    return true;
-                }
-            }
-        }
+    const CharPos found = matchBracketPair(pos, QLatin1Char('{'), QLatin1Char('}'),
+                                           static_cast<uint8_t>(LineTokenKind::LBrace),
+                                           static_cast<uint8_t>(LineTokenKind::RBrace), false);
+    if (found.isValid()) {
+        blockStart = found;
+        return true;
     }
+    blockStart = fileBegin();
     return false;
 }
 
@@ -2096,39 +2041,14 @@ bool QSynEdit::getContainingBlockEnd(const CharPos &pos, CharPos &blockEnd) cons
     if (mSyntaxer->language()!=ProgrammingLanguage::CPP)
         return false;
 
-    PSyntaxer syntaxer = mSyntaxer->createInstance();
-    // find end brace;
+    const CharPos found = matchBracketPair(pos, QLatin1Char('{'), QLatin1Char('}'),
+                                           static_cast<uint8_t>(LineTokenKind::LBrace),
+                                           static_cast<uint8_t>(LineTokenKind::RBrace), true);
+    if (found.isValid()) {
+        blockEnd = found;
+        return true;
+    }
     blockEnd = fileEnd();
-    int bracketsLevel = 1;
-    if (pos.line == 0) {
-        syntaxer->resetState();
-    } else {
-        syntaxer->setState(mDocument->getSyntaxState(pos.line-1));
-    }
-    for (int line=pos.line;line<mDocument->count();line++) {
-        syntaxer->setLine(line, mDocument->getLine(line), mDocument->getLineSeq(line));
-        while(!syntaxer->eol()) {
-            TokenType tokenType = syntaxer->getTokenType();
-            if (line == pos.line && syntaxer->getTokenPos() <= pos.ch) {
-                goto MOVE_NEXT_2;
-            }
-            if ( tokenType != TokenType::String
-                 && tokenType != TokenType::Character
-                 && tokenType != TokenType::Comment ) {
-                if (syntaxer->getToken() == '{')
-                    ++bracketsLevel;
-                else if (syntaxer->getToken() == '}') {
-                    --bracketsLevel;
-                    if (bracketsLevel == 0) {
-                        blockEnd = CharPos{syntaxer->getTokenPos(), line};
-                        return true;
-                    }
-                }
-            }
-MOVE_NEXT_2:
-            syntaxer->next();
-        }
-    }
     return false;
 }
 
@@ -3412,6 +3332,8 @@ void QSynEdit::doBreakLine()
         if (!mUndoing)
             endEditing();
     });
+    mDocument->lock();
+    auto unlockDoc = finally([this] { mDocument->unlock(); });
     QString helper;
     if (hasSelContent()) {
         helper = selText();
@@ -3955,7 +3877,8 @@ void QSynEdit::doInputStr(const QString& s)
                 if (mActiveSelectionMode==SelectionMode::Normal
                         && shouldRecalcIndent(oldCaretY)
                         ) {
-
+                    mDocument->lock();
+                    auto unlockDoc = finally([this] { mDocument->unlock(); });
                     //unindent if ':' at end of the line
                     if (inputStr == ":") {
                         QString lineText = mDocument->getLine(oldCaretY);
@@ -4848,21 +4771,34 @@ void QSynEdit::partialScanCodeBlocks(int fromLine, int reparseToLine)
     // the scan stops (pre-scan values: chain blocks' toLines are only
     // assigned when the scan closes them, so blocks still open at L keep
     // their old toLine)
-    QVector<PCodeBlock> oldStackAtL;
-    if (L < mDocument->count()) {
-        foreach (const PCodeBlock &block, oldBlocks) {
-            if (block->fromLine < L
-                    && (block->toLine >= L || block->unfinished))
-                oldStackAtL.append(block);
+    auto collectOldStackAt = [&oldBlocks, this](int pos) {
+        QVector<PCodeBlock> result;
+        if (pos < mDocument->count()) {
+            foreach (const PCodeBlock &block, oldBlocks) {
+                if (block->fromLine < pos
+                        && (block->toLine >= pos || block->unfinished))
+                    result.append(block);
+            }
         }
-    }
+        return result;
+    };
+    QVector<PCodeBlock> oldStackAtL = collectOldStackAt(L);
 
     PCodeBlock parent = stack.isEmpty() ? PCodeBlock() : stack.last();
     int count = mDocument->count();
     int line = fromLine;
     // isomorphic to the full scan from this point on: same initial stack,
     // same deltas ahead
-    while (line < count && line < L) {
+    while (line < count) {
+        if (line >= L) {
+            int openCount = 0;
+            for (PCodeBlock p = parent; p; p = p->parent.lock())
+                ++openCount;
+            // Blocks whose closing line was deleted keep their old toLine before L while
+            // staying open; extend the scan until open-stack depth aligns for 1:1 stitching.
+            if (openCount <= collectOldStackAt(line).count())
+                break;
+        }
         QVector<BlockDelimiterEvent> events = mDocument->blockEvents(line);
         if (events.isEmpty()) {
             int ended = mDocument->blockEnded(line);
@@ -4902,6 +4838,8 @@ void QSynEdit::partialScanCodeBlocks(int fromLine, int reparseToLine)
         }
         line++;
     }
+    L = line;
+    oldStackAtL = collectOldStackAt(L);
     if (line == count) {
         // ran out of document: the still-open blocks stay open to the end
         // of file (a later edit can complete them and revive the fold)
@@ -6338,17 +6276,6 @@ PSyntaxState QSynEdit::lineSyntaxState(int line) const
     return mDocument->getSyntaxState(line);
 }
 
-bool QSynEdit::findLineTextBySeq(size_t lineSeq,  QString& text) const
-{
-    PDocumentLine line = mDocument->findLineBySeq(lineSeq);
-    if (!line)
-        return false;
-
-    Q_ASSERT(line->lineSeq() == lineSeq);
-    text = line->lineText();
-    return true;
-}
-
 PConstSyntaxer QSynEdit::syntaxer() const
 {
     return mSyntaxer;
@@ -7274,6 +7201,8 @@ void QSynEdit::doInsertTextByNormalMode(CharPos pos, const QStringList& text)
     IndentCalcCache indentCache;
     // step1: insert the first line of text into current line
     if (text.length()>1) {
+        mDocument->lock();
+        auto unlockDoc = finally([this]() { mDocument->unlock(); });
         if (!mUndoing) {
             QString s = text[0];
             if (leftSide.trimmed().isEmpty() && shouldRecalcIndent(currentLine)) {
@@ -8512,20 +8441,24 @@ void QSynEdit::onDocumentContentChanged(const DocumentChangeSet &changes, bool f
             scrollbarChanged = true;
             if (invalidateFrom < 0 || change.line < invalidateFrom)
                 invalidateFrom = change.line;
-            if (mMaxLineWidthSeq != 0
-                    && !mDocument->findLineBySeq(mMaxLineWidthSeq)) {
-                mMaxLineWidthSeq = 0;
-                mMaxLineWidthMaybeStale = true;
-                noteMaxLineWidthDirty();
-            }
-            // seqs of deleted lines die with them; their cached metrics are
-            // unreachable (seqs are never reused) and get purged lazily
-            compactLineMetrics();
-            for (auto it = mWrapMissingSeqs.begin(); it != mWrapMissingSeqs.end();) {
-                if (!mDocument->findLineBySeq(*it))
-                    it = mWrapMissingSeqs.erase(it);
-                else
-                    ++it;
+            {
+                // Related post-delete lineSeq cache cleanups share one document lock
+                Document::LockGuard guard(mDocument.get());
+                if (mMaxLineWidthSeq != 0
+                        && !mDocument->isLineSeqExistsNoLock(mMaxLineWidthSeq)) {
+                    mMaxLineWidthSeq = 0;
+                    mMaxLineWidthMaybeStale = true;
+                    noteMaxLineWidthDirty();
+                }
+                // seqs of deleted lines die with them; their cached metrics are
+                // unreachable (seqs are never reused) and get purged lazily
+                compactLineMetrics();
+                for (auto it = mWrapMissingSeqs.begin(); it != mWrapMissingSeqs.end();) {
+                    if (!mDocument->isLineSeqExistsNoLock(*it))
+                        it = mWrapMissingSeqs.erase(it);
+                    else
+                        ++it;
+                }
             }
             break;
         case DocumentChangeKind::Move:

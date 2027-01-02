@@ -44,6 +44,7 @@ private slots:
     void test_create_instance_copies_settings();
     void test_get_token_len_contract();
     void test_keyword_slice_lookup_variants();
+    void test_line_state_flags();
 private:
     QSynedit::CppSyntaxer mSyntaxer;
 

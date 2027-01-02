@@ -1497,6 +1497,36 @@ void TestQSyneditDisplay::test_wordwrap_basics()
     QCOMPARE(mEdit->displayLineCount(), 3);
 }
 
+void TestQSyneditDisplay::test_wordwrap_token_cache_cold_warm_consistency()
+{
+    const QStringList lines = {
+        QStringLiteral("int main() {"),
+        QStringLiteral("    const char *s = \"abcdefgh ( ijk lmn op qr st uvwxyz\"; // ( if"),
+        QStringLiteral("    return (alpha + beta * gamma) [index] && delta /* comment */;"),
+        QStringLiteral("}"),
+    };
+    QSynEdit coldEdit, warmEdit;
+    for (QSynEdit *e : {&coldEdit, &warmEdit}) {
+        e->setSyntaxer(std::make_shared<CppSyntaxer>());
+        e->setOptions(QSynedit::EditorOptions(EditorOption::WordWrap | EditorOption::GroupUndo));
+        e->setTabSize(4);
+        e->resize(260, 300);
+        e->loadContent(lines);
+        e->document()->reparseAll();
+    }
+    for (int i = 0; i < warmEdit.lineCount(); ++i)
+        warmEdit.document()->getLineTokenSnapshot(i);
+
+    for (int line = 0; line < lines.size(); ++line) {
+        const WrapLayout &lc = coldEdit.wrapLayout(line);
+        const WrapLayout &lw = warmEdit.wrapLayout(line);
+        QCOMPARE(lc.segmentStartChars, lw.segmentStartChars);
+        QCOMPARE(lc.segmentStartXs, lw.segmentStartXs);
+        QCOMPARE(lc.glyphStartXList, lw.glyphStartXList);
+        QCOMPARE(lc.totalWidth, lw.totalWidth);
+    }
+}
+
 void TestQSyneditDisplay::test_wordwrap_caret_display()
 {
     mEdit->loadContent(QStringList{
@@ -4127,8 +4157,8 @@ QVector<RefWindowTok> scanReferenceWindowTokens(
     return ref;
 }
 
-int tokenLeftPixel(const QString &text, const QList<int> &glyphChars,
-                   const QList<int> &glyphX, int lineWidth, int ch)
+int tokenLeftPixel(const QString &text, const PackedIntList &glyphChars,
+                   const PackedIntList &glyphX, int lineWidth, int ch)
 {
     const int g = searchForSegmentIdx(glyphChars, text.length(), ch);
     return segmentIntervalStart(glyphX, lineWidth, g);
@@ -4147,11 +4177,14 @@ void TestQSyneditDisplay::test_cached_window_tokens_match_line_scan()
           << QStringLiteral("/* block ( [ { comment */ const char *s = \"a\\n(b)\";")
           << QStringLiteral("    if (x > 0) { int y = arr[i + 1]; } else { y = 0; }")
           << QStringLiteral("QString u = QStringLiteral(\"中文 \") + QStringLiteral(\"x\");")
-          << QString();
+          << QString()
+          << QStringLiteral("if (x > 0) { return arr[i")
+          << QStringLiteral("        + 1]; }");
 
     PDocument doc = editor.document();
     doc->setSyntaxer(std::make_shared<CppSyntaxer>());
     doc->setContents(lines);
+    doc->reparseAll();
 
     QImage img(1200, 200, QImage::Format_ARGB32);
     QPainter qp(&img);
@@ -4160,11 +4193,11 @@ void TestQSyneditDisplay::test_cached_window_tokens_match_line_scan()
     for (int line = 0; line < lines.size(); ++line) {
         const QString text = doc->getLine(line);
         LineTokenSnapshot snap = doc->getLineTokenSnapshot(line);
-        QVERIFY(snap.cacheable && snap.tokens != nullptr);
+        QVERIFY(snap.cacheable);
         const QVector<RefWindowTok> ref = scanReferenceWindowTokens(doc, line, text, editor);
-        const QList<int> glyphChars = doc->getGlyphStartCharList(line);
+        const PackedIntList glyphChars = doc->getGlyphStartCharList(line);
         const WrapLayout &wrap = editor.wrapLayout(line);
-        const QList<int> &glyphX = wrap.glyphStartXList;
+        const PackedIntList &glyphX = wrap.glyphStartXList;
         const int lineWidth = wrap.totalWidth;
 
         QSynEditPainter::RowPaintContext ctx;
@@ -4172,11 +4205,19 @@ void TestQSyneditDisplay::test_cached_window_tokens_match_line_scan()
         ctx.background = editor.mBackgroundColor;
         ctx.lineWidth = lineWidth;
 
+        int lineStartNesting = 0;
+        if (line > 0) {
+            const PSyntaxState prevState = doc->getSyntaxState(line - 1);
+            lineStartNesting = prevState->bracketLevel + prevState->braceLevel
+                    + prevState->parenthesisLevel;
+        }
+
         int fullFirstLeft = -1;
         ctx.tokenClipLeft = 0;
         ctx.tokenClipRight = lineWidth;
         PaintHighlightTokenList full = painter.buildCachedWindowTokens(
-                    ctx, text, *snap.tokens, true, glyphChars, glyphX, fullFirstLeft);
+                    ctx, text, snap.tokens, true, glyphChars, glyphX, lineStartNesting,
+                    fullFirstLeft);
         QCOMPARE(full.size(), ref.size());
         for (int i = 0; i < ref.size(); ++i) {
             QCOMPARE(full[i].ch, ref[i].ch);
@@ -4196,7 +4237,8 @@ void TestQSyneditDisplay::test_cached_window_tokens_match_line_scan()
             ctx.tokenClipRight = clip.second;
             int tokenLeft = -1;
             PaintHighlightTokenList win = painter.buildCachedWindowTokens(
-                        ctx, text, *snap.tokens, false, glyphChars, glyphX, tokenLeft);
+                        ctx, text, snap.tokens, false, glyphChars, glyphX, lineStartNesting,
+                        tokenLeft);
 
             if (win.isEmpty()) {
                 QCOMPARE(tokenLeft, 0);
@@ -4273,7 +4315,7 @@ void TestQSyneditDisplay::test_cached_paint_rainbow_and_preparer_options()
     QVERIFY(targetRainbow.isValid());
 
     const WrapLayout &wrap = editor.wrapLayout(0);
-    const QList<int> glyphChars = editor.document()->getGlyphStartCharList(0);
+    const PackedIntList glyphChars = editor.document()->getGlyphStartCharList(0);
     const int targetX = tokenLeftPixel(line, glyphChars, wrap.glyphStartXList,
                                        wrap.totalWidth, targetOpen);
     const int nextX = tokenLeftPixel(line, glyphChars, wrap.glyphStartXList,
@@ -4286,7 +4328,8 @@ void TestQSyneditDisplay::test_cached_paint_rainbow_and_preparer_options()
     QVERIFY(imageHasColor(img, editor.identifierColor));
 
     int glyphLeft = -1;
-    for (int gx : wrap.glyphStartXList) {
+    for (int i = 0; i < wrap.glyphStartXList.length(); ++i) {
+        const int gx = wrap.glyphStartXList[i];
         if (gx >= targetX) {
             glyphLeft = gx;
             break;

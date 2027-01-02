@@ -952,6 +952,173 @@ void TestQSyneditCpp::test_match_brackets()
     QCOMPARE(pos, expect);
 }
 
+void TestQSyneditCpp::test_match_brackets_extended()
+{
+    const QStringList lines = {
+        QStringLiteral("void f() {"),
+        QStringLiteral("    int a[3] = {1, (2), 3};"),
+        QStringLiteral("    // } fake comment brace [ ( }"),
+        QStringLiteral("    const char *s = \"}]\"; char c = '}';"),
+        QStringLiteral("/*"),
+        QStringLiteral("   { } ( ) comment block"),
+        QStringLiteral("*/"),
+        QStringLiteral("    if (a[0] < 3 && a[2] > 0) {"),
+        QStringLiteral("        a[1] = (a[2] + (1));"),
+        QStringLiteral("    }"),
+        QStringLiteral("}"),
+        QStringLiteral("#define F(x) (x)"),
+        QStringLiteral("int unmatched = (1;"),
+        QStringLiteral("int angle = a < b;"),
+    };
+    mEdit->loadContent(lines);
+    mEdit->document()->reparseAll();
+
+    auto chPos = [&lines](int line, QChar ch, int from = 0) {
+        return CharPos{lines.at(line).indexOf(ch, from), line};
+    };
+    auto lastPos = [&lines](int line, QChar ch) {
+        return CharPos{lines.at(line).lastIndexOf(ch), line};
+    };
+    const CharPos none{-1, -1};
+
+    // Square brackets on line 1.
+    QCOMPARE(mEdit->getMatchingBracket(chPos(1, QLatin1Char('['))),
+             chPos(1, QLatin1Char(']'), chPos(1, QLatin1Char('[')).ch));
+    QCOMPARE(mEdit->getMatchingBracket(chPos(1, QLatin1Char(']'))),
+             chPos(1, QLatin1Char('[')));
+
+    // Braces on line 1 skip comment/string braces below.
+    const CharPos openInit = chPos(1, QLatin1Char('{'));
+    const CharPos closeInit = chPos(1, QLatin1Char('}'));
+    QCOMPARE(mEdit->getMatchingBracket(openInit), closeInit);
+    QCOMPARE(mEdit->getMatchingBracket(closeInit), openInit);
+
+    // Outer function braces skip block-comment and string braces across lines.
+    const CharPos openFn = chPos(0, QLatin1Char('{'));
+    const CharPos closeFn = chPos(10, QLatin1Char('}'));
+    QCOMPARE(mEdit->getMatchingBracket(openFn), closeFn);
+    QCOMPARE(mEdit->getMatchingBracket(closeFn), openFn);
+
+    // Inner open brace on line 7 to close brace on line 9.
+    const CharPos openInner = chPos(7, QLatin1Char('{'));
+    const CharPos closeInner = chPos(9, QLatin1Char('}'));
+    QCOMPARE(mEdit->getMatchingBracket(openInner), closeInner);
+    QCOMPARE(mEdit->getMatchingBracket(closeInner), openInner);
+
+    // Paren pair on line 8: outer ( ... ) and inner (1).
+    const int outerOpen = lines.at(8).indexOf(QLatin1Char('('));
+    const int innerOpen = lines.at(8).lastIndexOf(QLatin1Char('('));
+    const int outerClose = lines.at(8).lastIndexOf(QLatin1Char(')'));
+    const int innerClose = lines.at(8).lastIndexOf(QLatin1Char(')'), outerClose - 1);
+    QCOMPARE(mEdit->getMatchingBracket(CharPos{outerOpen, 8}), (CharPos{outerClose, 8}));
+    QCOMPARE(mEdit->getMatchingBracket(CharPos{outerClose, 8}), (CharPos{outerOpen, 8}));
+    QCOMPARE(mEdit->getMatchingBracket(CharPos{innerOpen, 8}), (CharPos{innerClose, 8}));
+    QCOMPARE(mEdit->getMatchingBracket(CharPos{innerClose, 8}), (CharPos{innerOpen, 8}));
+
+    // Macro body parens stay inside unsplit Directive tokens (kind == None), same as before.
+    const int macroParamOpen = lines.at(11).indexOf(QLatin1Char('('));
+    const int macroBodyOpen = lines.at(11).lastIndexOf(QLatin1Char('('));
+    QCOMPARE(mEdit->getMatchingBracket(CharPos{macroParamOpen, 11}), none);
+    QCOMPARE(mEdit->getMatchingBracket(CharPos{macroBodyOpen, 11}), none);
+
+    // Angle brackets and non-brackets are not matched.
+    QCOMPARE(mEdit->getMatchingBracket(chPos(7, QLatin1Char('<'))), none);
+    QCOMPARE(mEdit->getMatchingBracket(chPos(7, QLatin1Char('>'))), none);
+    QCOMPARE(mEdit->getMatchingBracket(CharPos{0, 0}), none);
+    QCOMPARE(mEdit->getMatchingBracket(CharPos{lines.at(0).size(), 0}), none);
+    QVERIFY(!mEdit->getMatchingBracket(chPos(12, QLatin1Char('('))).isValid());
+
+    loadDemoFile();
+}
+
+void TestQSyneditCpp::test_match_brackets_cache_sync()
+{
+    auto counters = std::make_shared<TokenQueryCounters>();
+    QSynEdit editor;
+    editor.setSyntaxer(std::make_shared<CountingCppSyntaxer>(counters));
+    const QStringList lines = {
+        QStringLiteral("void f() {"),
+        QStringLiteral("    foo(bar(1));"),
+        QStringLiteral("}"),
+    };
+    editor.loadContent(lines);
+    editor.document()->reparseAll();
+
+    const CharPos openBrace{lines.at(0).indexOf(QLatin1Char('{')), 0};
+    const CharPos closeBrace{0, 2};
+    const CharPos openParen{lines.at(1).indexOf(QLatin1Char('(')), 1};
+    const CharPos closeParen{lines.at(1).lastIndexOf(QLatin1Char(')')), 1};
+    const QList<CharPos> queries{openBrace, closeBrace, openParen, closeParen};
+
+    QList<CharPos> coldResults;
+    for (const CharPos &q : queries)
+        coldResults.append(editor.getMatchingBracket(q));
+    QCOMPARE(coldResults.at(0), closeBrace);
+    QCOMPARE(coldResults.at(2), closeParen);
+
+    for (int i = 0; i < lines.size(); ++i)
+        editor.document()->getLineTokenSnapshot(i);
+
+    counters->instances = 0;
+    counters->nextCalls = 0;
+    for (int i = 0; i < 8; ++i) {
+        for (int q = 0; q < queries.size(); ++q)
+            QCOMPARE(editor.getMatchingBracket(queries.at(q)), coldResults.at(q));
+    }
+    QCOMPARE(counters->instances.load(), 0);
+    QCOMPARE(counters->nextCalls.load(), 0);
+
+    PDocument doc = editor.document();
+    // Opening a block comment on line 1 turns line 2's '}' into comment text.
+    doc->putLine(1, QStringLiteral("/*"), true);
+    QVERIFY(!editor.getMatchingBracket(openBrace).isValid());
+    // Closing the block comment restores code tokenization of line 2.
+    doc->putLine(1, QStringLiteral("*/"), true);
+    QCOMPARE(editor.getMatchingBracket(openBrace), closeBrace);
+
+    // Editing line 2's text moves its '}' and invalidates the cached positions.
+    doc->putLine(2, QStringLiteral("    }"), true);
+    QCOMPARE(editor.getMatchingBracket(openBrace), (CharPos{4, 2}));
+    QCOMPARE(editor.getMatchingBracket(CharPos{4, 2}), openBrace);
+}
+
+void TestQSyneditCpp::test_auto_indent_cold_warm_cache_consistency()
+{
+    const QStringList lines = {
+        QStringLiteral("void f() {"),
+        QStringLiteral("    const char *s = \"if (x else \";"),
+        QStringLiteral("    // ( if ( else"),
+        QStringLiteral("    if (a > 0)"),
+        QStringLiteral("    int v = 1;"),
+        QStringLiteral("    int t = (foo("),
+        QStringLiteral("    const char *q = \"bar(\";"),
+        QStringLiteral("        int z = 2;"),
+        QStringLiteral("} else {"),
+        QStringLiteral("    return;"),
+        QStringLiteral("}"),
+    };
+    QSynEdit editor;
+    editor.setSyntaxer(std::make_shared<CppSyntaxer>());
+    editor.setFormatter(std::make_shared<CppFormatter>());
+    editor.setTabSize(4);
+    editor.loadContent(lines);
+    editor.document()->reparseAll();
+    PFormatter fmt = editor.formatter();
+
+    std::vector<int> coldIndents;
+    for (int i = 0; i < lines.size(); ++i)
+        coldIndents.push_back(fmt->calcIndentSpaces(i, lines.at(i).trimmed(), true, &editor));
+
+    for (int i = 0; i < editor.lineCount(); ++i)
+        editor.document()->getLineTokenSnapshot(i);
+
+    for (int i = 0; i < lines.size(); ++i)
+        QCOMPARE(fmt->calcIndentSpaces(i, lines.at(i).trimmed(), true, &editor), coldIndents[i]);
+    QCOMPARE(coldIndents[4], 8);
+    QCOMPARE(coldIndents[3], 4);
+}
+
+
 void TestQSyneditCpp::test_get_block_start_end_data()
 {
     QTest::addColumn<CharPos>("pos");
@@ -980,6 +1147,59 @@ void TestQSyneditCpp::test_get_block_start_end()
     QFETCH(CharPos, pos);
     QFETCH(CharPos, expect);
     QCOMPARE(pos, expect);
+}
+
+void TestQSyneditCpp::test_containing_block_cache_consistency()
+{
+    auto counters = std::make_shared<TokenQueryCounters>();
+    QSynEdit editor;
+    editor.setSyntaxer(std::make_shared<CountingCppSyntaxer>(counters));
+    const QStringList lines = {
+        QStringLiteral("void f() {"),
+        QStringLiteral("    int a[2] = {1, 2};"),
+        QStringLiteral("    // } { in comment"),
+        QStringLiteral("#define M(x) \\"),
+        QStringLiteral("        { \\"),
+        QStringLiteral("            (void)(x); \\"),
+        QStringLiteral("        }"),
+        QStringLiteral("    if (a[0]) {"),
+        QStringLiteral("        a[1] = 3;"),
+        QStringLiteral("    }"),
+        QStringLiteral("}"),
+    };
+    editor.loadContent(lines);
+    editor.document()->reparseAll();
+
+    const CharPos innerOpen{lines.at(7).indexOf(QLatin1Char('{')), 7};
+    const CharPos innerClose{lines.at(9).indexOf(QLatin1Char('}')), 9};
+    const CharPos outerOpen{lines.at(0).indexOf(QLatin1Char('{')), 0};
+    const CharPos outerClose{lines.at(10).indexOf(QLatin1Char('}')), 10};
+
+
+    auto queryAll = [](QSynEdit &e) {
+        QVector<CharPos> out;
+        for (const CharPos &p : {CharPos{8, 8}, CharPos{5, 2}}) {
+            CharPos bs, be;
+            const bool okS = e.getContainingBlockStart(p, bs);
+            const bool okE = e.getContainingBlockEnd(p, be);
+            out.append(okS ? bs : CharPos{-1, -1});
+            out.append(okE ? be : CharPos{-1, -1});
+        }
+        return out;
+    };
+
+    const QVector<CharPos> coldResults = queryAll(editor);
+    QCOMPARE(coldResults, QVector<CharPos>({innerOpen, innerClose, outerOpen, outerClose}));
+
+    for (int i = 0; i < editor.lineCount(); ++i)
+        editor.document()->getLineTokenSnapshot(i);
+
+    counters->instances = 0;
+    counters->nextCalls = 0;
+    for (int round = 0; round < 5; ++round)
+        QCOMPARE(queryAll(editor), coldResults);
+    QCOMPARE(counters->instances.load(), 0);
+    QCOMPARE(counters->nextCalls.load(), 0);
 }
 
 void TestQSyneditCpp::test_select_data()
@@ -3558,7 +3778,7 @@ void TestQSyneditCpp::test_replace_line_at_file_begin_end()
                                       (StatusChange::Modified | StatusChange::Selection | StatusChange::CaretX),
              }));
     QCOMPARE(mReparseStarts, QList<int>({0}));
-    QCOMPARE(mReparseCounts, QList<int>({6}));
+    QCOMPARE(mReparseCounts, QList<int>({5}));
     QCOMPARE(mEdit->codeBlockCount(),2);
 
     //undo
@@ -3577,7 +3797,7 @@ void TestQSyneditCpp::test_replace_line_at_file_begin_end()
                                       (StatusChange::Modified | StatusChange::Selection | StatusChange::CaretX),
              }));
     QCOMPARE(mReparseStarts, QList<int>({0}));
-    QCOMPARE(mReparseCounts, QList<int>({6}));
+    QCOMPARE(mReparseCounts, QList<int>({5}));
     QCOMPARE(mEdit->codeBlockCount(),3);
 
     clearSignalDatas();
@@ -3635,7 +3855,7 @@ void TestQSyneditCpp::test_replace_line_at_file_begin_end()
                                       (StatusChange::Modified | StatusChange::CaretY | StatusChange::CaretX),
              }));
     QCOMPARE(mReparseStarts, QList<int>({0}));
-    QCOMPARE(mReparseCounts, QList<int>({6}));
+    QCOMPARE(mReparseCounts, QList<int>({5}));
     QCOMPARE(mEdit->codeBlockCount(),2);
 
     QVERIFY(!mEdit->canRedo());
@@ -3656,7 +3876,7 @@ void TestQSyneditCpp::test_replace_line_at_file_begin_end()
                                       (StatusChange::Modified | StatusChange::Selection | StatusChange::CaretX),
              }));
     QCOMPARE(mReparseStarts, QList<int>({0}));
-    QCOMPARE(mReparseCounts, QList<int>({6}));
+    QCOMPARE(mReparseCounts, QList<int>({5}));
     QCOMPARE(mEdit->codeBlockCount(),3);
 
     //undo again
@@ -4390,7 +4610,7 @@ void TestQSyneditCpp::test_merge_with_next_line_with_collapsed_block()
                                       (StatusChange::Modified),
              }));
     QCOMPARE(mReparseStarts, QList<int>({6}));
-    QCOMPARE(mReparseCounts, QList<int>({3}));
+    QCOMPARE(mReparseCounts, QList<int>({1}));
     QVERIFY(mEdit->hasCodeBlock(1,3));
     QVERIFY(mEdit->hasCodeBlock(5,9));
     QVERIFY(mEdit->hasCodeBlock(6,8));
@@ -4417,7 +4637,7 @@ void TestQSyneditCpp::test_merge_with_next_line_with_collapsed_block()
                                       (StatusChange::Modified),
              }));
     QCOMPARE(mReparseStarts, QList<int>({6,7}));
-    QCOMPARE(mReparseCounts, QList<int>({1,3}));
+    QCOMPARE(mReparseCounts, QList<int>({1,1}));
     QVERIFY(mEdit->hasCodeBlock(1,3));
     QVERIFY(mEdit->hasCodeBlock(5,10));
     QVERIFY(mEdit->hasCodeBlock(7,9));
@@ -4499,7 +4719,7 @@ void TestQSyneditCpp::test_merge_with_next_line_with_collapsed_block()
                                       (StatusChange::Modified | StatusChange::CaretX),
              }));
     QCOMPARE(mReparseStarts, QList<int>({6}));
-    QCOMPARE(mReparseCounts, QList<int>({3}));
+    QCOMPARE(mReparseCounts, QList<int>({1}));
     QVERIFY(mEdit->hasCodeBlock(1,3));
     QVERIFY(mEdit->hasCodeBlock(5,9));
     QVERIFY(mEdit->hasCodeBlock(6,8));
@@ -4528,7 +4748,7 @@ void TestQSyneditCpp::test_merge_with_next_line_with_collapsed_block()
                                       (StatusChange::Modified),
              }));
     QCOMPARE(mReparseStarts, QList<int>({6,7}));
-    QCOMPARE(mReparseCounts, QList<int>({1,3}));
+    QCOMPARE(mReparseCounts, QList<int>({1,1}));
     QVERIFY(mEdit->hasCodeBlock(1,3));
     QVERIFY(mEdit->hasCodeBlock(5,10));
     QVERIFY(mEdit->hasCodeBlock(7,9));
@@ -5304,7 +5524,7 @@ void TestQSyneditCpp::test_merge_with_prev_line_with_collapsed_block()
                                       (StatusChange::Modified | StatusChange::CaretX | StatusChange::CaretY),
              }));
     QCOMPARE(mReparseStarts, QList<int>({6}));
-    QCOMPARE(mReparseCounts, QList<int>({3}));
+    QCOMPARE(mReparseCounts, QList<int>({1}));
     QVERIFY(mEdit->hasCodeBlock(1,3));
     QVERIFY(mEdit->hasCodeBlock(5,9));
     QVERIFY(mEdit->hasCodeBlock(6,8));
@@ -5331,7 +5551,7 @@ void TestQSyneditCpp::test_merge_with_prev_line_with_collapsed_block()
                                       (StatusChange::Modified | StatusChange::CaretX | StatusChange::CaretY),
              }));
     QCOMPARE(mReparseStarts, QList<int>({6,7}));
-    QCOMPARE(mReparseCounts, QList<int>({1,3}));
+    QCOMPARE(mReparseCounts, QList<int>({1,1}));
     QVERIFY(mEdit->hasCodeBlock(1,3));
     QVERIFY(mEdit->hasCodeBlock(5,10));
     QVERIFY(mEdit->hasCodeBlock(7,9));
@@ -5413,7 +5633,7 @@ void TestQSyneditCpp::test_merge_with_prev_line_with_collapsed_block()
                                       (StatusChange::Modified | StatusChange::CaretX),
              }));
     QCOMPARE(mReparseStarts, QList<int>({6}));
-    QCOMPARE(mReparseCounts, QList<int>({3}));
+    QCOMPARE(mReparseCounts, QList<int>({1}));
     QVERIFY(mEdit->hasCodeBlock(1,3));
     QVERIFY(mEdit->hasCodeBlock(5,9));
     QVERIFY(mEdit->hasCodeBlock(6,8));
@@ -5442,7 +5662,7 @@ void TestQSyneditCpp::test_merge_with_prev_line_with_collapsed_block()
                                       (StatusChange::Modified | StatusChange::CaretX | StatusChange::CaretY),
              }));
     QCOMPARE(mReparseStarts, QList<int>({6,7}));
-    QCOMPARE(mReparseCounts, QList<int>({1,3}));
+    QCOMPARE(mReparseCounts, QList<int>({1,1}));
     QVERIFY(mEdit->hasCodeBlock(1,3));
     QVERIFY(mEdit->hasCodeBlock(5,10));
     QVERIFY(mEdit->hasCodeBlock(7,9));
@@ -6414,7 +6634,7 @@ void TestQSyneditCpp::test_break_lines_with_collapsed_block()
     QCOMPARE(mStatusChanges,
              QList<int>({ StatusChange::Modified | StatusChange::CaretX | StatusChange::CaretY}));
     QCOMPARE(mReparseStarts, QList<int>({6,7}));
-    QCOMPARE(mReparseCounts, QList<int>({1,3}));
+    QCOMPARE(mReparseCounts, QList<int>({1,1}));
     QVERIFY(mEdit->hasCodeBlock(0,2));
     QVERIFY(mEdit->hasCodeBlock(3,10));
     QVERIFY(mEdit->hasCodeBlock(7,9));
@@ -6439,7 +6659,7 @@ void TestQSyneditCpp::test_break_lines_with_collapsed_block()
     QCOMPARE(mStatusChanges,
              QList<int>({ StatusChange::Modified |StatusChange::CaretY | StatusChange::CaretX}));
     QCOMPARE(mReparseStarts, QList<int>({6}));
-    QCOMPARE(mReparseCounts, QList<int>({3}));
+    QCOMPARE(mReparseCounts, QList<int>({1}));
     QVERIFY(mEdit->hasCodeBlock(0,2));
     QVERIFY(mEdit->hasCodeBlock(3,9));
     QVERIFY(mEdit->hasCodeBlock(6,8));
@@ -6515,7 +6735,7 @@ void TestQSyneditCpp::test_break_lines_with_collapsed_block()
     QCOMPARE(mStatusChanges,
              QList<int>({ StatusChange::Modified | StatusChange::CaretY}));
     QCOMPARE(mReparseStarts, QList<int>({6,7}));
-    QCOMPARE(mReparseCounts, QList<int>({1,3}));
+    QCOMPARE(mReparseCounts, QList<int>({1,1}));
     QVERIFY(mEdit->hasCodeBlock(0,2));
     QVERIFY(mEdit->hasCodeBlock(3,10));
     QVERIFY(mEdit->hasCodeBlock(7,9));
@@ -6542,7 +6762,7 @@ void TestQSyneditCpp::test_break_lines_with_collapsed_block()
     QCOMPARE(mStatusChanges,
              QList<int>({ StatusChange::Modified |StatusChange::CaretY | StatusChange::CaretX}));
     QCOMPARE(mReparseStarts, QList<int>({6}));
-    QCOMPARE(mReparseCounts, QList<int>({3}));
+    QCOMPARE(mReparseCounts, QList<int>({1}));
     QVERIFY(mEdit->hasCodeBlock(0,2));
     QVERIFY(mEdit->hasCodeBlock(3,9));
     QVERIFY(mEdit->hasCodeBlock(6,8));
@@ -7238,7 +7458,7 @@ void TestQSyneditCpp::test_delete_current_line()
                                       StatusChange::Modified | StatusChange::ModifyChanged
                                   }));
     QCOMPARE(mReparseStarts, QList<int>({1}));
-    QCOMPARE(mReparseCounts, QList<int>({2}));
+    QCOMPARE(mReparseCounts, QList<int>({1}));
     QCOMPARE(mEdit->codeBlockCount(),0);
 
 
@@ -7294,7 +7514,7 @@ void TestQSyneditCpp::test_delete_current_line()
                                       StatusChange::CaretY | StatusChange::ModifyChanged
                                   }));
     QCOMPARE(mReparseStarts, QList<int>({1,2}));
-    QCOMPARE(mReparseCounts, QList<int>({1,2}));
+    QCOMPARE(mReparseCounts, QList<int>({1,1}));
     QVERIFY(!mEdit->canUndo());
     QVERIFY(!mEdit->modified());
     QCOMPARE(mEdit->codeBlockCount(),1);
@@ -7317,7 +7537,7 @@ void TestQSyneditCpp::test_delete_current_line()
                                       StatusChange::ModifyChanged | StatusChange::Modified
                                   }));
     QCOMPARE(mReparseStarts, QList<int>({1}));
-    QCOMPARE(mReparseCounts, QList<int>({2}));
+    QCOMPARE(mReparseCounts, QList<int>({1}));
     QCOMPARE(mEdit->codeBlockCount(),0);
 
     clearSignalDatas();
@@ -7374,7 +7594,7 @@ void TestQSyneditCpp::test_delete_current_line()
                                       StatusChange::CaretY | StatusChange::ModifyChanged
                                   }));
     QCOMPARE(mReparseStarts, QList<int>({1,2}));
-    QCOMPARE(mReparseCounts, QList<int>({1,2}));
+    QCOMPARE(mReparseCounts, QList<int>({1,1}));
     QVERIFY(!mEdit->canUndo());
     QVERIFY(!mEdit->modified());
     QCOMPARE(mEdit->codeBlockCount(),1);
@@ -8321,7 +8541,7 @@ void TestQSyneditCpp::test_toggle_comment_at_file_begin()
                                       StatusChange::ModifyChanged | StatusChange::CaretX | StatusChange::Modified
                                   }));
     QCOMPARE(mReparseStarts, QList<int>({0}));
-    QCOMPARE(mReparseCounts, QList<int>({3}));
+    QCOMPARE(mReparseCounts, QList<int>({2}));
     QCOMPARE(mEdit->codeBlockCount(),3);
 
     mEdit->setCaretPos(CharPos{0,0});
@@ -8341,7 +8561,7 @@ void TestQSyneditCpp::test_toggle_comment_at_file_begin()
                                       StatusChange::Modified,
                                   }));
     QCOMPARE(mReparseStarts, QList<int>({0}));
-    QCOMPARE(mReparseCounts, QList<int>({3}));
+    QCOMPARE(mReparseCounts, QList<int>({2}));
     QCOMPARE(mEdit->codeBlockCount(),4);
 
     //undo
@@ -8361,7 +8581,7 @@ void TestQSyneditCpp::test_toggle_comment_at_file_begin()
                                       StatusChange::Modified,
                                   }));
     QCOMPARE(mReparseStarts, QList<int>({0}));
-    QCOMPARE(mReparseCounts, QList<int>({3}));
+    QCOMPARE(mReparseCounts, QList<int>({2}));
     QCOMPARE(mEdit->codeBlockCount(),3);
 
     clearSignalDatas();
@@ -8380,7 +8600,7 @@ void TestQSyneditCpp::test_toggle_comment_at_file_begin()
                                       StatusChange::ModifyChanged,
                                   }));
     QCOMPARE(mReparseStarts, QList<int>({0}));
-    QCOMPARE(mReparseCounts, QList<int>({3}));
+    QCOMPARE(mReparseCounts, QList<int>({2}));
     QCOMPARE(mEdit->codeBlockCount(),4);
 
     QVERIFY(!mEdit->canUndo());
@@ -8403,7 +8623,7 @@ void TestQSyneditCpp::test_toggle_comment_at_file_begin()
                                       StatusChange::ModifyChanged | StatusChange::CaretX | StatusChange::Modified
                                   }));
     QCOMPARE(mReparseStarts, QList<int>({0}));
-    QCOMPARE(mReparseCounts, QList<int>({3}));
+    QCOMPARE(mReparseCounts, QList<int>({2}));
     QCOMPARE(mEdit->codeBlockCount(),3);
 
     clearSignalDatas();
@@ -8422,7 +8642,7 @@ void TestQSyneditCpp::test_toggle_comment_at_file_begin()
                                       StatusChange::Modified | StatusChange::CaretX
                                   }));
     QCOMPARE(mReparseStarts, QList<int>({0}));
-    QCOMPARE(mReparseCounts, QList<int>({3}));
+    QCOMPARE(mReparseCounts, QList<int>({2}));
     QCOMPARE(mEdit->codeBlockCount(),4);
 
     QVERIFY(!mEdit->canRedo());
@@ -8444,7 +8664,7 @@ void TestQSyneditCpp::test_toggle_comment_at_file_begin()
                                       StatusChange::Modified,
                                   }));
     QCOMPARE(mReparseStarts, QList<int>({0}));
-    QCOMPARE(mReparseCounts, QList<int>({3}));
+    QCOMPARE(mReparseCounts, QList<int>({2}));
     QCOMPARE(mEdit->codeBlockCount(),3);
 
     clearSignalDatas();
@@ -8463,7 +8683,7 @@ void TestQSyneditCpp::test_toggle_comment_at_file_begin()
                                       StatusChange::ModifyChanged,
                                   }));
     QCOMPARE(mReparseStarts, QList<int>({0}));
-    QCOMPARE(mReparseCounts, QList<int>({3}));
+    QCOMPARE(mReparseCounts, QList<int>({2}));
     QCOMPARE(mEdit->codeBlockCount(),4);
 
     QVERIFY(!mEdit->canUndo());
@@ -9464,7 +9684,7 @@ void TestQSyneditCpp::test_toggle_comment_select_multiple_lines()
                                       StatusChange::ModifyChanged | StatusChange::Modified | StatusChange::CaretX | StatusChange::Selection
                                   }));
     QCOMPARE(mReparseStarts, QList<int>({1,2,3,4}));
-    QCOMPARE(mReparseCounts, QList<int>({1,1,1,5}));
+    QCOMPARE(mReparseCounts, QList<int>({1,1,1,1}));
 
     QCOMPARE(mEdit->codeBlockCount(),3);
     QVERIFY(mEdit->hasCodeBlock(0,8));
@@ -9512,7 +9732,7 @@ void TestQSyneditCpp::test_toggle_comment_select_multiple_lines()
                                       StatusChange::Modified | StatusChange::Selection
                                   }));
     QCOMPARE(mReparseStarts, QList<int>({1,2,3}));
-    QCOMPARE(mReparseCounts, QList<int>({1,1,6}));
+    QCOMPARE(mReparseCounts, QList<int>({1,1,1}));
 
     QCOMPARE(mEdit->codeBlockCount(),4);
     QVERIFY(mEdit->hasCodeBlock(0,2));
@@ -9537,7 +9757,7 @@ void TestQSyneditCpp::test_toggle_comment_select_multiple_lines()
                                       StatusChange::Modified | StatusChange::Selection
                                   }));
     QCOMPARE(mReparseStarts, QList<int>({3,2,1}));
-    QCOMPARE(mReparseCounts, QList<int>({6,7,1}));
+    QCOMPARE(mReparseCounts, QList<int>({5,6,1}));
 
     QCOMPARE(mEdit->codeBlockCount(),3);
     QVERIFY(mEdit->hasCodeBlock(0,8));
@@ -9657,7 +9877,7 @@ void TestQSyneditCpp::test_toggle_comment_select_multiple_lines()
                                       StatusChange::Modified | StatusChange::Selection | StatusChange::CaretX | StatusChange::CaretY
                                   }));
     QCOMPARE(mReparseStarts, QList<int>({1,2,3}));
-    QCOMPARE(mReparseCounts, QList<int>({1,7,6}));
+    QCOMPARE(mReparseCounts, QList<int>({1,6,5}));
 
     QCOMPARE(mEdit->codeBlockCount(),4);
     QVERIFY(mEdit->hasCodeBlock(0,2));
@@ -9684,7 +9904,7 @@ void TestQSyneditCpp::test_toggle_comment_select_multiple_lines()
                                       StatusChange::Modified | StatusChange::Selection
                                   }));
     QCOMPARE(mReparseStarts, QList<int>({3,2,1}));
-    QCOMPARE(mReparseCounts, QList<int>({6,7,1}));
+    QCOMPARE(mReparseCounts, QList<int>({5,6,1}));
 
     QCOMPARE(mEdit->codeBlockCount(),3);
     QVERIFY(mEdit->hasCodeBlock(0,8));
@@ -10639,7 +10859,7 @@ void TestQSyneditCpp::test_move_down_select_line_end_to_line_begin()
                                       StatusChange::ModifyChanged | StatusChange::Modified | StatusChange::CaretY | StatusChange::Selection
                                   }));
     QCOMPARE(mReparseStarts, QList<int>({1}));
-    QCOMPARE(mReparseCounts, QList<int>({8}));
+    QCOMPARE(mReparseCounts, QList<int>({3}));
 
     QCOMPARE(mEdit->codeBlockCount(),4);
     QVERIFY(mEdit->hasCodeBlock(0,8));
@@ -10665,7 +10885,7 @@ void TestQSyneditCpp::test_move_down_select_line_end_to_line_begin()
                                       StatusChange::ModifyChanged | StatusChange::CaretY | StatusChange::Selection
                                   }));
     QCOMPARE(mReparseStarts, QList<int>({1}));
-    QCOMPARE(mReparseCounts, QList<int>({8}));
+    QCOMPARE(mReparseCounts, QList<int>({3}));
 
     QVERIFY(!mEdit->canUndo());
     QVERIFY(!mEdit->modified());
@@ -10694,7 +10914,7 @@ void TestQSyneditCpp::test_move_down_select_line_end_to_line_begin()
                                       StatusChange::ModifyChanged | StatusChange::Modified | StatusChange::CaretY | StatusChange::Selection
                                   }));
     QCOMPARE(mReparseStarts, QList<int>({1}));
-    QCOMPARE(mReparseCounts, QList<int>({8}));
+    QCOMPARE(mReparseCounts, QList<int>({3}));
 
     QVERIFY(!mEdit->canRedo());
 
@@ -10722,7 +10942,7 @@ void TestQSyneditCpp::test_move_down_select_line_end_to_line_begin()
                                       StatusChange::ModifyChanged | StatusChange::CaretY | StatusChange::Selection
                                   }));
     QCOMPARE(mReparseStarts, QList<int>({1}));
-    QCOMPARE(mReparseCounts, QList<int>({8}));
+    QCOMPARE(mReparseCounts, QList<int>({3}));
 
     QVERIFY(!mEdit->canUndo());
     QVERIFY(!mEdit->modified());

@@ -114,8 +114,8 @@ struct ReplacementResult {
 
 struct GlyphPostionsListCache {
     QString str;
-    QList<int> glyphCharList;
-    QList<int> glyphPositionList;
+    PackedIntList glyphCharList;
+    PackedIntList glyphPositionList;
     int strWidth;
 };
 
@@ -131,12 +131,17 @@ struct GlyphPostionsListCache {
 // segmentStartXs are the segments' absolute start x in the line's glyph
 // space (with per-token styled fonts, so painting and wrapping agree).
 struct WrapLayout {
-    QList<int> segmentStartChars;   // first entry is always 0
-    QList<int> segmentStartXs;      // parallel to segmentStartChars
+    // segmentStartChars and segmentStartXs start as a COW-shared {0} QVector
+    // so 1-segment lines allocate no segment array heap blocks; appending a
+    // second segment detaches via QVector implicit sharing.
+    QVector<int> segmentStartChars;   // first entry is always 0
+    QVector<int> segmentStartXs;      // parallel to segmentStartChars
     // per-glyph pixel positions with the SAME (styled) measurement as the
     // segment boundaries, so caret x positions never depend on whether the
-    // painter has run: no base-font/styled-font mismatch
-    QList<int> glyphStartXList;
+    // painter has run: no base-font/styled-font mismatch. Values are in
+    // [0, totalWidth]: packed 2B in PackedIntList and auto-widened to 4B on
+    // append if x exceeds 65535 (usually decided by totalWidth).
+    PackedIntList glyphStartXList;
     int totalWidth = 0;
     // true = computed with the base (unstyled) font (short path);
     // false = exact per-token styled metrics (long path or painter writeback)
@@ -272,7 +277,7 @@ public:
     // a font change; re-established once the background layout sweep
     // finishes)
     int maxLineWidth() const;
-    QList<int> glyphStartXList(int line) const;
+    PackedIntList glyphStartXList(int line) const;
     int glyphStartX(int line, int glyphIdx) const;
     int glyphWidth(int line, int glyphIdx) const;
     int glyphWidth(const QString &glyph, int left) const;
@@ -531,7 +536,6 @@ public:
     size_t lineSeq(int line) const;
     PSyntaxState lineSyntaxState(int line) const;
 
-    bool findLineTextBySeq(size_t lineSeq, QString& text) const;
 
     PDocument document() const;
     /**
@@ -695,6 +699,8 @@ protected:
     void setStatusChanged(StatusChanges changes);
 
 private:
+    CharPos matchBracketPair(const CharPos &pos, QChar openCh, QChar closeCh,
+                             uint8_t openKind, uint8_t closeKind, bool forward) const;
     // pixel-level scroll entry: internal use (scrollbar, smooth scrolling,
     // undo LeftTop). Semantic positioning goes through setTopLineSegment
     int topPos() const;

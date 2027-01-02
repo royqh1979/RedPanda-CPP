@@ -67,8 +67,8 @@ HTML 另外覆盖完整文档与 clipboard fragment、转义、CSS 样式合并�
 
 QSynEdit Exporter 与 Painter 共用逐行语义高亮流程，不再由 Exporter 对每个 identifier 单独提取表达式和调用 `findStatementOf()`：
 
-- Exporter 负责用导出 Syntaxer 对一整行分词，组装 `PaintHighlightTokenList`，每行调用一次高亮回调，再按各 token 最终的前景色、背景色和字体样式序列化；范围裁切只影响输出文本，不改变整行表达式分析的坐标。
-- Editor 的语义高亮核心同时服务绘制与导出：整行提取表达式、批量求值、statement 种类到颜色的映射只保留一条实现。
+- Exporter 按行只读消费文档 token：通过共享的 `DocumentLineTokenCursor`（整次 `exportRange` 一个游标，逐行在短 `Document::LockGuard` 作用域内 `get(i)` 并拷出 `text` 与 `LineToken` 列表后解锁）取得 token，不回写 `mTokens` 常驻缓存——非 lazy 下已解析行直接复用常驻 `mTokens`，少数未覆盖/不可缓存行由游标内单个 `Syntaxer` 扫入 scratch（不回写缓存）。组装 `PaintHighlightToken` 时 `token.text` 用该行 `text.mid(pos, len)` 取，`attr` 和 `tokenType` 用导出 Syntaxer 的 `attributeForSlot(attrSlot)`（带 `hasAttributeSlot` 保护；文档与导出 Syntaxer 均为同一 `CppSyntaxer` 克隆体系，槽位顺序一致，属性颜色/样式仍来自导出配色方案的 Syntaxer），随后每行调用一次 `mOnFormatTokens` 高亮回调，再按各 token 最终的前景、背景和字体样式序列化；范围裁切只影响输出文本，不改变整行表达式分析的坐标。保留不回写缓存的原因：导出是一次性流式消费，若走 `getLineTokenSnapshot` 会把导出区间全部物化并常驻缓存。
+- Editor 的语义高亮核心同时服务绘制与导出：整行提取表达式、批量求值、statement 种类到颜色的映射只保留一条实现。`extractLine` 当前行的语义 token 直接取上游传入的 `PaintHighlightToken`（绘制来自 painter 的缓存 token，导出来自 exporter 游标 token），跨行回读上下文在编辑器实时文档上经只读 `DocumentLineTokenCursor` 读取（短锁拷出、不回写 `mTokens`）。
 - 绘制路径可以继续叠加鼠标悬停、当前单词和匹配括号等临时状态；导出路径不得带入这些状态。
 - 导出使用独立颜色方案时，高亮核心接收该方案的 Syntaxer 和 statement 颜色表，不能误用 Editor 当前颜色表。使用 Editor 配色时，导出与绘制的稳定语义颜色应一致。
 - `PaintHighlightToken::ch` 始终是完整源文本行中的 0 起始字符位置。选区从 token 中间开始时，只裁切输出字符串，不移动后续 token 的坐标。

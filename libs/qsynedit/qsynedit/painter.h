@@ -22,9 +22,11 @@
 #include <QString>
 #include <climits>
 #include "types.h"
+#include "glyphcalculator.h"
 
 namespace QSynedit {
-struct LineTokenList;
+
+struct LineToken;
 struct TokenTextInfo {
     int left;
     QString token;
@@ -115,8 +117,8 @@ private:
     void paintToken(
             RowPaintContext &row,
             const QString& lineText,
-            const QList<int> &glyphStartCharList,
-            const QList<int> &glyphStartXList,
+            const PackedIntList &glyphStartCharList,
+            const PackedIntList &glyphStartXList,
             int startGlyph,
             int endGlyph,
             int tokenWidth, int tokenLeft,
@@ -128,8 +130,8 @@ private:
     void paintEditAreas(RowPaintContext &row, const EditingAreaList& areaList);
     void paintHighlightToken(RowPaintContext &row,
                              const QString& lineText,
-                             const QList<int> &glyphStartCharList,
-                             const QList<int> &glyphStartPositionsList,
+                             const PackedIntList &glyphStartCharList,
+                             const PackedIntList &glyphStartPositionsList,
                              bool fillToEOL);
     PaintHighlightToken makeHighlightToken(
             const RowPaintContext &row, int ch, const QString &text,
@@ -138,9 +140,9 @@ private:
             RowPaintContext &row, int line, const QString &lineText);
     PaintHighlightTokenList buildCachedWindowTokens(
             const RowPaintContext &ctx,
-            const QString &text, const LineTokenList &tokens, bool fullLine,
-            const QList<int> &glyphStartCharList, const QList<int> &glyphStartXList,
-            int &outFirstTokenLeft);
+            const QString &text, const QVector<LineToken> &tokens, bool fullLine,
+            const PackedIntList &glyphStartCharList, const PackedIntList &glyphStartXList,
+            int lineStartNesting, int &outFirstTokenLeft);
     friend class TestQSyneditDisplay;
     // recomputeGlyphPositions: the painted text differs from the document
     // line (IME preedit), so glyph x positions are computed while scanning
@@ -150,11 +152,11 @@ private:
             const QString& lineText,
             const PaintHighlightToken &highlightToken, int tokenLeft,
             bool showGlyphs,
-            const QList<int> &glyphStartCharList,
+            const PackedIntList &glyphStartCharList,
             int tokenStartChar,
             int tokenEndChar,
             bool recomputeGlyphPositions,
-            QList<int> &glyphStartXList,
+            PackedIntList &glyphStartXList,
             int &tokenWidth
             );
 

@@ -89,7 +89,7 @@
 ### 当前最长行修改或删除
 
 - SetLine 删除最长行缓存前：清除 `mMaxLineWidthSeq`，设置 stale 和 update pending；
-- Delete 后：通过 `findLineBySeq(mMaxLineWidthSeq)` 判断最长行是否已不存在；若是，执行同样失效处理；
+- Delete 后：通过 `isLineSeqExistsNoLock(mMaxLineWidthSeq)`（持 `LockGuard`）判断最长行是否已不存在；若是，执行同样失效处理；
 - 失效期间不刷新 scroller，保留其原 maximum、pageStep 和当前位置；
 - 当前同步修改及所有 missing 行布局完成后，从缓存重新找最长行。
 

@@ -70,6 +70,7 @@ private slots:
     void test_wrap_mapping_reset_keeps_anchor();
     void test_paging_wrap_before_ready();
     void test_wordwrap_basics();
+    void test_wordwrap_token_cache_cold_warm_consistency();
     void test_wordwrap_caret_display();
     void test_wordwrap_vertical_movement();
     void test_wordwrap_mouse();

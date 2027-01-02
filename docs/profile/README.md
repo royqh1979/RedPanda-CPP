@@ -20,6 +20,8 @@
 - `qsynedit/qsynedit-stackless-autoindent-result.md` — 从 SyntaxState 移除 indents 栈改用预热缓存 token 反推 auto-indent 的评估否定结果（普通代码热缩进慢约 3 倍且仍有差异，并提前暴露折叠冻结缝合窗口缺陷）。
 - `qsynedit/qsynedit-autoindent-avg-cost-result.md` — 保留 `indents` 栈下去除每行 syntaxer 克隆与多行粘贴 `startLine` 增量复用的 auto-indent 平均耗时优化结果（完整调用平均 ~11 µs → ~2.5 µs/次结果 100% 一致；800 行连续 `#define` 块粘贴 ~15.8 ms → ~2.9–3.0 ms 恢复线性）。
 - `qsynedit/qsynedit-autoindent-paste-tools.md` — 多行粘贴 auto-indent 缩放探针源码、临时构建运行脚本与输出格式说明。
+- `qsynedit/qsynedit-lineflags-indent-result.md` — C++ lineFlags/层级净差级联与去 indents 栈 auto-indent 结果（putLine 快约 57%–76%，含已知 Input{ 子组与差分说明）。
+- `qsynedit/qsynedit-lineflags-indent-tools.md` — lineFlags/级联缩进基准与缩进差分 dump 探针源码、交替 A/B 脚本与运行说明。
 
 ### 导出
 
@@ -35,6 +37,8 @@
 - `qsynedit/qsynedit-bulk-fold-delete-result.md` — 折叠块批量删除优化。
 - `qsynedit/qsynedit-reparse-loop-result.md` — 重解析内循环优化。
 - `qsynedit/qsynedit-semantic-highlight-identity-result.md` — 语义高亮终端成员身份求值的绘制、Parse 与完整 Eval 对照。
+- `qsynedit/qsynedit-document-memory-tools.md` — Document 内存与编辑/折行/序号查询探针与跨 ref 对比脚本说明（不注册 CTest）。
+- `qsynedit/qsynedit-document-memory-result.md` — lineSeq 存活位图、字形/布局 `QVector<int>` 与字形起始位置 `PackedIntList`（2B/4B 紧凑 COW 列表）的内存与性能对照结果（含解包视图与逐次 resize 中间方案被否依据）。
 
 ## 3. C++ Parser
 

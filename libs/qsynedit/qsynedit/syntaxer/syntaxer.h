@@ -63,6 +63,20 @@ struct BlockDelimiterEvent {
     }
 };
 
+enum LineStateFlagBits : uint32_t {
+    LineFlagNone = 0,
+    LineFlagPureNonCode = 1u << 0,   // whole line is inside comment or string/raw-string body
+    LineFlagHasOpenBrace = 1u << 1,  // a '{' opened on this line is still unclosed at line end
+    LineFlagHasCloseBrace = 1u << 2, // a '}' on this line closes a '{' opened on an earlier line
+    LineFlagHasOpenParen = 1u << 3,  // a '(' opened on this line is still unclosed at line end
+    LineFlagHasCloseParen = 1u << 4, // a ')' on this line closes a '(' opened on an earlier line
+    LineFlagHasOpenBracket = 1u << 5,  // a '[' opened on this line is still unclosed at line end
+    LineFlagHasCloseBracket = 1u << 6, // a ']' on this line closes a '[' opened on an earlier line
+    LineFlagEndsOpenHeader = 1u << 7,  // line ends with a control header expecting body on next line
+    LineFlagHasIfKw = 1u << 8,         // line has a code 'if' keyword (not in comment/string/macro)
+    LineFlagHasElseKw = 1u << 9        // line has a code 'else' keyword (not in comment/string/macro)
+};
+
 struct SyntaxState {
     QVector<BlockDelimiterEvent> blockEvents; // needed by block folding
     QVector<IndentInfo> indents; // indents stack (needed by auto indent)
@@ -75,6 +89,7 @@ struct SyntaxState {
     int bracketLevel; // current brackets embedding level (needed by rainbow color)
     int parenthesisLevel; // current parenthesis embedding level (needed by rainbow color)
     bool hasTrailingSpaces;
+    uint32_t lineFlags;
 
     bool equalsFields(const SyntaxState &o) const;
     virtual bool equals(const std::shared_ptr<SyntaxState>& s2) const;
@@ -220,11 +235,21 @@ public:
     // (attribute color/style values, word-break chars, subclass options);
     // transient parse state is not copied
     virtual std::shared_ptr<Syntaxer> createInstance() const = 0;
+    // Copy attribute values + word-break chars into target's own attributes
+    // (nothing is shared); also used to reuse a scan instance across calls.
+    virtual void copySettingsTo(Syntaxer *target) const;
 
     const PTokenAttribute &attributeForSlot(int slot) const;
     bool hasAttributeSlot(int slot) const { return slot >= 0 && slot < mAttributeSlots.size(); }
     TokenScanMeta currentTokenScanMeta() const;
+    virtual TokenScanMeta currentCacheTokenMeta(int &outPos, int &outLen);
+    uint8_t currentLineTokenKind() const { return currentLineTokenKindByte(); }
     virtual bool currentStateEquals(const PSyntaxState &other) const;
+    // Optional cascade shortcut: compute line's new state from prev line's latest end state
+    // and this line's stored entry state without scanning its text. Returns oldState itself
+    // when converged, or nullptr when a real scan is required. Default: nullptr.
+    virtual PSyntaxState shiftStateByPrevLevelDelta(const PSyntaxState &oldState,
+                                                     const PSyntaxState &prevNewState) const { return nullptr; }
     virtual PSyntaxState makeStateFromTokenMeta(int lexState, uint8_t tokenDetail) const;
 
 
@@ -250,8 +275,9 @@ protected:
             }
         }
         mAttributes[attribute->name()]=attribute;
+        resetSlotCache();
     }
-    void clearAttributes() { mAttributes.clear(); mAttributeSlots.clear(); }
+    void clearAttributes() { mAttributes.clear(); mAttributeSlots.clear(); resetSlotCache(); }
     int slotForAttribute(const PTokenAttribute &attr) const;
 
     virtual int currentSyntaxStateValue() const { return 0; }
@@ -259,15 +285,17 @@ protected:
     virtual uint8_t currentLineTokenKindByte() const { return 0; }
     virtual int currentBracketNestingSum() const { return 0; }
     virtual int attributesCount() const { return mAttributes.size(); }
-    // copy attribute values + word-break chars into the target's own
-    // attribute objects (nothing is shared); for subclasses' createInstance
-    void copySettingsTo(Syntaxer *target) const;
 
 private:
     QMap<QString,PTokenAttribute> mAttributes;
     QSet<QChar> mWordBreakChars;
     QVector<PTokenAttribute> mAttributeSlots;
     PTokenAttribute mNullAttribute;
+    mutable const void *mSlotCachePtr[4] = {nullptr, nullptr, nullptr, nullptr};
+    mutable int mSlotCacheVal[4] = {-1, -1, -1, -1};
+    void resetSlotCache() {
+        for (int i = 0; i < 4; ++i) { mSlotCachePtr[i] = nullptr; mSlotCacheVal[i] = -1; }
+    }
 };
 
 using PSyntaxer = std::shared_ptr<Syntaxer>;

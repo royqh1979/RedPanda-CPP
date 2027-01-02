@@ -202,7 +202,8 @@ SyntaxState::SyntaxState():
     parenthesisLevel{0},
 //    leftBraces(0),
 //    rightBraces(0),
-    hasTrailingSpaces{false}
+    hasTrailingSpaces{false},
+    lineFlags{0}
 {
 }
 
@@ -249,9 +250,17 @@ const PTokenAttribute &Syntaxer::attributeForSlot(int slot) const
 int Syntaxer::slotForAttribute(const PTokenAttribute &attr) const
 {
     const TokenAttribute *ptr = attr.get();
+    if (!ptr)
+        return -1;
+    const unsigned int slot = static_cast<unsigned int>((reinterpret_cast<quintptr>(ptr) >> 4) & 3);
+    if (mSlotCachePtr[slot] == ptr)
+        return mSlotCacheVal[slot];
     for (int i = 0; i < mAttributeSlots.size(); ++i) {
-        if (mAttributeSlots.at(i).get() == ptr)
+        if (mAttributeSlots.at(i).get() == ptr) {
+            mSlotCachePtr[slot] = ptr;
+            mSlotCacheVal[slot] = i;
             return i;
+        }
     }
     return -1;
 }
@@ -264,6 +273,19 @@ TokenScanMeta Syntaxer::currentTokenScanMeta() const
     m.lexState = currentSyntaxStateValue();
     m.tokenDetail = currentTokenDetailByte();
     m.bracketNestingSum = currentBracketNestingSum();
+    m.kind = currentLineTokenKindByte();
+    return m;
+}
+
+TokenScanMeta Syntaxer::currentCacheTokenMeta(int &outPos, int &outLen)
+{
+    outPos = getTokenPos();
+    outLen = getTokenLen();
+    TokenScanMeta m;
+    m.attrSlot = slotForAttribute(getTokenAttribute());
+    m.tokenType = getTokenType();
+    m.lexState = currentSyntaxStateValue();
+    m.tokenDetail = currentTokenDetailByte();
     m.kind = currentLineTokenKindByte();
     return m;
 }
