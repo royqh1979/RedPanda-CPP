@@ -32,7 +32,7 @@
 
 namespace QSynedit {
 
-class CppFormatter;
+class CppIndenter;
 class Document;
 class QSynEdit;
 
@@ -729,7 +729,7 @@ private:
 
     mutable QRecursiveMutex mMutex;
     friend class QSynEdit;
-    friend class CppFormatter;
+    friend class CppIndenter;
     friend class DocumentLineTokenCursor;
 };
 

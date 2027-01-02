@@ -41,7 +41,7 @@
 #include "keystrokes.h"
 #include "searcher/documentsearchsession.h"
 #include "syntaxer/syntaxer.h"
-#include "formatter/formatter.h"
+#include "formatter/indenter.h"
 
 namespace QSynedit {
 
@@ -388,6 +388,9 @@ public:
     void setSelText(const QString& text);
 
     void replaceLine(int line, const QString& lineText) { processCommand(EditCommand::ReplaceLine, line, lineText);};
+    // Replace content of lines [firstLine, lastLine] (no trailing newline) without
+    // auto-indent; merges into the caller's outer beginEditing undo block.
+    void replaceLineSpan(int firstLine, int lastLine, const QString &newText);
 
     int searchReplace(const QString& searchText, const QString& replaceWith,
                       const CharPos & scopeBegin,
@@ -430,6 +433,7 @@ public:
     virtual void cutToClipboard() { processCommand(EditCommand::Cut);}
     virtual void copyToClipboard() { processCommand(EditCommand::Copy);}
     virtual void pasteFromClipboard() { processCommand(EditCommand::Paste);}
+    void pasteFromClipboardKeepOriginal() { doPasteFromClipboard(true); }
     virtual void undo()  { processCommand(EditCommand::Undo);}
     virtual void redo()  { processCommand(EditCommand::Redo);}
     virtual void zoomIn()  { processCommand(EditCommand::ZoomIn);}
@@ -656,8 +660,10 @@ public:
 
     const QDateTime &lastModifyTime() const;
 
-    const PFormatter &formatter() const;
-    void setFormatter(const PFormatter &newFormatter);
+    const PIndenter &indenter() const;
+    void setIndenter(const PIndenter &newFormatter);
+    void setInputFormatOptions(const InputFormatOptions &options);
+    InputFormatOptions inputFormatOptions() const { return mInputFormatOptions; }
 
     void setPaintHighlightTokensPreparer(PaintHighlightTokensPreparer preparer);
 signals:
@@ -680,6 +686,8 @@ protected:
     virtual void onGutterGetText(int line, QString& text);
     virtual void onGutterPaint(QPainter& painter, int line, int x, int y);
     virtual void onPaint(QPainter& painter);
+    // Called inside the active edit/undo block for InputFormatAction::AutoFormat.
+    virtual void autoFormatLineRange(int firstLine, int lastLine, bool singleLineOnly);
 protected:
     int clientWidth() const;
     int clientHeight() const;
@@ -896,7 +904,7 @@ private:
     void doCutToClipboard();
     void doCopyToClipboard();
     void internalDoCopyToClipboard(const QString& s);
-    void doPasteFromClipboard();
+    void doPasteFromClipboard(bool forceVerbatim = false);
     void doUndo();
     void doUndoItem();
     void doRedo();
@@ -1085,7 +1093,8 @@ private:
     int mWheelAccumulatedDeltaX;
     int mWheelAccumulatedDeltaY;
 
-    PFormatter mFormatter;
+    PIndenter mIndenter;
+    InputFormatOptions mInputFormatOptions;
     PaintHighlightTokensPreparer mPaintHighlightTokensPreparer;
     GlyphPostionsListCache mGlyphPostionCacheForInputMethod;
     bool mDragging;

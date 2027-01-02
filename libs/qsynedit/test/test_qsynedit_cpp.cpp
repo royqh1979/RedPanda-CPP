@@ -13,7 +13,7 @@
 #include "qsynedit/document.h"
 #include "qsynedit/syntaxer/cpp.h"
 #include "qsynedit/syntaxer/textfile.h"
-#include "qsynedit/formatter/cppformatter.h"
+#include "qsynedit/formatter/cppindenter.h"
 
 namespace QSynedit {
 
@@ -232,7 +232,7 @@ void TestQSyneditCpp::initTestCase()
     mDefaultOptions = options;
     mEdit->setOptions(options);
     mEdit->setSyntaxer(std::make_shared<CppSyntaxer>());
-    mEdit->setFormatter(std::make_shared<CppFormatter>());
+    mEdit->setIndenter(std::make_shared<CppIndenter>());
 
     QFont defaultFont;
     defaultFont.setFamily(defaultMonoFont());
@@ -1099,11 +1099,11 @@ void TestQSyneditCpp::test_auto_indent_cold_warm_cache_consistency()
     };
     QSynEdit editor;
     editor.setSyntaxer(std::make_shared<CppSyntaxer>());
-    editor.setFormatter(std::make_shared<CppFormatter>());
+    editor.setIndenter(std::make_shared<CppIndenter>());
     editor.setTabSize(4);
     editor.loadContent(lines);
     editor.document()->reparseAll();
-    PFormatter fmt = editor.formatter();
+    PIndenter fmt = editor.indenter();
 
     std::vector<int> coldIndents;
     for (int i = 0; i < lines.size(); ++i)
@@ -11381,7 +11381,7 @@ void TestQSyneditCpp::test_paste_multiline_auto_indent()
 
 void TestQSyneditCpp::test_indent_calc_cache_multiline()
 {
-    PFormatter fmt = mEdit->formatter();
+    PIndenter fmt = mEdit->indenter();
     QVERIFY(fmt != nullptr);
 
     mEdit->loadContent(QStringList{"#define TOP 1", "", "void f() {", "    int a = 0;"});

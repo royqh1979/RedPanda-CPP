@@ -175,9 +175,8 @@ target("RedPandaIDE")
         -- problems
         "src/problems/competitivecompenionhandler",
         "src/problems/ojproblemset",
-        -- reformatter
-        "src/reformatter/astyleformatter",
-        "src/reformatter/basereformatter",
+        -- code formatter
+        "src/formatter/codeformatter",
         -- refactor
         "src/refactor/cpprefactor",
         -- settings
@@ -239,8 +238,8 @@ target("RedPandaIDE")
         "src/settingsdialog/environmentshortcutwidget",
         "src/settingsdialog/executorgeneralwidget",
         "src/settingsdialog/executorproblemsetwidget",
-        "src/settingsdialog/formattergeneralwidget",
-        "src/settingsdialog/formatterpathwidget",
+        "src/settingsdialog/autoformatwidget",
+        "src/settingsdialog/codeformatterwidget",
         "src/settingsdialog/languageasmgenerationwidget",
         "src/settingsdialog/projectcompileparamaterswidget",
         "src/settingsdialog/projectcompilerwidget",

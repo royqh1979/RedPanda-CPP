@@ -842,6 +842,7 @@ void MainWindow::updateEditorActions(const Editor *e)
 
         //code
         ui->actionReformat_Code->setEnabled(false);
+        ui->actionReformat_Selection->setEnabled(false);
         ui->actionReparse_Code->setEnabled(false);
         ui->actionClose->setEnabled(false);
         ui->actionClose_All->setEnabled(false);
@@ -931,6 +932,8 @@ void MainWindow::updateEditorActions(const Editor *e)
 
         //code
         ui->actionReformat_Code->setEnabled(isCFile(e->filename()) || isHFile(e->filename()));
+        ui->actionReformat_Selection->setEnabled(
+                    (isCFile(e->filename()) || isHFile(e->filename())) && e->hasSelContent());
         ui->actionReparse_Code->setEnabled(e->inProject() || isCFile(e->filename()) || isHFile(e->filename()));
 
         ui->actionClose->setEnabled(true);
@@ -5485,6 +5488,9 @@ void MainWindow::onEditorContextMenu(const QPoint& pos)
         menu.addSeparator();
         menu.addAction(ui->actionTrim_trailing_spaces);
         menu.addAction(ui->actionReformat_Code);
+        ui->actionReformat_Selection->setEnabled(
+                    editor->hasSelContent() && (isCFile(editor->filename()) || isHFile(editor->filename())));
+        menu.addAction(ui->actionReformat_Selection);
         menu.addSeparator();
         menu.addAction(ui->actionCut);
         menu.addAction(ui->actionCopy);
@@ -7250,6 +7256,15 @@ void MainWindow::on_actionReformat_Code_triggered()
     Editor* e = mEditorManager->getEditor();
     if (e) {
         e->reformat();
+        mEditorManager->activeEditor(e,true);
+    }
+}
+
+void MainWindow::on_actionReformat_Selection_triggered()
+{
+    Editor* e = mEditorManager->getEditor();
+    if (e) {
+        e->reformatSelection();
         mEditorManager->activeEditor(e,true);
     }
 }
@@ -11043,11 +11058,8 @@ void MainWindow::on_actionPaste_indentation_triggered()
 {
     Editor * editor = mEditorManager->getEditor();
     if (!editor)
-        return ;
-    bool oldAutoIndent = editor->autoIndent();
-    editor->setAutoIndent(false);
-    on_actionPaste_triggered();
-    editor->setAutoIndent(oldAutoIndent);
+        return;
+    editor->pasteFromClipboardKeepOriginal();
 }
 
 

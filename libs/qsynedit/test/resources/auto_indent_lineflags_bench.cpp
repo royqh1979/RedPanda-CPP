@@ -15,7 +15,7 @@
 #include "qsynedit/qsynedit.h"
 #include "qsynedit/document.h"
 #include "qsynedit/syntaxer/cpp.h"
-#include "qsynedit/formatter/cppformatter.h"
+#include "qsynedit/formatter/cppindenter.h"
 
 using namespace QSynedit;
 
@@ -114,7 +114,7 @@ static void setupEdit(QSynEdit &edit, const QStringList &lines, bool autoIndent)
     edit.setOptions(opt);
     edit.setTabSize(4);
     edit.setSyntaxer(std::make_shared<CppSyntaxer>());
-    edit.setFormatter(std::make_shared<CppFormatter>());
+    edit.setIndenter(std::make_shared<CppIndenter>());
     edit.loadContent(lines);
     edit.document()->reparseAll();
 }
@@ -130,7 +130,7 @@ static void runBench(QSynEdit &edit, const ScenarioSamples &s, const QString &fi
 {
     if (warm)
         warmTokenCache(edit);
-    PFormatter fmt = edit.formatter();
+    PIndenter fmt = edit.indenter();
     struct Group { const char *tag; const std::vector<int> *idx; int mode; };
     std::vector<Group> groups{
         {"EnterNormal", &s.enterLines, 0},
@@ -156,7 +156,7 @@ static void runBench(QSynEdit &edit, const ScenarioSamples &s, const QString &fi
                 default: txt = edit.lineText(line).trimmed(); break;
                 }
                 tp.start();
-                bool recalc = edit.formatter()->shouldRecalcIndent(line, &edit);
+                bool recalc = edit.indenter()->shouldRecalcIndent(line, &edit);
                 (void)recalc;
                 int a = fmt->calcIndentSpaces(line, txt, true, &edit);
                 pairNs += tp.nsecsElapsed();
@@ -386,7 +386,7 @@ static void runDump(const QString &outPath, const QString &root)
             }
             QSynEdit edit;
             setupEdit(edit, content, true);
-            PFormatter fmt = edit.formatter();
+            PIndenter fmt = edit.indenter();
             const int n = edit.lineCount();
             for (int l = 1; l <= n; ++l) {
                 for (const QString &txt : inputs) {
@@ -450,7 +450,7 @@ static void runDump(const QString &outPath, const QString &root)
         QStringList lines = splitClean(loadFile(files[fi]));
         QSynEdit edit;
         setupEdit(edit, lines, true);
-        PFormatter fmt = edit.formatter();
+        PIndenter fmt = edit.indenter();
         std::vector<int> idxs = sampleIndices(lines.size(), 8000, 42 + fi);
         int count = 0;
         for (int l : idxs) {

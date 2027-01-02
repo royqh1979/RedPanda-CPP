@@ -4305,6 +4305,78 @@ p, li { white-space: pre-wrap; }
         <source>Indent at least one-half an additional indent.</source>
         <translation>至少額外縮進一個半縮進量</translation>
     </message>
+    <message>
+        <source>Add space</source>
+        <translation>加空格</translation>
+    </message>
+    <message>
+        <source>Column limit</source>
+        <translation>欄寬限制</translation>
+    </message>
+    <message>
+        <source>Custom</source>
+        <translation>自訂</translation>
+    </message>
+    <message>
+        <source>Keep unchanged</source>
+        <translation>保持不變</translation>
+    </message>
+    <message>
+        <source>Keep user line breaks</source>
+        <translation>保留手動換行</translation>
+    </message>
+    <message>
+        <source>Line wrapping</source>
+        <translation>自動換行模式</translation>
+    </message>
+    <message>
+        <source>Pointer/reference alignment</source>
+        <translation>指標/引用對齊</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>預覽</translation>
+    </message>
+    <message>
+        <source>Red Panda (Keep braces)</source>
+        <translation>Red Panda（保留大括號）</translation>
+    </message>
+    <message>
+        <source>Reflow to column limit</source>
+        <translation>按欄寬重排折行</translation>
+    </message>
+    <message>
+        <source>Remove space</source>
+        <translation>去空格</translation>
+    </message>
+    <message>
+        <source>Space after comma</source>
+        <translation>逗號後的空格</translation>
+    </message>
+    <message>
+        <source>Space around binary operators</source>
+        <translation>二元運算符兩側的空格</translation>
+    </message>
+    <message>
+        <source>Space before '(' in control headers</source>
+        <translation>控制頭 '(' 前的空格</translation>
+    </message>
+    <message>
+        <source>Space before initializer list brace</source>
+        <translation>初始化列表 '{' 前的空格</translation>
+    </message>
+    <message>
+        <source>Space inside parentheses</source>
+        <translation>圓括號內側的空格</translation>
+    </message>
+    <message>
+        <source>Style preset</source>
+        <translation>預設樣式</translation>
+    </message>
+    <message>
+        <source>Use parser semantic hints</source>
+        <translation>使用解析器語意提示輔助排版</translation>
+    </message>
 </context>
 <context>
     <name>FormatterPathWidget</name>
@@ -8341,6 +8413,10 @@ No: switch the style only for future edits.</source>
         <translation>是：替換所有行的行首縮進並切換到新方式。
 否：僅切換縮進方式，之後的新增編輯按新方式處理。</translation>
     </message>
+    <message>
+        <source>Reformat Selection</source>
+        <translation>重新排版選取範圍</translation>
+    </message>
 </context>
 <context>
     <name>MemoryModel</name>
@@ -12018,17 +12094,6 @@ No: switch the style only for future edits.</source>
         <translation>自動連結</translation>
     </message>
     <message>
-        <location filename="../src/mainwindow.cpp" line="-1205"/>
-        <location filename="../src/settingsdialog/settingsdialog.cpp" line="+9"/>
-        <location line="+41"/>
-        <location line="+6"/>
-        <location line="+3"/>
-        <location line="+6"/>
-        <location line="+27"/>
-        <source>General</source>
-        <translation>通用</translation>
-    </message>
-    <message>
         <location filename="../src/settingsdialog/settingsdialog.cpp" line="-83"/>
         <location line="+3"/>
         <location line="+3"/>
@@ -12225,6 +12290,26 @@ No: switch the style only for future edits.</source>
         <location line="+1"/>
         <source>There are changes in the settings, do you want to save them before swtich to other page?</source>
         <translation>本頁中有尚未儲存的設定修改，是否儲存後再切換到其他頁?</translation>
+    </message>
+    <message>
+        <source>Auto Format</source>
+        <translation>自動排版</translation>
+    </message>
+    <message>
+        <source>Blank Lines</source>
+        <translation>空行設定</translation>
+    </message>
+    <message>
+        <source>Braces</source>
+        <translation>大括號</translation>
+    </message>
+    <message>
+        <source>General</source>
+        <translation>通用</translation>
+    </message>
+    <message>
+        <source>Indentation</source>
+        <translation>縮排</translation>
     </message>
 </context>
 <context>
@@ -12976,12 +13061,382 @@ No: switch the style only for future edits.</source>
         <source>Blank Line Indent Lines</source>
         <translation>純空行縮進線</translation>
     </message>
+    <message>
+        <source>Enter and Paste triggers with their separate actions are configured in Options - Editor - Auto Format</source>
+        <translation>換行與貼上的觸發時機及各自獨立的動作在 選項 - 編輯器 - 自動排版 中設定。</translation>
+    </message>
 </context>
 <context>
     <name>ClassBrowserModel</name>
     <message>
         <source>anonymous</source>
         <translation>匿名</translation>
+    </message>
+</context>
+<context>
+    <name>AutoFormatWidget</name>
+    <message>
+        <source>Action</source>
+        <translation>動作</translation>
+    </message>
+    <message>
+        <source>Auto format</source>
+        <translation>自動排版</translation>
+    </message>
+    <message>
+        <source>Auto indent</source>
+        <translation>自動縮排</translation>
+    </message>
+    <message>
+        <source>Each scenario has its own enable switch and action and does not depend on another scenario's setting. Auto indent adjusts line indentation only; Auto format applies the code formatter (Enter formats only the completed line's indent and inline spaces, never breaking or joining lines); Keep unchanged leaves that scenario untouched. Legacy snippets, code completion and search/replace insertions keep their existing behavior.</source>
+        <translation>每個場景都有獨立的啟用開關和動作，不受其它場景設定影響。「自動縮排」只調整行首縮排；「自動排版」使用程式碼排版器（換行時只排剛完成行的縮排與內部空格，不斷行也不並行）；「保持不變」不動該場景。程式碼片段、程式碼補全和尋找取代等內部插入保持原有行為。</translation>
+    </message>
+    <message>
+        <source>Keep unchanged</source>
+        <translation>保持不變</translation>
+    </message>
+    <message>
+        <source>On '*'</source>
+        <translation>鍵入 '*' 時</translation>
+    </message>
+    <message>
+        <source>On ':'</source>
+        <translation>鍵入 ':' 時</translation>
+    </message>
+    <message>
+        <source>On '{' / '}' / '#'</source>
+        <translation>鍵入 '{' / '}' / '#' 時</translation>
+    </message>
+    <message>
+        <source>On Enter</source>
+        <translation>換行時</translation>
+    </message>
+    <message>
+        <source>On Paste</source>
+        <translation>貼上時</translation>
+    </message>
+    <message>
+        <source>On text drop</source>
+        <translation>拖放文字時</translation>
+    </message>
+    <message>
+        <source>Trigger</source>
+        <translation>觸發時機</translation>
+    </message>
+    <message>
+        <source>Triggers</source>
+        <translation>觸發時機</translation>
+    </message>
+    <message>
+        <source>Use document indent style to calculate indentation</source>
+        <translation>使用文件原有縮排方式計算縮排</translation>
+    </message>
+    <message>
+        <source>When enabled, auto-format and code reformat use the document's own indent type and width; otherwise they use the Code Formatter indent type and width.</source>
+        <translation>勾選後，自動排版和程式碼重排使用文件自身的縮排方式和寬度；不勾選時使用程式碼排版頁設定的「縮排方式」。</translation>
+    </message>
+</context>
+<context>
+    <name>CodeFormatterWidget</name>
+    <message>
+        <source>Access label indent (columns):</source>
+        <translation>存取標籤縮排（欄）：</translation>
+    </message>
+    <message>
+        <source>Add blank line</source>
+        <translation>加空行</translation>
+    </message>
+    <message>
+        <source>Add space</source>
+        <translation>加空格</translation>
+    </message>
+    <message>
+        <source>Align after open bracket</source>
+        <translation>續行對齊到開括號後</translation>
+    </message>
+    <message>
+        <source>Attach (same line)</source>
+        <translation>行尾（同一行）</translation>
+    </message>
+    <message>
+        <source>Blank Lines</source>
+        <translation>空行設定</translation>
+    </message>
+    <message>
+        <source>Blank line before each label (except first)</source>
+        <translation>每個標籤前加空行（首個除外）</translation>
+    </message>
+    <message>
+        <source>Blank lines after definitions</source>
+        <translation>定義後的空行</translation>
+    </message>
+    <message>
+        <source>Blank lines before access labels:</source>
+        <translation>存取標籤前的空行：</translation>
+    </message>
+    <message>
+        <source>Brace positions</source>
+        <translation>大括號位置</translation>
+    </message>
+    <message>
+        <source>Braces</source>
+        <translation>大括號</translation>
+    </message>
+    <message>
+        <source>Break (new line)</source>
+        <translation>另起一行</translation>
+    </message>
+    <message>
+        <source>Break after ':'</source>
+        <translation>在 ':' 後斷行</translation>
+    </message>
+    <message>
+        <source>Break after function definition return type</source>
+        <translation>函式定義的回傳類型後換行</translation>
+    </message>
+    <message>
+        <source>Break before ','</source>
+        <translation>在 ',' 前斷行</translation>
+    </message>
+    <message>
+        <source>Break before ':'</source>
+        <translation>在 ':' 前斷行</translation>
+    </message>
+    <message>
+        <source>Break before binary operators when wrapping</source>
+        <translation>折行時在二元運算符前換行</translation>
+    </message>
+    <message>
+        <source>Break into multiple lines</source>
+        <translation>拆成多行</translation>
+    </message>
+    <message>
+        <source>Column limit</source>
+        <translation>欄寬限制</translation>
+    </message>
+    <message>
+        <source>Compress consecutive blank lines to at most</source>
+        <translation>壓縮連續空行至最多</translation>
+    </message>
+    <message>
+        <source>Consecutive blank lines</source>
+        <translation>連續空行</translation>
+    </message>
+    <message>
+        <source>Constructor initializer breaks:</source>
+        <translation>建構初始化列表斷行：</translation>
+    </message>
+    <message>
+        <source>Control block brace (if/for/while)</source>
+        <translation>控制區塊括號（if/for/while）</translation>
+    </message>
+    <message>
+        <source>Custom</source>
+        <translation>自訂</translation>
+    </message>
+    <message>
+        <source>Default brace rules</source>
+        <translation>預設花括號規則</translation>
+    </message>
+    <message>
+        <source>Flush '#' to line start</source>
+        <translation>讓 '#' 頂格到行首</translation>
+    </message>
+    <message>
+        <source>Function body brace</source>
+        <translation>函式本體括號</translation>
+    </message>
+    <message>
+        <source>Function definitions</source>
+        <translation>函式定義</translation>
+    </message>
+    <message>
+        <source>General</source>
+        <translation>通用</translation>
+    </message>
+    <message>
+        <source>Indent after '#'</source>
+        <translation>在 '#' 後縮排</translation>
+    </message>
+    <message>
+        <source>Indent before '#'</source>
+        <translation>在 '#' 前縮排</translation>
+    </message>
+    <message>
+        <source>Indent case labels</source>
+        <translation>縮排 case 標籤</translation>
+    </message>
+    <message>
+        <source>Indent class/struct blocks</source>
+        <translation>縮排類別/結構體區塊內部</translation>
+    </message>
+    <message>
+        <source>Indent namespaces</source>
+        <translation>縮排命名空間內部</translation>
+    </message>
+    <message>
+        <source>Indent style</source>
+        <translation>縮排方式</translation>
+    </message>
+    <message>
+        <source>Indentation</source>
+        <translation>縮排</translation>
+    </message>
+    <message>
+        <source>Keep brace line positions</source>
+        <translation>保留大括號所在行</translation>
+    </message>
+    <message>
+        <source>Keep unchanged</source>
+        <translation>保持不變</translation>
+    </message>
+    <message>
+        <source>Keep user line breaks</source>
+        <translation>保留手動換行</translation>
+    </message>
+    <message>
+        <source>Line wrapping</source>
+        <translation>自動換行模式</translation>
+    </message>
+    <message>
+        <source>Merge into one line</source>
+        <translation>合併為一行</translation>
+    </message>
+    <message>
+        <source>Merge, for if only without else</source>
+        <translation>合併（if 僅限無 else 時）</translation>
+    </message>
+    <message>
+        <source>Mixed</source>
+        <translation>混合（各類不一致）</translation>
+    </message>
+    <message>
+        <source>Namespace brace</source>
+        <translation>命名空間括號</translation>
+    </message>
+    <message>
+        <source>Namespaces</source>
+        <translation>命名空間</translation>
+    </message>
+    <message>
+        <source>No blank line before labels</source>
+        <translation>標籤前不留空行</translation>
+    </message>
+    <message>
+        <source>Pointer/reference alignment</source>
+        <translation>指標/引用對齊</translation>
+    </message>
+    <message>
+        <source>Preprocessor indent:</source>
+        <translation>前置處理指令縮排：</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>預覽</translation>
+    </message>
+    <message>
+        <source>Red Panda (Keep braces)</source>
+        <translation>Red Panda（保留大括號）</translation>
+    </message>
+    <message>
+        <source>Reflow to column limit</source>
+        <translation>按欄寬重排折行</translation>
+    </message>
+    <message>
+        <source>Remove blank lines</source>
+        <translation>去空行</translation>
+    </message>
+    <message>
+        <source>Remove space</source>
+        <translation>去空格</translation>
+    </message>
+    <message>
+        <source>Short block body rule:</source>
+        <translation>短控制區塊體規則：</translation>
+    </message>
+    <message>
+        <source>Short function body rule:</source>
+        <translation>短函式體規則：</translation>
+    </message>
+    <message>
+        <source>Short statement body rule:</source>
+        <translation>短陳述句體規則：</translation>
+    </message>
+    <message>
+        <source>Space after comma</source>
+        <translation>逗號後的空格</translation>
+    </message>
+    <message>
+        <source>Space around binary operators</source>
+        <translation>二元運算符兩側的空格</translation>
+    </message>
+    <message>
+        <source>Space before '(' in control headers</source>
+        <translation>控制頭 '(' 前的空格</translation>
+    </message>
+    <message>
+        <source>Space before initializer list brace</source>
+        <translation>初始化列表 '{' 前的空格</translation>
+    </message>
+    <message>
+        <source>Space inside initializer braces</source>
+        <translation>初始化列表大括號內側空格</translation>
+    </message>
+    <message>
+        <source>Space inside parentheses</source>
+        <translation>圓括號內側的空格</translation>
+    </message>
+    <message>
+        <source>Spaces from the class keyword column (0 = aligned with class, 1 = Google style, indent width = full member indent).</source>
+        <translation>相對 class 關鍵字所在欄縮排的空格數（0 = 與 class 對齊，1 = Google 風格縮 1 空格，設為縮排寬度 = 完整成員縮排）。</translation>
+    </message>
+    <message>
+        <source>Style preset</source>
+        <translation>預設樣式</translation>
+    </message>
+    <message>
+        <source>Tabs</source>
+        <translation>Tab 製表符</translation>
+    </message>
+    <message>
+        <source>Tabs or Spaces and indent width used when Follow document indent style is unchecked (shared with new file indent settings).</source>
+        <translation>未勾選「使用文件原有縮排方式計算縮排」時使用的 Tab/空格方式和縮排寬度（與新檔案縮排設定共享）。</translation>
+    </message>
+    <message>
+        <source>Type brace (class/struct/union/enum)</source>
+        <translation>型別括號（class/struct/union/enum）</translation>
+    </message>
+    <message>
+        <source>Type definitions (class/struct/union/enum)</source>
+        <translation>型別定義（class/struct/union/enum 統一設定）</translation>
+    </message>
+    <message>
+        <source>Use parser semantic hints</source>
+        <translation>使用解析器語意提示輔助排版</translation>
+    </message>
+    <message>
+        <source>Width:</source>
+        <translation>寬度：</translation>
+    </message>
+    <message>
+        <source>blank line(s)</source>
+        <translation>個空行</translation>
+    </message>
+    <message>
+        <source>catch position after '}'</source>
+        <translation>'}' 後 catch 的位置</translation>
+    </message>
+    <message>
+        <source>else position after '}'</source>
+        <translation>'}' 後 else 的位置</translation>
+    </message>
+    <message>
+        <source>extern block brace</source>
+        <translation>extern 區塊括號</translation>
+    </message>
+    <message>
+        <source>extern linkage blocks</source>
+        <translation>extern 連結區塊（如 extern &quot;C&quot;）</translation>
     </message>
 </context>
 </TS>

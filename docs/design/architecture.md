@@ -40,11 +40,13 @@
 - `qsynedit/qsynedit-exporter-design.md` — HTML/RTF 导出、带格式复制的测试与兼容性约定。
 - `qsynedit/qsynedit-indent-tab-design.md` — 现行缩进与 Tab 设计（按文档缩进类型与宽度，含自动检测与手动切换）；`qsynedit-indent-tab-size-plan.md`、`qsynedit-indent-always-use-spaces-plan.md` 为未实施留痕备选方案；本次按文档缩进风格方案的归档见 `qsynedit/history/qsynedit-indent-style-design-2026-12-29.md`。
 
-### Editor 生命周期、自动保存、提示与补全
+### Editor 生命周期、自动保存、提示与补全、代码重排
 
 - `editor/editor-auto-save-design.md` — 自动备份职责、EditorManager 自动保存及测试环境隔离。
 - `editor/editor-completion-design.md` — 补全词法区域、输入语境、声明名分析与统一分派。
 - `editor/editor-parser-hint-design.md` — Parser Hint 的完整调用求值、最终绑定签名及回退。
+- `editor/code-reformat-design.md` — 现行内置 C/C++ 代码重排设计：主程序侧 `CodeFormat` 行 token FSM、三层空白编辑与不变式、`SemanticHints` 快照与 parser 缺失/语法错误回退、手动重排/选区重排回写、交互触发策略（回车/粘贴/拖放/行首 `{}`/`#`/`:`/`*` 共 6 个场景各自独立的开关与自动缩进/自动排版/不变动作）、空行压缩与分类定义后空行规则、三态空格选项及 Code Formatter 单页（顶部样式预设 + 4 个分项 Tab + 共享高亮预览）设置页。
+- `editor/history/code-reformat-plan-2027-01-02.md` — 内置代码重排实施方案与选型留痕（2027-01-02 已完成并归档）。
 - `editor/history/completion-context-analysis-2026-12-08.md` — 补全语境重构的逐项分析与实施边界。
 - `editor/history/resolved-parser-hint-2026-12-08.md` — Parser Hint 最终绑定签名实施方案。
 

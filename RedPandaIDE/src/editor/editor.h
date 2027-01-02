@@ -26,7 +26,6 @@
 #include "../widgets/codecompletionpopup.h"
 #include "../widgets/headercompletionpopup.h"
 #include "../compiler/compilerinfo.h"
-#include "../reformatter/basereformatter.h"
 
 #define USER_CODE_IN_INSERT_POS "%INSERT%"
 #define USER_CODE_IN_REPL_POS_BEGIN "%REPL_BEGIN%"
@@ -50,6 +49,10 @@ class QMimeData;
 class CodeCompletionSettings;
 class ColorManager;
 class IconsManager;
+namespace CodeFormat {
+struct FormatOptions;
+}
+
 namespace QSynedit {
 class Exporter;
 }
@@ -68,7 +71,6 @@ using CanShowEvalTipFunc = std::function<bool ()>;
 using RequestEvalTipFunc = std::function<bool (Editor *, const QString &)>;
 using EvalTipReadyCallback = std::function<void (Editor *)>;
 using GetCompilerTypeForEditorFunc = std::function<CompilerType (const Editor *)>;
-using GetReformatterFunc = std::function<std::unique_ptr<BaseReformatter>(Editor *)>;
 // answers "is this editor's file in the current project"; injected by
 // EditorManager at creation - unset means never in-project (tests)
 using InProjectQueryFunc = std::function<bool (const Editor *)>;
@@ -197,6 +199,7 @@ public:
     QString getPreviousWordAtPositionForSuggestion(const QSynedit::CharPos& p,
                                                    QSynedit::TokenType &tokenType);
     void reformat(bool doReparse=true);
+    void reformatSelection(bool doReparse=true);
     void trimTrailingSpaces();
     void checkSyntaxInBack();
     void gotoDeclaration(const QSynedit::CharPos& pos);
@@ -338,9 +341,6 @@ public:
     const GetCompilerTypeForEditorFunc &getCompilerTypeForEditorFunc() const;
     void setGetCompilerTypeForEditorFunc(const GetCompilerTypeForEditorFunc &newGetCompilerTypeForEditorFunc);
 #endif
-
-    const GetReformatterFunc &getReformatterFunc() const;
-    void setGetReformatterFunc(const GetReformatterFunc &newGetReformatterFunc);
 
     const GetMacroVarsFunc &getMacroVarsFunc() const;
     void setGetMacroVarsFunc(const GetMacroVarsFunc &newGetMacroVarsFunc);
@@ -495,6 +495,8 @@ private:
     int previousIdChars(const QSynedit::CharPos &pos);
 
 private:
+    void reformatImpl(bool doReparse, bool selectionOnly);
+    CodeFormat::FormatOptions effectiveFormatOptions() const;
     bool mInited;
     QDateTime mBackupTime;
     QFile* mBackupFile;
@@ -575,7 +577,6 @@ private:
     CanShowEvalTipFunc mCanShowEvalTipFunc;
     RequestEvalTipFunc mRequestEvalTipFunc;
     EvalTipReadyCallback mEvalTipReadyCallback;
-    GetReformatterFunc mGetReformatterFunc;
     GetMacroVarsFunc mGetMacroVarsFunc;
     InProjectQueryFunc mInProjectQueryFunc;
 #ifdef ENABLE_SDCC
@@ -629,6 +630,7 @@ public:
     void setIconsManager(IconsManager *newIconsManager);
 
 protected:
+    void autoFormatLineRange(int firstLine, int lastLine, bool singleLineOnly) override;
     // QWidget interface
     void wheelEvent(QWheelEvent *event) override;
     void focusInEvent(QFocusEvent *event) override;

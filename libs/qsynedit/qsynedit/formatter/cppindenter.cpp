@@ -1,4 +1,4 @@
-#include "cppformatter.h"
+#include "cppindenter.h"
 #include "../qsynedit.h"
 #include "../document.h"
 #include "../syntaxer/cpp.h"
@@ -7,17 +7,17 @@
 #include <algorithm>
 
 namespace QSynedit {
-    CppFormatter::CppFormatter()
+    CppIndenter::CppIndenter()
     {
 
     }
 
-    ProgrammingLanguage CppFormatter::supportLanguage()
+    ProgrammingLanguage CppIndenter::supportLanguage()
     {
         return ProgrammingLanguage::CPP;
     }
 
-    int CppFormatter::findInnermostOpenBraceLine(int fromLine, const PDocument &doc)
+    int CppIndenter::findInnermostOpenBraceLine(int fromLine, const PDocument &doc)
     {
         int depth = 0;
         for (int l = fromLine; l >= 0; --l) {
@@ -61,7 +61,7 @@ namespace QSynedit {
         return -1;
     }
 
-    int CppFormatter::resolveOpenBraceLine(int anchorLine, uint32_t anchorFlags, int anchorBraceLevel,
+    int CppIndenter::resolveOpenBraceLine(int anchorLine, uint32_t anchorFlags, int anchorBraceLevel,
                                            const PDocument &doc, IndentCalcCache *cache, bool updateCache)
     {
         int openBraceLine = -1;
@@ -82,14 +82,14 @@ namespace QSynedit {
         return openBraceLine;
     }
 
-    int CppFormatter::blockBodyIndentSpaces(int openBraceLine, const QSynEdit *editor,
+    int CppIndenter::blockBodyIndentSpaces(int openBraceLine, const QSynEdit *editor,
                                             const PDocument &doc, int step)
     {
         return openBraceLine >= 0
                 ? editor->leftSpaces(doc->lineTextNoLock(openBraceLine)) + step : 0;
     }
 
-    int CppFormatter::findMatchingIfLineForElse(int line, const PDocument &doc)
+    int CppIndenter::findMatchingIfLineForElse(int line, const PDocument &doc)
     {
         const uint8_t kLBrace = static_cast<uint8_t>(LineTokenKind::LBrace);
         const uint8_t kRBrace = static_cast<uint8_t>(LineTokenKind::RBrace);
@@ -133,7 +133,7 @@ namespace QSynedit {
         return -1;
     }
 
-    int CppFormatter::calcIndentSpaces(int line, const QString &lineText, bool addIndent,
+    int CppIndenter::calcIndentSpaces(int line, const QString &lineText, bool addIndent,
                                               const QSynEdit *editor, IndentCalcCache *cache)
     {
         Q_ASSERT(editor!=nullptr);
@@ -274,7 +274,7 @@ namespace QSynedit {
         return std::max(0,indentSpaces);
     }
 
-    bool CppFormatter::shouldRecalcIndent(int line, const QSynEdit *editor)
+    bool CppIndenter::shouldRecalcIndent(int line, const QSynEdit *editor)
     {
         Q_ASSERT(editor!=nullptr);
         Q_ASSERT(line>=0);
@@ -292,7 +292,7 @@ namespace QSynedit {
         return true;
     }
 
-    int CppFormatter::findCommentStartLine(int searchStartLine, const QSynEdit* editor)
+    int CppIndenter::findCommentStartLine(int searchStartLine, const QSynEdit* editor)
     {
         std::shared_ptr<const CppSyntaxer> cppSyntaxer = std::dynamic_pointer_cast<const CppSyntaxer>(editor->syntaxer());
         int commentStartLine = searchStartLine;
@@ -310,7 +310,7 @@ namespace QSynedit {
         return commentStartLine;
     }
 
-    int CppFormatter::findLastParenthesis(int line, const QSynEdit *editor)
+    int CppIndenter::findLastParenthesis(int line, const QSynEdit *editor)
     {
         PDocument doc = editor->document();
         DocumentLineTokenCursor cursor(doc.get());

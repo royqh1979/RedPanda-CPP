@@ -556,6 +556,7 @@ private slots:
     void on_actionModify_Watch_triggered();
 
     void on_actionReformat_Code_triggered();
+    void on_actionReformat_Selection_triggered();
 
     void on_actionBack_triggered();
 

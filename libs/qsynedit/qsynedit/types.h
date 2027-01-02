@@ -84,6 +84,29 @@ enum class IndentStyleType {
     Spaces
 };
 
+enum class InputFormatAction {
+    AutoIndent = 0,
+    AutoFormat = 1,
+    KeepUnchanged = 2
+};
+
+struct InputFormatOptions {
+    // Interactive auto-indent / auto-format triggers. Each scenario has its own
+    // enable flag and action; they do not share a single master action.
+    bool onEnter = true;
+    InputFormatAction enterAction = InputFormatAction::AutoFormat;
+    bool onPaste = true;
+    InputFormatAction pasteAction = InputFormatAction::AutoFormat;
+    bool onDrop = true;
+    InputFormatAction dropAction = InputFormatAction::AutoIndent;
+    bool onBraceHash = true;     // typing '{', '}' or '#'
+    InputFormatAction braceHashAction = InputFormatAction::AutoIndent;
+    bool onColon = true;         // typing ':'
+    InputFormatAction colonAction = InputFormatAction::AutoIndent;
+    bool onStar = true;          // typing '*'
+    InputFormatAction starAction = InputFormatAction::AutoIndent;
+};
+
 enum class ProgrammingLanguage {
     DecideBySuffix,
     Composition,

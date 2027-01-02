@@ -5,7 +5,7 @@
 #include "qsynedit/qsynedit.h"
 #include "qsynedit/document.h"
 #include "qsynedit/syntaxer/cpp.h"
-#include "qsynedit/formatter/cppformatter.h"
+#include "qsynedit/formatter/cppindenter.h"
 #include "qsynedit/searcher/basicsearcher.h"
 #include "qsynedit/searcher/regexsearcher.h"
 
@@ -25,7 +25,7 @@ void TestQSyneditCppSearchReplace::initTestCase()
             | QSynedit::EditorOption::SelectWordByDblClick;
     mEdit->setOptions(options);
     mEdit->setSyntaxer(std::make_shared<CppSyntaxer>());
-    mEdit->setFormatter(std::make_shared<CppFormatter>());
+    mEdit->setIndenter(std::make_shared<CppIndenter>());
 
     mBasicSearcher = std::make_shared<BasicSearcher>();
     mRegexSearcher = std::make_shared<RegexSearcher>();

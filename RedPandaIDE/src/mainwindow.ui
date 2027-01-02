@@ -261,6 +261,7 @@
     <addaction name="separator"/>
     <addaction name="actionTrim_trailing_spaces"/>
     <addaction name="actionReformat_Code"/>
+    <addaction name="actionReformat_Selection"/>
     <addaction name="actionReparse_Code"/>
    </widget>
    <widget class="QMenu" name="menuWindow">
@@ -2474,6 +2475,12 @@
    </property>
    <property name="shortcut">
     <string>Ctrl+Shift+A</string>
+   </property>
+  </action>
+
+  <action name="actionReformat_Selection">
+   <property name="text">
+    <string>Reformat Selection</string>
    </property>
   </action>
   <action name="actionBack">

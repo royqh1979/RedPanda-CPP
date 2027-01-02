@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>AutoFormatWidget</class>
+ <widget class="QWidget" name="AutoFormatWidget">
+  <layout class="QVBoxLayout" name="verticalLayout">
+   <item>
+    <widget class="QGroupBox" name="grpTriggers">
+     <property name="title">
+      <string>Triggers</string>
+     </property>
+     <layout class="QGridLayout" name="triggersGrid"/>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="labelHint">
+     <property name="text">
+      <string>Each scenario has its own enable switch and action and does not depend on another scenario's setting. Auto indent adjusts line indentation only; Auto format applies the code formatter (Enter formats only the completed line's indent and inline spaces, never breaking or joining lines); Keep unchanged leaves that scenario untouched. Legacy snippets, code completion and search/replace insertions keep their existing behavior.</string>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <spacer name="verticalSpacer">
+     <property name="orientation">
+      <enum>Qt::Vertical</enum>
+     </property>
+    </spacer>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

@@ -38,13 +38,28 @@
 #include "src/project.h"
 #include "src/settings.h"
 #include "src/settingsdialog/editorcolorschemewidget.h"
+#include "src/settingsdialog/codeformatterwidget.h"
+#include "src/settingsdialog/autoformatwidget.h"
+#include <QPlainTextEdit>
+#include <QClipboard>
+#include <QGuiApplication>
+#include "src/settings/codeformattersettings.h"
+#include "src/settings/editorsettings.h"
 #include "src/utils.h"
+#include <QCheckBox>
+#include <QComboBox>
+#include <QTabWidget>
+#include <QGroupBox>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QSettings>
+#include <QSpinBox>
 #include "src/widgets/classbrowser.h"
 #include "src/widgets/codecompletionpopup.h"
 #include "src/widgets/linenumbertexteditor.h"
 #include "src/widgets/functiontooltipwidget.h"
 #include "src/widgets/searchresultview.h"
-#include <qsynedit/formatter/cppformatter.h>
+#include <qsynedit/formatter/cppindenter.h>
 #include <qsynedit/syntaxer/cpp.h>
 
 IconsManager *MainWindow::iconsManager() const
@@ -53,6 +68,10 @@ IconsManager *MainWindow::iconsManager() const
 }
 
 void MainWindow::updateEditorColorSchemes()
+{
+}
+
+void MainWindow::updateEditorSettings()
 {
 }
 
@@ -283,6 +302,687 @@ void TestWidgets::init()
     }, [](const QString &) { return 1; });
     mParser->addProjectFile(mMainFile);
     parseFileBlockingForTest(mParser, mMainFile, "");
+}
+
+namespace {
+std::unique_ptr<Editor> makeBlankTestEditor(EditorSettings *ed, CodeCompletionSettings *cc,
+                                            ColorManager *cm)
+{
+    auto editor = std::make_unique<Editor>();
+    editor->setEditorSettings(ed);
+    editor->setCodeCompletionSettings(cc);
+    editor->setColorManager(cm);
+    editor->setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
+    editor->setIndenter(std::make_shared<QSynedit::CppIndenter>());
+    editor->applySettings();
+    editor->setFileType(FileType::CppSource, false);
+    editor->setIndentStyle(QSynedit::IndentStyleType::Spaces, 4);
+    editor->setTabSize(4);
+    editor->setAutoReparseEnabled(false);
+    return editor;
+}
+}
+
+void TestWidgets::test_enter_auto_format_ignores_blank_line_options()
+{
+    const CodeFormat::FormatOptions oldFmt = pSettings->codeFormatter().formatOptions();
+    auto restore = finally([&] {
+        pSettings->codeFormatter().setFormatOptions(oldFmt);
+    });
+    Q_UNUSED(restore);
+
+    // Aggressive Allman (preserveBraces=false) + compress all blanks + Remove all category gaps:
+    // Enter line auto-format must ignore ALL of these.
+    CodeFormat::FormatOptions opt = CodeFormat::FormatOptions::presetAllman();
+    opt.indentFromEditor = true;
+    opt.compressBlankLines = true;
+    opt.maxBlankLines = 1;
+    opt.afterDefBlank.fill(CodeFormat::AfterDefBlankMode::Remove);
+    pSettings->codeFormatter().setFormatOptions(opt);
+
+    auto editor = makeBlankTestEditor(&pSettings->editor(), &pSettings->codeCompletion(), mColorManager.get());
+    const QStringList orig{QStringLiteral("void f(){"), QString(), QString(), QString(),
+                           QStringLiteral("    int a=1;"), QStringLiteral("int nextLine=2;"),
+                           QStringLiteral("}")};
+    editor->loadContent(orig);
+    editor->setIndentStyle(QSynedit::IndentStyleType::Spaces, 4);
+    editor->setTabSize(4);
+    editor->setAutoReparseEnabled(false);
+    editor->setCaretPos(QSynedit::CharPos{editor->lineText(4).size(), 4});
+    editor->processCommand(QSynedit::EditCommand::LineBreak);
+
+    QCOMPARE(editor->lineCount(), orig.size() + 1);
+    QCOMPARE(editor->lineText(4), QStringLiteral("    int a = 1;"));
+    QStringList rest = editor->content();
+    rest.removeAt(5); // skip the new line created by Enter itself
+    const QStringList expectedOrig{QStringLiteral("void f(){"), QString(), QString(), QString(),
+                                   QStringLiteral("    int a = 1;"), QStringLiteral("int nextLine=2;"),
+                                   QStringLiteral("}")};
+    QCOMPARE(rest, expectedOrig); // all 3 blank lines above preserved, all other lines exact
+
+    // Now all categories Ensure (try to add blank lines after function): Enter still adds none.
+    opt.afterDefBlank.fill(CodeFormat::AfterDefBlankMode::Ensure);
+    pSettings->codeFormatter().setFormatOptions(opt);
+    const QStringList orig2{QStringLiteral("void g(){"), QStringLiteral("}"), QStringLiteral("int after=0;")};
+    editor->loadContent(orig2);
+    editor->setAutoReparseEnabled(false);
+    editor->setCaretPos(QSynedit::CharPos{editor->lineText(1).size(), 1});
+    editor->processCommand(QSynedit::EditCommand::LineBreak);
+    QCOMPARE(editor->lineCount(), 4);
+    QStringList rest2 = editor->content();
+    rest2.removeAt(2); // skip the Enter-created line (new caret line index 2)
+    QCOMPARE(rest2, orig2);
+}
+
+void TestWidgets::test_paste_applies_blank_line_options_and_undo()
+{
+    QClipboard *clip = QGuiApplication::clipboard();
+    QVERIFY(clip != nullptr);
+    const QString oldClip = clip->text();
+    const CodeFormat::FormatOptions oldFmt = pSettings->codeFormatter().formatOptions();
+    auto restore = finally([&] {
+        clip->setText(oldClip);
+        pSettings->codeFormatter().setFormatOptions(oldFmt);
+    });
+    Q_UNUSED(restore);
+
+    // Ensure triggers paste's AutoFormat path in QSynEdit (action = AutoFormat, onPaste = true).
+    QSynedit::InputFormatOptions pol = pSettings->editor().inputFormatOptions();
+    pol.onPaste = true;
+    pol.pasteAction = QSynedit::InputFormatAction::AutoFormat;
+    const bool oldMaster = pSettings->editor().autoIndent();
+    pSettings->editor().setAutoIndent(true);
+    pSettings->editor().setInputFormatOptions(pol);
+    auto restorePol = finally([&] {
+        pSettings->editor().setAutoIndent(oldMaster);
+        pSettings->editor().setInputFormatOptions(pol);
+    });
+    Q_UNUSED(restorePol);
+
+    CodeFormat::FormatOptions opt = CodeFormat::FormatOptions::defaults();
+    opt.indentFromEditor = true;
+    opt.compressBlankLines = true;
+    opt.maxBlankLines = 1;
+    opt.afterDefBlank.fill(CodeFormat::AfterDefBlankMode::Keep);
+    opt.afterDefBlank[size_t(CodeFormat::DefBlankCategory::Function)] = CodeFormat::AfterDefBlankMode::Ensure;
+    pSettings->codeFormatter().setFormatOptions(opt);
+
+    auto editor = makeBlankTestEditor(&pSettings->editor(), &pSettings->codeCompletion(), mColorManager.get());
+    editor->loadContent(QStringList{QString()});
+    editor->setCaretPos(QSynedit::CharPos{0, 0});
+    editor->setAutoReparseEnabled(false);
+
+    // f1, f2 functions adjacent (Ensure adds blank), variables a and b separated by 3 blanks (cap to 1).
+    clip->setText(QStringLiteral("int f1(){return 1;}\nint f2(){return 2;}\nint a=1;\n\n\n\nint b=2;"));
+    editor->pasteFromClipboard();
+
+    const QStringList out = editor->content();
+    const QString joined = out.join(QLatin1Char('\n'));
+    QVERIFY2(!joined.contains(QStringLiteral("int a=1;")), qPrintable(joined));
+    QVERIFY2(joined.contains(QStringLiteral("int a = 1;")), qPrintable(joined));
+    QVERIFY2(joined.contains(QStringLiteral("int b = 2;")), qPrintable(joined));
+
+    // Count empty-only lines: expect exactly 3 (after f1, after f2, between a and b), no double empty lines.
+    int emptyCount = 0;
+    for (int i = 0; i < out.size(); ++i) {
+        if (out[i].trimmed().isEmpty()) {
+            ++emptyCount;
+            if (i + 1 < out.size())
+                QVERIFY2(!out[i + 1].trimmed().isEmpty(), qPrintable(joined));
+        }
+    }
+    QCOMPARE(emptyCount, 3);
+
+    // One undo reverts paste + formatting together.
+    editor->undo();
+    QCOMPARE(editor->content(), QStringList{QString()});
+}
+
+void TestWidgets::test_blank_lines_settings_and_widget()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString iniPath = tmp.filePath("fmt_blank.ini");
+    {
+        SettingsPersistor p1(iniPath);
+        CodeFormatterSettings s1(&p1);
+        s1.load();
+        QVERIFY(!s1.formatOptions().compressBlankLines);
+        QCOMPARE(s1.formatOptions().maxBlankLines, 1);
+        for (int i = 0; i < int(CodeFormat::DefBlankCategory::Count); ++i)
+            QCOMPARE(int(s1.formatOptions().afterDefBlank[size_t(i)]), int(CodeFormat::AfterDefBlankMode::Keep));
+
+        CodeFormat::FormatOptions opt = s1.formatOptions();
+        opt.compressBlankLines = true;
+        opt.maxBlankLines = 3;
+        for (int i = 0; i < int(CodeFormat::DefBlankCategory::Count); ++i)
+            opt.afterDefBlank[size_t(i)] = static_cast<CodeFormat::AfterDefBlankMode>((i % 3));
+        s1.setFormatOptions(opt);
+        s1.save();
+    }
+    {
+        SettingsPersistor p2(iniPath);
+        CodeFormatterSettings s2(&p2);
+        s2.load();
+        const CodeFormat::FormatOptions got = s2.formatOptions();
+        QVERIFY(got.compressBlankLines);
+        QCOMPARE(got.maxBlankLines, 3);
+        for (int i = 0; i < int(CodeFormat::DefBlankCategory::Count); ++i)
+            QCOMPARE(int(got.afterDefBlank[size_t(i)]), i % 3);
+    }
+
+    const CodeFormat::FormatOptions oldFmt = pSettings->codeFormatter().formatOptions();
+    auto restore = finally([&] {
+        pSettings->codeFormatter().setFormatOptions(oldFmt);
+        pSettings->codeFormatter().save();
+    });
+    Q_UNUSED(restore);
+
+    CodeFormat::FormatOptions start = oldFmt;
+    start.compressBlankLines = false;
+    start.afterDefBlank.fill(CodeFormat::AfterDefBlankMode::Keep);
+    pSettings->codeFormatter().setFormatOptions(start);
+
+    CodeFormatterWidget w(mColorManager.get(), QStringLiteral("General"),
+                          QStringLiteral("Code Formatter"), nullptr);
+    w.load();
+    auto *tabs = w.findChild<QTabWidget *>(QStringLiteral("tabWidget"));
+    QVERIFY(tabs && tabs->count() == 4);
+    tabs->setCurrentIndex(3);
+    auto *chk = w.findChild<QCheckBox *>(QStringLiteral("chkCompressBlankLines"));
+    auto *spin = w.findChild<QSpinBox *>(QStringLiteral("spinMaxBlankLines"));
+    auto *demo = w.findChild<Editor *>(QStringLiteral("editDemo"));
+    auto *grpAfter = w.findChild<QGroupBox *>(QStringLiteral("grpAfterDefs"));
+    QVERIFY(chk && spin && demo && grpAfter);
+    const QList<QComboBox *> combos = grpAfter->findChildren<QComboBox *>();
+    QCOMPARE(combos.size(), int(CodeFormat::DefBlankCategory::Count));
+    QVERIFY(demo->readOnly());
+    QVERIFY(demo->syntaxer() && demo->syntaxer()->language() == QSynedit::ProgrammingLanguage::CPP);
+
+    QVERIFY(!chk->isChecked());
+    QVERIFY(!spin->isEnabled());
+    chk->setChecked(true);
+    QVERIFY(spin->isEnabled());
+    spin->setValue(2);
+    for (int i = 0; i < combos.size(); ++i)
+        combos[i]->setCurrentIndex(combos[i]->findData(i % 3));
+    w.save();
+
+    const CodeFormat::FormatOptions saved = pSettings->codeFormatter().formatOptions();
+    QVERIFY(saved.compressBlankLines);
+    QCOMPARE(saved.maxBlankLines, 2);
+    for (int i = 0; i < int(CodeFormat::DefBlankCategory::Count); ++i)
+        QCOMPARE(int(saved.afterDefBlank[size_t(i)]), i % 3);
+
+    QSettings ini(QStringLiteral("test-widgets.ini"), QSettings::IniFormat);
+    QVERIFY(ini.value(QStringLiteral("CodeFormatter/format_compress_blank_lines")).toBool());
+    QCOMPARE(ini.value(QStringLiteral("CodeFormatter/format_max_blank_lines")).toInt(), 2);
+    QCOMPARE(ini.value(QStringLiteral("CodeFormatter/format_after_blank_type")).toInt(), 1);
+
+    for (int i = 0; i < combos.size(); ++i)
+        combos[i]->setCurrentIndex(combos[i]->findData(int(CodeFormat::AfterDefBlankMode::Keep)));
+    spin->setValue(1);
+    QTest::qWait(300);
+    const QString preview = demo->content().join(QLatin1Char('\n'));
+    QVERIFY(!preview.isEmpty());
+    QVERIFY2(!preview.contains(QStringLiteral("\n\n\n")), qPrintable(preview));
+}
+
+
+void TestWidgets::test_formatter_option_pages_coverage()
+{
+    const CodeFormat::FormatOptions oldFmt = pSettings->codeFormatter().formatOptions();
+    const QSynedit::IndentStyleType oldDefType = pSettings->editor().defaultIndentType();
+    const int oldDefWidth = pSettings->editor().defaultIndentWidth();
+    auto restore = finally([&] {
+        pSettings->codeFormatter().setFormatOptions(oldFmt);
+        pSettings->codeFormatter().save();
+        pSettings->editor().setDefaultIndentType(oldDefType);
+        pSettings->editor().setDefaultIndentWidth(oldDefWidth);
+        pSettings->editor().save();
+    });
+    Q_UNUSED(restore);
+
+    CodeFormat::FormatOptions base = CodeFormat::FormatOptions::defaults();
+    pSettings->codeFormatter().setFormatOptions(base);
+    pSettings->editor().setDefaultIndentType(QSynedit::IndentStyleType::Spaces);
+    pSettings->editor().setDefaultIndentWidth(4);
+
+    CodeFormatterWidget w(mColorManager.get(), QStringLiteral("General"),
+                          QStringLiteral("Code Formatter"), nullptr);
+    w.load();
+
+    // Single shared syntax-highlighted preview and a top preset row above four tabs.
+    const QList<Editor *> demos = w.findChildren<Editor *>();
+    QCOMPARE(demos.size(), 1);
+    QVERIFY(demos.at(0)->readOnly());
+    QVERIFY(demos.at(0)->syntaxer() && demos.at(0)->syntaxer()->language() == QSynedit::ProgrammingLanguage::CPP);
+    QVERIFY(!demos.at(0)->content().isEmpty());
+    auto *tabs = w.findChild<QTabWidget *>(QStringLiteral("tabWidget"));
+    QVERIFY(tabs && tabs->count() == 4);
+    QFormLayout *presetForm = w.findChild<QFormLayout *>(QStringLiteral("formPreset"));
+    QVERIFY(presetForm != nullptr);
+    auto *row0Label = qobject_cast<QLabel *>(presetForm->itemAt(0, QFormLayout::LabelRole)->widget());
+    QVERIFY(row0Label && row0Label->text() == QStringLiteral("Style preset"));
+
+    auto *presetCombo = w.findChild<QComboBox *>(QStringLiteral("cbPreset"));
+    auto *ptrCombo = w.findChild<QComboBox *>(QStringLiteral("cbPointerAlign"));
+    auto *inParenCombo = w.findChild<QComboBox *>(QStringLiteral("cbSpaceInsideParens"));
+    auto *initBraceCombo = w.findChild<QComboBox *>(QStringLiteral("cbSpaceBeforeInitBrace"));
+    auto *binOpCombo = w.findChild<QComboBox *>(QStringLiteral("cbSpaceAroundBinaryOps"));
+    auto *commaCombo = w.findChild<QComboBox *>(QStringLiteral("cbSpaceAfterComma"));
+    auto *reflowCombo = w.findChild<QComboBox *>(QStringLiteral("cbReflowMode"));
+    auto *colSpin = w.findChild<QSpinBox *>(QStringLiteral("spinColumnLimit"));
+    auto *parserCheck = w.findChild<QCheckBox *>(QStringLiteral("chkUseParserSemantics"));
+    QVERIFY(presetCombo && ptrCombo && inParenCombo && initBraceCombo && binOpCombo
+            && commaCombo && reflowCombo && colSpin && parserCheck);
+
+    // Non-style option (parser semantic hints) must NOT turn preset into Custom.
+    parserCheck->setChecked(false);
+    QCOMPARE(presetCombo->currentData().toString(), QStringLiteral("Red Panda"));
+
+    // Style option edits mark preset Custom immediately.
+    ptrCombo->setCurrentIndex(2); // RightStar int *p
+    QCOMPARE(presetCombo->currentData().toString(), QStringLiteral("Custom"));
+    inParenCombo->setCurrentIndex(inParenCombo->findData(int(CodeFormat::SpaceMode::Space)));
+    initBraceCombo->setCurrentIndex(initBraceCombo->findData(int(CodeFormat::SpaceMode::Space)));
+    binOpCombo->setCurrentIndex(binOpCombo->findData(int(CodeFormat::SpaceMode::Keep)));
+    commaCombo->setCurrentIndex(commaCombo->findData(int(CodeFormat::SpaceMode::NoSpace)));
+    reflowCombo->setCurrentIndex(reflowCombo->findData(int(CodeFormat::ReflowMode::ReflowToColumnLimit)));
+    QVERIFY(colSpin->isEnabled());
+    colSpin->setValue(77);
+    w.save();
+
+    CodeFormat::FormatOptions got = pSettings->codeFormatter().formatOptions();
+    QCOMPARE(got.pointerAlignment, CodeFormat::PointerAlign::RightStar);
+    QCOMPARE(got.spaceInsideParens, CodeFormat::SpaceMode::Space);
+    QCOMPARE(got.spaceBeforeInitListBrace, CodeFormat::SpaceMode::Space);
+    QCOMPARE(got.spaceAroundBinaryOps, CodeFormat::SpaceMode::Keep);
+    QCOMPARE(got.spaceAfterComma, CodeFormat::SpaceMode::NoSpace);
+    QCOMPARE(got.reflowMode, CodeFormat::ReflowMode::ReflowToColumnLimit);
+    QCOMPARE(got.columnLimit, 77);
+    QVERIFY(!got.useParserSemantics);
+    QCOMPARE(got.presetName, QStringLiteral("Custom"));
+
+    // Selecting a preset immediately updates ALL tabs' widgets in memory before any save,
+    // and switching tabs does not reload/clobber that state.
+    presetCombo->setCurrentIndex(presetCombo->findText(QStringLiteral("Allman")));
+    QVERIFY(!w.findChild<QCheckBox *>(QStringLiteral("chkPreserveBraces"))->isChecked());
+    auto *typeWrap = w.findChild<QComboBox *>(QStringLiteral("cbWrapType"));
+    auto *nsWrap = w.findChild<QComboBox *>(QStringLiteral("cbWrapNamespace"));
+    QVERIFY(typeWrap && nsWrap);
+    QCOMPARE(typeWrap->currentData().toInt(), int(CodeFormat::BraceWrap::Break));
+    QCOMPARE(w.findChild<QCheckBox *>(QStringLiteral("chkIndentClasses"))->isChecked(), true);
+
+    tabs->setCurrentIndex(1);
+    tabs->setCurrentIndex(2);
+    tabs->setCurrentIndex(0);
+    QCOMPARE(typeWrap->currentData().toInt(), int(CodeFormat::BraceWrap::Break));
+    QCOMPARE(presetCombo->currentData().toString(), QStringLiteral("Allman"));
+
+    w.save();
+    got = pSettings->codeFormatter().formatOptions();
+    QCOMPARE(got.presetName, QStringLiteral("Allman"));
+    QCOMPARE(got.braceWrap.function, CodeFormat::BraceWrap::Break);
+    QVERIFY(!got.preserveBraces);
+    QVERIFY(!got.useParserSemantics); // preserved by preset
+    QCOMPARE(got.spaceInsideParens, CodeFormat::SpaceMode::NoSpace); // preset reset to preset value
+
+    // Follow-document-indent checkbox belongs to Editor > Auto Format, not this page.
+    QVERIFY(w.findChild<QCheckBox *>(QStringLiteral("chkIndentFromEditor")) == nullptr);
+    // Label for Tabs/Spaces width must not call it "Default".
+    const QStringList labelTexts = [&]() {
+        QStringList out;
+        const QList<QLabel *> labels = w.findChildren<QLabel *>();
+        for (QLabel *l : labels)
+            out.append(l->text());
+        return out;
+    }();
+    QVERIFY(labelTexts.contains(QStringLiteral("Indent style")));
+    for (const QString &t : labelTexts)
+        QVERIFY(!t.contains(QStringLiteral("Default indent")));
+
+    // Preset preserves loaded indentFromEditor (managed in Auto Format page) and blank-line rules.
+    CodeFormat::FormatOptions llvmBase = pSettings->codeFormatter().formatOptions();
+    llvmBase.indentFromEditor = false;
+    llvmBase.compressBlankLines = true;
+    llvmBase.maxBlankLines = 3;
+    pSettings->codeFormatter().setFormatOptions(llvmBase);
+    w.load();
+    QVERIFY(w.findChild<QCheckBox *>(QStringLiteral("chkCompressBlankLines"))->isChecked());
+    presetCombo->setCurrentIndex(presetCombo->findText(QStringLiteral("LLVM")));
+    QCOMPARE(ptrCombo->currentData().toInt(), int(CodeFormat::PointerAlign::RightStar));
+    QCOMPARE(w.findChild<QCheckBox *>(QStringLiteral("chkIndentSwitchCase"))->isChecked(), false);
+    QCOMPARE(w.findChild<QCheckBox *>(QStringLiteral("chkIndentNamespaces"))->isChecked(), false);
+    QCOMPARE(w.findChild<QCheckBox *>(QStringLiteral("chkCompressBlankLines"))->isChecked(), true);
+    QCOMPARE(w.findChild<QSpinBox *>(QStringLiteral("spinMaxBlankLines"))->value(), 3);
+    w.save();
+    QVERIFY(!pSettings->codeFormatter().formatOptions().indentFromEditor);
+
+    // Mixed (class != enum) shows sentinel; editing a non-wrap Braces field keeps Mixed untouched
+    // and marks preset Custom; picking explicit Attach/Break unifies class_ and enum_.
+    CodeFormat::FormatOptions mixOpt = pSettings->codeFormatter().formatOptions();
+    mixOpt.braceWrap.class_ = CodeFormat::BraceWrap::Attach;
+    mixOpt.braceWrap.enum_ = CodeFormat::BraceWrap::Break;
+    mixOpt.braceWrap.namespace_ = CodeFormat::BraceWrap::Attach;
+    mixOpt.braceWrap.function = CodeFormat::BraceWrap::Break;
+    pSettings->codeFormatter().setFormatOptions(mixOpt);
+    w.load();
+    QCOMPARE(typeWrap->currentData().toInt(), -1);
+    auto *shortFnCombo = w.findChild<QComboBox *>(QStringLiteral("cbShortFunctionRule"));
+    QVERIFY(shortFnCombo != nullptr);
+    const int oldFnRule = shortFnCombo->currentData().toInt();
+    shortFnCombo->setCurrentIndex(oldFnRule == 0 ? 2 : 0);
+    QCOMPARE(presetCombo->currentData().toString(), QStringLiteral("Custom"));
+    w.save();
+    got = pSettings->codeFormatter().formatOptions();
+    QCOMPARE(got.braceWrap.class_, CodeFormat::BraceWrap::Attach);
+    QCOMPARE(got.braceWrap.enum_, CodeFormat::BraceWrap::Break);
+    QCOMPARE(int(got.shortFunctionRule), shortFnCombo->currentData().toInt());
+
+    typeWrap->setCurrentIndex(typeWrap->findData(int(CodeFormat::BraceWrap::Break)));
+    nsWrap->setCurrentIndex(nsWrap->findData(int(CodeFormat::BraceWrap::Break)));
+    w.save();
+    got = pSettings->codeFormatter().formatOptions();
+    QCOMPARE(got.braceWrap.class_, CodeFormat::BraceWrap::Break);
+    QCOMPARE(got.braceWrap.enum_, CodeFormat::BraceWrap::Break);
+    QCOMPARE(got.braceWrap.namespace_, CodeFormat::BraceWrap::Break);
+
+    // Indentation tab edits save atomically with shared indent and leave Braces/indentFromEditor intact.
+    w.findChild<QCheckBox *>(QStringLiteral("chkUseTabs"))->setChecked(false);
+    w.findChild<QSpinBox *>(QStringLiteral("spinIndentWidth"))->setValue(3);
+    w.findChild<QCheckBox *>(QStringLiteral("chkIndentNamespaces"))->setChecked(true);
+    w.findChild<QCheckBox *>(QStringLiteral("chkIndentClasses"))->setChecked(false);
+    w.findChild<QCheckBox *>(QStringLiteral("chkIndentSwitchCase"))->setChecked(false);
+    w.findChild<QComboBox *>(QStringLiteral("cbIndentPreprocessor"))->setCurrentIndex(
+            w.findChild<QComboBox *>(QStringLiteral("cbIndentPreprocessor"))->findData(int(CodeFormat::PreprocessorIndentMode::BeforeHash)));
+    w.findChild<QSpinBox *>(QStringLiteral("spinAccessModifierIndent"))->setValue(4);
+    w.findChild<QComboBox *>(QStringLiteral("cbSpaceInsideInitBrace"))->setCurrentIndex(
+            w.findChild<QComboBox *>(QStringLiteral("cbSpaceInsideInitBrace"))->findData(int(CodeFormat::SpaceMode::Space)));
+    w.findChild<QCheckBox *>(QStringLiteral("chkBreakBeforeBinaryOperators"))->setChecked(true);
+    w.findChild<QCheckBox *>(QStringLiteral("chkAlignAfterOpenBracket"))->setChecked(false);
+    w.save();
+
+    got = pSettings->codeFormatter().formatOptions();
+    QVERIFY(!got.indentFromEditor);
+    QVERIFY(got.indentNamespaces);
+    QVERIFY(!got.indentClasses);
+    QVERIFY(!got.indentSwitchCase);
+    QCOMPARE(got.preprocessorIndent, CodeFormat::PreprocessorIndentMode::BeforeHash);
+    QCOMPARE(got.accessModifierIndent, 4);
+    QCOMPARE(got.spaceInsideInitBrace, CodeFormat::SpaceMode::Space);
+    QVERIFY(got.breakBeforeBinaryOperators);
+    QVERIFY(!got.alignAfterOpenBracket);
+    QCOMPARE(pSettings->editor().defaultIndentType(), QSynedit::IndentStyleType::Spaces);
+    QCOMPARE(pSettings->editor().defaultIndentWidth(), 3);
+    QCOMPARE(got.braceWrap.class_, CodeFormat::BraceWrap::Break);
+    QCOMPARE(got.braceWrap.namespace_, CodeFormat::BraceWrap::Break);
+}
+
+void TestWidgets::test_reformat_shares_default_indent_options()
+{
+    const QSynedit::IndentStyleType oldType = pSettings->editor().defaultIndentType();
+    const int oldWidth = pSettings->editor().defaultIndentWidth();
+    const int oldTabWidth = pSettings->editor().tabWidth();
+    const CodeFormat::FormatOptions oldFmt = pSettings->codeFormatter().formatOptions();
+    auto restore = finally([&] {
+        pSettings->editor().setDefaultIndentType(oldType);
+        pSettings->editor().setDefaultIndentWidth(oldWidth);
+        pSettings->editor().setTabWidth(oldTabWidth);
+        pSettings->codeFormatter().setFormatOptions(oldFmt);
+        pSettings->codeFormatter().save();
+        pSettings->editor().save();
+    });
+    Q_UNUSED(restore);
+
+    CodeFormat::FormatOptions fmt = CodeFormat::FormatOptions::defaults();
+    fmt.indentFromEditor = false;
+
+    Editor editor;
+    editor.setEditorSettings(&pSettings->editor());
+    editor.setCodeCompletionSettings(&pSettings->codeCompletion());
+    editor.setColorManager(mColorManager.get());
+    editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
+    editor.applySettings();
+    editor.setFileType(FileType::CppSource, false);
+
+    const QStringList src{QStringLiteral("void f(){"), QStringLiteral("int a=1;"), QStringLiteral("}")};
+
+    pSettings->editor().setDefaultIndentType(QSynedit::IndentStyleType::Spaces);
+    pSettings->editor().setDefaultIndentWidth(3);
+    pSettings->editor().setTabWidth(4);
+    pSettings->codeFormatter().setFormatOptions(fmt);
+    editor.loadContent(src);
+    editor.setIndentStyle(QSynedit::IndentStyleType::Spaces, 7);
+    editor.reformat(false);
+    QCOMPARE(editor.lineText(1), QStringLiteral("   int a = 1;"));
+
+    fmt.indentFromEditor = true;
+    pSettings->codeFormatter().setFormatOptions(fmt);
+    editor.loadContent(src);
+    editor.setIndentStyle(QSynedit::IndentStyleType::Spaces, 7);
+    editor.reformat(false);
+    QCOMPARE(editor.lineText(1), QStringLiteral("       int a = 1;"));
+
+    fmt.indentFromEditor = false;
+    pSettings->codeFormatter().setFormatOptions(fmt);
+    pSettings->editor().setDefaultIndentType(QSynedit::IndentStyleType::Tab);
+    pSettings->editor().setDefaultIndentWidth(2);
+    editor.loadContent(src);
+    editor.setIndentStyle(QSynedit::IndentStyleType::Spaces, 7);
+    editor.reformat(false);
+    QCOMPARE(editor.lineText(1), QStringLiteral("\tint a = 1;"));
+
+    {
+        CodeFormatterWidget w(mColorManager.get(), QStringLiteral("General"),
+                              QStringLiteral("Code Formatter"), nullptr);
+        w.load();
+        auto *chkTabs = w.findChild<QCheckBox *>(QStringLiteral("chkUseTabs"));
+        auto *spWidth = w.findChild<QSpinBox *>(QStringLiteral("spinIndentWidth"));
+        QVERIFY(chkTabs && spWidth);
+        QVERIFY(chkTabs->isChecked());
+        QCOMPARE(spWidth->value(), 2);
+        QVERIFY(!spWidth->isEnabled());
+
+        chkTabs->setChecked(false);
+        QVERIFY(spWidth->isEnabled());
+        spWidth->setValue(5);
+        w.save();
+
+        QCOMPARE(pSettings->editor().defaultIndentType(), QSynedit::IndentStyleType::Spaces);
+        QCOMPARE(pSettings->editor().defaultIndentWidth(), 5);
+
+        pSettings->editor().setDefaultIndentWidth(6);
+        w.load();
+        QCOMPARE(spWidth->value(), 6);
+        w.save();
+    }
+
+    QSettings ini(QStringLiteral("test-widgets.ini"), QSettings::IniFormat);
+    QCOMPARE(ini.value(QStringLiteral("Editor/default_indent_width")).toInt(), 6);
+    QVERIFY(!ini.contains(QStringLiteral("CodeFormatter/format_indent_width")));
+    QVERIFY(!ini.contains(QStringLiteral("CodeFormatter/format_use_tabs")));
+}
+
+
+void TestWidgets::test_space_mode_settings_persistence()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString iniPath = tmp.filePath("space_modes.ini");
+
+    // Legacy bool keys migrate to Space / NoSpace when new mode keys absent.
+    {
+        QSettings ini(iniPath, QSettings::IniFormat);
+        ini.beginGroup(QStringLiteral("CodeFormatter"));
+        ini.setValue(QStringLiteral("format_space_before_paren"), true);
+        ini.setValue(QStringLiteral("format_space_in_parens"), true);
+        ini.setValue(QStringLiteral("format_space_before_init"), false);
+        ini.setValue(QStringLiteral("format_indent_access"), true);
+        ini.setValue(QStringLiteral("format_indent_pp"), true);
+        ini.setValue(QStringLiteral("format_keep_one_line_blocks"), false);
+        ini.setValue(QStringLiteral("format_keep_one_line_stmts"), false);
+        ini.setValue(QStringLiteral("format_version"), 1);
+        ini.endGroup();
+    }
+    {
+        SettingsPersistor sp(iniPath);
+        CodeFormatterSettings cs(&sp);
+        cs.load();
+        const CodeFormat::FormatOptions o = cs.formatOptions();
+        QCOMPARE(o.spaceBeforeParenControl, CodeFormat::SpaceMode::Space);
+        QCOMPARE(o.spaceInsideParens, CodeFormat::SpaceMode::Space);
+        QCOMPARE(o.spaceBeforeInitListBrace, CodeFormat::SpaceMode::NoSpace);
+        QVERIFY(o.accessModifierIndent > 0); // legacy format_indent_access=true migrated
+        QCOMPARE(o.preprocessorIndent, CodeFormat::PreprocessorIndentMode::BeforeHash);
+        QCOMPARE(o.shortBlockRule, CodeFormat::ShortLineRule::Expand);
+        QCOMPARE(o.shortStatementRule, CodeFormat::ShortStatementRule::Expand);
+    }
+
+    // New SpaceMode keys round-trip and take precedence over legacy keys.
+    {
+        SettingsPersistor sp(iniPath);
+        CodeFormatterSettings cs(&sp);
+        cs.load();
+        CodeFormat::FormatOptions o = cs.formatOptions();
+        o.spaceBeforeParenControl = CodeFormat::SpaceMode::Keep;
+        o.spaceInsideParens = CodeFormat::SpaceMode::NoSpace;
+        o.spaceBeforeInitListBrace = CodeFormat::SpaceMode::Keep;
+        o.spaceAroundBinaryOps = CodeFormat::SpaceMode::NoSpace;
+        o.spaceAfterComma = CodeFormat::SpaceMode::Keep;
+        o.spaceInsideInitBrace = CodeFormat::SpaceMode::Space;
+        o.accessModifierIndent = 1;
+        o.preprocessorIndent = CodeFormat::PreprocessorIndentMode::FlushLeft;
+        o.breakBeforeBinaryOperators = true;
+        o.shortBlockRule = CodeFormat::ShortLineRule::Merge;
+        o.shortFunctionRule = CodeFormat::ShortLineRule::Expand;
+        o.shortStatementRule = CodeFormat::ShortStatementRule::MergeIfNoElse;
+        o.ctorInitBreak = CodeFormat::CtorInitBreak::BeforeComma;
+        o.breakAfterReturnType = true;
+        o.accessBlankBefore = CodeFormat::AccessBlankBefore::BeforeEachExceptFirst;
+        cs.setFormatOptions(o);
+        cs.save();
+    }
+    {
+        SettingsPersistor sp(iniPath);
+        CodeFormatterSettings cs(&sp);
+        cs.load();
+        const CodeFormat::FormatOptions o = cs.formatOptions();
+        QCOMPARE(o.spaceBeforeParenControl, CodeFormat::SpaceMode::Keep);
+        QCOMPARE(o.spaceInsideParens, CodeFormat::SpaceMode::NoSpace);
+        QCOMPARE(o.spaceBeforeInitListBrace, CodeFormat::SpaceMode::Keep);
+        QCOMPARE(o.spaceAroundBinaryOps, CodeFormat::SpaceMode::NoSpace);
+        QCOMPARE(o.spaceAfterComma, CodeFormat::SpaceMode::Keep);
+        QCOMPARE(o.spaceInsideInitBrace, CodeFormat::SpaceMode::Space);
+        QCOMPARE(o.accessModifierIndent, 1);
+        QCOMPARE(o.preprocessorIndent, CodeFormat::PreprocessorIndentMode::FlushLeft);
+        QVERIFY(o.breakBeforeBinaryOperators);
+        QCOMPARE(o.shortBlockRule, CodeFormat::ShortLineRule::Merge);
+        QCOMPARE(o.shortFunctionRule, CodeFormat::ShortLineRule::Expand);
+        QCOMPARE(o.shortStatementRule, CodeFormat::ShortStatementRule::MergeIfNoElse);
+        QCOMPARE(o.ctorInitBreak, CodeFormat::CtorInitBreak::BeforeComma);
+        QVERIFY(o.breakAfterReturnType);
+        QCOMPARE(o.accessBlankBefore, CodeFormat::AccessBlankBefore::BeforeEachExceptFirst);
+    }
+}
+
+void TestWidgets::test_input_format_options_widget()
+{
+    const bool oldAutoIndent = pSettings->editor().autoIndent();
+    const QSynedit::InputFormatOptions oldPol = pSettings->editor().inputFormatOptions();
+    const CodeFormat::FormatOptions oldFmt = pSettings->codeFormatter().formatOptions();
+    auto restore = finally([&] {
+        pSettings->editor().setAutoIndent(oldAutoIndent);
+        pSettings->editor().setInputFormatOptions(oldPol);
+        pSettings->editor().save();
+        pSettings->codeFormatter().setFormatOptions(oldFmt);
+        pSettings->codeFormatter().save();
+    });
+    Q_UNUSED(restore);
+    pSettings->editor().setAutoIndent(true);
+
+    AutoFormatWidget w(nullptr, QStringLiteral("Auto Format"), QStringLiteral("Editor"), nullptr);
+    w.load();
+    // No duplicate master Auto indent checkbox on this page anymore.
+    QVERIFY(w.findChild<QCheckBox *>(QStringLiteral("chkAutoIndent")) == nullptr);
+    auto *followChk = w.findChild<QCheckBox *>(QStringLiteral("chkIndentFromEditor"));
+    QVERIFY(followChk != nullptr);
+    QCOMPARE(followChk->isChecked(), oldFmt.indentFromEditor);
+
+    const char *checkNames[] = {"chkOnEnter", "chkOnPaste", "chkOnDrop",
+                                "chkOnBraceHash", "chkOnColon", "chkOnStar"};
+    const char *comboNames[] = {"cbEnterAction", "cbPasteAction", "cbDropAction",
+                               "cbBraceHashAction", "cbColonAction", "cbStarAction"};
+    for (int i = 0; i < 6; ++i) {
+        auto *cb = w.findChild<QCheckBox *>(QString::fromLatin1(checkNames[i]));
+        auto *combo = w.findChild<QComboBox *>(QString::fromLatin1(comboNames[i]));
+        QVERIFY(cb && combo);
+        QVERIFY(cb->isChecked()); // default all 6 scenarios enabled
+        const int defAct = (i < 2) ? int(QSynedit::InputFormatAction::AutoFormat)
+                                   : int(QSynedit::InputFormatAction::AutoIndent);
+        QCOMPARE(combo->currentData().toInt(), defAct);
+        QVERIFY(combo->isEnabled());
+        cb->setChecked(false);
+        QVERIFY(!combo->isEnabled());
+    }
+
+    // Set distinct actions and mixed enable states; save must not touch master autoIndent.
+    for (int i = 0; i < 6; ++i) {
+        auto *cb = w.findChild<QCheckBox *>(QString::fromLatin1(checkNames[i]));
+        auto *combo = w.findChild<QComboBox *>(QString::fromLatin1(comboNames[i]));
+        cb->setChecked(i % 2 == 0);
+        const int targetAct = (i % 3);
+        combo->setCurrentIndex(combo->findData(targetAct));
+    }
+    w.save();
+
+    const QSynedit::InputFormatOptions saved = pSettings->editor().inputFormatOptions();
+    QCOMPARE(saved.onEnter, true);
+    QCOMPARE(saved.onPaste, false);
+    QCOMPARE(int(saved.enterAction), 0);
+    QCOMPARE(int(saved.pasteAction), 1);
+    QCOMPARE(int(saved.dropAction), 2);
+    QCOMPARE(int(saved.braceHashAction), 0);
+    QCOMPARE(int(saved.colonAction), 1);
+    QCOMPARE(int(saved.starAction), 2);
+    QVERIFY(pSettings->editor().autoIndent());
+    // Toggle Follow document indent style here; must persist to CodeFormatter/format_indent_from_editor
+    // without clobbering other CodeFormatter fields.
+    CodeFormat::FormatOptions fmtBefore = pSettings->codeFormatter().formatOptions();
+    fmtBefore.spaceInsideParens = CodeFormat::SpaceMode::NoSpace;
+    fmtBefore.braceWrap.namespace_ = CodeFormat::BraceWrap::Break;
+    pSettings->codeFormatter().setFormatOptions(fmtBefore);
+    followChk->setChecked(!fmtBefore.indentFromEditor);
+    w.save();
+    const CodeFormat::FormatOptions fmtAfter = pSettings->codeFormatter().formatOptions();
+    QCOMPARE(fmtAfter.indentFromEditor, !fmtBefore.indentFromEditor);
+    QCOMPARE(fmtAfter.spaceInsideParens, fmtBefore.spaceInsideParens);
+    QCOMPARE(fmtAfter.braceWrap.namespace_, fmtBefore.braceWrap.namespace_);
+    QVERIFY(QSettings(QStringLiteral("test-widgets.ini"), QSettings::IniFormat)
+            .value(QStringLiteral("CodeFormatter/format_indent_from_editor")).toBool() == (!fmtBefore.indentFromEditor));
+
+    QSettings ini(QStringLiteral("test-widgets.ini"), QSettings::IniFormat);
+    for (int i = 0; i < 6; ++i) {
+        const bool expOn = (i % 2 == 0);
+        // verify at least two representative keys + all via direct keys array
+    }
+    const char *suffixes[] = {"enter", "paste", "drop", "brace_hash", "colon", "star"};
+    for (int i = 0; i < 6; ++i) {
+        QCOMPARE(ini.value(QStringLiteral("Editor/input_format_on_") + QString::fromLatin1(suffixes[i])).toBool(),
+                 i % 2 == 0);
+        QCOMPARE(ini.value(QStringLiteral("Editor/input_format_") + QString::fromLatin1(suffixes[i])
+                           + QStringLiteral("_action")).toInt(), i % 3);
+    }
+
+    // Reload widget shows per-row enabled matching saved checks.
+    w.load();
+    for (int i = 0; i < 6; ++i) {
+        auto *cb = w.findChild<QCheckBox *>(QString::fromLatin1(checkNames[i]));
+        auto *combo = w.findChild<QComboBox *>(QString::fromLatin1(comboNames[i]));
+        QCOMPARE(cb->isChecked(), i % 2 == 0);
+        QCOMPARE(combo->isEnabled(), i % 2 == 0);
+    }
 }
 
 void TestWidgets::test_code_completion_inherited_access()
@@ -607,7 +1307,7 @@ void TestWidgets::test_goto_standard_library_string()
     editor.setColorManager(mColorManager.get());
     editor.setFilename(main);
     editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor.applySettings();
     editor.setFileType(FileType::CppSource);
     editor.loadContent(content);
@@ -662,7 +1362,7 @@ void TestWidgets::test_goto_standard_library_conditional_alias()
     editor.setColorManager(mColorManager.get());
     editor.setFilename(header);
     editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor.applySettings();
     editor.setFileType(FileType::CppSource);
     editor.loadContent(content);
@@ -844,7 +1544,7 @@ void TestWidgets::test_standard_library_template_consumers()
     editor.setColorManager(mColorManager.get());
     editor.setFilename(main);
     editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor.applySettings();
     editor.setFileType(FileType::CppSource);
     editor.loadContent(content);
@@ -1347,7 +2047,7 @@ void TestWidgets::test_goto_class_declaration_and_definition()
     editor.setColorManager(mColorManager.get());
     editor.setFilename(mMainFile);
     editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor.applySettings();
     editor.setFileType(FileType::CppSource);
     editor.loadContent(mMainContent);
@@ -1384,7 +2084,7 @@ void TestWidgets::test_goto_constructor_declaration_and_definition()
     editor.setColorManager(mColorManager.get());
     editor.setFilename(mMainFile);
     editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor.applySettings();
     editor.setFileType(FileType::CppSource);
     editor.loadContent(mMainContent);
@@ -1496,7 +2196,7 @@ void TestWidgets::test_goto_statement_definitions()
     editor.setColorManager(mColorManager.get());
     editor.setFilename(mMainFile);
     editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor.applySettings();
     editor.setFileType(FileType::CppSource);
     editor.loadContent(mMainContent);
@@ -1598,7 +2298,7 @@ void TestWidgets::test_goto_definition_prefers_current_file()
         editor.setColorManager(mColorManager.get());
         editor.setFilename(mMainFile);
         editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-        editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+        editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
         editor.applySettings();
         editor.setFileType(FileType::CppSource);
         editor.loadContent(mMainContent);
@@ -1625,7 +2325,7 @@ void TestWidgets::test_ctrl_hover_uses_pointing_hand_cursor()
     editor.setColorManager(mColorManager.get());
     editor.setFilename(mMainFile);
     editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor.applySettings();
     editor.setFileType(FileType::CppSource);
     editor.loadContent(mMainContent);
@@ -1650,7 +2350,7 @@ void TestWidgets::test_function_tip_class()
     editor.setColorManager(mColorManager.get());
     editor.setFilename(mMainFile);
     editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor.applySettings();
     editor.setFileType(FileType::CppSource);
     editor.loadContent(mMainContent);
@@ -1711,7 +2411,7 @@ void TestWidgets::test_function_tip_filters_and_ranks_overloads()
     editor.setColorManager(mColorManager.get());
     editor.setFilename(fileName);
     editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor.applySettings();
     editor.setFileType(FileType::CppSource);
     editor.loadContent(content);
@@ -1886,7 +2586,7 @@ void TestWidgets::test_function_tip_function_pointer_and_typedef()
     editor.setColorManager(mColorManager.get());
     editor.setFilename(fileName);
     editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor.applySettings();
     editor.setFileType(FileType::CppSource);
     editor.loadContent(content);
@@ -1955,7 +2655,7 @@ void TestWidgets::test_rename_class_and_constructor()
     editor.setColorManager(mColorManager.get());
     editor.setFilename(mMainFile);
     editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor.applySettings();
     editor.setFileType(FileType::CppSource);
     editor.loadContent(mMainContent);
@@ -1979,7 +2679,7 @@ void TestWidgets::test_rename_from_constructor()
     editor.setColorManager(mColorManager.get());
     editor.setFilename(mMainFile);
     editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor.applySettings();
     editor.setFileType(FileType::CppSource);
     editor.loadContent(mMainContent);

@@ -19,6 +19,9 @@
 #include "cppexpressionextractor.h"
 #include "../parser/cppdeclarationparser.h"
 #include "../parser/preprocessedtoken.h"
+#include "../settings.h"
+#include "../settings/codeformattersettings.h"
+#include "../formatter/codeformatter.h"
 
 #include <QtCore/QFileInfo>
 #include <QFont>
@@ -236,7 +239,6 @@ Editor::Editor(QWidget *parent):
     mCanShowEvalTipFunc = nullptr;
     mRequestEvalTipFunc = nullptr;
     mEvalTipReadyCallback = nullptr;
-    mGetReformatterFunc = nullptr;
     mGetMacroVarsFunc = nullptr;
 #ifdef ENABLE_SDCC
     mGetCompilerTypeForEditorFunc = nullptr;
@@ -4589,7 +4591,7 @@ void Editor::setFileType(FileType newFileType, bool parse)
     QSynedit::PConstSyntaxer oldSyntaxer = syntaxer();
     mFileType = newFileType;
     setSyntaxer(SyntaxerManager::getSyntaxer(mFileType));
-    setFormatter(SyntaxerManager::getFormatter(syntaxer()->language()));
+    setIndenter(SyntaxerManager::getIndenter(syntaxer()->language()));
     setUseCodeFolding(syntaxer()->supportFolding());
     applyColorScheme(mEditorSettings->colorScheme());
     ParserLanguage newLanguage = calcParserLanguage();
@@ -4610,7 +4612,7 @@ void Editor::syncFileTypeFromPeer(FileType newFileType)
     mFileType = newFileType;
     // the syntaxer is shared via the document and already switched by the
     // peer; only adopt the view-side consequences
-    setFormatter(SyntaxerManager::getFormatter(syntaxer()->language()));
+    setIndenter(SyntaxerManager::getIndenter(syntaxer()->language()));
     setUseCodeFolding(syntaxer()->supportFolding());
     applyColorScheme(mEditorSettings->colorScheme());
     emit statusChanged(QSynedit::StatusChange::Custom0);
@@ -4718,15 +4720,6 @@ void Editor::setGetMacroVarsFunc(const GetMacroVarsFunc &newGetMacroVarsFunc)
     mGetMacroVarsFunc = newGetMacroVarsFunc;
 }
 
-const GetReformatterFunc &Editor::getReformatterFunc() const
-{
-    return mGetReformatterFunc;
-}
-
-void Editor::setGetReformatterFunc(const GetReformatterFunc &newGetReformatterFunc)
-{
-    mGetReformatterFunc = newGetReformatterFunc;
-}
 
 #ifdef ENABLE_SDCC
 const GetCompilerTypeForEditorFunc &Editor::getCompilerTypeForEditorFunc() const
@@ -5338,43 +5331,245 @@ QString Editor::getPreviousWordAtPositionForSuggestion(const CharPos &p, QSynedi
     return "";
 }
 
+
+CodeFormat::FormatOptions Editor::effectiveFormatOptions() const
+{
+    CodeFormat::FormatOptions opt = pSettings ? pSettings->codeFormatter().formatOptions()
+                                              : CodeFormat::FormatOptions::defaults();
+    if (opt.indentFromEditor) {
+        CodeFormat::applyIndentSettings(opt, indentType() == QSynedit::IndentStyleType::Tab,
+                                        indentWidth(), tabSize());
+    } else if (pSettings) {
+        const auto &ed = pSettings->editor();
+        CodeFormat::applyIndentSettings(opt, ed.defaultIndentType() == QSynedit::IndentStyleType::Tab,
+                                        ed.defaultIndentWidth(), ed.tabWidth());
+    }
+    return opt;
+}
+
 void Editor::reformat(bool doReparse)
 {
-    if (readOnly())
+    reformatImpl(doReparse, false);
+}
+
+void Editor::reformatSelection(bool doReparse)
+{
+    reformatImpl(doReparse, true);
+}
+
+void Editor::reformatImpl(bool doReparse, bool selectionOnly)
+{
+    auto doc = document();
+    if (readOnly() || !doc || !syntaxer())
         return;
-    if (!mGetReformatterFunc)
+    if (syntaxer()->language() != QSynedit::ProgrammingLanguage::CPP)
         return;
-    std::unique_ptr<BaseReformatter> formatter = mGetReformatterFunc(this);
-    if (!formatter)
+    if (selectionOnly && !hasSelContent())
         return;
-    QString errorMessage;
-    bool isOk;
-    QString newContent = formatter->refomat(text(),errorMessage,isOk);
-    if (!isOk) {
-        if (!errorMessage.isEmpty()) {
-            QMessageBox::critical(this,
-                                  tr("Reformat Error"),
-                                  errorMessage);
+
+    QVector<CodeFormat::LineTokensInput> lines;
+    int versionBefore = 0;
+    {
+        QSynedit::Document::LockGuard guard(doc.get());
+        const int n = doc->count();
+        versionBefore = doc->contentVersion();
+        lines.reserve(n);
+        for (int i = 0; i < n; ++i) {
+            const QSynedit::LineTokenSnapshot snap = doc->getLineTokenSnapshot(i);
+            CodeFormat::LineTokensInput in;
+            in.text = snap.text;
+            in.tokens = snap.tokens;
+            in.tokensComplete = snap.cacheable;
+            lines.append(in);
         }
-        return;
     }
-    if (newContent.isEmpty())
+
+    CodeFormat::FormatOptions opt = effectiveFormatOptions();
+
+    CodeFormat::SemanticHints hints;
+    const CodeFormat::SemanticHints *hintsPtr = nullptr;
+    if (opt.useParserSemantics && mParser && !mParser->parsing() && !mModifiedYetNotReparse) {
+        hints = CodeFormat::buildParserSemanticHints(mParser, filename(), lines);
+        hintsPtr = &hints;
+    }
+
+    CodeFormat::FormatRequest req;
+    req.lines = lines;
+    req.options = opt;
+    req.hints = hintsPtr;
+    if (hasSelContent()) {
+        const QSynedit::CharPos a = std::min(selBegin(), selEnd());
+        const QSynedit::CharPos b = std::max(selBegin(), selEnd());
+        int l0 = a.line;
+        int l1 = b.line;
+        if (b.ch == 0 && l1 > l0)
+            --l1;
+        if (l1 >= l0) {
+            req.lineRange.startLine = l0;
+            req.lineRange.endLine = l1;
+        }
+    }
+
+    QVector<CodeFormat::TextReplacement> edits = CodeFormat::formatLines(req);
+    const QString newContent = CodeFormat::applyReplacementsToLines(lines, edits);
+    if (doc->contentVersion() != versionBefore)
         return;
-    QSet<int> breakpointsBackup = mBreakpointLines;
-    QSet<int> bookmarksBackup = mBookmarkLines;
+
+    QString origJoined;
+    for (int i = 0; i < lines.size(); ++i) {
+        if (i > 0)
+            origJoined.append(QLatin1Char('\n'));
+        origJoined.append(lines[i].text);
+    }
     const quint64 reparseCountBefore = mReparseRequestCount;
-    QSynEdit::replaceContent(newContent);
+    if (newContent != origJoined)
+        replaceContent(newContent);
     if (doReparse && mReparseRequestCount == reparseCountBefore) {
         reparse();
         checkSyntaxInBack();
         reparseTodo();
     }
-    foreach(int line, breakpointsBackup) {
-        toggleBreakpoint(line);
+}
+
+namespace {
+qint64 mapOffsetThroughEdits(qint64 p, const QVector<CodeFormat::TextReplacement> &edits,
+                             const QVector<qint64> &prefix)
+{
+    qint64 delta = 0;
+    for (const CodeFormat::TextReplacement &r : edits) {
+        const qint64 a = prefix[r.from.line] + r.from.ch;
+        const qint64 b = prefix[r.to.line] + r.to.ch;
+        if (p <= a)
+            break;
+        if (p >= b) {
+            delta += qint64(r.newText.size()) - (b - a);
+            continue;
+        }
+        const qint64 oldSpan = b - a;
+        const qint64 newSpan = r.newText.size();
+        return a + delta + (oldSpan > 0 ? (p - a) * newSpan / oldSpan : newSpan);
     }
-    foreach(int line, bookmarksBackup) {
-        toggleBookmark(line);
+    return p + delta;
+}
+}
+
+void Editor::autoFormatLineRange(int firstLine, int lastLine, bool singleLineOnly)
+{
+    auto doc = document();
+    if (readOnly() || !doc || !syntaxer())
+        return;
+    if (syntaxer()->language() != QSynedit::ProgrammingLanguage::CPP)
+        return;
+    const int docCount = doc->count();
+    firstLine = qBound(0, firstLine, docCount - 1);
+    lastLine = qBound(firstLine, lastLine, docCount - 1);
+
+    CodeFormat::FormatOptions opt = effectiveFormatOptions();
+    if (singleLineOnly) {
+        // Enter auto-format may only change indentation and inline spaces of the
+        // completed line: never break/join lines or add/remove blank lines.
+        opt.preserveBraces = true;
+        opt.reflowMode = CodeFormat::ReflowMode::KeepUserBreaks;
+        opt.compressBlankLines = false;
+        opt.afterDefBlank.fill(CodeFormat::AfterDefBlankMode::Keep);
     }
+
+    // Context window above the target range supplies brace-stack indent context;
+    // LineRange restricts all edits to the target span only.
+    const int winStart = std::max(0, firstLine - 200);
+    const int winEnd = std::min(docCount - 1, lastLine + 1);
+    QVector<CodeFormat::LineTokensInput> winLines;
+    winLines.reserve(winEnd - winStart + 1);
+    {
+        QSynedit::Document::LockGuard guard(doc.get());
+        for (int l = winStart; l <= winEnd; ++l) {
+            const QSynedit::LineTokenSnapshot snap = doc->getLineTokenSnapshot(l);
+            CodeFormat::LineTokensInput in;
+            in.text = snap.text;
+            in.tokens = snap.tokens;
+            in.tokensComplete = snap.cacheable;
+            winLines.append(in);
+        }
+    }
+
+    QVector<qint64> origStarts(winLines.size(), 0);
+    for (int i = 1; i < winLines.size(); ++i)
+        origStarts[i] = origStarts[i - 1] + winLines[i - 1].text.size() + 1;
+
+    const QSynedit::CharPos oldCaret = caretPos();
+    qint64 origCaretOff = -1;
+    if (oldCaret.line >= winStart && oldCaret.line <= winEnd) {
+        const int li = oldCaret.line - winStart;
+        origCaretOff = origStarts[li] + std::min(oldCaret.ch, int(winLines[li].text.size()));
+    }
+
+    // The newly edited line has not been reparsed yet: evaluate only the ambiguous
+    // identifier/qualified-name candidates left of '*'/'&' with the parser's non-blocking
+    // evalExpression (skips position-keyed AST ranges which have shifted on Enter).
+    CodeFormat::SemanticHints localHints;
+    CodeFormat::LineRange targetRange;
+    targetRange.startLine = firstLine - winStart;
+    targetRange.endLine = lastLine - winStart;
+    if (opt.useParserSemantics && mParser && !mParser->parsing())
+        CodeFormat::buildExprTypeHints(mParser, filename(), winLines, winStart,
+                                       targetRange, localHints);
+
+    CodeFormat::FormatRequest req;
+    req.lines = winLines;
+    req.lineRange = targetRange;
+    req.options = opt;
+    req.hints = localHints.identifierIsType.isEmpty() ? nullptr : &localHints;
+
+    const QVector<CodeFormat::TextReplacement> edits = CodeFormat::formatLines(req);
+    if (edits.isEmpty())
+        return;
+    const QString outText = CodeFormat::applyReplacementsToLines(winLines, edits);
+    const QStringList outLines = outText.split(QLatin1Char('\n'), Qt::KeepEmptyParts);
+    if (singleLineOnly && outLines.size() != winLines.size())
+        return;
+
+    QVector<qint64> outStarts(outLines.size(), 0);
+    for (int i = 1; i < outLines.size(); ++i)
+        outStarts[i] = outStarts[i - 1] + outLines[i - 1].size() + 1;
+
+    const int idxFirst = firstLine - winStart;
+    const int idxLast = lastLine - winStart;
+    const int followCount = winEnd - lastLine;
+    const int lastOutTargetIdx = int(outLines.size()) - followCount - 1;
+    if (lastOutTargetIdx < idxFirst)
+        return;
+
+    const qint64 startOutOff = outStarts[idxFirst];
+    const qint64 endOutOff = outStarts[lastOutTargetIdx] + outLines[lastOutTargetIdx].size();
+    const QString outSpan = outText.mid(int(startOutOff), int(endOutOff - startOutOff));
+
+    QString oldSpanText;
+    for (int i = idxFirst; i <= idxLast; ++i) {
+        if (i > idxFirst)
+            oldSpanText.append(QLatin1Char('\n'));
+        oldSpanText.append(winLines[i].text);
+    }
+    if (outSpan == oldSpanText)
+        return;
+
+    QSynedit::CharPos mappedCaret = oldCaret;
+    if (origCaretOff >= 0) {
+        const qint64 mappedOff = mapOffsetThroughEdits(origCaretOff, edits, origStarts);
+        int caretLineOut = int(outLines.size()) - 1;
+        for (int i = 0; i < outLines.size(); ++i) {
+            const qint64 lineEnd = outStarts[i] + outLines[i].size();
+            if (mappedOff <= lineEnd || i == outLines.size() - 1) {
+                caretLineOut = i;
+                break;
+            }
+        }
+        const int newCh = std::min(int(mappedOff - outStarts[caretLineOut]),
+                                   int(outLines[caretLineOut].size()));
+        mappedCaret = QSynedit::CharPos{std::max(0, newCh), winStart + caretLineOut};
+    }
+
+    replaceLineSpan(firstLine, lastLine, outSpan);
+    setCaretPos(mappedCaret);
 }
 
 void Editor::trimTrailingSpaces()
@@ -5549,6 +5744,7 @@ void Editor::applySettings()
     setOptions(options);
 
     setTabSize(mEditorSettings->tabWidth());
+    setInputFormatOptions(mEditorSettings->inputFormatOptions());
     setInsertCaret(mEditorSettings->caretForInsert());
     setOverwriteCaret(mEditorSettings->caretForOverwrite());
     setCaretUseTextColor(mEditorSettings->caretUseTextColor());

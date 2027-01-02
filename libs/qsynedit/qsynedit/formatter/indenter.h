@@ -1,5 +1,5 @@
-#ifndef QSYNEDIT_FORMATTER_H
-#define QSYNEDIT_FORMATTER_H
+#ifndef QSYNEDIT_INDENTER_H
+#define QSYNEDIT_INDENTER_H
 #include "../types.h"
 #include <QMap>
 #include <QSet>
@@ -14,16 +14,16 @@ namespace QSynedit {
         size_t ctxLineSeq = 0;
         int openBraceLine = -1;
     };
-    class Formatter
+    class Indenter
     {
     public:
-        Formatter();
+        Indenter();
         virtual ProgrammingLanguage supportLanguage()=0;
         virtual int calcIndentSpaces(int line, const QString& lineText, bool addIndent,
                              const QSynEdit *editor, IndentCalcCache *cache = nullptr)=0;
         virtual bool shouldRecalcIndent(int line, const QSynEdit *editor)=0;
     };
-    using PFormatter = std::shared_ptr<Formatter>;
+    using PIndenter = std::shared_ptr<Indenter>;
 }
 
 #endif // FORMATTER_H

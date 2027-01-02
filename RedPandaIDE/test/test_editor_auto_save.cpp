@@ -5,7 +5,7 @@
 #include "src/editormanager.h"
 #include "src/settings/editorsettings.h"
 #include <qsynedit/syntaxer/cpp.h>
-#include <qsynedit/formatter/cppformatter.h>
+#include <qsynedit/formatter/cppindenter.h>
 
 Q_DECLARE_METATYPE(AutoSaveStrategy)
 
@@ -56,7 +56,7 @@ Editor *TestEditorManagerAutoSave::addEditor(const QString &filename,
     editor->setEditorSettings(mEditorSettings.get());
     editor->setColorManager(mColorManager.get());
     editor->setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor->setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor->setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor->applySettings();
     editor->setEditorEncoding(ENCODING_UTF8);
     editor->setFilename(filename);
@@ -249,7 +249,7 @@ void TestEditorManagerAutoSave::test_save_error_signal()
     editor->setEditorSettings(mEditorSettings.get());
     editor->setColorManager(mColorManager.get());
     editor->setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor->setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor->setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor->applySettings();
     editor->setEditorEncoding(ENCODING_UTF8);
     editor->setFilename(filename);

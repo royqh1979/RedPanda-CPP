@@ -36,13 +36,6 @@
        <number>11</number>
       </property>
       <item>
-       <widget class="QCheckBox" name="chkAutoIndent">
-        <property name="text">
-         <string>Auto Indent</string>
-        </property>
-       </widget>
-      </item>
-      <item>
        <widget class="QWidget" name="widget_2" native="true">
         <layout class="QHBoxLayout" name="horizontalLayout">
          <property name="spacing">
@@ -605,7 +598,6 @@
   </customwidget>
  </customwidgets>
  <tabstops>
-  <tabstop>chkAutoIndent</tabstop>
   <tabstop>spTabWidth</tabstop>
   <tabstop>chkShowIndentLines</tabstop>
   <tabstop>chkFillIndents</tabstop>

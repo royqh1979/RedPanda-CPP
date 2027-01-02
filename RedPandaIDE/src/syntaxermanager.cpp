@@ -25,7 +25,7 @@
 #include "qsynedit/syntaxer/lua.h"
 #include "qsynedit/syntaxer/makefile.h"
 #include "qsynedit/syntaxer/textfile.h"
-#include "qsynedit/formatter/cppformatter.h"
+#include "qsynedit/formatter/cppindenter.h"
 
 SyntaxerManager::SyntaxerManager()
 {
@@ -60,13 +60,13 @@ QSynedit::PSyntaxer SyntaxerManager::getSyntaxer(QSynedit::ProgrammingLanguage l
     }
 }
 
-QSynedit::PFormatter SyntaxerManager::getFormatter(QSynedit::ProgrammingLanguage language)
+QSynedit::PIndenter SyntaxerManager::getIndenter(QSynedit::ProgrammingLanguage language)
 {
     switch(language) {
     case QSynedit::ProgrammingLanguage::CPP:
-        return std::make_shared<QSynedit::CppFormatter>();
+        return std::make_shared<QSynedit::CppIndenter>();
     default:
-        return QSynedit::PFormatter();
+        return QSynedit::PIndenter();
     }
 }
 

@@ -88,7 +88,6 @@ private:
 //    EditorMiscWidget *pEditorMiscWidget;
 //    ExecutorGeneralWidget  *pExecutorGeneralWidget;
 //    DebugGeneralWidget *pDebugGeneralWidget;
-//    FormatterGeneralWidget  *pFormatterGeneralWidget;
 
 
     // QWidget interface
