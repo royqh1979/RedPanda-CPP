@@ -75,10 +75,6 @@ void CodeFormatterSettings::doLoad()
     mOptions.braceWrap.else_ = static_cast<BraceWrap>(intValue("format_wrap_else", int(mOptions.braceWrap.else_)));
     mOptions.braceWrap.catch_ = static_cast<BraceWrap>(intValue("format_wrap_catch", int(mOptions.braceWrap.catch_)));
     mOptions.indentFromEditor = boolValue("format_indent_from_editor", mOptions.indentFromEditor);
-    mOptions.useTabs = boolValue("format_use_tabs", mOptions.useTabs);
-    mOptions.indentWidth = qBound(1, intValue("format_indent_width", mOptions.indentWidth), 16);
-    mOptions.tabWidth = qBound(1, intValue("format_tab_width", mOptions.tabWidth), 16);
-    mOptions.continuationIndent = qBound(1, intValue("format_cont_indent", mOptions.continuationIndent), 32);
     mOptions.alignAfterOpenBracket = boolValue("format_align_after_paren", mOptions.alignAfterOpenBracket);
     mOptions.indentAccessModifiers = boolValue("format_indent_access", mOptions.indentAccessModifiers);
     mOptions.indentNamespaces = boolValue("format_indent_ns", mOptions.indentNamespaces);
@@ -110,10 +106,6 @@ void CodeFormatterSettings::doSave()
     saveValue("format_wrap_else", int(mOptions.braceWrap.else_));
     saveValue("format_wrap_catch", int(mOptions.braceWrap.catch_));
     saveValue("format_indent_from_editor", mOptions.indentFromEditor);
-    saveValue("format_use_tabs", mOptions.useTabs);
-    saveValue("format_indent_width", mOptions.indentWidth);
-    saveValue("format_tab_width", mOptions.tabWidth);
-    saveValue("format_cont_indent", mOptions.continuationIndent);
     saveValue("format_align_after_paren", mOptions.alignAfterOpenBracket);
     saveValue("format_indent_access", mOptions.indentAccessModifiers);
     saveValue("format_indent_ns", mOptions.indentNamespaces);

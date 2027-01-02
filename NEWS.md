@@ -1,6 +1,7 @@
 Red Panda C++ Version 4.0
 
   - enhancement: Replace external astyle code formatting with a built-in C/C++ formatter driven by cached line tokens (non-whitespace tokens are never modified), offering Red Panda/LLVM/Google/Allman/Attach/Linux/Stroustrup/Mozilla/WebKit/Microsoft presets with live settings preview, keeping document line-break/style and selection ranges, writing results as one undo step, and using optional best-effort parser semantic hints (such as telling `A*B` pointer declarations apart from multiplication) with automatic pure-token fallback when the parser is busy, unavailable, or the file has missing headers or syntax errors.
+  - enhancement: Share the global default indent type and width between new-file auto-indent and code reformat (reformat follows each document's own indent style by default, and can be switched to the shared default also editable in both settings pages without storing a duplicate copy).
 
   - enhancement: Cut large-file line syntax-state memory by removing legacy per-line indent stacks from SyntaxState and storing immutable C++ syntax states shared by value (interned snapshots), also speeding up repeated full reparses.
 

@@ -13,7 +13,10 @@
 
 1. 前置守卫：`readOnly()`、无 `document()`、无 `syntaxer()` 或 `syntaxer()->language() != ProgrammingLanguage::CPP` 时直接返回。不要求 `indenter()` 非空（重排本身不调用 `Indenter`）。
 2. 快照输入：在 `QSynedit::Document::LockGuard` 单次持锁下遍历全部行，调用 `doc->getLineTokenSnapshot(i)` 取得 `text`、`tokens` 与 `cacheable`（作为 `LineTokensInput::tokensComplete`），并记录 `contentVersion()`。`tokensComplete=false` 的行 FSM 完全不改写。
-3. 选项：`pSettings->codeFormatter().formatOptions()`（测试等 `pSettings` 为空时用 `FormatOptions::defaults()`）。当 `indentFromEditor`（默认 true）开启时，用编辑器当前 `indentType()`/`tabSize()`/`indentWidth()` 覆盖 `useTabs`、`indentWidth`、`tabWidth`、`continuationIndent`。
+3. 缩进与风格选项：`pSettings->codeFormatter().formatOptions()`（`pSettings` 为空时用 `FormatOptions::defaults()`），然后统一经 `CodeFormat::applyIndentSettings(opt, useTabs, indentWidth, tabWidth)` 填入缩进参数：
+   - `indentFromEditor=true`（默认）：用当前文档/编辑器缩进参数（`indentType()==Tab`、`indentWidth()`、`tabSize()`），与 auto indent 在该文档上的规则一致。
+   - `indentFromEditor=false`：用全局默认缩进（`EditorSettings::defaultIndentType()`/`defaultIndentWidth()`/`tabWidth()`），即与新建文件的默认缩进设置完全同源。
+   - `applyIndentSettings` 把 `continuationIndent` 置为 `indentWidth`；**Tab 模式下 `indentWidth`（一级缩进列数 `mStep`）取 `tabWidth` 而非 Spaces 的 `indentWidth` 参数**（`Document::setIndentStyle` 不改 `tabSize()`，auto indent 的 `indentStepWidth()` 在 Tab 下也是取 `tabSize()`），保证 Tab 下一级缩进恰好一个 Tab 列宽，与 `indentString`/`genSpaces` 的 Tab 折算一致。
 4. 语义提示快照：当 `opt.useParserSemantics && mParser && !mParser->parsing() && !mModifiedYetNotReparse` 时调用 `buildParserSemanticHints(mParser, filename(), lines)`；否则 `req.hints = nullptr` 走纯 token FSM。
 5. 行范围：有选区内容（`hasSelContent()`）时取 `[min(selectionBeginLine, selectionEndLine), max(...)]`（0 基闭区间）写入 `LineRange`；无选区时 `LineRange{0, -1}` 表示全文。范围外行不做空白替换。
 6. 计算与回写：`formatLines(req)` 生成 `TextReplacement` 列表，`applyReplacementsToLines(lines, edits)` 拼成 `newContent`（行分隔 `\n`）。先复核 `doc->contentVersion()` 未变；只有当 `newContent` 与快照原文逐行 `\n` 拼接结果不同才调用 `QSynEdit::replaceContent(newContent)`——内容未变时不重写 Document、不产生空 undo、不把文档标脏。
@@ -69,14 +72,17 @@
 
 - `FormatOptions` 字段与默认值见 `codeformatter.h`；`defaults()`（预设名 `Red Panda`，`preserveBraces=true`）、`presetLLVM()`、`presetGoogle()`、`presetAllman()`、`presetAttach()`、`presetLinux()`、`presetStroustrup()`、`presetMozilla()`、`presetWebKit()`、`presetMicrosoft()`。
 - `CodeFormatterSettings`（组名 `CodeFormatter`）持久化 `format_version=1` 与 `format_*` 键；`format_version < 1` 时按旧 `brace_style`（`FormatterBraceStyle` 0..16，与 `types.h` 枚举顺序一致）映射到最接近的预设，并读取旧 `indent_namespaces`/`indent_cases`/`indent_modifiers`/`align_pointer_style`/`break_max_code_length`/`max_code_length`，`presetName` 置为 `"Custom"`。
+- **与 auto indent 的选项边界**：重排的结构开关（`indentNamespaces`/`indentSwitchCase`/`indentAccessModifiers` 等）不与交互式 auto indent 共享（`CppIndenter` 不读 `FormatOptions`）；**缩进方式与宽度只在全局默认层共用**：重排的 Tab/Spaces 与宽度控件直接读写 `EditorSettings::defaultIndentType()`/`defaultIndentWidth()`（键 `Editor/default_indent_type`、`Editor/default_indent_width`，与新建文件默认缩进、`Editor Misc` 页同一份数据）。`CodeFormatterSettings` 不保存 `format_use_tabs`/`format_indent_width`/`format_tab_width`/`format_cont_indent`，只保存布尔 `format_indent_from_editor`。
+- 设置页缩进控件行为：`chkIndentFromEditor`（Follow document indent style）只控制重排是否跟随当前文档缩进；旁边的共享默认 Tab 与宽度控件始终可编辑，Tab 勾选时禁用宽度输入框（与 `EditorMiscWidget` 一致），修改它们只更新预览和共享默认值，不把花括号预设名改成 `Custom`。`SettingsWidget::showEvent` 每次显示都会 `load()`，因此两个设置页之间切换会自动重读共享默认值，不会用旧控件值覆盖。`FormatterGeneralWidget::doSave()` 先 `editor().save()` 保存共享默认缩进，再 `codeFormatter().save()`。
 - 设置页 `FormatterGeneralWidget`（`src/settingsdialog/formattergeneralwidget.*`）：预设下拉 + 常用缩进/指针对齐/空格/单行块开关 + `editDemo` 本地实时预览（250 ms `QTimer` 去抖，预览直接本地跑 `formatLines` 不启动外部进程）。`doSave()` 调 `setFormatOptions` 后必须调 `codeFormatter().save()` 落盘。
 
 ## 6. 测试位置与验证
 
-- `test-editor` / `TestCodeFormatter`（`RedPandaIDE/test/test_codeformatter.{h,cpp}`，17 个用例）：基础/预设、花括号、初始化列表/lambda/指针、for 分号/预处理/注释、无花括号控制体缩进、`tokensComplete=false` 行不动、行范围限制、列宽折行、合成 hints、跨预设不变式与幂等，以及：
+- `test-editor` / `TestCodeFormatter`（`RedPandaIDE/test/test_codeformatter.{h,cpp}`，18 个用例，含 `test_apply_indent_settings_mapping` 验证 Tab 步长取 `tabWidth` 及对应排版结果）：基础/预设、花括号、初始化列表/lambda/指针、for 分号/预处理/注释、无花括号控制体缩进、`tokensComplete=false` 行不动、行范围限制、列宽折行、合成 hints、跨预设不变式与幂等，以及：
   - `test_pointer_decl_vs_multiplication_semantic_hints`；
   - `test_syntax_error_and_missing_include_fallback`（缺失头文件+语法错误+无 hints，宏字符串化与续行宏空白不动）；
   - `test_partial_and_wrong_hints_keep_token_invariants`（部分/错误 hints 不变式）；
   - `test_real_parser_hints_with_missing_header_and_errors`（真实 `CppParser` 阻塞解析 + 缺失头文件下提取 `A*B` 类型提示与 hints 排版，及语法错误代码 hints/无 hints 两路径）。
 - `test-editor` / `TestEditorManagerReparse`：`test_reformat_and_save_reparse_once_without_switch`（reparse 次数、`autoReparse` 不切换、无变化不重写 Document、保存格式化只重解析一次）与 `test_reformat_with_missing_header_and_syntax_errors`（`Editor` 端到端：缺失头文件+语法错误下带 parser 与无 parser 两条路径、单步 undo 精确恢复原文、token 序列不变）。
 - `test-editor` / `TestEditorDisplay::test_reformat_restores_view_state`：排版改变空白后 caret 与滚动位置保持。
+- `test-widgets` / `TestWidgets::test_reformat_shares_default_indent_options`：验证 `Editor::reformat` 在 `indentFromEditor=false` 时取共享全局默认 Spaces 宽度而非文档宽度、在 `indentFromEditor=true` 时取文档宽度、Tab 全局默认忽略过期的 Spaces 宽度而用 `tabWidth` 生成 `\t`；并验证 `FormatterGeneralWidget` 与 `EditorSettings` 默认值双向读写、跨页重载刷新及 ini 中无重复 `format_use_tabs`/`format_indent_width` 键。

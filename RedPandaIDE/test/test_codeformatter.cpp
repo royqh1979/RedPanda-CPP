@@ -292,6 +292,36 @@ void TestCodeFormatter::test_semantic_hints_braces_and_types()
     QCOMPARE(nonSpaceTokenTexts(scanLinesForTest(bout1)), nonSpaceTokenTexts(bin));
 }
 
+void TestCodeFormatter::test_apply_indent_settings_mapping()
+{
+    FormatOptions opt = FormatOptions::defaults();
+    applyIndentSettings(opt, false, 3, 4);
+    QVERIFY(!opt.useTabs);
+    QCOMPARE(opt.indentWidth, 3);
+    QCOMPARE(opt.tabWidth, 4);
+    QCOMPARE(opt.continuationIndent, 3);
+
+    QVector<LineTokensInput> lines = scanLinesForTest(
+        QStringLiteral("void f(){\nint a=1;\n}"));
+    FormatRequest req;
+    req.lines = lines;
+    req.options = opt;
+    QString out = applyReplacementsToLines(lines, formatLines(req));
+    QVERIFY(out.contains(QStringLiteral("\n   int a = 1;\n")));
+
+    // Tab step columns follow tabWidth (like CppIndenter indentStepWidth), ignoring
+    // stale spaces indentWidth.
+    applyIndentSettings(opt, true, 2, 4);
+    QVERIFY(opt.useTabs);
+    QCOMPARE(opt.indentWidth, 4);
+    QCOMPARE(opt.tabWidth, 4);
+    QCOMPARE(opt.continuationIndent, 4);
+
+    req.options = opt;
+    out = applyReplacementsToLines(lines, formatLines(req));
+    QVERIFY(out.contains(QStringLiteral("\n\tint a = 1;\n")));
+}
+
 void TestCodeFormatter::test_cross_preset_invariants_and_idempotence()
 {
     const QVector<QString> snippets{

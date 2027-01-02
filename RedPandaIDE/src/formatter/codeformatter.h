@@ -118,6 +118,11 @@ struct FormatRequest {
     const SemanticHints *hints = nullptr;
 };
 
+// Applies shared indent settings (document style or global new-file default) onto
+// FormatOptions. For Tab indentation one indent step equals tabWidth columns, matching
+// CppIndenter's indentStepWidth() and genSpaces()/indentString() conversion.
+void applyIndentSettings(FormatOptions &opt, bool useTabs, int indentWidth, int tabWidth);
+
 // Runs the token-stream FSM over supplied line contents and token lists. Edits only
 // cover whitespace between non-whitespace tokens; non-whitespace tokens never change.
 QVector<TextReplacement> formatLines(const FormatRequest &req);

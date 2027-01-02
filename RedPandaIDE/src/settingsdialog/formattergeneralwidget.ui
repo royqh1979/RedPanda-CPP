@@ -24,12 +24,23 @@
     <layout class="QHBoxLayout" name="indentRowLayout">
      <item>
       <widget class="QCheckBox" name="chkIndentFromEditor">
-       <property name="text"><string>Use editor indent settings</string></property>
+       <property name="text"><string>Follow document indent style</string></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLabel" name="labelDefaultIndent">
+       <property name="text"><string>Default indent (shared with new files):</string></property>
       </widget>
      </item>
      <item>
       <widget class="QCheckBox" name="chkUseTabs">
-       <property name="text"><string>Indent with tabs</string></property>
+       <property name="toolTip"><string>Global default indent for new files; also used by reformat when Follow document indent style is unchecked.</string></property>
+       <property name="text"><string>Tabs</string></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLabel" name="labelIndentWidth">
+       <property name="text"><string>Width:</string></property>
       </widget>
      </item>
      <item>

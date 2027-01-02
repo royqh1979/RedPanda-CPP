@@ -5359,11 +5359,12 @@ void Editor::reformat(bool doReparse)
     CodeFormat::FormatOptions opt = pSettings ? pSettings->codeFormatter().formatOptions()
                                              : CodeFormat::FormatOptions::defaults();
     if (opt.indentFromEditor) {
-        const bool tabs = (indentType() == QSynedit::IndentStyleType::Tab);
-        opt.useTabs = tabs;
-        opt.indentWidth = tabs ? tabSize() : indentWidth();
-        opt.tabWidth = tabSize();
-        opt.continuationIndent = opt.indentWidth;
+        CodeFormat::applyIndentSettings(opt, indentType() == QSynedit::IndentStyleType::Tab,
+                                        indentWidth(), tabSize());
+    } else if (pSettings) {
+        const auto &ed = pSettings->editor();
+        CodeFormat::applyIndentSettings(opt, ed.defaultIndentType() == QSynedit::IndentStyleType::Tab,
+                                        ed.defaultIndentWidth(), ed.tabWidth());
     }
 
     CodeFormat::SemanticHints hints;

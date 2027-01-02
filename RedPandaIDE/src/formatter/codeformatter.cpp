@@ -1310,6 +1310,14 @@ QString applyReplacementsToLines(const QVector<LineTokensInput> &lines,
     return out;
 }
 
+void applyIndentSettings(FormatOptions &opt, bool useTabs, int indentWidth, int tabWidth)
+{
+    opt.useTabs = useTabs;
+    opt.tabWidth = std::max(1, tabWidth);
+    opt.indentWidth = useTabs ? opt.tabWidth : std::max(1, indentWidth);
+    opt.continuationIndent = opt.indentWidth;
+}
+
 FormatOptions FormatOptions::defaults()
 {
     FormatOptions o;

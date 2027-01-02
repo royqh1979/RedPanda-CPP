@@ -21,6 +21,7 @@ private slots:
     void test_syntax_error_and_missing_include_fallback();
     void test_partial_and_wrong_hints_keep_token_invariants();
     void test_real_parser_hints_with_missing_header_and_errors();
+    void test_apply_indent_settings_mapping();
     void test_cross_preset_invariants_and_idempotence();
 };
 

@@ -18,6 +18,7 @@
 #include "ui_formattergeneralwidget.h"
 #include "../settings.h"
 #include "../settings/codeformattersettings.h"
+#include "../settings/editorsettings.h"
 #include <QComboBox>
 #include <QFontDatabase>
 #include <QPlainTextEdit>
@@ -59,9 +60,16 @@ FormatterGeneralWidget::FormatterGeneralWidget(ColorManager *colorManager, const
 
     connect(ui->cbPreset, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, &FormatterGeneralWidget::onPresetChanged);
+    connect(ui->chkUseTabs, &QCheckBox::toggled, this, [this](bool) {
+        onSharedIndentChanged();
+    });
+    connect(ui->spinIndentWidth, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int) {
+        onSharedIndentChanged();
+    });
+
     const QList<QWidget*> inputs{
-        ui->chkPreserveBraces, ui->chkIndentFromEditor, ui->chkUseTabs,
-        ui->spinIndentWidth, ui->cbPointerAlign, ui->spinColumnLimit,
+        ui->chkPreserveBraces, ui->chkIndentFromEditor,
+        ui->cbPointerAlign, ui->spinColumnLimit,
         ui->chkIndentNamespaces, ui->chkIndentSwitchCase, ui->chkSpaceBeforeParen,
         ui->chkKeepOneLineBlocks, ui->chkKeepOneLineStatements, ui->chkUseParserSemantics
     };
@@ -93,17 +101,27 @@ FormatterGeneralWidget::~FormatterGeneralWidget()
 void FormatterGeneralWidget::doLoad()
 {
     mLoading = true;
-    mLoadingOptions = pSettings->codeFormatter().formatOptions();
+    if (pSettings)
+        mLoadingOptions = pSettings->codeFormatter().formatOptions();
     applyOptionsToWidgets(mLoadingOptions);
+    mLoadingOptions = collectOptions();
     mLoading = false;
     updateDemo();
 }
 
 void FormatterGeneralWidget::doSave()
 {
+    if (pSettings) {
+        pSettings->editor().setDefaultIndentType(ui->chkUseTabs->isChecked()
+                ? QSynedit::IndentStyleType::Tab : QSynedit::IndentStyleType::Spaces);
+        pSettings->editor().setDefaultIndentWidth(ui->spinIndentWidth->value());
+        pSettings->editor().save();
+    }
     mLoadingOptions = collectOptions();
-    pSettings->codeFormatter().setFormatOptions(mLoadingOptions);
-    pSettings->codeFormatter().save();
+    if (pSettings) {
+        pSettings->codeFormatter().setFormatOptions(mLoadingOptions);
+        pSettings->codeFormatter().save();
+    }
 }
 
 void FormatterGeneralWidget::applyOptionsToWidgets(const FormatOptions &opt)
@@ -125,8 +143,16 @@ void FormatterGeneralWidget::applyOptionsToWidgets(const FormatOptions &opt)
     ui->cbPreset->setCurrentIndex(presetIdx);
     ui->chkPreserveBraces->setChecked(opt.preserveBraces);
     ui->chkIndentFromEditor->setChecked(opt.indentFromEditor);
-    ui->chkUseTabs->setChecked(opt.useTabs);
-    ui->spinIndentWidth->setValue(opt.indentWidth);
+    bool sharedTabs = ui->chkUseTabs->isChecked();
+    int sharedWidth = ui->spinIndentWidth->value();
+    if (pSettings) {
+        sharedTabs = (pSettings->editor().defaultIndentType() == QSynedit::IndentStyleType::Tab);
+        sharedWidth = pSettings->editor().defaultIndentWidth();
+    }
+    ui->chkUseTabs->setChecked(sharedTabs);
+    ui->spinIndentWidth->setValue(sharedWidth);
+    ui->spinIndentWidth->setEnabled(!sharedTabs);
+    ui->labelIndentWidth->setEnabled(!sharedTabs);
     ui->cbPointerAlign->setCurrentIndex(int(opt.pointerAlignment));
     ui->spinColumnLimit->setValue(opt.columnLimit);
     ui->chkIndentNamespaces->setChecked(opt.indentNamespaces);
@@ -135,8 +161,6 @@ void FormatterGeneralWidget::applyOptionsToWidgets(const FormatOptions &opt)
     ui->chkKeepOneLineBlocks->setChecked(opt.keepOneLineBlocks);
     ui->chkKeepOneLineStatements->setChecked(opt.keepOneLineStatements);
     ui->chkUseParserSemantics->setChecked(opt.useParserSemantics);
-    ui->chkUseTabs->setEnabled(!opt.indentFromEditor);
-    ui->spinIndentWidth->setEnabled(!opt.indentFromEditor);
 }
 
 FormatOptions FormatterGeneralWidget::collectOptions() const
@@ -146,7 +170,7 @@ FormatOptions FormatterGeneralWidget::collectOptions() const
     opt.indentFromEditor = ui->chkIndentFromEditor->isChecked();
     opt.useTabs = ui->chkUseTabs->isChecked();
     opt.indentWidth = ui->spinIndentWidth->value();
-    opt.tabWidth = ui->spinIndentWidth->value();
+    opt.tabWidth = pSettings ? pSettings->editor().tabWidth() : opt.tabWidth;
     opt.continuationIndent = opt.indentWidth;
     opt.pointerAlignment = static_cast<PointerAlign>(ui->cbPointerAlign->currentIndex());
     opt.columnLimit = ui->spinColumnLimit->value();
@@ -167,8 +191,16 @@ void FormatterGeneralWidget::syncPresetName()
     mLoadingOptions.presetName = QStringLiteral("Custom");
     const QSignalBlocker b(ui->cbPreset);
     ui->cbPreset->setCurrentIndex(ui->cbPreset->count() - 1);
-    ui->chkUseTabs->setEnabled(!ui->chkIndentFromEditor->isChecked());
-    ui->spinIndentWidth->setEnabled(!ui->chkIndentFromEditor->isChecked());
+}
+
+void FormatterGeneralWidget::onSharedIndentChanged()
+{
+    ui->spinIndentWidth->setEnabled(!ui->chkUseTabs->isChecked());
+    ui->labelIndentWidth->setEnabled(!ui->chkUseTabs->isChecked());
+    if (mLoading)
+        return;
+    mLoadingOptions = collectOptions();
+    scheduleDemo();
 }
 
 void FormatterGeneralWidget::onPresetChanged(int index)
@@ -194,6 +226,7 @@ void FormatterGeneralWidget::onPresetChanged(int index)
     mLoadingOptions = opt;
     mLoading = true;
     applyOptionsToWidgets(opt);
+    mLoadingOptions = collectOptions();
     mLoading = false;
     updateDemo();
 }

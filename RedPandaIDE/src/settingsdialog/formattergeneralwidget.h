@@ -50,6 +50,7 @@ private:
     CodeFormat::FormatOptions collectOptions() const;
     void applyOptionsToWidgets(const CodeFormat::FormatOptions &opt);
     void syncPresetName();
+    void onSharedIndentChanged();
 
 protected:
     void doLoad() override;

@@ -448,6 +448,7 @@ target_moc_classes(test-widgets
     )
 target_ui_classes(test-widgets
     src/settingsdialog/editorcolorschemewidget
+    src/settingsdialog/formattergeneralwidget
     )
 target_include_directories(test-widgets PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR})

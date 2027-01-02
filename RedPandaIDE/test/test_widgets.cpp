@@ -38,7 +38,13 @@
 #include "src/project.h"
 #include "src/settings.h"
 #include "src/settingsdialog/editorcolorschemewidget.h"
+#include "src/settingsdialog/formattergeneralwidget.h"
+#include "src/settings/codeformattersettings.h"
+#include "src/settings/editorsettings.h"
 #include "src/utils.h"
+#include <QCheckBox>
+#include <QSettings>
+#include <QSpinBox>
 #include "src/widgets/classbrowser.h"
 #include "src/widgets/codecompletionpopup.h"
 #include "src/widgets/linenumbertexteditor.h"
@@ -283,6 +289,98 @@ void TestWidgets::init()
     }, [](const QString &) { return 1; });
     mParser->addProjectFile(mMainFile);
     parseFileBlockingForTest(mParser, mMainFile, "");
+}
+
+void TestWidgets::test_reformat_shares_default_indent_options()
+{
+    const QSynedit::IndentStyleType oldType = pSettings->editor().defaultIndentType();
+    const int oldWidth = pSettings->editor().defaultIndentWidth();
+    const int oldTabWidth = pSettings->editor().tabWidth();
+    const CodeFormat::FormatOptions oldFmt = pSettings->codeFormatter().formatOptions();
+    auto restore = finally([&] {
+        pSettings->editor().setDefaultIndentType(oldType);
+        pSettings->editor().setDefaultIndentWidth(oldWidth);
+        pSettings->editor().setTabWidth(oldTabWidth);
+        pSettings->codeFormatter().setFormatOptions(oldFmt);
+        pSettings->codeFormatter().save();
+        pSettings->editor().save();
+    });
+    Q_UNUSED(restore);
+
+    CodeFormat::FormatOptions fmt = CodeFormat::FormatOptions::defaults();
+    fmt.indentFromEditor = false;
+
+    Editor editor;
+    editor.setEditorSettings(&pSettings->editor());
+    editor.setCodeCompletionSettings(&pSettings->codeCompletion());
+    editor.setColorManager(mColorManager.get());
+    editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
+    editor.applySettings();
+    editor.setFileType(FileType::CppSource, false);
+
+    const QStringList src{QStringLiteral("void f(){"), QStringLiteral("int a=1;"), QStringLiteral("}")};
+
+    // Not following document: uses shared global default (Spaces width 3), not doc width 7.
+    pSettings->editor().setDefaultIndentType(QSynedit::IndentStyleType::Spaces);
+    pSettings->editor().setDefaultIndentWidth(3);
+    pSettings->editor().setTabWidth(4);
+    pSettings->codeFormatter().setFormatOptions(fmt);
+    editor.loadContent(src);
+    editor.setIndentStyle(QSynedit::IndentStyleType::Spaces, 7);
+    editor.reformat(false);
+    QCOMPARE(editor.lineText(1), QStringLiteral("   int a = 1;"));
+
+    // Following document: uses document indent width (Spaces 7).
+    fmt.indentFromEditor = true;
+    pSettings->codeFormatter().setFormatOptions(fmt);
+    editor.loadContent(src);
+    editor.setIndentStyle(QSynedit::IndentStyleType::Spaces, 7);
+    editor.reformat(false);
+    QCOMPARE(editor.lineText(1), QStringLiteral("       int a = 1;"));
+
+    // Tab global default uses tabWidth (4) as indent step, ignoring stale width (2).
+    fmt.indentFromEditor = false;
+    pSettings->codeFormatter().setFormatOptions(fmt);
+    pSettings->editor().setDefaultIndentType(QSynedit::IndentStyleType::Tab);
+    pSettings->editor().setDefaultIndentWidth(2);
+    editor.loadContent(src);
+    editor.setIndentStyle(QSynedit::IndentStyleType::Spaces, 7);
+    editor.reformat(false);
+    QCOMPARE(editor.lineText(1), QStringLiteral("\tint a = 1;"));
+
+    // Settings page controls read/write the same EditorSettings default indent fields.
+    {
+        FormatterGeneralWidget w(nullptr, QStringLiteral("General"),
+                                 QStringLiteral("Code Formatter"), nullptr);
+        w.load();
+        auto *chkTabs = w.findChild<QCheckBox *>(QStringLiteral("chkUseTabs"));
+        auto *spWidth = w.findChild<QSpinBox *>(QStringLiteral("spinIndentWidth"));
+        QVERIFY(chkTabs && spWidth);
+        QVERIFY(chkTabs->isChecked());
+        QCOMPARE(spWidth->value(), 2);
+        QVERIFY(!spWidth->isEnabled());
+
+        chkTabs->setChecked(false);
+        QVERIFY(spWidth->isEnabled());
+        spWidth->setValue(5);
+        w.save();
+
+        QCOMPARE(pSettings->editor().defaultIndentType(), QSynedit::IndentStyleType::Spaces);
+        QCOMPARE(pSettings->editor().defaultIndentWidth(), 5);
+
+        // Simulate a change made on the Editor Misc page, then reload page controls
+        // as SettingsWidget::showEvent does when switching back.
+        pSettings->editor().setDefaultIndentWidth(6);
+        w.load();
+        QCOMPARE(spWidth->value(), 6);
+        w.save();
+    }
+
+    QSettings ini(QStringLiteral("test-widgets.ini"), QSettings::IniFormat);
+    QCOMPARE(ini.value(QStringLiteral("Editor/default_indent_width")).toInt(), 6);
+    QVERIFY(!ini.contains(QStringLiteral("CodeFormatter/format_indent_width")));
+    QVERIFY(!ini.contains(QStringLiteral("CodeFormatter/format_use_tabs")));
 }
 
 void TestWidgets::test_code_completion_inherited_access()
