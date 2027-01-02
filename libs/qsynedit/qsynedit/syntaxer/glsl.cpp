@@ -21,15 +21,6 @@
 #include <QFont>
 
 namespace QSynedit {
-static const QSet<QString> GLSLStatementKeyWords {
-    "if",
-    "for",
-    "try",
-    "catch",
-    "else",
-    "while"
-};
-
 const QSet<QString> GLSLSyntaxer::Keywords {
     "const", "uniform", "buffer", "shared", "attribute", "varying",
     "coherent", "volatile", "restrict", "readonly", "writeonly",
@@ -288,7 +279,6 @@ void GLSLSyntaxer::braceCloseProc()
     } else {
         mRange.blockEnded++ ;
     }
-    popIndents(IndentType::Block);
 }
 
 void GLSLSyntaxer::braceOpenProc()
@@ -298,17 +288,6 @@ void GLSLSyntaxer::braceOpenProc()
     mRange.braceLevel += 1;
     mRange.blockLevel += 1;
     mRange.blockStarted += 1;
-    if (mRange.getLastIndentType() == IndentType::Statement) {
-        // if last indent is started by 'if' 'for' etc
-        // just replace it
-        int lastLine=-1;
-        while (mRange.getLastIndentType() == IndentType::Statement) {
-            popIndents(IndentType::Statement);
-            lastLine = mRange.lastUnindent.lineSeq;
-        }
-        pushIndents(IndentType::Block, lastLine);
-    } else
-        pushIndents(IndentType::Block, mLineSeq);
 }
 
 void GLSLSyntaxer::colonProc()
@@ -441,9 +420,6 @@ void GLSLSyntaxer::identProc()
     mRun=wordEnd;
     if (isKeyword(word)) {
         mTokenId = TokenId::Key;
-        if (GLSLStatementKeyWords.contains(word)) {
-            pushIndents(IndentType::Statement, mLineSeq);
-        }
     } else {
         mTokenId = TokenId::Identifier;
     }
@@ -780,7 +756,6 @@ void GLSLSyntaxer::roundCloseProc()
     mRange.parenthesisLevel--;
     if (mRange.parenthesisLevel<0)
         mRange.parenthesisLevel=0;
-    popIndents(IndentType::Parenthesis);
 }
 
 void GLSLSyntaxer::roundOpenProc()
@@ -788,16 +763,12 @@ void GLSLSyntaxer::roundOpenProc()
     mRun += 1;
     mTokenId = TokenId::Symbol;
     mRange.parenthesisLevel++;
-    pushIndents(IndentType::Parenthesis, mLineSeq);
 }
 
 void GLSLSyntaxer::semiColonProc()
 {
     mRun += 1;
     mTokenId = TokenId::Symbol;
-    while (mRange.getLastIndentType() == IndentType::Statement) {
-        popIndents(IndentType::Statement);
-    }
 }
 
 void GLSLSyntaxer::slashProc()
@@ -847,7 +818,6 @@ void GLSLSyntaxer::squareCloseProc()
     mRange.bracketLevel--;
     if (mRange.bracketLevel<0)
         mRange.bracketLevel=0;
-    popIndents(IndentType::Bracket);
 }
 
 void GLSLSyntaxer::squareOpenProc()
@@ -855,7 +825,6 @@ void GLSLSyntaxer::squareOpenProc()
     mRun+=1;
     mTokenId = TokenId::Symbol;
     mRange.bracketLevel++;
-    pushIndents(IndentType::Bracket, mLineSeq);
 }
 
 void GLSLSyntaxer::starProc()
@@ -1204,24 +1173,6 @@ void GLSLSyntaxer::processChar()
     }
 }
 
-void GLSLSyntaxer::popIndents(IndentType indentType)
-{
-    while (!mRange.indents.isEmpty() && mRange.indents.back().type!=indentType) {
-        mRange.indents.pop_back();
-    }
-    if (!mRange.indents.isEmpty()) {
-        mRange.lastUnindent=mRange.indents.back();
-        mRange.indents.pop_back();
-    } else {
-        mRange.lastUnindent=IndentInfo{0, indentType};
-    }
-}
-
-void GLSLSyntaxer::pushIndents(IndentType indentType, size_t lineSeq)
-{
-    mRange.indents.push_back(IndentInfo{lineSeq, indentType});
-}
-
 bool GLSLSyntaxer::isCommentNotFinished(const PSyntaxState &state) const
 {
     return (state->state == RangeState::rsAnsiC ||
@@ -1384,7 +1335,6 @@ void GLSLSyntaxer::setLine(int lineNumber, const QString &newLine, size_t lineSe
     mRun = 0;
     mRange.blockStarted = 0;
     mRange.blockEnded = 0;
-    mRange.lastUnindent=IndentInfo{};
     mRange.hasTrailingSpaces = false;
     next();
 }
@@ -1398,7 +1348,6 @@ void GLSLSyntaxer::setState(const PSyntaxState& rangeState)
 {
     mRange = *rangeState;
     // current line's left / right parenthesis count should be reset before parsing each line
-    mRange.lastUnindent=IndentInfo{};
     mRange.hasTrailingSpaces = false;
 }
 
@@ -1411,8 +1360,6 @@ void GLSLSyntaxer::resetState()
     mRange.blockLevel = 0;
     mRange.blockStarted = 0;
     mRange.blockEnded = 0;
-    mRange.indents.clear();
-    mRange.lastUnindent=IndentInfo{};
     mRange.hasTrailingSpaces = false;
 }
 
@@ -1428,9 +1375,7 @@ ProgrammingLanguage GLSLSyntaxer::language() const
 
 PSyntaxState GLSLSyntaxer::getState() const
 {
-    PSyntaxState pSyntaxState = std::make_shared<SyntaxState>();
-    *pSyntaxState = mRange;
-    return pSyntaxState;
+    return std::make_shared<SyntaxState>(mRange);
 }
 
 QSet<QString> GLSLSyntaxer::keywords() const

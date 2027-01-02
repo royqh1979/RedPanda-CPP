@@ -1,3 +1,4 @@
+#include <type_traits>
 #include <QTest>
 #include <QCoreApplication>
 #include <QSignalSpy>
@@ -2457,6 +2458,48 @@ void TestDocument::test_level_diff_cascade_matches_full_reparse()
                 }
             }
         }
+    }
+}
+
+
+void TestDocument::test_syntax_state_immutable_and_shared()
+{
+    static_assert(std::is_const<decltype(SyntaxState::state)>::value,
+                  "SyntaxState snapshot fields must be immutable");
+    static_assert(std::is_const<decltype(SyntaxState::lineFlags)>::value,
+                  "SyntaxState snapshot flags must be immutable");
+    static_assert(std::is_const<decltype(SyntaxState::blockEvents)>::value,
+                  "SyntaxState block events must be immutable");
+
+    PDocument doc = std::make_shared<Document>();
+    doc->setSyntaxer(std::make_shared<CppSyntaxer>());
+    doc->setContents(QStringList{
+        QStringLiteral("void f() {"),
+        QStringLiteral("    int a = 1;"),
+        QStringLiteral("    int b = 2;"),
+        QStringLiteral("    int c = 3;"),
+        QStringLiteral("}"),
+    });
+    PSyntaxState s1 = doc->getSyntaxState(1);
+    PSyntaxState s2 = doc->getSyntaxState(2);
+    PSyntaxState s3 = doc->getSyntaxState(3);
+    QVERIFY(s1 && s2 && s3);
+    QCOMPARE(s1.get(), s2.get());
+    QCOMPARE(s2.get(), s3.get());
+    QVERIFY(s1.get() != doc->getSyntaxState(0).get());
+
+    doc->putLine(2, QStringLiteral("    int b = {"), true);
+    PSyntaxState changed = doc->getSyntaxState(2);
+    QVERIFY(changed.get() != s1.get());
+    QCOMPARE(changed->braceLevel, s1->braceLevel + 1);
+
+    PDocument ref = std::make_shared<Document>();
+    ref->setSyntaxer(std::make_shared<CppSyntaxer>());
+    ref->setContents(doc->content());
+    for (int i = 0; i < doc->count(); ++i) {
+        PSyntaxState a = doc->getSyntaxState(i);
+        PSyntaxState b = ref->getSyntaxState(i);
+        QVERIFY(a && b && a->equals(b) && a->lineFlags == b->lineFlags);
     }
 }
 

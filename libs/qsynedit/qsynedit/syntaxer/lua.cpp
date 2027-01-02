@@ -328,7 +328,6 @@ void LuaSyntaxer::identProc()
         if (word == "then" || word == "do" || word == "repeat" || word == "function") {
             mRange.blockLevel += 1;
             mRange.blockStarted++;
-            pushIndents(IndentType::Block, mLineSeq);
         } else if (word == "end" || word =="until") {
             mRange.blockLevel -= 1;
             if (mRange.blockLevel<0) {
@@ -339,7 +338,6 @@ void LuaSyntaxer::identProc()
             } else {
                 mRange.blockEnded++ ;
             }
-            popIndents(IndentType::Block);
         }
     } else {
         mTokenId = TokenId::Identifier;
@@ -569,7 +567,6 @@ void LuaSyntaxer::roundCloseProc()
     mRange.parenthesisLevel--;
     if (mRange.parenthesisLevel<0)
         mRange.parenthesisLevel=0;
-    popIndents(IndentType::Parenthesis);
 }
 
 void LuaSyntaxer::roundOpenProc()
@@ -577,7 +574,6 @@ void LuaSyntaxer::roundOpenProc()
     mRun += 1;
     mTokenId = TokenId::Symbol;
     mRange.parenthesisLevel++;
-    pushIndents(IndentType::Parenthesis, mLineSeq);
 }
 
 void LuaSyntaxer::slashProc()
@@ -609,7 +605,6 @@ void LuaSyntaxer::squareCloseProc()
     mRange.bracketLevel--;
     if (mRange.bracketLevel<0)
         mRange.bracketLevel=0;
-    popIndents(IndentType::Bracket);
 }
 
 void LuaSyntaxer::squareOpenProc()
@@ -625,7 +620,6 @@ void LuaSyntaxer::squareOpenProc()
         mRun++;
         mTokenId = TokenId::Symbol;
         mRange.bracketLevel++;
-        pushIndents(IndentType::Bracket, mLineSeq);
     }
 }
 
@@ -938,28 +932,6 @@ void LuaSyntaxer::processChar()
     }
 }
 
-void LuaSyntaxer::popIndents(IndentType indentType)
-{
-//    qDebug()<<"----";
-//    for (IndentInfo info:mRange.indents)
-//        qDebug()<<(int)info.type<<info.line;
-//    qDebug()<<"****";
-    while (!mRange.indents.isEmpty() && mRange.indents.back().type!=indentType) {
-        mRange.indents.pop_back();
-    }
-    if (!mRange.indents.isEmpty()) {
-        mRange.lastUnindent=mRange.indents.back();
-        mRange.indents.pop_back();
-    } else {
-        mRange.lastUnindent=IndentInfo{0, indentType};
-    }
-}
-
-void LuaSyntaxer::pushIndents(IndentType indentType, size_t lineSeq)
-{
-    mRange.indents.push_back(IndentInfo{lineSeq, indentType});
-}
-
 bool LuaSyntaxer::useXMakeLibs() const
 {
     return mUseXMakeLibs;
@@ -1170,7 +1142,6 @@ void LuaSyntaxer::setLine(int lineNumber, const QString &newLine, size_t lineSeq
     mRun = 0;
     mRange.blockStarted = 0;
     mRange.blockEnded = 0;
-    mRange.lastUnindent=IndentInfo{};
     mRange.hasTrailingSpaces = false;
     next();
 }
@@ -1186,7 +1157,6 @@ void LuaSyntaxer::setState(const PSyntaxState& syntaxState)
     // current line's left / right parenthesis count should be reset before parsing each line
     mRange.blockStarted = 0;
     mRange.blockEnded = 0;
-    mRange.lastUnindent=IndentInfo{};
     mRange.hasTrailingSpaces = false;
 }
 
@@ -1199,8 +1169,6 @@ void LuaSyntaxer::resetState()
     mRange.blockLevel = 0;
     mRange.blockStarted = 0;
     mRange.blockEnded = 0;
-    mRange.indents.clear();
-    mRange.lastUnindent=IndentInfo{};
     mRange.hasTrailingSpaces = false;
     mAsmStart = false;
 }
@@ -1217,9 +1185,7 @@ ProgrammingLanguage LuaSyntaxer::language() const
 
 PSyntaxState LuaSyntaxer::getState() const
 {
-    PSyntaxState syntaxState = std::make_shared<SyntaxState>();
-    *syntaxState = mRange;
-    return syntaxState;
+    return std::make_shared<SyntaxState>(mRange);
 }
 
 bool LuaSyntaxer::isIdentChar(const QChar &ch) const

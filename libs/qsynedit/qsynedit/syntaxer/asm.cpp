@@ -1780,9 +1780,9 @@ bool ASMSyntaxer::isStringNotFinished(const PSyntaxState &/*state*/) const
 
 PSyntaxState ASMSyntaxer::getState() const
 {
-    PSyntaxState state = std::make_shared<SyntaxState>();
-    state->hasTrailingSpaces = mHasTrailingSpaces;
-    return state;
+    SyntaxStateData d;
+    d.hasTrailingSpaces = mHasTrailingSpaces;
+    return std::make_shared<SyntaxState>(d);
 }
 
 void ASMSyntaxer::setState(const PSyntaxState&)

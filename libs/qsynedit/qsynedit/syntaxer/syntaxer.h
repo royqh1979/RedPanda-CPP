@@ -29,30 +29,11 @@
 
 namespace QSynedit {
 
-enum class IndentType {
-    Brace,
-    Parenthesis,
-    Bracket,
-    Statement,
-    Block,
-    None
-};
-
 enum class IndentKeyword : uint8_t {
     None = 0, If, For, Try, Catch, Else, While, Do
 };
 
 QString indentKeywordToString(IndentKeyword keyword);
-
-struct IndentInfo {
-    size_t lineSeq = 0;
-    IndentType type = IndentType::None;
-    IndentKeyword keyword = IndentKeyword::None;
-    bool operator==(const IndentInfo &i2) const {
-        return lineSeq == i2.lineSeq && type == i2.type && keyword == i2.keyword;
-    }
-    bool operator!=(const IndentInfo &i2) const { return !(*this == i2); }
-};
 
 struct BlockDelimiterEvent {
     int ch;
@@ -77,25 +58,45 @@ enum LineStateFlagBits : uint32_t {
     LineFlagHasElseKw = 1u << 9        // line has a code 'else' keyword (not in comment/string/macro)
 };
 
-struct SyntaxState {
-    QVector<BlockDelimiterEvent> blockEvents; // needed by block folding
-    QVector<IndentInfo> indents; // indents stack (needed by auto indent)
-    IndentInfo lastUnindent;
-    int state;  // current syntax parsing state
-    int blockLevel; // needed by block folding
-    int blockStarted;  // needed by block folding
-    int blockEnded;    // needed by block folding;
-    int braceLevel; // current braces embedding level (needed by rainbow color)
-    int bracketLevel; // current brackets embedding level (needed by rainbow color)
-    int parenthesisLevel; // current parenthesis embedding level (needed by rainbow color)
-    bool hasTrailingSpaces;
-    uint32_t lineFlags;
+struct SyntaxState;
 
+// Mutable per-syntaxer working state during line scanning; never shared across lines.
+struct SyntaxStateData {
+    QVector<BlockDelimiterEvent> blockEvents;
+    int state = 0;
+    int blockLevel = 0;
+    int blockStarted = 0;
+    int blockEnded = 0;
+    int braceLevel = 0;
+    int bracketLevel = 0;
+    int parenthesisLevel = 0;
+    bool hasTrailingSpaces = false;
+    uint32_t lineFlags = 0;
+
+    SyntaxStateData() = default;
+    bool equalsFields(const SyntaxState &o) const;
+    explicit SyntaxStateData(const SyntaxState &s);
+    SyntaxStateData &operator=(const SyntaxState &s);
+};
+
+// Immutable end-of-line snapshot; const fields make sharing across lines safe.
+struct SyntaxState {
+    const QVector<BlockDelimiterEvent> blockEvents; // needed by block folding
+    const int state;  // current syntax parsing state
+    const int blockLevel; // needed by block folding
+    const int blockStarted;  // needed by block folding
+    const int blockEnded;    // needed by block folding;
+    const int braceLevel; // current braces embedding level (needed by rainbow color)
+    const int bracketLevel; // current brackets embedding level (needed by rainbow color)
+    const int parenthesisLevel; // current parenthesis embedding level (needed by rainbow color)
+    const bool hasTrailingSpaces;
+    const uint32_t lineFlags;
+
+    SyntaxState();
+    explicit SyntaxState(const SyntaxStateData &d);
+    virtual ~SyntaxState() = default;
     bool equalsFields(const SyntaxState &o) const;
     virtual bool equals(const std::shared_ptr<SyntaxState>& s2) const;
-    IndentInfo getLastIndent();
-    IndentType getLastIndentType();
-    SyntaxState();
 };
 
 using PSyntaxState = std::shared_ptr<SyntaxState>;

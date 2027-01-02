@@ -109,12 +109,9 @@ private:
     void stringEscapeSeqProc();
     void unknownProc();
 
-    void popIndents(IndentType indentType);
-    void pushIndents(IndentType indentType, size_t lineSeq);
-
 private:
     bool mAsmStart;
-    SyntaxState mRange;
+    SyntaxStateData mRange;
 //    SynRangeState mSpaceRange;
     QString mLineString;
     const QChar *mLine = nullptr;

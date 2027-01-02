@@ -49,7 +49,7 @@ protected:
     QString mLanguageName;
     QSet<QString> mSuffixes;
 
-    SyntaxState mRange;
+    SyntaxStateData mRange;
 //    SynRangeState mSpaceRange;
     QString mLine;
     int mLineSize;
