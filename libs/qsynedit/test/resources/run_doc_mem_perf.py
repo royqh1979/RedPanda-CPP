@@ -140,7 +140,7 @@ def main():
                 out = subprocess.check_output([str(exes[t]), 'mem', args.input], env=env).decode()
                 line = [l for l in out.splitlines() if l.startswith('MEM_RESULT')][-1]
                 parts = dict(p.split('=') for p in line.split()[1:])
-                for k in MEM_KEYS:
+                for k in MEM_KEYS + [WRAP_READ_KEY]:
                     mem_vals[t][k].append(float(parts[k]))
 
         perf_vals = {t: {k: [] for k in PERF_KEYS} for t in tags}
