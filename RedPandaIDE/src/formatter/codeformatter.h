@@ -34,8 +34,16 @@ enum class PointerAlign { LeftStar, MiddleStar, RightStar }; // int* p / int * p
 
 // Three-state inline spacing option: keep original, force spaces or remove spaces.
 enum class SpaceMode : uint8_t { Keep = 0, Space = 1, NoSpace = 2 };
-// Preprocessor directive indentation: Keep unchanged / before '#' / after '#'.
-enum class PreprocessorIndentMode : uint8_t { None = 0, BeforeHash = 1, AfterHash = 2 };
+// Preprocessor directive indentation: keep unchanged / before '#' / after '#' / flush '#'.
+// None = keep directive whitespace unchanged (PPDIS_Leave); BeforeHash/AfterHash indent by
+// conditional nesting; FlushLeft forces '#' to column 0 without touching text after '#' (PPDIS_None).
+enum class PreprocessorIndentMode : uint8_t { None = 0, BeforeHash = 1, AfterHash = 2, FlushLeft = 3 };
+// Single-line layout policy for blocks / short functions; control statement bodies also allow
+// merging only if-without-else bodies.
+enum class ShortLineRule : uint8_t { Keep = 0, Expand = 1, Merge = 2 };
+enum class ShortStatementRule : uint8_t { Keep = 0, Expand = 1, Merge = 2, MergeIfNoElse = 3 };
+enum class CtorInitBreak : uint8_t { Keep = 0, BeforeColon = 1, BeforeComma = 2, AfterColon = 3 };
+enum class AccessBlankBefore : uint8_t { Keep = 0, BeforeEachExceptFirst = 1, Remove = 2 };
 
 // Blank-line rule applied after a definition's closing anchor (types anchor after
 // their terminating ';', functions/namespaces/extern blocks after closing '}').
@@ -87,8 +95,12 @@ struct FormatOptions {
     SpaceMode spaceInsideInitBrace = SpaceMode::NoSpace;
     SpaceMode spaceAroundBinaryOps = SpaceMode::Space;
     SpaceMode spaceAfterComma = SpaceMode::Space;
-    bool keepOneLineBlocks = false;
-    bool keepOneLineStatements = true;
+    ShortLineRule shortBlockRule = ShortLineRule::Keep;         // control block braces
+    ShortStatementRule shortStatementRule = ShortStatementRule::Keep; // unbraced control bodies
+    ShortLineRule shortFunctionRule = ShortLineRule::Keep;      // function bodies
+    CtorInitBreak ctorInitBreak = CtorInitBreak::Keep;
+    bool breakAfterReturnType = false;                          // function definitions
+    AccessBlankBefore accessBlankBefore = AccessBlankBefore::Keep;
     bool useParserSemantics = true;
     // Compress runs of blank lines between code tokens to at most maxBlankLines (1..10).
     bool compressBlankLines = false;

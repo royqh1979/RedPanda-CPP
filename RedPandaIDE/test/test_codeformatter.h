@@ -29,6 +29,9 @@ private slots:
     void test_parser_prototype_vs_variable_init();
     void test_expr_eval_type_hints_qualifiers_and_static_vars();
 
+    void test_short_and_special_rules_exact();
+    void test_short_and_special_cross_combination_invariants();
+
     void test_authoritative_preset_values();
     void test_new_spacing_pp_access_and_wrap_options();
 

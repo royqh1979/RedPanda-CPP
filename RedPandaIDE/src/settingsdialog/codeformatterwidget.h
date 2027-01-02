@@ -68,8 +68,11 @@ private:
     QCheckBox *mPreserveBraces = nullptr;
     QGroupBox *mWrapGroup = nullptr;
     QVector<QComboBox *> mWrapCombos;
-    QCheckBox *mKeepBlocks = nullptr;
-    QCheckBox *mKeepStmts = nullptr;
+    QComboBox *mShortBlockCombo = nullptr;
+    QComboBox *mShortStatementCombo = nullptr;
+    QComboBox *mShortFunctionCombo = nullptr;
+    QComboBox *mCtorInitCombo = nullptr;
+    QCheckBox *mBreakAfterReturnTypeCheck = nullptr;
 
     QCheckBox *mTabs = nullptr;
     QSpinBox *mIndentWidth = nullptr;
@@ -78,6 +81,7 @@ private:
     QCheckBox *mIndentNamespaces = nullptr;
     QCheckBox *mIndentClasses = nullptr;
     QSpinBox *mAccessIndentSpin = nullptr;
+    QComboBox *mAccessBlankCombo = nullptr;
     QCheckBox *mIndentCase = nullptr;
     QComboBox *mPPIndentCombo = nullptr;
 

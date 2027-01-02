@@ -260,6 +260,7 @@ public:
     QVector<TextReplacement> run()
     {
         annotate();
+        computeBoundaryPolicies();
         computeAfterDefCategories();
         QVector<TextReplacement> edits;
         if (mToks.isEmpty() || !mRangeValid)
@@ -279,8 +280,11 @@ public:
 
             preContext(stack, stmt, delimDepth, i);
 
+            const int prevIdx = (i > 0) ? i - 1 : -1;
+            const uint8_t pairAct = (prevIdx >= 0 && prevIdx < mPairAct.size())
+                    ? mPairAct[prevIdx] : uint8_t(ActNone);
             int lineIndent = computeIndent(stack, stmt, i, lineBlockBase(stack));
-            if (firstOnLine && i > 0 && !cur.dir && mToks[i - 1].line != cur.line) {
+            if (pairAct == ActNone && firstOnLine && i > 0 && !cur.dir && mToks[i - 1].line != cur.line) {
                 const FTok &prevT = mToks[i - 1];
                 const bool prevEndsCont = !prevT.dir
                         && (prevT.kind == kK(LineTokenKind::Comma)
@@ -292,6 +296,9 @@ public:
                     lineIndent = computeContinuationIndent(stack, i);
             }
             const int prevIndex = (i > 0) ? i - 1 : -1;
+            if (pairAct == ActNewlineCont)
+                lineIndent = lineBlockBase(stack) + mContIndent;
+
 
             // Piece B: cross-line break whitespace from prev.end to cur line col 0
             SpaceDecision bDec;
@@ -323,6 +330,19 @@ public:
                 }
             }
 
+            // Deterministic structural boundary policies (short-line rules, ctor-init
+            // breaks, return-type break and access-label blank lines). Never touch
+            // whitespace when interactive single-line mode has preserveBraces=true.
+            if (bEligible && prevIndex >= 0 && prevIndex < mPairAct.size()) {
+                const uint8_t act = mPairAct[prevIndex];
+                if (act == ActInline)
+                    bDec = SpaceDecision{true, mPairGap.value(prevIndex)};
+                else if (act == ActNewlineBlock || act == ActNewlineCont)
+                    bDec = SpaceDecision{true, QStringLiteral("\n")};
+                else if (act == ActBlank)
+                    bDec = SpaceDecision{true, QStringLiteral("\n\n")};
+            }
+
             // Piece A: leading horizontal whitespace on cur.line
             const bool ppHashLine = cur.dir && firstOnLine
                     && cur.sv.startsWith(QLatin1Char('#'));
@@ -346,6 +366,11 @@ public:
                     aText = indentString(lineIndent);
                 const QString origLead = curLineText(cur.line).mid(0, cur.start);
                 aEmit = (origLead != aText);
+            } else if (joinB && firstOnLine && isHorizontalWs(curLineText(cur.line), 0, cur.start)) {
+                // Piece B already emitted the separator; remove original leading spaces on cur.line
+                // ([prev.end..0,cur.line) and [0,cur.start) are adjacent and non-overlapping).
+                aText.clear();
+                aEmit = (cur.start > 0);
             }
 
             // Piece D (AfterHash only): whitespace after '#' inside the directive head token
@@ -397,6 +422,15 @@ public:
                             const int nlPos = cDec.text.indexOf(QLatin1Char('\n'));
                             cDec.text = QString(want + 1, QLatin1Char('\n')) + cDec.text.mid(nlPos + 1);
                         }
+                    }
+                    if (prevIndex >= 0 && prevIndex < mPairAct.size()) {
+                        const uint8_t act = mPairAct[prevIndex];
+                        if (act == ActInline)
+                            cDec = SpaceDecision{true, mPairGap.value(prevIndex)};
+                        else if (act == ActNewlineBlock || act == ActNewlineCont)
+                            cDec = SpaceDecision{true, QStringLiteral("\n") + indentString(lineIndent)};
+                        else if (act == ActBlank)
+                            cDec = SpaceDecision{true, QStringLiteral("\n\n") + indentString(lineIndent)};
                     }
                 }
             }
@@ -475,6 +509,11 @@ private:
     int mTabW = 4;
     int mContIndent = 4;
     QVector<int> mPpLineDepth;
+    enum BoundaryAction : uint8_t {
+        ActNone = 0, ActInline = 1, ActNewlineBlock = 2, ActNewlineCont = 5, ActBlank = 4
+    };
+    QVector<uint8_t> mPairAct;   // indexed by left token index; boundary between pi and pi+1
+    QVector<QString> mPairGap;   // horizontal whitespace for ActInline
 
     void advancePos(int &ln, int &cl, const QString &s) const
     {
@@ -1064,6 +1103,319 @@ private:
         return b;
     }
 
+    void computeBoundaryPolicies()
+    {
+        const int n = mToks.size();
+        mPairAct.fill(ActNone, n);
+        mPairGap.fill(QString(), n);
+        if (mOpt.preserveBraces || n < 2)
+            return;
+
+        auto inRangeSpan = [&](int a, int b) {
+            return a >= 0 && b < n && a <= b
+                    && lineInRange(mToks[a].line) && lineInRange(mToks[b].line)
+                    && allLinesComplete(mToks[a].line, mToks[b].line);
+        };
+        auto cleanForMerge = [&](int a, int b) {
+            if (b < a || b - a + 1 > 64)
+                return false;
+            int depth = 0, chars = 0;
+            for (int k = a; k <= b; ++k) {
+                const FTok &t = mToks[k];
+                if (t.dir || t.type == kT(TokenType::Comment))
+                    return false;
+                if (t.sv.contains(QLatin1Char('\n')) || t.sv.contains(QLatin1Char('\r')))
+                    return false;
+                if (k > a && (t.role & RoleBlockBrace))
+                    return false; // only simple bodies without nested block braces
+                if (t.kind == kK(LineTokenKind::LParen) || t.kind == kK(LineTokenKind::LBracket))
+                    ++depth;
+                else if (t.kind == kK(LineTokenKind::RParen) || t.kind == kK(LineTokenKind::RBracket)) {
+                    --depth;
+                    if (depth < 0)
+                        return false;
+                }
+                chars += int(t.sv.size()) + 1;
+            }
+            if (depth != 0)
+                return false;
+            const int limit = mOpt.columnLimit > 0 ? mOpt.columnLimit : 120;
+            return chars <= limit;
+        };
+
+        const QVector<Frame> noStack;
+        auto inlineGap = [&](int pi) {
+            const SpaceDecision d = decideInline(pi, pi + 1, 0, noStack, StmtState::Start, -1, 0);
+            return (d.change && !d.text.contains(QLatin1Char('\n'))) ? d.text : QStringLiteral(" ");
+        };
+        auto setInline = [&](int pi, const QString &gap) {
+            if (pi < 0 || pi >= n - 1)
+                return;
+            mPairAct[pi] = ActInline;
+            mPairGap[pi] = gap;
+        };
+        auto setBlockAct = [&](int pi, uint8_t act) {
+            if (pi < 0 || pi >= n - 1)
+                return;
+            mPairAct[pi] = act;
+            mPairGap[pi].clear();
+        };
+
+        // 1. Braced block / short function bodies (structural span, independent of input line breaks).
+        for (int open = 0; open < n; ++open) {
+            const FTok &ot = mToks[open];
+            if (ot.kind != kK(LineTokenKind::LBrace) || !(ot.role & RoleBlockBrace) || ot.match <= open)
+                continue;
+            const int close = ot.match;
+            ShortLineRule rule = ShortLineRule::Keep;
+            if (ot.bcat == BraceCat::Function)
+                rule = mOpt.shortFunctionRule;
+            else if (ot.bcat == BraceCat::Control)
+                rule = mOpt.shortBlockRule;
+            else
+                continue;
+            if (!inRangeSpan(open, close))
+                continue;
+
+            if (rule == ShortLineRule::Keep)
+                continue;
+            if (rule == ShortLineRule::Expand) {
+                if (close == open + 1) {
+                    setInline(open, QString());
+                } else {
+                    setBlockAct(open, ActNewlineBlock);
+                    setBlockAct(close - 1, ActNewlineBlock);
+                    for (int k = open + 1; k < close - 1; ++k) {
+                        const FTok &tk = mToks[k];
+                        if ((tk.kind == kK(LineTokenKind::LParen)
+                             || tk.kind == kK(LineTokenKind::LBracket)
+                             || tk.kind == kK(LineTokenKind::LBrace)) && tk.match > k) {
+                            k = tk.match;
+                            continue;
+                        }
+                        if (tk.kind == kK(LineTokenKind::Semicolon))
+                            setBlockAct(k, ActNewlineCont);
+                    }
+                }
+                continue;
+            }
+            // Merge: only simple bodies fitting within the line budget; commit atomically.
+            if (!cleanForMerge(open, close))
+                continue;
+            QVector<QPair<int, QString>> gaps;
+            gaps.reserve(close - open);
+            for (int pi = open; pi < close; ++pi) {
+                QString g;
+                if (pi == open)
+                    g = (close == open + 1) ? QString() : QStringLiteral(" ");
+                else if (pi + 1 == close)
+                    g = QStringLiteral(" ");
+                else
+                    g = inlineGap(pi);
+                gaps.append(qMakePair(pi, g));
+            }
+            for (const auto &pr : gaps)
+                setInline(pr.first, pr.second);
+        }
+
+        // 2. Unbraced control statement bodies (if/for/while).
+        for (int i = 0; i + 2 < n; ++i) {
+            const FTok &t = mToks[i];
+            if (t.type != kT(TokenType::Keyword)
+                    || (t.sv != QLatin1String("if") && t.sv != QLatin1String("for")
+                        && t.sv != QLatin1String("while")))
+                continue;
+            if (mToks[i + 1].kind != kK(LineTokenKind::LParen) || mToks[i + 1].match < i + 2)
+                continue;
+            const int closeP = mToks[i + 1].match;
+            const int bodyStart = closeP + 1;
+            if (bodyStart >= n || mToks[bodyStart].kind == kK(LineTokenKind::LBrace)
+                    || mToks[bodyStart].kind == kK(LineTokenKind::Semicolon)
+                    || mToks[bodyStart].sv == QLatin1String("else")
+                    || mToks[bodyStart].sv == QLatin1String("if"))
+                continue;
+
+            int semi = -1;
+            for (int k = bodyStart; k < n && k < bodyStart + 200; ++k) {
+                const FTok &tk = mToks[k];
+                if ((tk.kind == kK(LineTokenKind::LParen) || tk.kind == kK(LineTokenKind::LBracket)
+                     || tk.kind == kK(LineTokenKind::LBrace)) && tk.match > k) {
+                    k = tk.match;
+                    continue;
+                }
+                if (tk.kind == kK(LineTokenKind::Semicolon)) {
+                    semi = k;
+                    break;
+                }
+                if (tk.sv == QLatin1String("else") || (tk.role & RoleBlockBrace))
+                    break;
+            }
+            if (semi < 0 || !inRangeSpan(i, semi))
+                continue;
+
+            const ShortStatementRule srule = mOpt.shortStatementRule;
+            if (srule == ShortStatementRule::Keep)
+                continue;
+            if (srule == ShortStatementRule::Expand) {
+                setBlockAct(closeP, ActNewlineBlock);
+                continue;
+            }
+            if (srule == ShortStatementRule::MergeIfNoElse && t.sv == QLatin1String("if")) {
+                if (semi + 1 < n && mToks[semi + 1].sv == QLatin1String("else"))
+                    continue;
+            }
+            if (!cleanForMerge(i, semi))
+                continue;
+            QVector<QPair<int, QString>> gaps;
+            for (int pi = closeP; pi < semi; ++pi)
+                gaps.append(qMakePair(pi, pi == closeP ? QStringLiteral(" ") : inlineGap(pi)));
+            for (const auto &pr : gaps)
+                setInline(pr.first, pr.second);
+        }
+
+        // 3. Constructor initializer list breaks.
+        if (mOpt.ctorInitBreak != CtorInitBreak::Keep) {
+            for (int c = 2; c + 1 < n; ++c) {
+                if (mToks[c].sv != QLatin1String(":") || mToks[c].labelColon)
+                    continue;
+                int beforeColon = c - 1;
+                while (beforeColon >= 0 && mToks[beforeColon].type == kT(TokenType::Keyword)
+                        && (mToks[beforeColon].sv == QLatin1String("const")
+                            || mToks[beforeColon].sv == QLatin1String("noexcept")))
+                    --beforeColon;
+                if (beforeColon < 0 || mToks[beforeColon].kind != kK(LineTokenKind::RParen))
+                    continue;
+
+                int bodyOpen = -1;
+                for (int k = c + 1; k < n && k < c + 250; ++k) {
+                    const FTok &tk = mToks[k];
+                    if (tk.kind == kK(LineTokenKind::LBrace) && (tk.role & RoleBlockBrace)) {
+                        bodyOpen = k;
+                        break;
+                    }
+                    if ((tk.kind == kK(LineTokenKind::LParen) || tk.kind == kK(LineTokenKind::LBracket)
+                         || tk.kind == kK(LineTokenKind::LBrace)) && tk.match > k) {
+                        k = tk.match;
+                        continue;
+                    }
+                    if (tk.kind == kK(LineTokenKind::Semicolon))
+                        break;
+                }
+                if (bodyOpen < 0 || !inRangeSpan(beforeColon, bodyOpen))
+                    continue;
+
+                QVector<int> commas;
+                for (int k = c + 1; k < bodyOpen; ++k) {
+                    const FTok &tk = mToks[k];
+                    if ((tk.kind == kK(LineTokenKind::LParen) || tk.kind == kK(LineTokenKind::LBracket)
+                         || tk.kind == kK(LineTokenKind::LBrace)) && tk.match > k) {
+                        k = tk.match;
+                        continue;
+                    }
+                    if (tk.sv == QLatin1String(","))
+                        commas.append(k);
+                }
+
+                const CtorInitBreak mode = mOpt.ctorInitBreak;
+                if (bodyOpen - beforeColon > 80)
+                    continue;
+                const int spanCount = bodyOpen - beforeColon;
+                auto relIdx = [&](int tokIdx) { return tokIdx - beforeColon; };
+                QVector<uint8_t> role(spanCount, 0); // 0 normal, 1 colon itself, 2 after colon, 3 after comma, 4 before comma
+                role[relIdx(c)] = 1;
+                for (int k : commas) {
+                    const int ra = relIdx(k);
+                    const int rb = relIdx(k - 1);
+                    if (ra >= 0 && ra < spanCount) role[ra] = 3;
+                    if (rb >= 0 && rb < spanCount && role[rb] == 0) role[rb] = 4;
+                }
+                for (int pi = beforeColon; pi <= bodyOpen - 2; ++pi) {
+                    setInline(pi, inlineGap(pi));
+                    const uint8_t r = role.value(relIdx(pi));
+                    if (mode == CtorInitBreak::BeforeColon) {
+                        if (pi == beforeColon || r == 3)
+                            setBlockAct(pi, ActNewlineCont);
+                        else if (pi == c)
+                            setInline(pi, QStringLiteral(" "));
+                    } else if (mode == CtorInitBreak::BeforeComma) {
+                        if (pi == beforeColon || r == 4)
+                            setBlockAct(pi, ActNewlineCont);
+                        else if (pi == c || r == 3)
+                            setInline(pi, QStringLiteral(" "));
+                    } else if (mode == CtorInitBreak::AfterColon) {
+                        if (pi == beforeColon)
+                            setInline(pi, QStringLiteral(" "));
+                        else if (pi == c || r == 3)
+                            setBlockAct(pi, ActNewlineCont);
+                    }
+                }
+            }
+        }
+
+        // 4. Function definition return type break (between return type and declarator name).
+        if (mOpt.breakAfterReturnType) {
+            for (int open = 0; open < n; ++open) {
+                const FTok &ot = mToks[open];
+                if (ot.kind != kK(LineTokenKind::LBrace) || !(ot.role & RoleBlockBrace)
+                        || ot.bcat != BraceCat::Function || ot.match <= open)
+                    continue;
+                int k = open - 1, openP = -1, guard = 0;
+                while (k >= 0 && guard++ < 24) {
+                    if (mToks[k].kind == kK(LineTokenKind::RParen) && mToks[k].match >= 0) {
+                        const int op = mToks[k].match;
+                        if (op > 0 && mToks[op - 1].sv == QLatin1String("noexcept")) {
+                            k = op - 2;
+                            continue;
+                        }
+                        openP = op;
+                        break;
+                    }
+                    if (mToks[k].type == kT(TokenType::Keyword)) {
+                        --k;
+                        continue;
+                    }
+                    break;
+                }
+                if (openP < 1)
+                    continue;
+                int fnStart = openP - 1;
+                if (mToks[fnStart].type != kT(TokenType::Identifier)
+                        && mToks[fnStart].sv != QLatin1String("operator")
+                        && !mToks[fnStart].sv.startsWith(QLatin1String("operator")))
+                    continue;
+                while (fnStart - 2 >= 0 && mToks[fnStart - 1].sv == QLatin1String("::"))
+                    fnStart -= 2;
+                if (fnStart - 1 >= 0 && mToks[fnStart - 1].sv == QLatin1String("~"))
+                    --fnStart;
+                const int rtLast = fnStart - 1;
+                if (rtLast < 0 || !inRangeSpan(rtLast, open))
+                    continue;
+                const QStringView beforeSv = mToks[rtLast].sv;
+                if (beforeSv == QLatin1String(";") || beforeSv == QLatin1String("{")
+                        || beforeSv == QLatin1String("}") || beforeSv == QLatin1String(":")
+                        || isAccessWord(beforeSv))
+                    continue;
+                setBlockAct(rtLast, ActNewlineBlock);
+            }
+        }
+
+        // 5. Blank line before access labels.
+        if (mOpt.accessBlankBefore != AccessBlankBefore::Keep) {
+            for (int i = 1; i + 1 < n; ++i) {
+                if (!isAccessWord(mToks[i].sv) || mToks[i + 1].kind != kK(LineTokenKind::Colon))
+                    continue;
+                const int pi = i - 1;
+                if (!inRangeSpan(pi, i))
+                    continue;
+                if (mToks[pi].kind == kK(LineTokenKind::LBrace) && (mToks[pi].role & RoleBlockBrace))
+                    continue; // label directly after '{': never blank line before first label
+                mPairAct[pi] = (mOpt.accessBlankBefore == AccessBlankBefore::BeforeEachExceptFirst)
+                        ? ActBlank : ActNewlineBlock;
+                mPairGap[pi].clear();
+            }
+        }
+    }
+
     void computePpLineDepths()
     {
         mPpLineDepth.fill(0, int(mReq.lines.size()));
@@ -1213,14 +1565,10 @@ private:
             return wrapForCat(c.bcat) == BraceWrap::Attach ? joinSp() : brk();
         }
         if (p.kind == kK(LineTokenKind::LBrace) && (p.role & RoleBlockBrace)) {
-            if (mOpt.keepOneLineBlocks && p.match >= 0 && mToks[p.match].line == p.line)
-                return keep;
             return brk();
         }
         if (c.kind == kK(LineTokenKind::RBrace)) {
             if (c.match >= 0 && (mToks[c.match].role & RoleBlockBrace)) {
-                if (mOpt.keepOneLineBlocks && mToks[c.match].line == p.line)
-                    return keep;
                 return brk();
             }
         }
@@ -1238,8 +1586,6 @@ private:
             if (c.sv == QLatin1String("while") || c.kind == kK(LineTokenKind::While))
                 return joinSp();
         }
-        if (p.kind == kK(LineTokenKind::Semicolon) && delimDepth == 0 && !mOpt.keepOneLineStatements)
-            return brk();
         return keep;
     }
 
@@ -1296,14 +1642,10 @@ private:
                 return makeSpace();
             }
             if (p.kind == kK(LineTokenKind::LBrace) && (p.role & RoleBlockBrace)) {
-                if (mOpt.keepOneLineBlocks)
-                    return makeSpace();
                 return newlineWithCols(computeIndent(stack, stmt, ci, lineBlockBase(stack)));
             }
             if (c.kind == kK(LineTokenKind::RBrace) && c.match >= 0
                     && (mToks[c.match].role & RoleBlockBrace)) {
-                if (mOpt.keepOneLineBlocks)
-                    return makeSpace();
                 return newlineWithCols(computeIndent(stack, stmt, ci, lineBlockBase(stack)));
             }
             if (p.kind == kK(LineTokenKind::RBrace) && p.match >= 0
@@ -1688,6 +2030,9 @@ FormatOptions FormatOptions::presetLLVM()
     o.indentNamespaces = false;
     o.accessModifierIndent = 0;
     o.columnLimit = 80;
+    o.preprocessorIndent = PreprocessorIndentMode::FlushLeft;
+    o.shortFunctionRule = ShortLineRule::Merge;
+    o.shortStatementRule = ShortStatementRule::Expand;
     return o;
 }
 
@@ -1699,7 +2044,8 @@ FormatOptions FormatOptions::presetGoogle()
     o.indentSwitchCase = true;
     o.pointerAlignment = PointerAlign::LeftStar;
     o.accessModifierIndent = 1;
-    o.keepOneLineStatements = true;
+    o.shortFunctionRule = ShortLineRule::Merge;
+    o.shortStatementRule = ShortStatementRule::MergeIfNoElse;
     return o;
 }
 
@@ -1749,6 +2095,7 @@ FormatOptions FormatOptions::presetLinux()
     o.pointerAlignment = PointerAlign::RightStar;
     o.indentSwitchCase = false;
     o.columnLimit = 80;
+    o.preprocessorIndent = PreprocessorIndentMode::FlushLeft;
     return o;
 }
 
@@ -1804,6 +2151,9 @@ FormatOptions FormatOptions::presetWebKit()
     o.spaceBeforeInitListBrace = SpaceMode::Space;
     o.spaceInsideInitBrace = SpaceMode::Space;
     o.breakBeforeBinaryOperators = true;
+    o.shortFunctionRule = ShortLineRule::Merge;
+    o.shortStatementRule = ShortStatementRule::Expand;
+    o.preprocessorIndent = PreprocessorIndentMode::FlushLeft;
     return o;
 }
 
@@ -1819,6 +2169,7 @@ FormatOptions FormatOptions::presetMicrosoft()
     o.indentSwitchCase = false;
     o.indentNamespaces = false;
     o.accessModifierIndent = 2;
+    o.preprocessorIndent = PreprocessorIndentMode::FlushLeft;
     return o;
 }
 

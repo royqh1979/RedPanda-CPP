@@ -669,15 +669,16 @@ void TestWidgets::test_formatter_option_pages_coverage()
     pSettings->codeFormatter().setFormatOptions(mixOpt);
     w.load();
     QCOMPARE(typeWrap->currentData().toInt(), -1);
-    auto *keepStmts = w.findChild<QCheckBox *>(QStringLiteral("chkKeepOneLineStatements"));
-    const bool oldKeep = keepStmts->isChecked();
-    keepStmts->setChecked(!oldKeep);
+    auto *shortFnCombo = w.findChild<QComboBox *>(QStringLiteral("cbShortFunctionRule"));
+    QVERIFY(shortFnCombo != nullptr);
+    const int oldFnRule = shortFnCombo->currentData().toInt();
+    shortFnCombo->setCurrentIndex(oldFnRule == 0 ? 2 : 0);
     QCOMPARE(presetCombo->currentData().toString(), QStringLiteral("Custom"));
     w.save();
     got = pSettings->codeFormatter().formatOptions();
     QCOMPARE(got.braceWrap.class_, CodeFormat::BraceWrap::Attach);
     QCOMPARE(got.braceWrap.enum_, CodeFormat::BraceWrap::Break);
-    QCOMPARE(got.keepOneLineStatements, !oldKeep);
+    QCOMPARE(int(got.shortFunctionRule), shortFnCombo->currentData().toInt());
 
     typeWrap->setCurrentIndex(typeWrap->findData(int(CodeFormat::BraceWrap::Break)));
     nsWrap->setCurrentIndex(nsWrap->findData(int(CodeFormat::BraceWrap::Break)));
@@ -820,6 +821,8 @@ void TestWidgets::test_space_mode_settings_persistence()
         ini.setValue(QStringLiteral("format_space_before_init"), false);
         ini.setValue(QStringLiteral("format_indent_access"), true);
         ini.setValue(QStringLiteral("format_indent_pp"), true);
+        ini.setValue(QStringLiteral("format_keep_one_line_blocks"), false);
+        ini.setValue(QStringLiteral("format_keep_one_line_stmts"), false);
         ini.setValue(QStringLiteral("format_version"), 1);
         ini.endGroup();
     }
@@ -833,6 +836,8 @@ void TestWidgets::test_space_mode_settings_persistence()
         QCOMPARE(o.spaceBeforeInitListBrace, CodeFormat::SpaceMode::NoSpace);
         QVERIFY(o.accessModifierIndent > 0); // legacy format_indent_access=true migrated
         QCOMPARE(o.preprocessorIndent, CodeFormat::PreprocessorIndentMode::BeforeHash);
+        QCOMPARE(o.shortBlockRule, CodeFormat::ShortLineRule::Expand);
+        QCOMPARE(o.shortStatementRule, CodeFormat::ShortStatementRule::Expand);
     }
 
     // New SpaceMode keys round-trip and take precedence over legacy keys.
@@ -848,8 +853,14 @@ void TestWidgets::test_space_mode_settings_persistence()
         o.spaceAfterComma = CodeFormat::SpaceMode::Keep;
         o.spaceInsideInitBrace = CodeFormat::SpaceMode::Space;
         o.accessModifierIndent = 1;
-        o.preprocessorIndent = CodeFormat::PreprocessorIndentMode::AfterHash;
+        o.preprocessorIndent = CodeFormat::PreprocessorIndentMode::FlushLeft;
         o.breakBeforeBinaryOperators = true;
+        o.shortBlockRule = CodeFormat::ShortLineRule::Merge;
+        o.shortFunctionRule = CodeFormat::ShortLineRule::Expand;
+        o.shortStatementRule = CodeFormat::ShortStatementRule::MergeIfNoElse;
+        o.ctorInitBreak = CodeFormat::CtorInitBreak::BeforeComma;
+        o.breakAfterReturnType = true;
+        o.accessBlankBefore = CodeFormat::AccessBlankBefore::BeforeEachExceptFirst;
         cs.setFormatOptions(o);
         cs.save();
     }
@@ -865,8 +876,14 @@ void TestWidgets::test_space_mode_settings_persistence()
         QCOMPARE(o.spaceAfterComma, CodeFormat::SpaceMode::Keep);
         QCOMPARE(o.spaceInsideInitBrace, CodeFormat::SpaceMode::Space);
         QCOMPARE(o.accessModifierIndent, 1);
-        QCOMPARE(o.preprocessorIndent, CodeFormat::PreprocessorIndentMode::AfterHash);
+        QCOMPARE(o.preprocessorIndent, CodeFormat::PreprocessorIndentMode::FlushLeft);
         QVERIFY(o.breakBeforeBinaryOperators);
+        QCOMPARE(o.shortBlockRule, CodeFormat::ShortLineRule::Merge);
+        QCOMPARE(o.shortFunctionRule, CodeFormat::ShortLineRule::Expand);
+        QCOMPARE(o.shortStatementRule, CodeFormat::ShortStatementRule::MergeIfNoElse);
+        QCOMPARE(o.ctorInitBreak, CodeFormat::CtorInitBreak::BeforeComma);
+        QVERIFY(o.breakAfterReturnType);
+        QCOMPARE(o.accessBlankBefore, CodeFormat::AccessBlankBefore::BeforeEachExceptFirst);
     }
 }
 

@@ -91,7 +91,7 @@ void CodeFormatterSettings::doLoad()
     mOptions.indentClasses = boolValue("format_indent_class", mOptions.indentClasses);
     mOptions.indentSwitchCase = boolValue("format_indent_case", mOptions.indentSwitchCase);
     mOptions.preprocessorIndent = static_cast<PreprocessorIndentMode>(qBound(0,
-                intValue("format_pp_indent", boolValue("format_indent_pp", false) ? 1 : 0), 2));
+                intValue("format_pp_indent", boolValue("format_indent_pp", false) ? 1 : 0), 3));
     mOptions.columnLimit = qBound(0, intValue("format_column_limit", mOptions.columnLimit), 500);
     mOptions.reflowMode = static_cast<ReflowMode>(intValue("format_reflow_mode", int(mOptions.reflowMode)));
     mOptions.pointerAlignment = static_cast<PointerAlign>(intValue("format_pointer_align", int(mOptions.pointerAlignment)));
@@ -119,8 +119,14 @@ void CodeFormatterSettings::doLoad()
             nullptr, mOptions.spaceInsideInitBrace);
     mOptions.breakBeforeBinaryOperators = boolValue("format_break_before_binary_ops",
             mOptions.breakBeforeBinaryOperators);
-    mOptions.keepOneLineBlocks = boolValue("format_keep_one_line_blocks", mOptions.keepOneLineBlocks);
-    mOptions.keepOneLineStatements = boolValue("format_keep_one_line_stmts", mOptions.keepOneLineStatements);
+    mOptions.shortBlockRule = static_cast<ShortLineRule>(qBound(0, intValue("format_short_block_rule",
+                boolValue("format_keep_one_line_blocks", false) ? 0 : 1), 2));
+    mOptions.shortFunctionRule = static_cast<ShortLineRule>(qBound(0, intValue("format_short_function_rule", 0), 2));
+    mOptions.shortStatementRule = static_cast<ShortStatementRule>(qBound(0, intValue("format_short_stmt_rule",
+                boolValue("format_keep_one_line_stmts", true) ? 0 : 1), 3));
+    mOptions.ctorInitBreak = static_cast<CtorInitBreak>(qBound(0, intValue("format_ctor_init_break", 0), 3));
+    mOptions.breakAfterReturnType = boolValue("format_break_after_return_type", false);
+    mOptions.accessBlankBefore = static_cast<AccessBlankBefore>(qBound(0, intValue("format_access_blank_before", 0), 2));
     mOptions.useParserSemantics = boolValue("format_use_parser_semantics", mOptions.useParserSemantics);
     mOptions.compressBlankLines = boolValue("format_compress_blank_lines", mOptions.compressBlankLines);
     mOptions.maxBlankLines = qBound(1, intValue("format_max_blank_lines", mOptions.maxBlankLines), 10);
@@ -160,8 +166,12 @@ void CodeFormatterSettings::doSave()
     saveValue("format_space_mode_comma_after", int(mOptions.spaceAfterComma));
     saveValue("format_space_mode_in_init_brace", int(mOptions.spaceInsideInitBrace));
     saveValue("format_break_before_binary_ops", mOptions.breakBeforeBinaryOperators);
-    saveValue("format_keep_one_line_blocks", mOptions.keepOneLineBlocks);
-    saveValue("format_keep_one_line_stmts", mOptions.keepOneLineStatements);
+    saveValue("format_short_block_rule", int(mOptions.shortBlockRule));
+    saveValue("format_short_function_rule", int(mOptions.shortFunctionRule));
+    saveValue("format_short_stmt_rule", int(mOptions.shortStatementRule));
+    saveValue("format_ctor_init_break", int(mOptions.ctorInitBreak));
+    saveValue("format_break_after_return_type", mOptions.breakAfterReturnType);
+    saveValue("format_access_blank_before", int(mOptions.accessBlankBefore));
     saveValue("format_use_parser_semantics", mOptions.useParserSemantics);
     saveValue("format_compress_blank_lines", mOptions.compressBlankLines);
     saveValue("format_max_blank_lines", mOptions.maxBlankLines);

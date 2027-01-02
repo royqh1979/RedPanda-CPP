@@ -1028,6 +1028,175 @@ void TestCodeFormatter::test_expr_eval_type_hints_qualifiers_and_static_vars()
     QVERIFY(nullParserHints.identifierIsType.isEmpty());
 }
 
+void TestCodeFormatter::test_short_and_special_rules_exact()
+{
+    // Short function body Merge / Expand on clean simple bodies.
+    {
+        FormatOptions opt = FormatOptions::presetAttach();
+        opt.shortFunctionRule = ShortLineRule::Merge;
+        QString out;
+        runFormatAndVerify(QStringLiteral("void f() {\n int a=1;\n\n return;\n}\n"), opt, out, LineRange{}, nullptr);
+        QCOMPARE(out, QStringLiteral("void f() { int a = 1; return; }\n"));
+
+        // Width budget prevents flattening an overly long body.
+        QString longBody = QStringLiteral("void g() {\n");
+        for (int i = 0; i < 12; ++i)
+            longBody += QStringLiteral(" value_%1 = compute_something_long(%2);\n").arg(i).arg(i);
+        longBody += QStringLiteral("}\n");
+        runFormatAndVerify(longBody, opt, out, LineRange{}, nullptr);
+        QVERIFY(out.split(QLatin1Char('\n')).size() > 6);
+    }
+    {
+        FormatOptions opt = FormatOptions::presetAttach();
+        opt.shortFunctionRule = ShortLineRule::Expand;
+        applyIndentSettings(opt, false, 4, 4);
+        QString out;
+        runFormatAndVerify(QStringLiteral("void f() { return 1; }\n"), opt, out, LineRange{}, nullptr);
+        QCOMPARE(out, QStringLiteral("void f() {\n    return 1;\n}\n"));
+    }
+
+    // Short statement bodies: MergeIfNoElse merges plain if body but leaves if-with-else body alone.
+    {
+        FormatOptions opt = FormatOptions::presetAttach();
+        opt.shortStatementRule = ShortStatementRule::MergeIfNoElse;
+        applyIndentSettings(opt, false, 4, 4);
+        QString out;
+        runFormatAndVerify(QStringLiteral("if (a)\n run();\n"), opt, out, LineRange{}, nullptr);
+        QCOMPARE(out, QStringLiteral("if (a) run();\n"));
+
+        opt.shortStatementRule = ShortStatementRule::Expand;
+        runFormatAndVerify(QStringLiteral("if (a) return;\n"), opt, out, LineRange{}, nullptr);
+        QCOMPARE(out, QStringLiteral("if (a)\n    return;\n"));
+
+        opt.shortStatementRule = ShortStatementRule::MergeIfNoElse;
+        runFormatAndVerify(QStringLiteral("for (int i=0;i<2;++i)\n step(i);\n"), opt, out, LineRange{}, nullptr);
+        QCOMPARE(out, QStringLiteral("for (int i = 0; i < 2; ++i) step(i);\n"));
+    }
+
+    // Constructor initializer breaks: two very different input layouts converge to identical text.
+    {
+        const QString inputA = QStringLiteral("Foo() : a(1), b(2) {\n}\n");
+        const QString inputB = QStringLiteral("Foo()\n:\n  a( 1 )\n  ,\n  b( 2 )\n  {\n}\n");
+        struct Case { CtorInitBreak mode; const char *expected; };
+        const Case cases[] = {
+            {CtorInitBreak::BeforeColon, "Foo()\n    : a(1),\n    b(2) {\n}\n"},
+            {CtorInitBreak::BeforeComma, "Foo()\n    : a(1)\n    , b(2) {\n}\n"},
+            {CtorInitBreak::AfterColon, "Foo() :\n    a(1),\n    b(2) {\n}\n"},
+        };
+        for (const auto &c : cases) {
+            FormatOptions opt = FormatOptions::presetAttach();
+            opt.ctorInitBreak = c.mode;
+            applyIndentSettings(opt, false, 4, 4);
+            QString outA, outB;
+            runFormatAndVerify(inputA, opt, outA, LineRange{}, nullptr);
+            runFormatAndVerify(inputB, opt, outB, LineRange{}, nullptr);
+            QCOMPARE(outA, QString::fromUtf8(c.expected));
+            QCOMPARE(outB, outA);
+        }
+    }
+
+    // Return type break for function definitions (constructors are not broken).
+    {
+        FormatOptions opt = FormatOptions::presetAttach();
+        opt.breakAfterReturnType = true;
+        applyIndentSettings(opt, false, 4, 4);
+        QString out;
+        runFormatAndVerify(QStringLiteral("int ns::calc(int x) { return x; }\n"), opt, out, LineRange{}, nullptr);
+        QVERIFY2(out.startsWith(QStringLiteral("int\nns::calc(")), qPrintable(out));
+
+        runFormatAndVerify(QStringLiteral("class C {\npublic:\n    C() {\n    }\n};\n"),
+                           opt, out, LineRange{}, nullptr);
+        QVERIFY2(out.contains(QStringLiteral("C()")), qPrintable(out));
+    }
+
+    // Access-label blank lines.
+    {
+        FormatOptions opt = FormatOptions::presetAttach();
+        applyIndentSettings(opt, false, 4, 4);
+        opt.accessBlankBefore = AccessBlankBefore::BeforeEachExceptFirst;
+        QString out;
+        const QString in = QStringLiteral("class C {\npublic:\n    int a;\n\nprivate:\n    int b;\n};\n");
+        runFormatAndVerify(in, opt, out, LineRange{}, nullptr);
+        QCOMPARE(out, QStringLiteral("class C {\npublic:\n    int a;\n\nprivate:\n    int b;\n};\n"));
+
+        opt.accessBlankBefore = AccessBlankBefore::Remove;
+        const QString messy = QStringLiteral("class C {\npublic:\n    int a;\n\n\n\nprivate:\n\n\n    int b;\n};\n");
+        runFormatAndVerify(messy, opt, out, LineRange{}, nullptr);
+        QCOMPARE(out, QStringLiteral("class C {\npublic:\n    int a;\nprivate:\n\n\n    int b;\n};\n"));
+    }
+
+    // Interactive preserveBraces=true (Enter auto-format contract) never applies these line policies.
+    {
+        FormatOptions opt = FormatOptions::presetAllman();
+        opt.preserveBraces = true; // forced by singleLineOnly interactive path
+        opt.shortFunctionRule = ShortLineRule::Merge;
+        opt.shortStatementRule = ShortStatementRule::Expand;
+        opt.shortBlockRule = ShortLineRule::Expand;
+        opt.ctorInitBreak = CtorInitBreak::BeforeComma;
+        opt.breakAfterReturnType = true;
+        opt.accessBlankBefore = AccessBlankBefore::Remove;
+        const QString in = QStringLiteral("int f() { return 1; }\nif (a) b();\n");
+        QVector<LineTokensInput> lines = scanLinesForTest(in);
+        FormatRequest req;
+        req.lines = lines;
+        req.options = opt;
+        const QVector<TextReplacement> edits = formatLines(req);
+        // Line count in output must be unchanged: every replacement with '\n' disabled.
+        for (const auto &e : edits)
+            QVERIFY(!e.newText.contains(QLatin1Char('\n')));
+    }
+}
+
+void TestCodeFormatter::test_short_and_special_cross_combination_invariants()
+{
+    const QStringList snippets = {
+        QStringLiteral(
+            "class Foo {\npublic:\n int m(int a) { return a*2; }\n\n\nprivate:\n int x;\n"
+            "public:\n Foo() : x(1), m_v(2) {}\n};\n"),
+        QStringLiteral(
+            "int ns::calc(int a)\n{\n if (a > 0) return a;\n if (a < 0)\n return -a;\n else\n return 0;\n"
+            " for (int i=0; i<3; ++i) step(i);\n while (x) { step2(); }\n return a*b;\n}\n"),
+        QStringLiteral(
+            "void f() {\n int a = 1;\n int b = 2;\n return;\n}\n"
+            "void g() {\n if (x) {\n a();\n } else {\n b();\n }\n}\n")
+    };
+
+    const ShortLineRule lineRules[] = {ShortLineRule::Keep, ShortLineRule::Expand, ShortLineRule::Merge};
+    const ShortStatementRule stmtRules[] = {ShortStatementRule::Keep, ShortStatementRule::Expand,
+                                            ShortStatementRule::Merge, ShortStatementRule::MergeIfNoElse};
+    const CtorInitBreak ctorModes[] = {CtorInitBreak::Keep, CtorInitBreak::BeforeColon,
+                                       CtorInitBreak::BeforeComma, CtorInitBreak::AfterColon};
+    const AccessBlankBefore accModes[] = {AccessBlankBefore::Keep,
+                                          AccessBlankBefore::BeforeEachExceptFirst,
+                                          AccessBlankBefore::Remove};
+    const FormatOptions presets[] = {FormatOptions::presetAttach(), FormatOptions::presetLLVM(),
+                                     FormatOptions::presetGoogle(), FormatOptions::presetWebKit(),
+                                     FormatOptions::presetAllman()};
+
+    int round = 0;
+    for (int pi = 0; pi < int(sizeof(presets) / sizeof(presets[0])); ++pi) {
+        for (const ShortLineRule br : lineRules) {
+            for (const ShortStatementRule sr : stmtRules) {
+                for (const ShortLineRule fr : lineRules) {
+                    FormatOptions opt = presets[pi];
+                    opt.shortBlockRule = br;
+                    opt.shortStatementRule = sr;
+                    opt.shortFunctionRule = fr;
+                    opt.ctorInitBreak = ctorModes[round % 4];
+                    opt.breakAfterReturnType = (round % 2) == 1;
+                    opt.accessBlankBefore = accModes[(round / 2) % 3];
+                    opt.columnLimit = 60; // also exercise width-capped short merges
+                    ++round;
+                    for (const QString &code : snippets) {
+                        QString out;
+                        runFormatAndVerify(code, opt, out, LineRange{}, nullptr);
+                    }
+                }
+            }
+        }
+    }
+}
+
 void TestCodeFormatter::test_authoritative_preset_values()
 {
     const auto llvm = FormatOptions::presetLLVM();
@@ -1038,6 +1207,7 @@ void TestCodeFormatter::test_authoritative_preset_values()
     QVERIFY(!llvm.indentNamespaces);
     QCOMPARE(llvm.accessModifierIndent, 0);
     QCOMPARE(llvm.columnLimit, 80);
+    QCOMPARE(llvm.preprocessorIndent, PreprocessorIndentMode::FlushLeft);
 
     const auto google = FormatOptions::presetGoogle();
     QCOMPARE(google.pointerAlignment, PointerAlign::LeftStar);
@@ -1045,6 +1215,7 @@ void TestCodeFormatter::test_authoritative_preset_values()
     QVERIFY(!google.indentNamespaces);
     QCOMPARE(google.accessModifierIndent, 1);
     QCOMPARE(google.columnLimit, 80);
+    QCOMPARE(google.preprocessorIndent, PreprocessorIndentMode::FlushLeft);
 
     const auto wk = FormatOptions::presetWebKit();
     QVERIFY(!wk.preserveBraces);
@@ -1062,6 +1233,7 @@ void TestCodeFormatter::test_authoritative_preset_values()
     QCOMPARE(wk.spaceInsideInitBrace, SpaceMode::Space);
     QVERIFY(wk.breakBeforeBinaryOperators);
     QCOMPARE(wk.columnLimit, 0);
+    QCOMPARE(wk.preprocessorIndent, PreprocessorIndentMode::FlushLeft);
 
     const auto moz = FormatOptions::presetMozilla();
     QVERIFY(!moz.preserveBraces);
@@ -1081,6 +1253,7 @@ void TestCodeFormatter::test_authoritative_preset_values()
     QCOMPARE(lin.pointerAlignment, PointerAlign::RightStar);
     QVERIFY(!lin.indentSwitchCase);
     QCOMPARE(lin.columnLimit, 80);
+    QCOMPARE(lin.preprocessorIndent, PreprocessorIndentMode::FlushLeft);
     QCOMPARE(lin.braceWrap.function, BraceWrap::Break);
     QCOMPARE(lin.braceWrap.control, BraceWrap::Attach);
     QCOMPARE(lin.braceWrap.else_, BraceWrap::Attach);
@@ -1098,6 +1271,10 @@ void TestCodeFormatter::test_authoritative_preset_values()
     QVERIFY(!ms.indentSwitchCase);
     QVERIFY(!ms.indentNamespaces);
     QCOMPARE(ms.columnLimit, 120);
+    QCOMPARE(ms.preprocessorIndent, PreprocessorIndentMode::FlushLeft);
+    QCOMPARE(FormatOptions::defaults().preprocessorIndent, PreprocessorIndentMode::None);
+    QCOMPARE(FormatOptions::presetAttach().preprocessorIndent, PreprocessorIndentMode::None);
+    QCOMPARE(FormatOptions::presetStroustrup().preprocessorIndent, PreprocessorIndentMode::None);
     QCOMPARE(ms.braceWrap.function, BraceWrap::Break);
     QCOMPARE(ms.braceWrap.else_, BraceWrap::Break);
 }
@@ -1205,6 +1382,21 @@ void TestCodeFormatter::test_new_spacing_pp_access_and_wrap_options()
         QString out;
         runFormatAndVerify(messy, opt, out, LineRange{}, nullptr);
         QCOMPARE(out, QStringLiteral("#if A\n#  if B\n#    include <a.h>\n#  endif\n#endif\n"));
+    }
+
+    // FlushLeft forces '#' to column 0 but keeps whitespace after '#' unchanged.
+    {
+        FormatOptions opt = FormatOptions::defaults();
+        opt.preprocessorIndent = PreprocessorIndentMode::FlushLeft;
+        applyIndentSettings(opt, false, 4, 4);
+        QString out;
+        const QString src = QStringLiteral("void f() {\n    #if A\n        #  include <x>\n    #endif\n}\n");
+        runFormatAndVerify(src, opt, out, LineRange{}, nullptr);
+        QCOMPARE(out, QStringLiteral("void f() {\n#if A\n#  include <x>\n#endif\n}\n"));
+
+        const QString messy = QStringLiteral("  #  define X  1\n\t#ifdef Y\n  #endif\n");
+        runFormatAndVerify(messy, opt, out, LineRange{}, nullptr);
+        QCOMPARE(out, QStringLiteral("#  define X  1\n#ifdef Y\n#endif\n"));
     }
 
     // Directives inside a C++ function: PP indent driven by #if nesting rather than function indent.

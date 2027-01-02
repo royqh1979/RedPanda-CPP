@@ -13163,8 +13163,16 @@ No: switch the style only for future edits.</source>
         <translation>空行設定</translation>
     </message>
     <message>
+        <source>Blank line before each label (except first)</source>
+        <translation>每個標籤前加空行（首個除外）</translation>
+    </message>
+    <message>
         <source>Blank lines after definitions</source>
         <translation>定義後的空行</translation>
+    </message>
+    <message>
+        <source>Blank lines before access labels:</source>
+        <translation>存取標籤前的空行：</translation>
     </message>
     <message>
         <source>Brace positions</source>
@@ -13179,8 +13187,28 @@ No: switch the style only for future edits.</source>
         <translation>另起一行</translation>
     </message>
     <message>
+        <source>Break after ':'</source>
+        <translation>在 ':' 後斷行</translation>
+    </message>
+    <message>
+        <source>Break after function definition return type</source>
+        <translation>函式定義的回傳類型後換行</translation>
+    </message>
+    <message>
+        <source>Break before ','</source>
+        <translation>在 ',' 前斷行</translation>
+    </message>
+    <message>
+        <source>Break before ':'</source>
+        <translation>在 ':' 前斷行</translation>
+    </message>
+    <message>
         <source>Break before binary operators when wrapping</source>
         <translation>折行時在二元運算符前換行</translation>
+    </message>
+    <message>
+        <source>Break into multiple lines</source>
+        <translation>拆成多行</translation>
     </message>
     <message>
         <source>Column limit</source>
@@ -13195,12 +13223,24 @@ No: switch the style only for future edits.</source>
         <translation>連續空行</translation>
     </message>
     <message>
+        <source>Constructor initializer breaks:</source>
+        <translation>建構初始化列表斷行：</translation>
+    </message>
+    <message>
         <source>Control block brace (if/for/while)</source>
         <translation>控制區塊括號（if/for/while）</translation>
     </message>
     <message>
         <source>Custom</source>
         <translation>自訂</translation>
+    </message>
+    <message>
+        <source>Default brace rules</source>
+        <translation>預設花括號規則</translation>
+    </message>
+    <message>
+        <source>Flush '#' to line start</source>
+        <translation>讓 '#' 頂格到行首</translation>
     </message>
     <message>
         <source>Function body brace</source>
@@ -13247,14 +13287,6 @@ No: switch the style only for future edits.</source>
         <translation>保留大括號所在行</translation>
     </message>
     <message>
-        <source>Keep one-line blocks</source>
-        <translation>保持單行區塊不拆行</translation>
-    </message>
-    <message>
-        <source>Keep one-line statements</source>
-        <translation>保持單行陳述不拆行</translation>
-    </message>
-    <message>
         <source>Keep unchanged</source>
         <translation>保持不變</translation>
     </message>
@@ -13267,6 +13299,14 @@ No: switch the style only for future edits.</source>
         <translation>自動換行模式</translation>
     </message>
     <message>
+        <source>Merge into one line</source>
+        <translation>合併為一行</translation>
+    </message>
+    <message>
+        <source>Merge, for if only without else</source>
+        <translation>合併（if 僅限無 else 時）</translation>
+    </message>
+    <message>
         <source>Mixed</source>
         <translation>混合（各類不一致）</translation>
     </message>
@@ -13277,6 +13317,10 @@ No: switch the style only for future edits.</source>
     <message>
         <source>Namespaces</source>
         <translation>命名空間</translation>
+    </message>
+    <message>
+        <source>No blank line before labels</source>
+        <translation>標籤前不留空行</translation>
     </message>
     <message>
         <source>Pointer/reference alignment</source>
@@ -13305,6 +13349,18 @@ No: switch the style only for future edits.</source>
     <message>
         <source>Remove space</source>
         <translation>去空格</translation>
+    </message>
+    <message>
+        <source>Short block body rule:</source>
+        <translation>短控制區塊體規則：</translation>
+    </message>
+    <message>
+        <source>Short function body rule:</source>
+        <translation>短函式體規則：</translation>
+    </message>
+    <message>
+        <source>Short statement body rule:</source>
+        <translation>短陳述句體規則：</translation>
     </message>
     <message>
         <source>Space after comma</source>

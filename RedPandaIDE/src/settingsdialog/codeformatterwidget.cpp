@@ -244,12 +244,34 @@ void CodeFormatterWidget::setupBracesTab()
     layout->addWidget(mWrapGroup);
 
     auto *oneLineLayout = new QFormLayout();
-    mKeepBlocks = new QCheckBox(tr("Keep one-line blocks"), page);
-    mKeepBlocks->setObjectName(QStringLiteral("chkKeepOneLineBlocks"));
-    oneLineLayout->addRow(mKeepBlocks);
-    mKeepStmts = new QCheckBox(tr("Keep one-line statements"), page);
-    mKeepStmts->setObjectName(QStringLiteral("chkKeepOneLineStatements"));
-    oneLineLayout->addRow(mKeepStmts);
+    mShortBlockCombo = new QComboBox(page);
+    mShortBlockCombo->setObjectName(QStringLiteral("cbShortBlockRule"));
+    mShortStatementCombo = new QComboBox(page);
+    mShortStatementCombo->setObjectName(QStringLiteral("cbShortStatementRule"));
+    mShortFunctionCombo = new QComboBox(page);
+    mShortFunctionCombo->setObjectName(QStringLiteral("cbShortFunctionRule"));
+    for (QComboBox *cb : {mShortBlockCombo, mShortStatementCombo, mShortFunctionCombo}) {
+        cb->addItem(tr("Default brace rules"), int(ShortLineRule::Keep));
+        cb->addItem(tr("Break into multiple lines"), int(ShortLineRule::Expand));
+        cb->addItem(tr("Merge into one line"), int(ShortLineRule::Merge));
+    }
+    mShortStatementCombo->addItem(tr("Merge, for if only without else"),
+                                  int(ShortStatementRule::MergeIfNoElse));
+    oneLineLayout->addRow(tr("Short block body rule:"), mShortBlockCombo);
+    oneLineLayout->addRow(tr("Short statement body rule:"), mShortStatementCombo);
+    oneLineLayout->addRow(tr("Short function body rule:"), mShortFunctionCombo);
+
+    mCtorInitCombo = new QComboBox(page);
+    mCtorInitCombo->setObjectName(QStringLiteral("cbCtorInitBreak"));
+    mCtorInitCombo->addItem(tr("Keep unchanged"), int(CtorInitBreak::Keep));
+    mCtorInitCombo->addItem(tr("Break before ':'"), int(CtorInitBreak::BeforeColon));
+    mCtorInitCombo->addItem(tr("Break before ','"), int(CtorInitBreak::BeforeComma));
+    mCtorInitCombo->addItem(tr("Break after ':'"), int(CtorInitBreak::AfterColon));
+    oneLineLayout->addRow(tr("Constructor initializer breaks:"), mCtorInitCombo);
+
+    mBreakAfterReturnTypeCheck = new QCheckBox(tr("Break after function definition return type"), page);
+    mBreakAfterReturnTypeCheck->setObjectName(QStringLiteral("chkBreakAfterReturnType"));
+    oneLineLayout->addRow(mBreakAfterReturnTypeCheck);
     layout->addLayout(oneLineLayout);
     layout->addStretch();
 
@@ -259,8 +281,11 @@ void CodeFormatterWidget::setupBracesTab()
         mWrapGroup->setEnabled(!on);
         onStyleEdited();
     });
-    connect(mKeepBlocks, &QCheckBox::toggled, this, [this](bool) { onStyleEdited(); });
-    connect(mKeepStmts, &QCheckBox::toggled, this, [this](bool) { onStyleEdited(); });
+    for (QComboBox *cb : {mShortBlockCombo, mShortStatementCombo, mShortFunctionCombo, mCtorInitCombo})
+        connect(cb, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+                [this](int) { onStyleEdited(); });
+    connect(mBreakAfterReturnTypeCheck, &QCheckBox::toggled, this,
+            [this](bool) { onStyleEdited(); });
 }
 
 void CodeFormatterWidget::setupIndentTab()
@@ -305,6 +330,14 @@ void CodeFormatterWidget::setupIndentTab()
     mAccessIndentSpin->setToolTip(tr("Spaces from the class keyword column (0 = aligned with class, 1 = Google style, indent width = full member indent)."));
     form->addRow(tr("Access label indent (columns):"), mAccessIndentSpin);
 
+    mAccessBlankCombo = new QComboBox(page);
+    mAccessBlankCombo->setObjectName(QStringLiteral("cbAccessBlankBefore"));
+    mAccessBlankCombo->addItem(tr("Keep unchanged"), int(AccessBlankBefore::Keep));
+    mAccessBlankCombo->addItem(tr("Blank line before each label (except first)"),
+                               int(AccessBlankBefore::BeforeEachExceptFirst));
+    mAccessBlankCombo->addItem(tr("No blank line before labels"), int(AccessBlankBefore::Remove));
+    form->addRow(tr("Blank lines before access labels:"), mAccessBlankCombo);
+
     mIndentCase = new QCheckBox(tr("Indent case labels"), page);
     mIndentCase->setObjectName(QStringLiteral("chkIndentSwitchCase"));
     form->addRow(mIndentCase);
@@ -314,6 +347,7 @@ void CodeFormatterWidget::setupIndentTab()
     mPPIndentCombo->addItem(tr("Keep unchanged"), int(PreprocessorIndentMode::None));
     mPPIndentCombo->addItem(tr("Indent before '#'"), int(PreprocessorIndentMode::BeforeHash));
     mPPIndentCombo->addItem(tr("Indent after '#'"), int(PreprocessorIndentMode::AfterHash));
+    mPPIndentCombo->addItem(tr("Flush '#' to line start"), int(PreprocessorIndentMode::FlushLeft));
     form->addRow(tr("Preprocessor indent:"), mPPIndentCombo);
 
     ui->tabWidget->addTab(page, tr("Indentation"));
@@ -330,6 +364,8 @@ void CodeFormatterWidget::setupIndentTab()
     for (QCheckBox *cb : styleChecks)
         connect(cb, &QCheckBox::toggled, this, [this](bool) { onStyleEdited(); });
     connect(mAccessIndentSpin, QOverload<int>::of(&QSpinBox::valueChanged), this,
+            [this](int) { onStyleEdited(); });
+    connect(mAccessBlankCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this](int) { onStyleEdited(); });
     connect(mPPIndentCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this](int) { onStyleEdited(); });
@@ -451,8 +487,12 @@ void CodeFormatterWidget::applyWidgets()
 
     mPreserveBraces->setChecked(mOptions.preserveBraces);
     mWrapGroup->setEnabled(!mOptions.preserveBraces);
-    mKeepBlocks->setChecked(mOptions.keepOneLineBlocks);
-    mKeepStmts->setChecked(mOptions.keepOneLineStatements);
+    mShortBlockCombo->setCurrentIndex(mShortBlockCombo->findData(int(mOptions.shortBlockRule)));
+    mShortStatementCombo->setCurrentIndex(mShortStatementCombo->findData(int(mOptions.shortStatementRule)));
+    mShortFunctionCombo->setCurrentIndex(mShortFunctionCombo->findData(int(mOptions.shortFunctionRule)));
+    mCtorInitCombo->setCurrentIndex(mCtorInitCombo->findData(int(mOptions.ctorInitBreak)));
+    mBreakAfterReturnTypeCheck->setChecked(mOptions.breakAfterReturnType);
+    mAccessBlankCombo->setCurrentIndex(mAccessBlankCombo->findData(int(mOptions.accessBlankBefore)));
     for (int i = 0; i < mWrapCombos.size(); ++i) {
         QComboBox *cb = mWrapCombos[i];
         cb->clear();
@@ -501,8 +541,12 @@ FormatOptions CodeFormatterWidget::collectOptions() const
     opt.breakBeforeBinaryOperators = mBreakBeforeOpsCheck->isChecked();
 
     opt.preserveBraces = mPreserveBraces->isChecked();
-    opt.keepOneLineBlocks = mKeepBlocks->isChecked();
-    opt.keepOneLineStatements = mKeepStmts->isChecked();
+    opt.shortBlockRule = static_cast<ShortLineRule>(mShortBlockCombo->currentData().toInt());
+    opt.shortStatementRule = static_cast<ShortStatementRule>(mShortStatementCombo->currentData().toInt());
+    opt.shortFunctionRule = static_cast<ShortLineRule>(mShortFunctionCombo->currentData().toInt());
+    opt.ctorInitBreak = static_cast<CtorInitBreak>(mCtorInitCombo->currentData().toInt());
+    opt.breakAfterReturnType = mBreakAfterReturnTypeCheck->isChecked();
+    opt.accessBlankBefore = static_cast<AccessBlankBefore>(mAccessBlankCombo->currentData().toInt());
     for (int i = 0; i < mWrapCombos.size(); ++i) {
         const QVariant data = mWrapCombos[i]->currentData();
         if (!data.isValid() || data.toInt() < 0)
