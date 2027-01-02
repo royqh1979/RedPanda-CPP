@@ -172,8 +172,7 @@ target_ui_classes(RedPandaIDE
     src/settingsdialog/executorgeneralwidget
     src/settingsdialog/executorproblemsetwidget
     src/settingsdialog/autoformatwidget
-    src/settingsdialog/formatterblanklineswidget
-    src/settingsdialog/formattergeneralwidget
+    src/settingsdialog/codeformatterwidget
     src/settingsdialog/languageasmgenerationwidget
     src/settingsdialog/projectcompileparamaterswidget
     src/settingsdialog/projectcompilerwidget
@@ -451,8 +450,7 @@ target_moc_classes(test-widgets
 target_ui_classes(test-widgets
     src/settingsdialog/editorcolorschemewidget
     src/settingsdialog/autoformatwidget
-    src/settingsdialog/formatterblanklineswidget
-    src/settingsdialog/formattergeneralwidget
+    src/settingsdialog/codeformatterwidget
     )
 target_include_directories(test-widgets PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR})

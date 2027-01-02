@@ -81,12 +81,42 @@ bool isAllWhitespaceText(const QString &s)
     return true;
 }
 
+QStringList fsmNonWsTokenForms(const QVector<LineTokensInput> &in)
+{
+    // CppSyntaxer merges "#  if" into ONE TokenType::Preprocessor token containing spaces.
+    // AfterHash legitimately adjusts only that embedded horizontal gap. For all other
+    // tokens the text is compared byte-for-byte (so ++ merging or ident gluing still fails);
+    // for directive-head tokens the non-whitespace characters (#if) must stay identical.
+    QStringList out;
+    for (const LineTokensInput &row : in) {
+        const auto &tks = row.tokens;
+        for (int ti = 0; ti < tks.size(); ++ti) {
+            const auto &lt = tks.at(ti);
+            if (lt.tokenType() == uint8_t(TokenType::Space))
+                continue;
+            const int end = (ti + 1 < tks.size()) ? tks.at(ti + 1).pos : int(row.text.size());
+            QString txt = (lt.pos >= 0 && end > lt.pos && end <= row.text.size())
+                    ? row.text.mid(lt.pos, end - lt.pos) : QString();
+            if (lt.tokenType() == uint8_t(TokenType::Preprocessor)) {
+                QString compact;
+                for (QChar c : txt) {
+                    if (c != QLatin1Char(' ') && c != QLatin1Char('\t'))
+                        compact.append(c);
+                }
+                txt = compact;
+            }
+            out.append(txt);
+        }
+    }
+    return out;
+}
+
 void runFormatAndVerify(const QString &code, const FormatOptions &opt, QString &outResult,
                         const LineRange &range = LineRange{},
                         const SemanticHints *hints = nullptr)
 {
     QVector<LineTokensInput> in = scanLinesForTest(code);
-    const QStringList beforeToks = nonSpaceTokenTexts(in);
+    const QStringList beforeToks = fsmNonWsTokenForms(in);
 
     FormatRequest req;
     req.lines = in;
@@ -117,7 +147,7 @@ void runFormatAndVerify(const QString &code, const FormatOptions &opt, QString &
     }
 
     QString out = applyReplacementsToLines(in, edits);
-    const QStringList afterToks = nonSpaceTokenTexts(scanLinesForTest(out));
+    const QStringList afterToks = fsmNonWsTokenForms(scanLinesForTest(out));
     if (afterToks != beforeToks) {
         qWarning() << "BEFORE:\n" << code << "\nOUT:\n" << out;
     }
@@ -385,6 +415,8 @@ QStringList nonEmptyLinesOf(const QString &text)
 
 void TestCodeFormatter::test_after_definition_blank_rules_each_category()
 {
+    // Items: 4 type definitions in a row (one Type family), namespace, extern, function,
+    // lambda (not Function category), plain variable.
     const QStringList items{
         QStringLiteral("class C { public: int m() { return 1; } };"),
         QStringLiteral("struct S { int x; } s1, s2;"),
@@ -396,9 +428,13 @@ void TestCodeFormatter::test_after_definition_blank_rules_each_category()
         QStringLiteral("auto lam = []{ return 1; };"),
         QStringLiteral("int afterVar = 0;")
     };
-    // Index of anchor original line for each DefBlankCategory order.
-    const QVector<int> anchorLineForCat{6, 0, 1, 2, 3, 4, 5};
-    QCOMPARE(anchorLineForCat.size(), int(DefBlankCategory::Count));
+    const QVector<QSet<int>> targetOriginalLines{
+        QSet<int>{6},          // Function
+        QSet<int>{0, 1, 2, 3}, // Type family: all four type lines at once
+        QSet<int>{4},          // Namespace
+        QSet<int>{5}           // ExternBlock
+    };
+    QCOMPARE(targetOriginalLines.size(), int(DefBlankCategory::Count));
 
     const QString compactInput = items.join(QLatin1Char('\n'));
     const QString gapInput = items.join(QStringLiteral("\n\n\n")); // 2 blank lines everywhere
@@ -415,7 +451,11 @@ void TestCodeFormatter::test_after_definition_blank_rules_each_category()
             QString out;
             runFormatAndVerify(compactInput, opt, out);
             QStringList expected = baseLines;
-            expected.insert(anchorLineForCat[c] + 1, QString());
+            const QSet<int> targets = targetOriginalLines[c];
+            QList<int> sortedTargets = targets.values();
+            std::sort(sortedTargets.begin(), sortedTargets.end(), std::greater<int>());
+            for (int origLine : sortedTargets)
+                expected.insert(origLine + 1, QString());
             QCOMPARE(out.split(QLatin1Char('\n'), Qt::KeepEmptyParts), expected);
         }
     }
@@ -435,7 +475,7 @@ void TestCodeFormatter::test_after_definition_blank_rules_each_category()
             for (int k = 0; k < baseNonEmpty.size(); ++k) {
                 expected.append(baseNonEmpty[k]);
                 if (k < baseNonEmpty.size() - 1) {
-                    const int blanksAfter = (k == anchorLineForCat[c]) ? 0 : 2;
+                    const int blanksAfter = targetOriginalLines[c].contains(k) ? 0 : 2;
                     for (int b = 0; b < blanksAfter; ++b)
                         expected.append(QString());
                 }
@@ -444,18 +484,15 @@ void TestCodeFormatter::test_after_definition_blank_rules_each_category()
         }
     }
 
-    // 3) Ensure semantics = minimum 1 (does not remove extra blanks); Remove + global cap
-    // and Ensure + global cap precedence.
+    // 3) Ensure minimum semantics and global cap precedence.
     {
         const QString extraInput = QStringLiteral("void f() {\n    int a = 1;\n}\n\n\n\nint g() {\n    return 2;\n}");
         FormatOptions opt = FormatOptions::defaults();
         opt.afterDefBlank[size_t(DefBlankCategory::Function)] = AfterDefBlankMode::Ensure;
         QString out;
         runFormatAndVerify(extraInput, opt, out);
-        // Extra blank lines preserved when global compress is off and blank >= 1.
         QVERIFY(out.contains(QStringLiteral("}\n\n\n\nint g")));
 
-        // With compress max 2, extra blanks above are capped to 2 while 0-blank gaps get 1.
         const QString twoGaps = QStringLiteral("void f() {\n    int a = 1;\n}\n\n\n\nint g() {\n    return 2;\n}\nint h() {\n    return 3;\n}");
         FormatOptions optCap = opt;
         optCap.compressBlankLines = true;
@@ -464,7 +501,6 @@ void TestCodeFormatter::test_after_definition_blank_rules_each_category()
         QVERIFY(out.contains(QStringLiteral("}\n\n\nint g")));
         QVERIFY(out.contains(QStringLiteral("}\n\nint h")));
 
-        // Remove stays 0 even if global cap is larger.
         FormatOptions optRem = FormatOptions::defaults();
         optRem.afterDefBlank[size_t(DefBlankCategory::Function)] = AfterDefBlankMode::Remove;
         optRem.compressBlankLines = true;
@@ -476,25 +512,26 @@ void TestCodeFormatter::test_after_definition_blank_rules_each_category()
 
 void TestCodeFormatter::test_blank_rules_edge_cases_and_cross_presets()
 {
-    // typedef anonymous struct with declarator name belongs to Struct, not Class.
+    // typedef anonymous struct + declarator name is Type family.
     const QString td = QStringLiteral("typedef struct { int a; } Foo;\nint x=1;\n");
     {
-        FormatOptions optS = FormatOptions::defaults();
-        optS.afterDefBlank[size_t(DefBlankCategory::Struct)] = AfterDefBlankMode::Ensure;
+        FormatOptions optT = FormatOptions::defaults();
+        optT.afterDefBlank[size_t(DefBlankCategory::Type)] = AfterDefBlankMode::Ensure;
         QString out;
-        runFormatAndVerify(td, optS, out);
+        runFormatAndVerify(td, optT, out);
         QCOMPARE(out, QStringLiteral("typedef struct { int a; } Foo;\n\nint x = 1;\n"));
 
-        FormatOptions optC = FormatOptions::defaults();
-        optC.afterDefBlank[size_t(DefBlankCategory::Class)] = AfterDefBlankMode::Ensure;
-        runFormatAndVerify(td, optC, out);
-        QCOMPARE(out, QStringLiteral("typedef struct { int a; } Foo;\nint x = 1;\n"));    }
+        FormatOptions optF = FormatOptions::defaults();
+        optF.afterDefBlank[size_t(DefBlankCategory::Function)] = AfterDefBlankMode::Ensure;
+        runFormatAndVerify(td, optF, out);
+        QCOMPARE(out, QStringLiteral("typedef struct { int a; } Foo;\nint x = 1;\n"));
+    }
 
     // Type anchor is ';' even if ';' sits on its own line: no blank inserted before ';'.
     {
         const QString splitSemi = QStringLiteral("class C {\n}\n;\nint x = 1;\n");
         FormatOptions opt = FormatOptions::defaults();
-        opt.afterDefBlank[size_t(DefBlankCategory::Class)] = AfterDefBlankMode::Ensure;
+        opt.afterDefBlank[size_t(DefBlankCategory::Type)] = AfterDefBlankMode::Ensure;
         QString out;
         runFormatAndVerify(splitSemi, opt, out);
         const QStringList ls = out.split(QLatin1Char('\n'), Qt::KeepEmptyParts);
@@ -528,10 +565,9 @@ void TestCodeFormatter::test_blank_rules_edge_cases_and_cross_presets()
         const QString memberFn = QStringLiteral("class K {\nvoid f() {\nint a = 1;\n}\nint x = 2;\n};\n");
         FormatOptions mOpt = FormatOptions::defaults();
         mOpt.afterDefBlank[size_t(DefBlankCategory::Function)] = AfterDefBlankMode::Ensure;
-        mOpt.afterDefBlank[size_t(DefBlankCategory::Class)] = AfterDefBlankMode::Remove;
+        mOpt.afterDefBlank[size_t(DefBlankCategory::Type)] = AfterDefBlankMode::Remove;
         runFormatAndVerify(memberFn, mOpt, out);
         const QStringList mls = out.split(QLatin1Char('\n'), Qt::KeepEmptyParts);
-        // Member function close gets a blank after it; class terminating ';' ends block without trailing blank addition.
         bool foundBlankAfterFn = false;
         for (int i = 0; i + 2 < mls.size(); ++i) {
             if (mls[i].trimmed() == QLatin1String("}") && mls[i + 1].isEmpty()
@@ -579,13 +615,100 @@ void TestCodeFormatter::test_blank_rules_edge_cases_and_cross_presets()
     }
 
     SemanticHints hints;
-    hints.braceKinds.insert(hintKey(0, 7), uint8_t(HintBraceKind::Function));
+    hints.braceKinds.insert(hintKey(0, snippets.at(0).indexOf(QLatin1Char('{'))),
+                            uint8_t(HintBraceKind::Function));
     FormatOptions hOpt = FormatOptions::defaults();
     hOpt.afterDefBlank[size_t(DefBlankCategory::Function)] = AfterDefBlankMode::Ensure;
     QString hOut1, hOut2;
     runFormatAndVerify(snippets.at(0), hOpt, hOut1, LineRange{}, &hints);
     runFormatAndVerify(snippets.at(0), hOpt, hOut2, LineRange{}, &hints);
     QCOMPARE(hOut1, hOut2);
+}
+
+void TestCodeFormatter::test_reference_and_param_disambiguation()
+{
+    // Clear function parameter lists without parser hints: A*B is a pointer parameter.
+    const QString decl = QStringLiteral("void f(A*B,A* q,A*);");
+    for (const PointerAlign pa : {PointerAlign::LeftStar, PointerAlign::MiddleStar,
+                                  PointerAlign::RightStar}) {
+        FormatOptions opt = FormatOptions::defaults();
+        opt.pointerAlignment = pa;
+        QVector<LineTokensInput> in = scanLinesForTest(decl);
+        FormatRequest req;
+        req.lines = in;
+        req.options = opt;
+        const QString out = applyReplacementsToLines(in, formatLines(req));
+        if (pa == PointerAlign::LeftStar)
+            QCOMPARE(out, QStringLiteral("void f(A* B, A* q, A*);"));
+        else if (pa == PointerAlign::MiddleStar)
+            QCOMPARE(out, QStringLiteral("void f(A * B, A * q, A *);"));
+        else
+            QCOMPARE(out, QStringLiteral("void f(A *B, A *q, A *);"));
+
+        // Multiplication inside ordinary function calls must NOT become pointer declarators.
+        const QString calls = QStringLiteral("f(a*b);\nns::g(a*b);\nobj.m(a*b);\nint x = a*b;\n");
+        QVector<LineTokensInput> cin = scanLinesForTest(calls);
+        req.lines = cin;
+        const QString coutText = applyReplacementsToLines(cin, formatLines(req));
+        QCOMPARE(coutText, QStringLiteral("f(a * b);\nns::g(a * b);\nobj.m(a * b);\nint x = a * b;\n"));
+    }
+
+    // Unambiguous type-prefixed declarators / references without parser hints follow pointerAlignment.
+    const QString refs = QStringLiteral("int&r1=x;\nconst int&r2=y;\nFoo<int>&r3=z;\nns::Foo&r4=w;\nint(&r5)[2];\nint*p=&r1;\n");
+    FormatOptions left = FormatOptions::defaults();
+    left.pointerAlignment = PointerAlign::LeftStar;
+    QVector<LineTokensInput> rin = scanLinesForTest(refs);
+    FormatRequest rreq;
+    rreq.lines = rin;
+    rreq.options = left;
+    const QString lout = applyReplacementsToLines(rin, formatLines(rreq));
+    QCOMPARE(lout, QStringLiteral("int& r1 = x;\nconst int& r2 = y;\nFoo<int>& r3 = z;\nns::Foo& r4 = w;\nint(& r5)[2];\nint* p = &r1;\n"));
+
+    FormatOptions right = left;
+    right.pointerAlignment = PointerAlign::RightStar;
+    rreq.options = right;
+    const QString rout = applyReplacementsToLines(rin, formatLines(rreq));
+    QCOMPARE(rout, QStringLiteral("int &r1 = x;\nconst int &r2 = y;\nFoo<int> &r3 = z;\nns::Foo &r4 = w;\nint(&r5)[2];\nint *p = &r1;\n"));
+
+    // Lambda parameter lists are parameter lists too.
+    FormatOptions mid = left;
+    mid.pointerAlignment = PointerAlign::MiddleStar;
+    QVector<LineTokensInput> lin = scanLinesForTest(QStringLiteral("auto f=[](A*B){return B;};\n"));
+    rreq.lines = lin;
+    rreq.options = mid;
+    const QString lamOut = applyReplacementsToLines(lin, formatLines(rreq));
+    QVERIFY2(lamOut.contains(QStringLiteral("A * B")), qPrintable(lamOut));
+
+    // Bitwise / logical & stays binary, unary address-of stays unary, unaffected by pointerAlignment.
+    const QString exprs = QStringLiteral("int c=a&b;\nint d=a&&b;\nint e=a*b;\nbool f=(a&&b);\n");
+    for (const PointerAlign pa : {PointerAlign::LeftStar, PointerAlign::MiddleStar,
+                                  PointerAlign::RightStar}) {
+        FormatOptions opt = left;
+        opt.pointerAlignment = pa;
+        rreq.options = opt;
+        QVector<LineTokensInput> ein = scanLinesForTest(exprs);
+        rreq.lines = ein;
+        QCOMPARE(applyReplacementsToLines(ein, formatLines(rreq)),
+                 QStringLiteral("int c = a & b;\nint d = a && b;\nint e = a * b;\nbool f = (a && b);\n"));
+    }
+
+    // Ambiguous two-identifier variable initialization Foo bar(a*b) stays expression without hints,
+    // while parser identifierIsType hint resolves it.
+    const QString amb = QStringLiteral("Foo bar(a*b);\nvoid f(A*B);\n");
+    FormatOptions opt = left;
+    rreq.options = opt;
+    rreq.hints = nullptr;
+    QVector<LineTokensInput> ain = scanLinesForTest(amb);
+    rreq.lines = ain;
+    QCOMPARE(applyReplacementsToLines(ain, formatLines(rreq)),
+             QStringLiteral("Foo bar(a * b);\nvoid f(A* B);\n"));
+
+    SemanticHints hints;
+    const int aPos = amb.indexOf(QStringLiteral("A*B")) ;
+    hints.identifierIsType.insert(hintKey(1, aPos), true);
+    rreq.hints = &hints;
+    QCOMPARE(applyReplacementsToLines(ain, formatLines(rreq)),
+             QStringLiteral("Foo bar(a * b);\nvoid f(A* B);\n"));
 }
 
 void TestCodeFormatter::test_cross_preset_invariants_and_idempotence()
@@ -753,4 +876,437 @@ void TestCodeFormatter::test_real_parser_hints_with_missing_header_and_errors()
     QString brokenOut;
     runFormatAndVerify(brokenCode, opt, brokenOut, LineRange{}, &brokenHints);
     runFormatAndVerify(brokenCode, opt, brokenOut, LineRange{}, nullptr);
+}
+
+void TestCodeFormatter::test_parser_prototype_vs_variable_init()
+{
+    const QString code = QStringLiteral(
+        "struct A { int x; };\n"
+        "struct Foo { Foo(int v); };\n"
+        "int a = 1, b = 2;\n"
+        "Foo proto1(A*B);\n"
+        "Foo proto2(A* p);\n"
+        "Foo varEq = a*b;\n"
+        "int z = a*b;\n"
+        "void vf(A*B);\n");
+    QVector<LineTokensInput> lines = scanLinesForTest(code);
+    const QString fileName = QStringLiteral("proto_vs_var_hint_test.cpp");
+    QStringList src = code.split(QLatin1Char('\n'), Qt::KeepEmptyParts);
+
+    PCppParser parser = std::make_shared<CppParser>();
+    parser->setLanguage(ParserLanguage::CPlusPlus);
+    parser->setOnGetFileStream([&](const QString &, QStringList &buffer, int &version) {
+        buffer = src;
+        version = 1;
+        return true;
+    }, [](const QString &) { return 0; });
+    parseFileBlockingForTest(parser, fileName, "");
+    QVERIFY(!parser->parsing());
+
+    // Verify parser AST distinguishes parameter lists (prototypes) from variable declarations:
+    // prototypes expose Parameter statements with param names; varEq is a variable declaration
+    // with no Parameter entry on its line.
+    int paramCountOnProto1 = 0, paramCountOnProto2 = 0, paramCountOnVarEq = 0, paramCountOnVf = 0;
+    bool sawVarEqDecl = false;
+    const StatementModel &model = parser->statementList();
+    model.forEachStatement([&](const PStatement &st) {
+        if (!st || st->definition.fileName != fileName)
+            return;
+        const int line = st->definition.range.start.line;
+        if (st->kind == StatementKind::Parameter) {
+            if (line == 3 && st->command == QLatin1String("B")) ++paramCountOnProto1;
+            if (line == 4 && st->command == QLatin1String("p")) ++paramCountOnProto2;
+            if (line == 5) ++paramCountOnVarEq;
+            if (line == 7 && st->command == QLatin1String("B")) ++paramCountOnVf;
+        }
+        if (line == 5 && st->command == QLatin1String("varEq")
+                && (st->kind == StatementKind::Variable || st->kind == StatementKind::GlobalVariable
+                    || st->kind == StatementKind::LocalVariable))
+            sawVarEqDecl = true;
+    });
+    QCOMPARE(paramCountOnProto1, 1);
+    QCOMPARE(paramCountOnProto2, 1);
+    QCOMPARE(paramCountOnVarEq, 0);
+    QCOMPARE(paramCountOnVf, 1);
+    QVERIFY(sawVarEqDecl);
+
+    const SemanticHints hints = buildParserSemanticHints(parser, fileName, lines);
+
+    FormatOptions opt = FormatOptions::defaults();
+    opt.pointerAlignment = PointerAlign::LeftStar;
+    QString out;
+    runFormatAndVerify(code, opt, out, LineRange{}, &hints);
+
+    QVERIFY2(out.contains(QStringLiteral("Foo proto1(A* B);")), qPrintable(out));
+    QVERIFY2(out.contains(QStringLiteral("Foo proto2(A* p);")), qPrintable(out));
+    QVERIFY2(out.contains(QStringLiteral("void vf(A* B);")), qPrintable(out));
+    QVERIFY2(out.contains(QStringLiteral("Foo varEq = a * b;")), qPrintable(out));
+    QVERIFY2(out.contains(QStringLiteral("int z = a * b;")), qPrintable(out));
+}
+
+void TestCodeFormatter::test_expr_eval_type_hints_qualifiers_and_static_vars()
+{
+    const QString fileName = QStringLiteral("expr_eval_hint_types.cpp");
+    const QString srcText = QStringLiteral(
+        "namespace ns { struct Foo { int x; }; const int MAX = 10; }\n"
+        "class Outer { public: typedef int Word; struct Inner { int v; }; static int scale; };\n"
+        "struct Plain { int x; };\n"
+        "int globalA = 1;\n"
+        "void targetScope() {}\n");
+    QStringList src = srcText.split(QLatin1Char('\n'), Qt::KeepEmptyParts);
+
+    PCppParser parser = std::make_shared<CppParser>();
+    parser->setLanguage(ParserLanguage::CPlusPlus);
+    parser->setOnGetFileStream([&](const QString &, QStringList &buffer, int &version) {
+        buffer = src;
+        version = 1;
+        return true;
+    }, [](const QString &) { return 0; });
+    parseFileBlockingForTest(parser, fileName, "");
+    QVERIFY(!parser->parsing());
+
+    // Lines below have never been parsed by this parser.
+    const QString unparsed = QStringLiteral(
+        "ns::Foo *p1;\n"
+        "ns::MAX*count;\n"
+        "ns::MAX* count2;\n"
+        "Outer::Word *p2;\n"
+        "Outer::scale*x;\n"
+        "Plain *p3;\n"
+        "int y = a*b;\n"
+        "globalA*other;\n");
+    QVector<LineTokensInput> lines = scanLinesForTest(unparsed);
+
+    SemanticHints hints;
+    LineRange range;
+    range.startLine = 0;
+    range.endLine = lines.size() - 1;
+    buildExprTypeHints(parser, fileName, lines, 0, range, hints);
+    QVERIFY(!hints.identifierIsType.isEmpty());
+
+    FormatOptions opt = FormatOptions::defaults();
+    opt.pointerAlignment = PointerAlign::LeftStar;
+    FormatRequest req;
+    req.lines = lines;
+    req.options = opt;
+    req.hints = &hints;
+    const QString out = applyReplacementsToLines(lines, formatLines(req));
+    const QString expected = QStringLiteral(
+        "ns::Foo* p1;\n"
+        "ns::MAX * count;\n"
+        "ns::MAX * count2;\n"
+        "Outer::Word* p2;\n"
+        "Outer::scale * x;\n"
+        "Plain* p3;\n"
+        "int y = a * b;\n"
+        "globalA * other;\n");
+    QCOMPARE(out, expected);
+
+    // Baseline without parser hints: pure lexical keeps the static-value case as a guessed pointer.
+    FormatRequest noHintsReq = req;
+    noHintsReq.hints = nullptr;
+    const QString noHintsOut = applyReplacementsToLines(lines, formatLines(noHintsReq));
+    QVERIFY2(noHintsOut != expected, qPrintable(noHintsOut));
+
+    // RightStar respects pointer alignment on evaluated type names too.
+    opt.pointerAlignment = PointerAlign::RightStar;
+    QVector<LineTokensInput> lines2 = scanLinesForTest(QStringLiteral("ns::Foo*p1;\nOuter::scale*x;\n"));
+    SemanticHints hints2;
+    buildExprTypeHints(parser, fileName, lines2, 0, range, hints2);
+    FormatRequest req2;
+    req2.lines = lines2;
+    req2.options = opt;
+    req2.hints = &hints2;
+    QCOMPARE(applyReplacementsToLines(lines2, formatLines(req2)),
+             QStringLiteral("ns::Foo *p1;\nOuter::scale * x;\n"));
+
+    SemanticHints capped;
+    buildExprTypeHints(parser, fileName, lines, 0, range, capped, 0);
+    QVERIFY(capped.identifierIsType.isEmpty());
+    SemanticHints nullParserHints;
+    buildExprTypeHints(nullptr, fileName, lines, 0, range, nullParserHints);
+    QVERIFY(nullParserHints.identifierIsType.isEmpty());
+}
+
+void TestCodeFormatter::test_authoritative_preset_values()
+{
+    const auto llvm = FormatOptions::presetLLVM();
+    QCOMPARE(llvm.presetName, QStringLiteral("LLVM"));
+    QVERIFY(!llvm.preserveBraces);
+    QCOMPARE(llvm.pointerAlignment, PointerAlign::RightStar);
+    QVERIFY(!llvm.indentSwitchCase);
+    QVERIFY(!llvm.indentNamespaces);
+    QCOMPARE(llvm.accessModifierIndent, 0);
+    QCOMPARE(llvm.columnLimit, 80);
+
+    const auto google = FormatOptions::presetGoogle();
+    QCOMPARE(google.pointerAlignment, PointerAlign::LeftStar);
+    QVERIFY(google.indentSwitchCase);
+    QVERIFY(!google.indentNamespaces);
+    QCOMPARE(google.accessModifierIndent, 1);
+    QCOMPARE(google.columnLimit, 80);
+
+    const auto wk = FormatOptions::presetWebKit();
+    QVERIFY(!wk.preserveBraces);
+    QCOMPARE(wk.braceWrap.function, BraceWrap::Break);
+    QCOMPARE(wk.braceWrap.control, BraceWrap::Attach);
+    QCOMPARE(wk.braceWrap.class_, BraceWrap::Attach);
+    QCOMPARE(wk.braceWrap.enum_, BraceWrap::Attach);
+    QCOMPARE(wk.braceWrap.namespace_, BraceWrap::Attach);
+    QCOMPARE(wk.braceWrap.else_, BraceWrap::Attach);
+    QCOMPARE(wk.braceWrap.catch_, BraceWrap::Attach);
+    QCOMPARE(wk.pointerAlignment, PointerAlign::LeftStar);
+    QVERIFY(!wk.indentSwitchCase);
+    QVERIFY(!wk.indentNamespaces);
+    QCOMPARE(wk.spaceBeforeInitListBrace, SpaceMode::Space);
+    QCOMPARE(wk.spaceInsideInitBrace, SpaceMode::Space);
+    QVERIFY(wk.breakBeforeBinaryOperators);
+    QCOMPARE(wk.columnLimit, 0);
+
+    const auto moz = FormatOptions::presetMozilla();
+    QVERIFY(!moz.preserveBraces);
+    QCOMPARE(moz.braceWrap.function, BraceWrap::Attach);
+    QCOMPARE(moz.braceWrap.class_, BraceWrap::Attach);
+    QCOMPARE(moz.braceWrap.namespace_, BraceWrap::Attach);
+    QCOMPARE(moz.braceWrap.else_, BraceWrap::Attach);
+    QCOMPARE(moz.braceWrap.catch_, BraceWrap::Attach);
+    QCOMPARE(moz.pointerAlignment, PointerAlign::LeftStar);
+    QVERIFY(!moz.indentNamespaces);
+    QVERIFY(moz.indentSwitchCase);
+    QCOMPARE(moz.columnLimit, 80);
+    QCOMPARE(moz.preprocessorIndent, PreprocessorIndentMode::AfterHash);
+    QCOMPARE(moz.accessModifierIndent, 1);
+
+    const auto lin = FormatOptions::presetLinux();
+    QCOMPARE(lin.pointerAlignment, PointerAlign::RightStar);
+    QVERIFY(!lin.indentSwitchCase);
+    QCOMPARE(lin.columnLimit, 80);
+    QCOMPARE(lin.braceWrap.function, BraceWrap::Break);
+    QCOMPARE(lin.braceWrap.control, BraceWrap::Attach);
+    QCOMPARE(lin.braceWrap.else_, BraceWrap::Attach);
+
+    const auto st = FormatOptions::presetStroustrup();
+    QCOMPARE(st.braceWrap.function, BraceWrap::Break);
+    QCOMPARE(st.braceWrap.class_, BraceWrap::Attach);
+    QCOMPARE(st.braceWrap.control, BraceWrap::Attach);
+    QCOMPARE(st.braceWrap.else_, BraceWrap::Break);
+    QCOMPARE(st.braceWrap.catch_, BraceWrap::Break);
+    QCOMPARE(st.pointerAlignment, PointerAlign::LeftStar);
+
+    const auto ms = FormatOptions::presetMicrosoft();
+    QCOMPARE(ms.pointerAlignment, PointerAlign::RightStar);
+    QVERIFY(!ms.indentSwitchCase);
+    QVERIFY(!ms.indentNamespaces);
+    QCOMPARE(ms.columnLimit, 120);
+    QCOMPARE(ms.braceWrap.function, BraceWrap::Break);
+    QCOMPARE(ms.braceWrap.else_, BraceWrap::Break);
+}
+
+void TestCodeFormatter::test_new_spacing_pp_access_and_wrap_options()
+{
+    // 1. spaceInsideInitBrace three modes on non-empty braces; empty {} stays {}.
+    const QString initIn = QStringLiteral("Foo a { 1, 2 };\nFoo b {3};\nFoo e {};\n");
+    for (SpaceMode m : {SpaceMode::Keep, SpaceMode::Space, SpaceMode::NoSpace}) {
+        FormatOptions opt = FormatOptions::defaults();
+        opt.spaceBeforeInitListBrace = SpaceMode::Keep;
+        opt.spaceInsideInitBrace = m;
+        QVector<LineTokensInput> lines = scanLinesForTest(initIn);
+        FormatRequest req;
+        req.lines = lines;
+        req.options = opt;
+        const QString out = applyReplacementsToLines(lines, formatLines(req));
+        if (m == SpaceMode::Keep)
+            QCOMPARE(out, initIn);
+        else if (m == SpaceMode::Space)
+            QCOMPARE(out, QStringLiteral("Foo a { 1, 2 };\nFoo b { 3 };\nFoo e {};\n"));
+        else
+            QCOMPARE(out, QStringLiteral("Foo a {1, 2};\nFoo b {3};\nFoo e {};\n"));
+
+        QVector<LineTokensInput> l2 = scanLinesForTest(out);
+        req.lines = l2;
+        QCOMPARE(applyReplacementsToLines(l2, formatLines(req)), out);
+    }
+
+    {
+        FormatOptions opt = FormatOptions::defaults();
+        opt.spaceBeforeInitListBrace = SpaceMode::NoSpace;
+        opt.spaceInsideInitBrace = SpaceMode::NoSpace;
+        QVector<LineTokensInput> lines = scanLinesForTest(QStringLiteral("Foo a { 1, 2 };\nFoo b {3};\n"));
+        FormatRequest req;
+        req.lines = lines;
+        req.options = opt;
+        QCOMPARE(applyReplacementsToLines(lines, formatLines(req)),
+                 QStringLiteral("Foo a{1, 2};\nFoo b{3};\n"));
+    }
+
+    // 2. accessModifierIndent relative to enclosing class keyword column inside namespace.
+    const QString clsIn = QStringLiteral("namespace N {\nclass C {\npublic:\nint a;\nprivate:\nint b;\n};\n}\n");
+    for (int off : {0, 1, 2}) {
+        FormatOptions opt = FormatOptions::defaults();
+        opt.indentNamespaces = true;
+        opt.accessModifierIndent = off;
+        applyIndentSettings(opt, false, 2, 2); // 2-space steps
+        QVector<LineTokensInput> lines = scanLinesForTest(clsIn);
+        FormatRequest req;
+        req.lines = lines;
+        req.options = opt;
+        const QString out = applyReplacementsToLines(lines, formatLines(req));
+        const QString aPad(off, QLatin1Char(' '));
+        const QString expected = QStringLiteral(
+            "namespace N {\n  class C {\n  ") + aPad + QStringLiteral("public:\n    int a;\n  ")
+            + aPad + QStringLiteral("private:\n    int b;\n  };\n}\n");
+        QCOMPARE(out, expected);
+
+        QVector<LineTokensInput> l2 = scanLinesForTest(out);
+        req.lines = l2;
+        QCOMPARE(applyReplacementsToLines(l2, formatLines(req)), out);
+    }
+
+    // 3. Preprocessor conditional-depth indentation (not code-brace depth).
+    const QString ppIn = QStringLiteral(
+        "#if A\n"
+        "#if B\n"
+        "#include <x>\n"
+        "#else\n"
+        "#define Y 1\n"
+        "#endif\n"
+        "#endif\n");
+    for (PreprocessorIndentMode mode : {PreprocessorIndentMode::None,
+                                       PreprocessorIndentMode::BeforeHash,
+                                       PreprocessorIndentMode::AfterHash}) {
+        FormatOptions opt = FormatOptions::defaults();
+        opt.preprocessorIndent = mode;
+        applyIndentSettings(opt, false, 2, 2);
+        QVector<LineTokensInput> lines = scanLinesForTest(ppIn);
+        FormatRequest req;
+        req.lines = lines;
+        req.options = opt;
+        const QString out = applyReplacementsToLines(lines, formatLines(req));
+        if (mode == PreprocessorIndentMode::None)
+            QCOMPARE(out, ppIn);
+        else if (mode == PreprocessorIndentMode::BeforeHash)
+            QCOMPARE(out, QStringLiteral(
+                "#if A\n  #if B\n    #include <x>\n  #else\n    #define Y 1\n  #endif\n#endif\n"));
+        else
+            QCOMPARE(out, QStringLiteral(
+                "#if A\n#  if B\n#    include <x>\n#  else\n#    define Y 1\n#  endif\n#endif\n"));
+
+        QVector<LineTokensInput> l2 = scanLinesForTest(out);
+        req.lines = l2;
+        QCOMPARE(applyReplacementsToLines(l2, formatLines(req)), out);
+    }
+
+    // Messy input with non-standard spaces after '#' still normalizes AfterHash cleanly.
+    {
+        const QString messy = QStringLiteral("   #if A\n#       if B\n # include <a.h>\n#endif\n#endif\n");
+        FormatOptions opt = FormatOptions::defaults();
+        opt.preprocessorIndent = PreprocessorIndentMode::AfterHash;
+        applyIndentSettings(opt, false, 2, 2);
+        QString out;
+        runFormatAndVerify(messy, opt, out, LineRange{}, nullptr);
+        QCOMPARE(out, QStringLiteral("#if A\n#  if B\n#    include <a.h>\n#  endif\n#endif\n"));
+    }
+
+    // Directives inside a C++ function: PP indent driven by #if nesting rather than function indent.
+    {
+        const QString inFn = QStringLiteral("void f() {\n#if A\nint x=1;\n#endif\n}\n");
+        FormatOptions opt = FormatOptions::defaults();
+        opt.preprocessorIndent = PreprocessorIndentMode::BeforeHash;
+        applyIndentSettings(opt, false, 4, 4);
+        QString out;
+        runFormatAndVerify(inFn, opt, out, LineRange{}, nullptr);
+        QVERIFY2(out.contains(QStringLiteral("\n#if A\n")), qPrintable(out));
+        QVERIFY2(out.contains(QStringLiteral("\n#endif\n")), qPrintable(out));
+    }
+
+    // 4. breakBeforeBinaryOperators vs break-after on long expressions.
+    const QString longExpr = QStringLiteral(
+        "int result = alpha_value + beta_value + gamma_value + delta_value + epsilon_value;\n");
+    QString afterOut, beforeOut;
+    FormatOptions base = FormatOptions::defaults();
+    base.reflowMode = ReflowMode::ReflowToColumnLimit;
+    base.columnLimit = 30;
+    base.breakBeforeBinaryOperators = false;
+    runFormatAndVerify(longExpr, base, afterOut, LineRange{}, nullptr);
+
+    FormatOptions beforeOpt = base;
+    beforeOpt.breakBeforeBinaryOperators = true;
+    runFormatAndVerify(longExpr, beforeOpt, beforeOut, LineRange{}, nullptr);
+
+    QVERIFY(afterOut.contains(QLatin1Char('\n')));
+    QVERIFY(beforeOut.contains(QLatin1Char('\n')));
+    const QStringList afterLines = afterOut.split(QLatin1Char('\n'));
+    const QStringList beforeLines = beforeOut.split(QLatin1Char('\n'));
+    bool sawBeforeOpOnNextLine = false;
+    for (int i = 1; i < beforeLines.size(); ++i) {
+        if (beforeLines[i].trimmed().startsWith(QLatin1Char('+')))
+            sawBeforeOpOnNextLine = true;
+        QVERIFY2(!afterLines.value(i).trimmed().startsWith(QLatin1Char('+')),
+                 qPrintable(afterLines.value(i)));
+    }
+    QVERIFY2(sawBeforeOpOnNextLine, qPrintable(beforeOut));
+
+    // WebKit preset produces { bar } spacing on init lists and preserves invariants.
+    QString wkOut;
+    runFormatAndVerify(QStringLiteral("void f(){Foo foo{x};auto arr={1,2};}\n"),
+                       FormatOptions::presetWebKit(), wkOut, LineRange{}, nullptr);
+    QVERIFY2(wkOut.contains(QStringLiteral("{ x }")) || wkOut.contains(QStringLiteral("{ x,")),
+             qPrintable(wkOut));
+}
+
+void TestCodeFormatter::test_space_modes_keep_add_remove()
+{
+    const QString input = QStringLiteral(
+        "if  (a){int x = a + b;}\n"
+        "void f(){\n"
+        "int y = a * b;\n"
+        "int arr[2] = { 1,2 };\n"
+        "g(a,  b);\n"
+        "}\n"
+        "int s = p + +q;\n");
+
+    {
+        FormatOptions opt = FormatOptions::defaults();
+        opt.spaceBeforeParenControl = SpaceMode::Keep;
+        opt.spaceAroundBinaryOps = SpaceMode::Keep;
+        opt.spaceInsideParens = SpaceMode::Keep;
+        opt.spaceBeforeInitListBrace = SpaceMode::Keep;
+        opt.spaceAfterComma = SpaceMode::Keep;
+        QString out;
+        runFormatAndVerify(input, opt, out);
+        QVERIFY2(out.contains(QStringLiteral("if  (a)")), qPrintable(out));
+        QVERIFY2(out.contains(QStringLiteral("a + b")), qPrintable(out));
+        QVERIFY2(out.contains(QStringLiteral("p + +q")), qPrintable(out));
+        QVERIFY2(out.contains(QStringLiteral("= {1,2}")), qPrintable(out));
+        QVERIFY2(out.contains(QStringLiteral("g(a,  b)")), qPrintable(out));
+    }
+
+    {
+        FormatOptions opt = FormatOptions::defaults();
+        opt.spaceBeforeParenControl = SpaceMode::Space;
+        opt.spaceAroundBinaryOps = SpaceMode::Space;
+        opt.spaceInsideParens = SpaceMode::Space;
+        opt.spaceBeforeInitListBrace = SpaceMode::Space;
+        opt.spaceAfterComma = SpaceMode::Space;
+        QString out;
+        runFormatAndVerify(input, opt, out);
+        QVERIFY2(out.contains(QStringLiteral("if ( a )")), qPrintable(out));
+        QVERIFY2(out.contains(QStringLiteral("x = a + b")), qPrintable(out));
+        QVERIFY2(out.contains(QStringLiteral("g( a, b )")), qPrintable(out));
+    }
+
+    {
+        FormatOptions opt = FormatOptions::defaults();
+        opt.spaceBeforeParenControl = SpaceMode::NoSpace;
+        opt.spaceAroundBinaryOps = SpaceMode::NoSpace;
+        opt.spaceInsideParens = SpaceMode::NoSpace;
+        opt.spaceBeforeInitListBrace = SpaceMode::NoSpace;
+        opt.spaceAfterComma = SpaceMode::NoSpace;
+        QString out;
+        runFormatAndVerify(input, opt, out);
+        QVERIFY2(out.contains(QStringLiteral("if(a)")), qPrintable(out));
+        QVERIFY2(out.contains(QStringLiteral("int x=a+b;")), qPrintable(out));
+        QVERIFY2(out.contains(QStringLiteral("g(a,b)")), qPrintable(out));
+        QVERIFY2(!out.contains(QStringLiteral("++")), qPrintable(out));
+    }
 }

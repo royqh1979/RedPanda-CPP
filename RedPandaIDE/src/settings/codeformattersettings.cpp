@@ -21,10 +21,7 @@ using namespace CodeFormat;
 namespace {
 const char *const kAfterBlankKeys[int(DefBlankCategory::Count)] = {
     "format_after_blank_function",
-    "format_after_blank_class",
-    "format_after_blank_struct",
-    "format_after_blank_union",
-    "format_after_blank_enum",
+    "format_after_blank_type",
     "format_after_blank_namespace",
     "format_after_blank_extern"
 };
@@ -66,7 +63,7 @@ void CodeFormatterSettings::doLoad()
 
         mOptions.indentNamespaces = boolValue("indent_namespaces", mOptions.indentNamespaces);
         mOptions.indentSwitchCase = boolValue("indent_cases", mOptions.indentSwitchCase);
-        mOptions.indentAccessModifiers = boolValue("indent_modifiers", mOptions.indentAccessModifiers);
+        mOptions.accessModifierIndent = boolValue("indent_modifiers", false) ? 4 : 0;
         const int pa = intValue("align_pointer_style", 0);
         if (pa == 1) mOptions.pointerAlignment = PointerAlign::LeftStar;
         else if (pa == 2) mOptions.pointerAlignment = PointerAlign::MiddleStar;
@@ -88,17 +85,40 @@ void CodeFormatterSettings::doLoad()
     mOptions.braceWrap.catch_ = static_cast<BraceWrap>(intValue("format_wrap_catch", int(mOptions.braceWrap.catch_)));
     mOptions.indentFromEditor = boolValue("format_indent_from_editor", mOptions.indentFromEditor);
     mOptions.alignAfterOpenBracket = boolValue("format_align_after_paren", mOptions.alignAfterOpenBracket);
-    mOptions.indentAccessModifiers = boolValue("format_indent_access", mOptions.indentAccessModifiers);
+    mOptions.accessModifierIndent = qBound(0, intValue("format_access_indent_cols",
+                boolValue("format_indent_access", false) ? mOptions.indentWidth : 0), 64);
     mOptions.indentNamespaces = boolValue("format_indent_ns", mOptions.indentNamespaces);
     mOptions.indentClasses = boolValue("format_indent_class", mOptions.indentClasses);
     mOptions.indentSwitchCase = boolValue("format_indent_case", mOptions.indentSwitchCase);
-    mOptions.indentPreprocessor = boolValue("format_indent_pp", mOptions.indentPreprocessor);
+    mOptions.preprocessorIndent = static_cast<PreprocessorIndentMode>(qBound(0,
+                intValue("format_pp_indent", boolValue("format_indent_pp", false) ? 1 : 0), 2));
     mOptions.columnLimit = qBound(0, intValue("format_column_limit", mOptions.columnLimit), 500);
     mOptions.reflowMode = static_cast<ReflowMode>(intValue("format_reflow_mode", int(mOptions.reflowMode)));
     mOptions.pointerAlignment = static_cast<PointerAlign>(intValue("format_pointer_align", int(mOptions.pointerAlignment)));
-    mOptions.spaceBeforeParenControl = boolValue("format_space_before_paren", mOptions.spaceBeforeParenControl);
-    mOptions.spaceInsideParens = boolValue("format_space_in_parens", mOptions.spaceInsideParens);
-    mOptions.spaceBeforeInitListBrace = boolValue("format_space_before_init", mOptions.spaceBeforeInitListBrace);
+    auto loadSpaceMode = [this](const char *key, const char *legacyBoolKey, SpaceMode defMode) -> SpaceMode {
+        const int v = intValue(key, -1);
+        if (v >= 0 && v <= int(SpaceMode::NoSpace))
+            return static_cast<SpaceMode>(v);
+        if (legacyBoolKey) {
+            const bool b = boolValue(legacyBoolKey, defMode == SpaceMode::Space);
+            return b ? SpaceMode::Space : SpaceMode::NoSpace;
+        }
+        return defMode;
+    };
+    mOptions.spaceBeforeParenControl = loadSpaceMode("format_space_mode_paren_control",
+            "format_space_before_paren", mOptions.spaceBeforeParenControl);
+    mOptions.spaceInsideParens = loadSpaceMode("format_space_mode_in_parens",
+            "format_space_in_parens", mOptions.spaceInsideParens);
+    mOptions.spaceBeforeInitListBrace = loadSpaceMode("format_space_mode_init_brace",
+            "format_space_before_init", mOptions.spaceBeforeInitListBrace);
+    mOptions.spaceAroundBinaryOps = loadSpaceMode("format_space_mode_binary_ops",
+            nullptr, mOptions.spaceAroundBinaryOps);
+    mOptions.spaceAfterComma = loadSpaceMode("format_space_mode_comma_after",
+            nullptr, mOptions.spaceAfterComma);
+    mOptions.spaceInsideInitBrace = loadSpaceMode("format_space_mode_in_init_brace",
+            nullptr, mOptions.spaceInsideInitBrace);
+    mOptions.breakBeforeBinaryOperators = boolValue("format_break_before_binary_ops",
+            mOptions.breakBeforeBinaryOperators);
     mOptions.keepOneLineBlocks = boolValue("format_keep_one_line_blocks", mOptions.keepOneLineBlocks);
     mOptions.keepOneLineStatements = boolValue("format_keep_one_line_stmts", mOptions.keepOneLineStatements);
     mOptions.useParserSemantics = boolValue("format_use_parser_semantics", mOptions.useParserSemantics);
@@ -125,17 +145,21 @@ void CodeFormatterSettings::doSave()
     saveValue("format_wrap_catch", int(mOptions.braceWrap.catch_));
     saveValue("format_indent_from_editor", mOptions.indentFromEditor);
     saveValue("format_align_after_paren", mOptions.alignAfterOpenBracket);
-    saveValue("format_indent_access", mOptions.indentAccessModifiers);
+    saveValue("format_access_indent_cols", mOptions.accessModifierIndent);
     saveValue("format_indent_ns", mOptions.indentNamespaces);
     saveValue("format_indent_class", mOptions.indentClasses);
     saveValue("format_indent_case", mOptions.indentSwitchCase);
-    saveValue("format_indent_pp", mOptions.indentPreprocessor);
+    saveValue("format_pp_indent", int(mOptions.preprocessorIndent));
     saveValue("format_column_limit", mOptions.columnLimit);
     saveValue("format_reflow_mode", int(mOptions.reflowMode));
     saveValue("format_pointer_align", int(mOptions.pointerAlignment));
-    saveValue("format_space_before_paren", mOptions.spaceBeforeParenControl);
-    saveValue("format_space_in_parens", mOptions.spaceInsideParens);
-    saveValue("format_space_before_init", mOptions.spaceBeforeInitListBrace);
+    saveValue("format_space_mode_paren_control", int(mOptions.spaceBeforeParenControl));
+    saveValue("format_space_mode_in_parens", int(mOptions.spaceInsideParens));
+    saveValue("format_space_mode_init_brace", int(mOptions.spaceBeforeInitListBrace));
+    saveValue("format_space_mode_binary_ops", int(mOptions.spaceAroundBinaryOps));
+    saveValue("format_space_mode_comma_after", int(mOptions.spaceAfterComma));
+    saveValue("format_space_mode_in_init_brace", int(mOptions.spaceInsideInitBrace));
+    saveValue("format_break_before_binary_ops", mOptions.breakBeforeBinaryOperators);
     saveValue("format_keep_one_line_blocks", mOptions.keepOneLineBlocks);
     saveValue("format_keep_one_line_stmts", mOptions.keepOneLineStatements);
     saveValue("format_use_parser_semantics", mOptions.useParserSemantics);

@@ -32,16 +32,18 @@ enum class BraceWrap { Attach, Break };
 enum class ReflowMode { KeepUserBreaks, ReflowToColumnLimit };
 enum class PointerAlign { LeftStar, MiddleStar, RightStar }; // int* p / int * p / int *p
 
+// Three-state inline spacing option: keep original, force spaces or remove spaces.
+enum class SpaceMode : uint8_t { Keep = 0, Space = 1, NoSpace = 2 };
+// Preprocessor directive indentation: Keep unchanged / before '#' / after '#'.
+enum class PreprocessorIndentMode : uint8_t { None = 0, BeforeHash = 1, AfterHash = 2 };
+
 // Blank-line rule applied after a definition's closing anchor (types anchor after
 // their terminating ';', functions/namespaces/extern blocks after closing '}').
 enum class AfterDefBlankMode : uint8_t { Keep = 0, Ensure = 1, Remove = 2 };
 
 enum class DefBlankCategory : size_t {
     Function = 0,  // non-lambda function bodies
-    Class,         // class keyword
-    Struct,        // struct keyword
-    Union,         // union keyword
-    Enum,          // enum / enum class
+    Type,          // type definitions as one family: class / struct / union / enum
     Namespace,     // named or anonymous namespace
     ExternBlock,   // extern "C" etc. linkage blocks
     Count
@@ -68,17 +70,23 @@ struct FormatOptions {
     int tabWidth = 4;
     int continuationIndent = 4;
     bool alignAfterOpenBracket = true;
-    bool indentAccessModifiers = false;
+    // Access label columns relative to the enclosing 'class' keyword's column
+    // (0 = flush with class, 1 = one space in as in Google style).
+    int accessModifierIndent = 0;
     bool indentNamespaces = false;
     bool indentClasses = true;
     bool indentSwitchCase = true;
-    bool indentPreprocessor = false;
+    PreprocessorIndentMode preprocessorIndent = PreprocessorIndentMode::None;
     int columnLimit = 100;
     ReflowMode reflowMode = ReflowMode::KeepUserBreaks;
+    bool breakBeforeBinaryOperators = false;
     PointerAlign pointerAlignment = PointerAlign::LeftStar;
-    bool spaceBeforeParenControl = true;
-    bool spaceInsideParens = false;
-    bool spaceBeforeInitListBrace = false;
+    SpaceMode spaceBeforeParenControl = SpaceMode::Space;
+    SpaceMode spaceInsideParens = SpaceMode::NoSpace;
+    SpaceMode spaceBeforeInitListBrace = SpaceMode::NoSpace;
+    SpaceMode spaceInsideInitBrace = SpaceMode::NoSpace;
+    SpaceMode spaceAroundBinaryOps = SpaceMode::Space;
+    SpaceMode spaceAfterComma = SpaceMode::Space;
     bool keepOneLineBlocks = false;
     bool keepOneLineStatements = true;
     bool useParserSemantics = true;
@@ -153,6 +161,18 @@ QVector<TextReplacement> formatLines(const FormatRequest &req);
 SemanticHints buildParserSemanticHints(std::shared_ptr<CppParser> parser,
                                        const QString &fileName,
                                        const QVector<LineTokensInput> &lines);
+// Fill identifierIsType hints for identifiers immediately before '*'/'&'/'&&' inside
+// range (indices into 'lines') by evaluating the identifier or qualified chain
+// (e.g. A::B) with CppParser::evalExpression. Works on unparsed/edited lines and is
+// non-blocking (parser eval/scope APIs return immediately when a parse is running).
+// Evaluates at most maxQueries expressions per call.
+void buildExprTypeHints(std::shared_ptr<CppParser> parser, const QString &fileName,
+                        const QVector<LineTokensInput> &lines, int lineOffset,
+                        const LineRange &range, SemanticHints &hints, int maxQueries = 64);
+// Convenience helper for standalone snippets (e.g. settings preview): scans text
+// with a fresh CppSyntaxer into contiguous LineTokensInput rows.
+QVector<LineTokensInput> scanTextForFormat(const QString &text);
+
 QString applyReplacementsToLines(const QVector<LineTokensInput> &lines,
                                  const QVector<TextReplacement> &edits);
 

@@ -11058,11 +11058,8 @@ void MainWindow::on_actionPaste_indentation_triggered()
 {
     Editor * editor = mEditorManager->getEditor();
     if (!editor)
-        return ;
-    bool oldAutoIndent = editor->autoIndent();
-    editor->setAutoIndent(false);
-    on_actionPaste_triggered();
-    editor->setAutoIndent(oldAutoIndent);
+        return;
+    editor->pasteFromClipboardKeepOriginal();
 }
 
 

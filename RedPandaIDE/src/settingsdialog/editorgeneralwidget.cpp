@@ -61,7 +61,6 @@ void EditorGeneralWidget::doLoad()
     // NOTE: never reload the settings object from disk here — it holds the
     // live runtime values, reloading would clobber unsaved changes
     //indents
-    ui->chkAutoIndent->setChecked(pSettings->editor().autoIndent());
     ui->spTabWidth->setValue(pSettings->editor().tabWidth());
     ui->chkShowIndentLines->setChecked(pSettings->editor().showIndentLines());
     ui->chkFillIndents->setChecked(pSettings->editor().fillIndents());
@@ -99,7 +98,6 @@ void EditorGeneralWidget::doLoad()
 void EditorGeneralWidget::doSave()
 {
     //indents
-    pSettings->editor().setAutoIndent(ui->chkAutoIndent->isChecked());
     pSettings->editor().setTabWidth(ui->spTabWidth->value());
     pSettings->editor().setShowIndentLines(ui->chkShowIndentLines->isChecked());
     pSettings->editor().setFillIndents(ui->chkFillIndents->isChecked());

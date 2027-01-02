@@ -25,6 +25,14 @@ private slots:
     void test_compress_blank_lines_option();
     void test_after_definition_blank_rules_each_category();
     void test_blank_rules_edge_cases_and_cross_presets();
+    void test_reference_and_param_disambiguation();
+    void test_parser_prototype_vs_variable_init();
+    void test_expr_eval_type_hints_qualifiers_and_static_vars();
+
+    void test_authoritative_preset_values();
+    void test_new_spacing_pp_access_and_wrap_options();
+
+    void test_space_modes_keep_add_remove();
     void test_cross_preset_invariants_and_idempotence();
 };
 

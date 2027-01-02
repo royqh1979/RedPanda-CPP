@@ -5503,12 +5503,22 @@ void Editor::autoFormatLineRange(int firstLine, int lastLine, bool singleLineOnl
         origCaretOff = origStarts[li] + std::min(oldCaret.ch, int(winLines[li].text.size()));
     }
 
+    // The newly edited line has not been reparsed yet: evaluate only the ambiguous
+    // identifier/qualified-name candidates left of '*'/'&' with the parser's non-blocking
+    // evalExpression (skips position-keyed AST ranges which have shifted on Enter).
+    CodeFormat::SemanticHints localHints;
+    CodeFormat::LineRange targetRange;
+    targetRange.startLine = firstLine - winStart;
+    targetRange.endLine = lastLine - winStart;
+    if (opt.useParserSemantics && mParser && !mParser->parsing())
+        CodeFormat::buildExprTypeHints(mParser, filename(), winLines, winStart,
+                                       targetRange, localHints);
+
     CodeFormat::FormatRequest req;
     req.lines = winLines;
-    req.lineRange.startLine = firstLine - winStart;
-    req.lineRange.endLine = lastLine - winStart;
+    req.lineRange = targetRange;
     req.options = opt;
-    req.hints = nullptr;
+    req.hints = localHints.identifierIsType.isEmpty() ? nullptr : &localHints;
 
     const QVector<CodeFormat::TextReplacement> edits = CodeFormat::formatLines(req);
     if (edits.isEmpty())

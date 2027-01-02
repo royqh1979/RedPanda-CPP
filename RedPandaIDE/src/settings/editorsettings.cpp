@@ -17,6 +17,28 @@
 #include "editorsettings.h"
 #include "../utils/font.h"
 
+namespace {
+const char *const kInputScenarioSuffixes[] = {
+    "enter", "paste", "drop", "brace_hash", "colon", "star"
+};
+bool QSynedit::InputFormatOptions::* const kInputScenarioOnMembers[] = {
+    &QSynedit::InputFormatOptions::onEnter,
+    &QSynedit::InputFormatOptions::onPaste,
+    &QSynedit::InputFormatOptions::onDrop,
+    &QSynedit::InputFormatOptions::onBraceHash,
+    &QSynedit::InputFormatOptions::onColon,
+    &QSynedit::InputFormatOptions::onStar
+};
+QSynedit::InputFormatAction QSynedit::InputFormatOptions::* const kInputScenarioActionMembers[] = {
+    &QSynedit::InputFormatOptions::enterAction,
+    &QSynedit::InputFormatOptions::pasteAction,
+    &QSynedit::InputFormatOptions::dropAction,
+    &QSynedit::InputFormatOptions::braceHashAction,
+    &QSynedit::InputFormatOptions::colonAction,
+    &QSynedit::InputFormatOptions::starAction
+};
+}
+
 EditorSettings::EditorSettings(SettingsPersistor *persistor):
     BaseSettings{persistor, SETTING_EDITOR}
 {
@@ -61,8 +83,16 @@ QSynedit::InputFormatOptions EditorSettings::inputFormatOptions() const
 void EditorSettings::setInputFormatOptions(const QSynedit::InputFormatOptions &options)
 {
     mInputFormatOptions = options;
-    if (int(mInputFormatOptions.action) < 0 || int(mInputFormatOptions.action) > 2)
-        mInputFormatOptions.action = QSynedit::InputFormatAction::AutoFormat;
+    auto clampAction = [](QSynedit::InputFormatAction &a) {
+        if (int(a) < 0 || int(a) > 2)
+            a = QSynedit::InputFormatAction::AutoIndent;
+    };
+    clampAction(mInputFormatOptions.enterAction);
+    clampAction(mInputFormatOptions.pasteAction);
+    clampAction(mInputFormatOptions.dropAction);
+    clampAction(mInputFormatOptions.braceHashAction);
+    clampAction(mInputFormatOptions.colonAction);
+    clampAction(mInputFormatOptions.starAction);
 }
 
 QColor EditorSettings::caretColor() const
@@ -950,9 +980,12 @@ void EditorSettings::doSave()
 
     // indents
     saveValue("auto_indent", mAutoIndent);
-    saveValue("input_format_on_enter", mInputFormatOptions.onEnter);
-    saveValue("input_format_on_paste", mInputFormatOptions.onPaste);
-    saveValue("input_format_action", int(mInputFormatOptions.action));
+    for (int i = 0; i < 6; ++i) {
+        saveValue(QStringLiteral("input_format_on_") + QLatin1String(kInputScenarioSuffixes[i]),
+                  mInputFormatOptions.*kInputScenarioOnMembers[i]);
+        saveValue(QStringLiteral("input_format_") + QLatin1String(kInputScenarioSuffixes[i]) + QLatin1String("_action"),
+                  int(mInputFormatOptions.*kInputScenarioActionMembers[i]));
+    }
     saveValue("default_indent_type", mDefaultIndentType == QSynedit::IndentStyleType::Spaces
               ? QStringLiteral("Spaces") : QStringLiteral("Tab"));
     saveValue("default_indent_width", mDefaultIndentWidth);
@@ -1091,11 +1124,19 @@ void EditorSettings::doLoad()
 
     // indents
     mAutoIndent = boolValue("auto_indent", true);
-    mInputFormatOptions.onEnter = boolValue("input_format_on_enter", true);
-    mInputFormatOptions.onPaste = boolValue("input_format_on_paste", true);
-    mInputFormatOptions.action = static_cast<QSynedit::InputFormatAction>(
-                qBound(0, intValue("input_format_action",
-                                   int(QSynedit::InputFormatAction::AutoFormat)), 2));
+    for (int i = 0; i < 6; ++i) {
+        const QString suffix = QLatin1String(kInputScenarioSuffixes[i]);
+        mInputFormatOptions.*kInputScenarioOnMembers[i] =
+                boolValue(QStringLiteral("input_format_on_") + suffix, true);
+        const QSynedit::InputFormatAction defAction =
+                (i < 2) ? QSynedit::InputFormatAction::AutoFormat : QSynedit::InputFormatAction::AutoIndent;
+        const int legacyAct = (i < 2)
+                ? intValue("input_format_action", int(defAction)) : int(defAction);
+        const int av = qBound(0, intValue(QStringLiteral("input_format_") + suffix + QLatin1String("_action"),
+                                          legacyAct), 2);
+        mInputFormatOptions.*kInputScenarioActionMembers[i] =
+                static_cast<QSynedit::InputFormatAction>(av);
+    }
     const QString defaultIndentTypeStr = stringValue("default_indent_type", QString());
     if (defaultIndentTypeStr == QLatin1String("Spaces")) {
         mDefaultIndentType = QSynedit::IndentStyleType::Spaces;

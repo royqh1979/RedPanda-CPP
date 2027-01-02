@@ -433,6 +433,7 @@ public:
     virtual void cutToClipboard() { processCommand(EditCommand::Cut);}
     virtual void copyToClipboard() { processCommand(EditCommand::Copy);}
     virtual void pasteFromClipboard() { processCommand(EditCommand::Paste);}
+    void pasteFromClipboardKeepOriginal() { doPasteFromClipboard(true); }
     virtual void undo()  { processCommand(EditCommand::Undo);}
     virtual void redo()  { processCommand(EditCommand::Redo);}
     virtual void zoomIn()  { processCommand(EditCommand::ZoomIn);}
@@ -903,7 +904,7 @@ private:
     void doCutToClipboard();
     void doCopyToClipboard();
     void internalDoCopyToClipboard(const QString& s);
-    void doPasteFromClipboard();
+    void doPasteFromClipboard(bool forceVerbatim = false);
     void doUndo();
     void doUndoItem();
     void doRedo();

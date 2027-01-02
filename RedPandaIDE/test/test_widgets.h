@@ -40,6 +40,8 @@ private slots:
     void test_enter_auto_format_ignores_blank_line_options();
     void test_paste_applies_blank_line_options_and_undo();
     void test_blank_lines_settings_and_widget();
+    void test_formatter_option_pages_coverage();
+    void test_space_mode_settings_persistence();
     void test_code_completion_inherited_access();
     void test_code_completion_complex_keyword();
     void test_code_completion_labels();

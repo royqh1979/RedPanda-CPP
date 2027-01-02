@@ -18,6 +18,10 @@
 #define AUTO_FORMAT_WIDGET_H
 
 #include "settingswidget.h"
+#include <QVector>
+
+class QCheckBox;
+class QComboBox;
 
 namespace Ui {
 class AutoFormatWidget;
@@ -41,6 +45,9 @@ protected:
 
 private:
     Ui::AutoFormatWidget *ui;
+    QCheckBox *mFollowDocIndent = nullptr;
+    QVector<QCheckBox *> mScenarioChecks;
+    QVector<QComboBox *> mScenarioCombos;
 };
 
 #endif // AUTO_FORMAT_WIDGET_H

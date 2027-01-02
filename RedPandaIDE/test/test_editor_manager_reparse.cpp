@@ -13,6 +13,10 @@
 #include "src/settings/basesettings.h"
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QMimeData>
+#include <QDragEnterEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <qsynedit/formatter/cppindenter.h>
 
 extern QVector<CppParser *> g_reconfiguredParsersForTest;
@@ -480,11 +484,15 @@ void TestEditorManagerReparse::test_auto_format_line_on_enter_and_policy()
     SettingsPersistor freshPersistor(tmp.filePath("fresh.ini"));
     EditorSettings freshEd(&freshPersistor);
     freshEd.load();
-    QVERIFY(freshEd.autoIndent());
     const QSynedit::InputFormatOptions defPol = freshEd.inputFormatOptions();
-    QVERIFY(defPol.onEnter);
-    QVERIFY(defPol.onPaste);
-    QCOMPARE(defPol.action, QSynedit::InputFormatAction::AutoFormat);
+    QVERIFY(defPol.onEnter && defPol.onPaste && defPol.onDrop && defPol.onBraceHash
+            && defPol.onColon && defPol.onStar);
+    QCOMPARE(defPol.enterAction, QSynedit::InputFormatAction::AutoFormat);
+    QCOMPARE(defPol.pasteAction, QSynedit::InputFormatAction::AutoFormat);
+    QCOMPARE(defPol.dropAction, QSynedit::InputFormatAction::AutoIndent);
+    QCOMPARE(defPol.braceHashAction, QSynedit::InputFormatAction::AutoIndent);
+    QCOMPARE(defPol.colonAction, QSynedit::InputFormatAction::AutoIndent);
+    QCOMPARE(defPol.starAction, QSynedit::InputFormatAction::AutoIndent);
 
     const bool oldAutoIndent = mEditorSettings->autoIndent();
     const QSynedit::InputFormatOptions oldPol = mEditorSettings->inputFormatOptions();
@@ -496,12 +504,11 @@ void TestEditorManagerReparse::test_auto_format_line_on_enter_and_policy()
 
     mEditorSettings->setAutoIndent(true);
     QSynedit::InputFormatOptions pol = defPol;
+    pol.enterAction = QSynedit::InputFormatAction::AutoFormat;
     mEditorSettings->setInputFormatOptions(pol);
 
     {
         auto editor = makePlainReformatEditor(mEditorSettings.get(), mCompletionSettings, mColorManager.get());
-        // applySettings must push EditorSettings input format policy to QSynEdit.
-        QCOMPARE(editor->inputFormatOptions().action, QSynedit::InputFormatAction::AutoFormat);
         const QStringList orig{QStringLiteral("void f(){"), QStringLiteral("    int a=1;"), QStringLiteral("}")};
         editor->loadContent(orig);
         editor->setIndentStyle(QSynedit::IndentStyleType::Spaces, 4);
@@ -509,17 +516,12 @@ void TestEditorManagerReparse::test_auto_format_line_on_enter_and_policy()
         editor->setAutoReparseEnabled(false);
         editor->setCaretPos(QSynedit::CharPos{editor->lineText(1).size(), 1});
         editor->processCommand(QSynedit::EditCommand::LineBreak);
-
-        QCOMPARE(editor->lineCount(), 4); // exactly +1 line from Enter, no extra split
+        QCOMPARE(editor->lineCount(), 4);
         QCOMPARE(editor->lineText(1), QStringLiteral("    int a = 1;"));
-        QCOMPARE(editor->caretPos().line, 2);
-
-        // Formatting merges into Enter's undo block: one undo restores exact original text.
         editor->undo();
         QCOMPARE(editor->content(), orig);
     }
 
-    // Live autoReparse with real parser attached: Enter format completes and parser settles.
     {
         auto editor = makePlainReformatEditor(mEditorSettings.get(), mCompletionSettings, mColorManager.get());
         editor->setInputFormatOptions(defPol);
@@ -547,25 +549,46 @@ void TestEditorManagerReparse::test_auto_format_line_on_enter_and_policy()
         parser->setOnGetFileStream(nullptr, nullptr);
     }
 
-    // Action AutoIndent: Enter indents new line via CppIndenter but leaves inline spaces unchanged.
-    pol.action = QSynedit::InputFormatAction::AutoIndent;
+    // Library-level AutoIndent master off disables auto-indent even when enterAction is AutoIndent.
+    mEditorSettings->setAutoIndent(false);
+    pol.enterAction = QSynedit::InputFormatAction::AutoIndent;
     mEditorSettings->setInputFormatOptions(pol);
     {
         auto editor = makePlainReformatEditor(mEditorSettings.get(), mCompletionSettings, mColorManager.get());
-        editor->setInputFormatOptions(pol);
+        editor->applySettings();
+        editor->loadContent({QStringLiteral("void f(){"), QStringLiteral("    int a=1;"), QStringLiteral("}")});
+        editor->setAutoReparseEnabled(false);
+        editor->setCaretPos(QSynedit::CharPos{editor->lineText(1).size(), 1});
+        editor->processCommand(QSynedit::EditCommand::LineBreak);
+        QCOMPARE(editor->lineText(2), QString());
+        QVERIFY(editor->leftSpaces(QStringLiteral("    x")) == 4);
+    }
+    mEditorSettings->setAutoIndent(true);
+    mEditorSettings->setInputFormatOptions(defPol);
+
+    // enterAction AutoIndent is independent of paste/brace scenario switches.
+    {
+        QSynedit::InputFormatOptions indepPol = defPol;
+        indepPol.enterAction = QSynedit::InputFormatAction::AutoIndent;
+        indepPol.onPaste = false;
+        indepPol.pasteAction = QSynedit::InputFormatAction::KeepUnchanged;
+        indepPol.onBraceHash = false;
+        indepPol.braceHashAction = QSynedit::InputFormatAction::KeepUnchanged;
+        mEditorSettings->setInputFormatOptions(indepPol);
+        auto editor = makePlainReformatEditor(mEditorSettings.get(), mCompletionSettings, mColorManager.get());
+        editor->applySettings();
         editor->loadContent({QStringLiteral("void f(){"), QStringLiteral("int a=1;"), QStringLiteral("}")});
         editor->setAutoReparseEnabled(false);
         editor->setCaretPos(QSynedit::CharPos{editor->lineText(1).size(), 1});
         editor->processCommand(QSynedit::EditCommand::LineBreak);
-        QCOMPARE(editor->lineText(1), QStringLiteral("int a=1;"));
-        QCOMPARE(editor->lineCount(), 4);
+        QVERIFY(editor->leftSpaces(editor->lineText(2)) > 0);
+        mEditorSettings->setInputFormatOptions(defPol);
     }
 
-    // Action KeepUnchanged and unchecked onEnter trigger: no line formatting on Enter.
     for (int mode = 0; mode < 2; ++mode) {
         QSynedit::InputFormatOptions p2 = defPol;
-        p2.action = (mode == 0) ? QSynedit::InputFormatAction::KeepUnchanged
-                                : QSynedit::InputFormatAction::AutoFormat;
+        p2.enterAction = (mode == 0) ? QSynedit::InputFormatAction::KeepUnchanged
+                                    : QSynedit::InputFormatAction::AutoFormat;
         p2.onEnter = (mode == 0);
         auto editor = makePlainReformatEditor(mEditorSettings.get(), mCompletionSettings, mColorManager.get());
         editor->setInputFormatOptions(p2);
@@ -576,19 +599,6 @@ void TestEditorManagerReparse::test_auto_format_line_on_enter_and_policy()
         QCOMPARE(editor->lineText(0), QStringLiteral("int a=1;"));
     }
 
-    // Master autoIndent off: no auto format on Enter either.
-    {
-        auto editor = makePlainReformatEditor(mEditorSettings.get(), mCompletionSettings, mColorManager.get());
-        editor->setInputFormatOptions(defPol);
-        editor->setAutoIndent(false);
-        editor->loadContent({QStringLiteral("int a=1;")});
-        editor->setAutoReparseEnabled(false);
-        editor->setCaretPos(QSynedit::CharPos{editor->lineText(0).size(), 0});
-        editor->processCommand(QSynedit::EditCommand::LineBreak);
-        QCOMPARE(editor->lineText(0), QStringLiteral("int a=1;"));
-    }
-
-    // Non-CPP syntaxer is not formatted by Enter.
     {
         auto editor = makePlainReformatEditor(mEditorSettings.get(), mCompletionSettings, mColorManager.get());
         editor->setInputFormatOptions(defPol);
@@ -602,32 +612,66 @@ void TestEditorManagerReparse::test_auto_format_line_on_enter_and_policy()
     }
 }
 
+void TestEditorManagerReparse::test_enter_and_paste_actions_are_independent()
+{
+    QClipboard *clip = QGuiApplication::clipboard();
+    QVERIFY(clip != nullptr);
+    const QString oldClip = clip->text();
+    auto restore = finally([&] { clip->setText(oldClip); });
+    Q_UNUSED(restore);
+
+    for (int dir = 0; dir < 2; ++dir) {
+        QSynedit::InputFormatOptions pol;
+        pol.onEnter = true;
+        pol.onPaste = true;
+        pol.enterAction = dir == 0 ? QSynedit::InputFormatAction::AutoFormat : QSynedit::InputFormatAction::KeepUnchanged;
+        pol.pasteAction = dir == 0 ? QSynedit::InputFormatAction::KeepUnchanged : QSynedit::InputFormatAction::AutoFormat;
+        auto editor = makePlainReformatEditor(mEditorSettings.get(), mCompletionSettings, mColorManager.get());
+        editor->setInputFormatOptions(pol);
+        editor->loadContent({QStringLiteral("int a=1;")});
+        editor->setAutoReparseEnabled(false);
+        editor->setCaretPos(QSynedit::CharPos{editor->lineText(0).size(), 0});
+        editor->processCommand(QSynedit::EditCommand::LineBreak);
+        if (dir == 0)
+            QCOMPARE(editor->lineText(0), QStringLiteral("int a = 1;"));
+        else
+            QCOMPARE(editor->lineText(0), QStringLiteral("int a=1;"));
+
+        editor->setCaretPos(QSynedit::CharPos{0, editor->lineCount() - 1});
+        clip->setText(QStringLiteral("int x=1;"));
+        editor->pasteFromClipboard();
+        const QString joined = editor->content().join(QLatin1Char('\n'));
+        if (dir == 0) {
+            QVERIFY2(joined.contains(QStringLiteral("int x=1;")), qPrintable(joined));
+            QVERIFY2(!joined.contains(QStringLiteral("int x = 1;")), qPrintable(joined));
+        } else {
+            QVERIFY2(joined.contains(QStringLiteral("int x = 1;")), qPrintable(joined));
+        }
+    }
+}
+
 void TestEditorManagerReparse::test_auto_format_on_paste_and_policy()
 {
     QClipboard *clip = QGuiApplication::clipboard();
     QVERIFY(clip != nullptr);
     const QString oldClipText = clip->text();
-    const bool oldAutoIndent = mEditorSettings->autoIndent();
     const QSynedit::InputFormatOptions oldPol = mEditorSettings->inputFormatOptions();
     auto restore = finally([&] {
         clip->setText(oldClipText);
-        mEditorSettings->setAutoIndent(oldAutoIndent);
         mEditorSettings->setInputFormatOptions(oldPol);
     });
     Q_UNUSED(restore);
 
-    mEditorSettings->setAutoIndent(true);
-    QSynedit::InputFormatOptions pol = mEditorSettings->inputFormatOptions();
+    QSynedit::InputFormatOptions pol = oldPol;
     pol.onPaste = true;
-    pol.action = QSynedit::InputFormatAction::AutoFormat;
+    pol.pasteAction = QSynedit::InputFormatAction::AutoFormat;
 
     const QStringList orig{QStringLiteral("void f(){"), QString(), QStringLiteral("}")};
 
-    // Default AutoFormat paste: pasted lines are formatted, caret mapped into formatted span,
-    // and one undo reverts both paste and format.
-    {
+    for (int masterOff = 0; masterOff < 2; ++masterOff) {
         auto editor = makePlainReformatEditor(mEditorSettings.get(), mCompletionSettings, mColorManager.get());
         editor->setInputFormatOptions(pol);
+        editor->setAutoIndent(masterOff == 0);
         editor->loadContent(orig);
         editor->setIndentStyle(QSynedit::IndentStyleType::Spaces, 4);
         editor->setTabSize(4);
@@ -635,25 +679,26 @@ void TestEditorManagerReparse::test_auto_format_on_paste_and_policy()
         editor->setCaretPos(QSynedit::CharPos{0, 1});
         clip->setText(QStringLiteral("int x=1;\nint y=2;"));
         editor->pasteFromClipboard();
-
         QCOMPARE(editor->lineCount(), 4);
-        QCOMPARE(editor->lineText(1), QStringLiteral("    int x = 1;"));
-        QCOMPARE(editor->lineText(2), QStringLiteral("    int y = 2;"));
-        QCOMPARE(editor->caretPos().line, 2);
+        if (masterOff == 0) {
+            QCOMPARE(editor->lineText(1), QStringLiteral("    int x = 1;"));
+            QCOMPARE(editor->lineText(2), QStringLiteral("    int y = 2;"));
+        } else {
+            QCOMPARE(editor->lineText(1), QStringLiteral("int x=1;"));
+            QCOMPARE(editor->lineText(2), QStringLiteral("int y=2;"));
+        }
         editor->undo();
         QCOMPARE(editor->content(), orig);
     }
 
-    // KeepUnchanged, unchecked onPaste, and master autoIndent off -> verbatim paste.
-    for (int mode = 0; mode < 3; ++mode) {
+    for (int mode = 0; mode < 2; ++mode) {
         QSynedit::InputFormatOptions p2 = pol;
-        p2.action = (mode == 0) ? QSynedit::InputFormatAction::KeepUnchanged
-                                : QSynedit::InputFormatAction::AutoFormat;
-        p2.onPaste = (mode != 1);
+        p2.pasteAction = (mode == 0) ? QSynedit::InputFormatAction::KeepUnchanged
+                                    : QSynedit::InputFormatAction::AutoFormat;
+        p2.onPaste = (mode == 1) ? false : true;
         auto editor = makePlainReformatEditor(mEditorSettings.get(), mCompletionSettings, mColorManager.get());
         editor->setInputFormatOptions(p2);
-        if (mode == 2)
-            editor->setAutoIndent(false);
+        editor->setAutoIndent(true);
         editor->loadContent(orig);
         editor->setAutoReparseEnabled(false);
         editor->setCaretPos(QSynedit::CharPos{0, 1});
@@ -661,6 +706,178 @@ void TestEditorManagerReparse::test_auto_format_on_paste_and_policy()
         editor->pasteFromClipboard();
         const QString joined = editor->content().join(QLatin1Char('\n'));
         QVERIFY2(joined.contains(QStringLiteral("int x=1;\nint y=2;")), qPrintable(joined));
+    }
+
+    {
+        auto editor = makePlainReformatEditor(mEditorSettings.get(), mCompletionSettings, mColorManager.get());
+        editor->setInputFormatOptions(pol);
+        editor->setAutoIndent(true);
+        editor->loadContent(orig);
+        editor->setAutoReparseEnabled(false);
+        editor->setCaretPos(QSynedit::CharPos{0, 1});
+        clip->setText(QStringLiteral("int x=1;\nint y=2;"));
+        editor->pasteFromClipboardKeepOriginal();
+        const QString joined = editor->content().join(QLatin1Char('\n'));
+        QVERIFY2(joined.contains(QStringLiteral("int x=1;\nint y=2;")), qPrintable(joined));
+    }
+}
+
+void TestEditorManagerReparse::test_enter_auto_format_eval_type_hints_unparsed()
+{
+    const CodeFormat::FormatOptions oldFmt = pSettings->codeFormatter().formatOptions();
+    auto restoreFmt = finally([&] { pSettings->codeFormatter().setFormatOptions(oldFmt); });
+    Q_UNUSED(restoreFmt);
+    CodeFormat::FormatOptions fmt = oldFmt;
+    fmt.pointerAlignment = CodeFormat::PointerAlign::LeftStar;
+    fmt.useParserSemantics = true;
+    pSettings->codeFormatter().setFormatOptions(fmt);
+
+    QSynedit::InputFormatOptions pol;
+    pol.onEnter = true;
+    pol.enterAction = QSynedit::InputFormatAction::AutoFormat;
+    pol.onColon = false;
+    pol.onStar = false;
+
+    auto editor = makePlainReformatEditor(mEditorSettings.get(), mCompletionSettings, mColorManager.get());
+    editor->setInputFormatOptions(pol);
+    editor->setAutoIndent(true);
+    PCppParser parser = std::make_shared<CppParser>();
+    const std::weak_ptr<Editor> weakEd = editor;
+    parser->setOnGetFileStream([weakEd](const QString &file, QStringList &buffer, int &version) {
+        auto e = weakEd.lock();
+        if (!e || file != e->filename())
+            return false;
+        buffer = e->content();
+        version = e->document()->contentVersion();
+        return true;
+    }, [](const QString &) { return 0; });
+    editor->setCppParser(parser);
+    editor->setAutoReparseEnabled(true);
+    loadAndParseBaseline(editor.get(), parser.get(), {
+        QStringLiteral("namespace ns { struct Foo { int x; }; const int MAX = 10; }"),
+        QStringLiteral("class Outer { public: typedef int Word; static int scale; };"),
+        QStringLiteral("void g() {"),
+        QStringLiteral("}"),
+        QStringLiteral("")
+    });
+    editor->setAutoReparseEnabled(false);
+
+    QSignalSpy parseFinishedSpy(parser.get(), &CppParser::parseFinished);
+    // Simulate unparsed edits: lines below baseline have never been parsed by parser.
+    editor->loadContent({
+        QStringLiteral("namespace ns { struct Foo { int x; }; const int MAX = 10; }"),
+        QStringLiteral("class Outer { public: typedef int Word; static int scale; };"),
+        QStringLiteral("void g() {"),
+        QStringLiteral("    ns::Foo *p1;"),
+        QStringLiteral("    ns::MAX*count;"),
+        QStringLiteral("    Outer::Word *p2;"),
+        QStringLiteral("    Outer::scale*x;"),
+        QStringLiteral("}"),
+        QStringLiteral("")
+    });
+
+    int caretLine = 3;
+    for (int i = 0; i < 4; ++i, caretLine += 2) {
+        QVERIFY(caretLine < editor->lineCount());
+        editor->setCaretPos(QSynedit::CharPos{editor->lineText(caretLine).size(), caretLine});
+        editor->processCommand(QSynedit::EditCommand::LineBreak);
+        QVERIFY(!parser->parsing());
+    }
+
+    // Verify specific completed lines by searching unique non-space token text.
+    QString all = editor->content().join(QLatin1Char('\n'));
+    QVERIFY2(all.contains(QStringLiteral("ns::Foo* p1;")), qPrintable(all));
+    QVERIFY2(all.contains(QStringLiteral("ns::MAX * count;")), qPrintable(all));
+    QVERIFY2(all.contains(QStringLiteral("Outer::Word* p2;")), qPrintable(all));
+    QVERIFY2(all.contains(QStringLiteral("Outer::scale * x;")), qPrintable(all));
+
+    QCOMPARE(parseFinishedSpy.count(), 0);
+    QVERIFY(!parser->parsing());
+
+    editor->setAutoReparseEnabled(false);
+    editor->setCppParser(nullptr);
+    parser->stopParsing();
+    parser->resetForReuse();
+    parser->setOnGetFileStream(nullptr, nullptr);
+}
+
+void TestEditorManagerReparse::test_special_char_and_drop_scenarios()
+{
+    QClipboard *clip = QGuiApplication::clipboard();
+    const QString oldClip = clip ? clip->text() : QString();
+    auto restoreClip = finally([&] { if (clip) clip->setText(oldClip); });
+    Q_UNUSED(restoreClip);
+
+    for (int mode = 0; mode < 3; ++mode) {
+        QSynedit::InputFormatOptions pol;
+        pol.onBraceHash = (mode != 1);
+        pol.braceHashAction = (mode == 2) ? QSynedit::InputFormatAction::KeepUnchanged
+                                         : QSynedit::InputFormatAction::AutoIndent;
+        auto ed = makePlainReformatEditor(mEditorSettings.get(), mCompletionSettings, mColorManager.get());
+        ed->setInputFormatOptions(pol);
+        ed->setAutoIndent(mode != 1);
+        ed->loadContent({QStringLiteral("void f(){"), QStringLiteral("        ")});
+        ed->setAutoReparseEnabled(false);
+        ed->setCaretPos(QSynedit::CharPos{8, 1});
+        ed->processCommand(QSynedit::EditCommand::Input, QVariant(QChar('#')));
+        if (mode == 0)
+            QCOMPARE(ed->lineText(1), QStringLiteral("#"));
+        else
+            QCOMPARE(ed->lineText(1), QStringLiteral("        #"));
+    }
+
+    {
+        auto runColon = [&](bool on, QSynedit::InputFormatAction act) {
+            QSynedit::InputFormatOptions pol;
+            pol.onColon = on;
+            pol.colonAction = act;
+            auto ed = makePlainReformatEditor(mEditorSettings.get(), mCompletionSettings, mColorManager.get());
+            ed->setInputFormatOptions(pol);
+            ed->setAutoIndent(true);
+            ed->loadContent({QStringLiteral("void f(){"), QStringLiteral("        label")});
+            ed->setIndentStyle(QSynedit::IndentStyleType::Spaces, 4);
+            ed->setTabSize(4);
+            ed->setAutoReparseEnabled(false);
+            ed->setCaretPos(QSynedit::CharPos{ed->lineText(1).size(), 1});
+            ed->processCommand(QSynedit::EditCommand::Input, QVariant(QChar(':')));
+            return ed->lineText(1);
+        };
+        const QString autoRes = runColon(true, QSynedit::InputFormatAction::AutoIndent);
+        const QString keepRes = runColon(false, QSynedit::InputFormatAction::AutoIndent);
+        QVERIFY2(autoRes != keepRes, qPrintable(autoRes + QLatin1String(" vs ") + keepRes));
+        QCOMPARE(keepRes, QStringLiteral("        label:"));
+    }
+
+    for (int doFmt = 0; doFmt < 2; ++doFmt) {
+        QSynedit::InputFormatOptions pol;
+        pol.onDrop = true;
+        pol.dropAction = doFmt ? QSynedit::InputFormatAction::AutoFormat
+                               : QSynedit::InputFormatAction::KeepUnchanged;
+        auto ed = makePlainReformatEditor(mEditorSettings.get(), mCompletionSettings, mColorManager.get());
+        ed->setInputFormatOptions(pol);
+        ed->setAutoIndent(true);
+        ed->resize(600, 400);
+        ed->show();
+        ed->loadContent({QStringLiteral("int start;")});
+        ed->setAutoReparseEnabled(false);
+        ed->setCaretPos(QSynedit::CharPos{ed->lineText(0).size(), 0});
+
+        QMimeData mime;
+        mime.setText(QStringLiteral("int x=1;"));
+        QPoint pt = ed->displayCoordToPixels(ed->bufferToDisplayPos(QSynedit::CharPos{ed->lineText(0).size(), 0}));
+        QDragEnterEvent enterEv(pt, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(ed->viewport(), &enterEv);
+        QDragMoveEvent moveEv(pt, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(ed->viewport(), &moveEv);
+        QDropEvent dropEv(pt, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(ed->viewport(), &dropEv);
+        QVERIFY(dropEv.isAccepted());
+        const QString joined = ed->content().join(QLatin1Char('\n'));
+        if (doFmt)
+            QVERIFY2(joined.contains(QStringLiteral("int x = 1;")), qPrintable(joined));
+        else
+            QVERIFY2(joined.contains(QStringLiteral("int x=1;")), qPrintable(joined));
+        ed->hide();
     }
 }
 

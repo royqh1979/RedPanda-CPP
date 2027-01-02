@@ -58,6 +58,7 @@ struct FTok {
     bool labelColon = false;
     BraceCat bcat = BraceCat::None;
     int parenCtrl = 0; // for LParen: 0 none, 1 control, 2 for-paren
+    bool parenParam = false; // for LParen: opens a function/lambda parameter list
     QStringView sv;
 };
 
@@ -239,6 +240,7 @@ public:
             totalEst += int(in.text.size()) / 3 + 1;
         mToks.reserve(totalEst);
         collectTokens();
+        computePpLineDepths();
 
         if (mReq.lineRange.endLine >= mReq.lineRange.startLine) {
             mRangeStart = std::max(0, mReq.lineRange.startLine);
@@ -277,7 +279,18 @@ public:
 
             preContext(stack, stmt, delimDepth, i);
 
-            const int lineIndent = computeIndent(stack, stmt, i, lineBlockBase(stack));
+            int lineIndent = computeIndent(stack, stmt, i, lineBlockBase(stack));
+            if (firstOnLine && i > 0 && !cur.dir && mToks[i - 1].line != cur.line) {
+                const FTok &prevT = mToks[i - 1];
+                const bool prevEndsCont = !prevT.dir
+                        && (prevT.kind == kK(LineTokenKind::Comma)
+                            || (isBinarySymbolOp(prevT)
+                                && !(prevT.role & (RolePointer | RoleUnary))));
+                const bool curStartsOp = isBinarySymbolOp(cur)
+                        && !(cur.role & (RolePointer | RoleUnary));
+                if (prevEndsCont || curStartsOp)
+                    lineIndent = computeContinuationIndent(stack, i);
+            }
             const int prevIndex = (i > 0) ? i - 1 : -1;
 
             // Piece B: cross-line break whitespace from prev.end to cur line col 0
@@ -311,21 +324,54 @@ public:
             }
 
             // Piece A: leading horizontal whitespace on cur.line
+            const bool ppHashLine = cur.dir && firstOnLine
+                    && cur.sv.startsWith(QLatin1Char('#'));
+            const bool ppIndentOn = mOpt.preprocessorIndent != PreprocessorIndentMode::None;
             const bool aEligible = firstOnLine && lineInRange(cur.line)
                     && curTokensComplete(cur.line)
                     && cur.type != kT(TokenType::String)
                     && cur.type != kT(TokenType::Character)
                     && cur.type != kT(TokenType::Comment)
-                    && (!cur.dir || mOpt.indentPreprocessor)
+                    && (!cur.dir || (ppIndentOn && ppHashLine))
                     && isHorizontalWs(curLineText(cur.line), 0, cur.start);
 
             const bool joinB = bDec.change && !bDec.text.contains(QLatin1Char('\n'));
             QString aText;
             bool aEmit = false;
             if (aEligible && !joinB) {
-                aText = indentString(lineIndent);
+                if (cur.dir)
+                    aText = (mOpt.preprocessorIndent == PreprocessorIndentMode::BeforeHash)
+                            ? indentString(mPpLineDepth.value(cur.line, 0) * mStep) : QString();
+                else
+                    aText = indentString(lineIndent);
                 const QString origLead = curLineText(cur.line).mid(0, cur.start);
                 aEmit = (origLead != aText);
+            }
+
+            // Piece D (AfterHash only): whitespace after '#' inside the directive head token
+            // [cur.start + 1, kwStart). Disjoint from Piece A ([0, cur.start)) and Piece C
+            // (not emitted on the first token of a line).
+            bool ppDChange = false;
+            int ppDFrom = 0, ppDTo = 0;
+            QString ppDText;
+            if (cur.dir && ppHashLine && lineInRange(cur.line) && curTokensComplete(cur.line)
+                    && mOpt.preprocessorIndent == PreprocessorIndentMode::AfterHash) {
+                const QString &txt = curLineText(cur.line);
+                const int gapBegin = cur.start + 1;
+                int kwPos = gapBegin;
+                const int limit = std::min(cur.end, int(txt.size()));
+                while (kwPos < limit
+                        && (txt.at(kwPos) == QLatin1Char(' ') || txt.at(kwPos) == QLatin1Char('\t')))
+                    ++kwPos;
+                if (kwPos >= gapBegin && isHorizontalWs(txt, gapBegin, kwPos)) {
+                    const QString want(mPpLineDepth.value(cur.line, 0) * mStep, QLatin1Char(' '));
+                    if (txt.mid(gapBegin, kwPos - gapBegin) != want) {
+                        ppDChange = true;
+                        ppDFrom = gapBegin;
+                        ppDTo = kwPos;
+                        ppDText = want;
+                    }
+                }
             }
 
             SpaceDecision cDec;
@@ -360,6 +406,8 @@ public:
                                              CharPos(0, cur.line), bDec.text});
             if (aEmit)
                 edits.append(TextReplacement{CharPos(0, cur.line), CharPos(cur.start, cur.line), aText});
+            if (ppDChange)
+                edits.append(TextReplacement{CharPos(ppDFrom, cur.line), CharPos(ppDTo, cur.line), ppDText});
             if (cDec.change && cEligible) {
                 const FTok &prev = mToks[prevIndex];
                 edits.append(TextReplacement{CharPos(prev.end, cur.line), CharPos(cur.start, cur.line), cDec.text});
@@ -426,6 +474,7 @@ private:
     int mStep = 4;
     int mTabW = 4;
     int mContIndent = 4;
+    QVector<int> mPpLineDepth;
 
     void advancePos(int &ln, int &cl, const QString &s) const
     {
@@ -514,6 +563,63 @@ private:
         }
     }
 
+    void computeParamParens()
+    {
+        const int n = mToks.size();
+        for (int i = 0; i < n; ++i) {
+            FTok &t = mToks[i];
+            if (t.kind != kK(LineTokenKind::LParen) || i < 1)
+                continue;
+            const FTok &p = mToks[i - 1];
+            if (p.kind == kK(LineTokenKind::If) || p.kind == kK(LineTokenKind::For)
+                    || p.kind == kK(LineTokenKind::While) || p.kind == kK(LineTokenKind::Catch)
+                    || p.sv == QLatin1String("switch"))
+                continue;
+
+            bool isParam = false;
+            if (p.kind == kK(LineTokenKind::RBracket)) {
+                isParam = true; // lambda capture followed by parameter list: ](...)
+            } else if (p.type == kT(TokenType::Identifier) && i >= 2) {
+                const FTok &q = mToks[i - 2];
+                if (q.type == kT(TokenType::Keyword) && isTypeCtxWord(q.sv)) {
+                    isParam = true; // void f( / int f(
+                } else if (q.sv == QLatin1String("*") || q.sv == QLatin1String("&")
+                           || q.sv == QLatin1String("&&")) {
+                    isParam = true; // pointer/reference return type before function name
+                } else if ((q.sv == QLatin1String(">") || q.sv == QLatin1String(">>"))
+                           && (q.role & RoleTemplate)) {
+                    isParam = true; // template-id return type or f<T>(
+                } else if (q.sv == QLatin1String("::")) {
+                    // void ns::f( or C::C( / ~C::C( constructor forms, or return type hint
+                    if (i >= 4) {
+                        const FTok &beforeScope = mToks[i - 4];
+                        const bool typeBefore = (beforeScope.type == kT(TokenType::Keyword)
+                                                && isTypeCtxWord(beforeScope.sv))
+                                || beforeScope.sv == QLatin1String("*")
+                                || beforeScope.sv == QLatin1String("&")
+                                || beforeScope.sv == QLatin1String("~");
+                        const bool ctorLike = (mToks[i - 3].type == kT(TokenType::Identifier)
+                                              && mToks[i - 3].sv == p.sv);
+                        if (typeBefore || ctorLike)
+                            isParam = true;
+                    }
+                }
+                // Two plain identifiers Foo bar( without a keyword/pointer return type
+                // stay unflagged: ambiguous with direct variable initialization Foo bar(a*b).
+                // Per-token identifierIsType hints on the inner type still resolve '*' / '&'.
+            } else if (p.kind == kK(LineTokenKind::RParen) && p.match >= 0) {
+                // Function pointer declarator parameter list: (*fp)(...), open '(' preceded by '*'.
+                const int openDecl = p.match;
+                if (openDecl + 1 < i - 1 && mToks[openDecl + 1].sv == QLatin1String("*"))
+                    isParam = true;
+            } else if (p.type == kT(TokenType::Keyword)
+                       && p.sv.startsWith(QLatin1String("operator"))) {
+                isParam = true; // operator overload declarator: operator*(...)
+            }
+            t.parenParam = isParam;
+        }
+    }
+
     void annotate()
     {
         const int n = mToks.size();
@@ -586,9 +692,12 @@ private:
             mToks[closeIdx].role |= RoleTemplate;
         }
 
+        computeParamParens();
+
         // Roles, brace categories, control parens, label colons
         bool expectOperand = true;
         int parenDepth = 0;
+        QVector<int> openParenIdx;
         BraceCat headerCat = BraceCat::None;
 
         for (int i = 0; i < n; ++i) {
@@ -607,8 +716,11 @@ private:
                 }
                 t.parenCtrl = (p && p->kind == kK(LineTokenKind::For) && ctrl) ? 2 : (ctrl ? 1 : 0);
                 ++parenDepth;
+                openParenIdx.append(i);
             } else if (t.kind == kK(LineTokenKind::RParen)) {
                 parenDepth = std::max(0, parenDepth - 1);
+                if (!openParenIdx.isEmpty())
+                    openParenIdx.removeLast();
             }
 
             if (t.type == kT(TokenType::Keyword)) {
@@ -709,10 +821,41 @@ private:
                             }
                             if (knownHint) {
                                 ptr = isType;
-                            } else if (pp && expectOperand) {
-                                if (pp->kind == kK(LineTokenKind::LParen) || pp->kind == kK(LineTokenKind::Comma))
-                                    ptr = true;
+                            } else if (!openParenIdx.isEmpty()
+                                       && mToks[openParenIdx.last()].parenParam) {
+                                const int openP = openParenIdx.last();
+                                if (i - 2 == openP) {
+                                    ptr = true; // parameter type directly after '('
+                                } else if (mToks[i - 2].kind == kK(LineTokenKind::Comma)) {
+                                    ptr = true; // parameter type after parameter separator ','
+                                } else if (mToks[i - 2].type == kT(TokenType::Keyword)
+                                           && isQualTypeWord(mToks[i - 2].sv)) {
+                                    const int beforeQual = i - 3;
+                                    if (beforeQual == openP
+                                            || mToks[beforeQual].kind == kK(LineTokenKind::Comma))
+                                        ptr = true; // 'const A*' after qualifier in param type pos
+                                }
+                            } else if (pp && pp->sv == QLatin1String("::")) {
+                                // Qualified type name ns::Foo& r; require a declarator tail to
+                                // avoid misclassifying namespace variable expressions like ns::x & y.
+                                const int nextIdx = i + 1;
+                                if (nextIdx + 1 < n
+                                        && mToks[nextIdx].type == kT(TokenType::Identifier)) {
+                                    const QStringView tail = mToks[nextIdx + 1].sv;
+                                    if (tail == QLatin1String(";") || tail == QLatin1String("=")
+                                            || tail == QLatin1String("[") || tail == QLatin1String("(")
+                                            || tail == QLatin1String("{") || tail == QLatin1String(","))
+                                        ptr = true;
+                                }
                             }
+                        } else if ((p->sv == QLatin1String(">") || p->sv == QLatin1String(">>"))
+                                   && (p->role & RoleTemplate)) {
+                            // Closing template-id used as a type: Foo<T>& r / Foo<T>* p.
+                            ptr = true;
+                        } else if (p->kind == kK(LineTokenKind::LParen)) {
+                            // Parenthesized declarator after a keyword type, e.g. int (&r)[3].
+                            if (pp && pp->type == kT(TokenType::Keyword) && isTypeCtxWord(pp->sv))
+                                ptr = true;
                         } else if (p->sv == QLatin1String("::")) {
                             ptr = true;
                         }
@@ -789,8 +932,7 @@ private:
         mAfterDefCat = QVector<int>(n, -1);
 
         auto isTypeEndingSemi = [](int c) {
-            return c == int(DefBlankCategory::Class) || c == int(DefBlankCategory::Struct)
-                    || c == int(DefBlankCategory::Union) || c == int(DefBlankCategory::Enum);
+            return c == int(DefBlankCategory::Type);
         };
 
         auto isLambdaHeader = [&](int openIdx) {
@@ -819,26 +961,6 @@ private:
             return false;
         };
 
-        auto classHeaderCategory = [&](int openIdx) -> DefBlankCategory {
-            const int lower = std::max(0, openIdx - 80);
-            for (int k = openIdx - 1; k >= lower; --k) {
-                const uint8_t kind = mToks[k].kind;
-                if (kind == kK(LineTokenKind::Semicolon) || kind == kK(LineTokenKind::LBrace)
-                        || kind == kK(LineTokenKind::RBrace))
-                    break;
-                if (mToks[k].type == kT(TokenType::Keyword)) {
-                    const QStringView w = mToks[k].sv;
-                    if (w == QLatin1String("struct"))
-                        return DefBlankCategory::Struct;
-                    if (w == QLatin1String("union"))
-                        return DefBlankCategory::Union;
-                    if (w == QLatin1String("class"))
-                        return DefBlankCategory::Class;
-                }
-            }
-            return DefBlankCategory::Class;
-        };
-
         for (int i = 0; i < n; ++i) {
             const FTok &t = mToks[i];
             if (t.kind != kK(LineTokenKind::RBrace) || t.match < 0)
@@ -847,10 +969,8 @@ private:
             if (!(open.role & RoleBlockBrace))
                 continue;
             int cat = -1;
-            if (open.bcat == BraceCat::Enum) {
-                cat = int(DefBlankCategory::Enum);
-            } else if (open.bcat == BraceCat::Class) {
-                cat = int(classHeaderCategory(t.match));
+            if (open.bcat == BraceCat::Enum || open.bcat == BraceCat::Class) {
+                cat = int(DefBlankCategory::Type);
             } else if (open.bcat == BraceCat::Namespace) {
                 cat = int(DefBlankCategory::Namespace);
             } else if (open.bcat == BraceCat::Extern) {
@@ -944,11 +1064,68 @@ private:
         return b;
     }
 
+    void computePpLineDepths()
+    {
+        mPpLineDepth.fill(0, int(mReq.lines.size()));
+        int ppDepth = 0;
+        for (int i = 0; i < mToks.size(); ++i) {
+            const FTok &t = mToks[i];
+            const bool firstOnLine = (i == 0 || mToks[i - 1].line != t.line);
+            if (!firstOnLine || !t.dir || !t.sv.startsWith(QLatin1Char('#'))
+                    || t.line < 0 || t.line >= mPpLineDepth.size())
+                continue;
+            QStringView rest = t.sv.mid(1);
+            while (!rest.isEmpty()
+                    && (rest.at(0) == QLatin1Char(' ') || rest.at(0) == QLatin1Char('\t')))
+                rest = rest.mid(1);
+            int klen = 0;
+            while (klen < rest.size()
+                    && (rest.at(klen).isLetterOrNumber() || rest.at(klen) == QLatin1Char('_')))
+                ++klen;
+            const QStringView kw = rest.left(klen);
+            int lineDepth = ppDepth;
+            if (kw == QLatin1String("if") || kw == QLatin1String("ifdef")
+                    || kw == QLatin1String("ifndef")) {
+                ++ppDepth;
+            } else if (kw == QLatin1String("endif")) {
+                ppDepth = std::max(0, ppDepth - 1);
+                lineDepth = ppDepth;
+            } else if (kw == QLatin1String("else") || kw == QLatin1String("elif")
+                       || kw == QLatin1String("elifdef") || kw == QLatin1String("elifndef")) {
+                lineDepth = std::max(0, ppDepth - 1);
+            }
+            mPpLineDepth[t.line] = lineDepth;
+        }
+    }
+
     int computeIndent(const QVector<Frame> &stack, StmtState, int i, int blockBase) const
     {
         const FTok &cur = mToks[i];
         if (i + 1 < mToks.size() && isAccessWord(cur.sv) && mToks[i + 1].kind == kK(LineTokenKind::Colon)) {
-            return std::max(0, blockBase - (mOpt.indentAccessModifiers ? 0 : mStep));
+            int classIdx = -1;
+            for (int k = int(stack.size()) - 1; k >= 0; --k) {
+                if (stack[k].type == FrameType::Block && stack[k].bcat == BraceCat::Class) {
+                    classIdx = k;
+                    break;
+                }
+            }
+            if (classIdx < 0) {
+                for (int k = int(stack.size()) - 1; k >= 0; --k) {
+                    if (stack[k].type == FrameType::Block) {
+                        classIdx = k;
+                        break;
+                    }
+                }
+            }
+            if (classIdx < 0)
+                return std::max(0, blockBase + mOpt.accessModifierIndent);
+            int classCol = 0;
+            for (int k = 0; k < classIdx; ++k) {
+                const FrameType ft = stack[k].type;
+                if (ft == FrameType::Block || ft == FrameType::Switch || ft == FrameType::Single)
+                    classCol += stack[k].baseIndent;
+            }
+            return std::max(0, classCol + mOpt.accessModifierIndent);
         }
 
         for (int k = stack.size() - 1; k >= 0; --k) {
@@ -1075,6 +1252,15 @@ private:
     static SpaceDecision makeSpace() { return SpaceDecision{true, QStringLiteral(" ")}; }
     static SpaceDecision makeKeep() { return SpaceDecision{}; }
 
+    SpaceDecision spacingForMode(SpaceMode mode, const FTok &p, const FTok &c) const
+    {
+        if (mode == SpaceMode::Keep)
+            return makeKeep();
+        if (mode == SpaceMode::Space)
+            return makeSpace();
+        return makeNoSpace(p, c);
+    }
+
     SpaceDecision decideInline(int pi, int ci, int ternary, const QVector<Frame> &stack,
                                StmtState stmt, int curColApprox, int) const
     {
@@ -1088,9 +1274,15 @@ private:
         if (p.type == kT(TokenType::Comment) || c.type == kT(TokenType::Comment))
             return makeSpace();
 
-        if (mOpt.reflowMode == ReflowMode::ReflowToColumnLimit && mOpt.columnLimit > 0) {
-            const bool breakAfterPrev = (p.kind == kK(LineTokenKind::Comma) || isBinarySymbolOp(p));
-            if (breakAfterPrev && curColApprox > mOpt.columnLimit) {
+        if (mOpt.reflowMode == ReflowMode::ReflowToColumnLimit && mOpt.columnLimit > 0
+                && curColApprox > mOpt.columnLimit) {
+            bool doBreak = false;
+            if (mOpt.breakBeforeBinaryOperators)
+                doBreak = isBinarySymbolOp(c) && !(c.role & (RolePointer | RoleUnary))
+                        && p.kind != kK(LineTokenKind::LParen);
+            else
+                doBreak = (p.kind == kK(LineTokenKind::Comma) || isBinarySymbolOp(p));
+            if (doBreak) {
                 const int contCols = computeContinuationIndent(stack, ci);
                 QString ws = QStringLiteral("\n") + indentString(contCols);
                 return SpaceDecision{true, ws};
@@ -1140,14 +1332,14 @@ private:
         }
         if (c.kind == kK(LineTokenKind::Comma) || c.kind == kK(LineTokenKind::RParen)
                 || c.kind == kK(LineTokenKind::RBracket)) {
-            if (mOpt.spaceInsideParens && c.kind == kK(LineTokenKind::RParen)
-                    && p.kind != kK(LineTokenKind::LParen))
-                return makeSpace();
+            if (c.kind == kK(LineTokenKind::RParen) && p.kind != kK(LineTokenKind::LParen)
+                    && mOpt.spaceInsideParens != SpaceMode::NoSpace)
+                return spacingForMode(mOpt.spaceInsideParens, p, c);
             return makeNoSpace(p, c);
         }
         if (c.kind == kK(LineTokenKind::RBrace)) {
             if (c.match >= 0 && (mToks[c.match].role & RoleInitBrace))
-                return makeNoSpace(p, c);
+                return spacingForMode(mOpt.spaceInsideInitBrace, p, c);
             return makeSpace();
         }
 
@@ -1165,7 +1357,7 @@ private:
             }
             return makeNoSpace(p, c);
         }
-        if (p.role & RoleTemplate) {
+        if ((p.role & RoleTemplate) && !(c.role & RolePointer)) {
             if (p.sv == QLatin1String("<"))
                 return makeNoSpace(p, c);
             if (c.sv == QLatin1String(">") || c.kind == kK(LineTokenKind::LParen)
@@ -1187,7 +1379,7 @@ private:
             return makeSpace();
 
         if (p.kind == kK(LineTokenKind::Comma))
-            return makeSpace();
+            return spacingForMode(mOpt.spaceAfterComma, p, c);
 
         if ((p.role & RolePointer) || (c.role & RolePointer)) {
             if ((p.role & RolePointer) && (c.role & RolePointer))
@@ -1197,6 +1389,9 @@ private:
                     return makeNoSpace(p, c);
                 return mOpt.pointerAlignment == PointerAlign::LeftStar ? makeNoSpace(p, c) : makeSpace();
             }
+            if (c.kind == kK(LineTokenKind::RParen) || c.kind == kK(LineTokenKind::Comma)
+                    || c.kind == kK(LineTokenKind::Semicolon))
+                return makeNoSpace(p, c);
             return mOpt.pointerAlignment == PointerAlign::RightStar ? makeNoSpace(p, c) : makeSpace();
         }
 
@@ -1204,36 +1399,39 @@ private:
             return makeNoSpace(p, c);
 
         if (isBinarySymbolOp(p) || isBinarySymbolOp(c))
-            return makeSpace();
+            return spacingForMode(mOpt.spaceAroundBinaryOps, p, c);
 
         if (p.sv == QLatin1String("?") || c.sv == QLatin1String("?"))
             return makeSpace();
 
         if (c.kind == kK(LineTokenKind::LBrace)) {
             if (c.role & RoleInitBrace) {
+                if (mOpt.spaceBeforeInitListBrace == SpaceMode::Keep)
+                    return makeKeep();
                 if (p.kind == kK(LineTokenKind::LParen) || p.kind == kK(LineTokenKind::LBracket)
                         || p.kind == kK(LineTokenKind::Comma))
                     return makeNoSpace(p, c);
-                return mOpt.spaceBeforeInitListBrace ? makeSpace() : makeNoSpace(p, c);
+                return mOpt.spaceBeforeInitListBrace == SpaceMode::Space
+                        ? makeSpace() : makeNoSpace(p, c);
             }
             return makeSpace();
         }
         if (p.kind == kK(LineTokenKind::LBrace)) {
             if (p.role & RoleInitBrace)
-                return makeNoSpace(p, c);
+                return spacingForMode(mOpt.spaceInsideInitBrace, p, c);
             return makeSpace();
         }
 
         if (p.kind == kK(LineTokenKind::LParen) || p.kind == kK(LineTokenKind::LBracket)) {
-            if (mOpt.spaceInsideParens && p.kind == kK(LineTokenKind::LParen))
-                return makeSpace();
+            if (p.kind == kK(LineTokenKind::LParen) && mOpt.spaceInsideParens != SpaceMode::NoSpace)
+                return spacingForMode(mOpt.spaceInsideParens, p, c);
             return makeNoSpace(p, c);
         }
         if (c.kind == kK(LineTokenKind::LParen)) {
             if (p.kind == kK(LineTokenKind::If) || p.kind == kK(LineTokenKind::For)
                     || p.kind == kK(LineTokenKind::While) || p.kind == kK(LineTokenKind::Catch)
                     || p.sv == QLatin1String("switch")) {
-                return mOpt.spaceBeforeParenControl ? makeSpace() : makeNoSpace(p, c);
+                return spacingForMode(mOpt.spaceBeforeParenControl, p, c);
             }
             if (p.type == kT(TokenType::Identifier) || p.kind == kK(LineTokenKind::RParen)
                     || p.kind == kK(LineTokenKind::RBracket) || p.sv == QLatin1String(">")) {
@@ -1399,6 +1597,41 @@ QVector<TextReplacement> formatLines(const FormatRequest &req)
     return fsm.run();
 }
 
+QVector<LineTokensInput> scanTextForFormat(const QString &text)
+{
+    const QStringList parts = text.split(QLatin1Char('\n'), Qt::KeepEmptyParts);
+    QVector<LineTokensInput> result(parts.size());
+    QSynedit::CppSyntaxer syn;
+    for (int i = 0; i < parts.size(); ++i) {
+        const QString &line = parts.at(i);
+        syn.setLine(i, line, size_t(i) + 1);
+        LineTokensInput in;
+        in.text = line;
+        in.tokensComplete = true;
+        int expectedPos = 0;
+        while (!syn.eol()) {
+            int pos = 0, len = 0;
+            const QSynedit::TokenScanMeta meta = syn.currentCacheTokenMeta(pos, len);
+            if (len == 0) {
+                syn.next();
+                continue;
+            }
+            if (pos != expectedPos || pos + len > line.size()
+                    || meta.attrSlot < 0 || meta.attrSlot > 255
+                    || !syn.hasAttributeSlot(meta.attrSlot)) {
+                in.tokensComplete = false;
+            }
+            in.tokens.append(QSynedit::LineToken::fromScanMeta(pos, meta));
+            expectedPos = pos + len;
+            syn.next();
+        }
+        if (expectedPos != line.size())
+            in.tokensComplete = false;
+        result[i] = in;
+    }
+    return result;
+}
+
 QString applyReplacementsToLines(const QVector<LineTokensInput> &lines,
                                 const QVector<TextReplacement> &edits)
 {
@@ -1446,29 +1679,33 @@ FormatOptions FormatOptions::defaults()
 
 FormatOptions FormatOptions::presetLLVM()
 {
+    // Source: LLVM Coding Standards and llvm-project .clang-format / getLLVMStyle().
     FormatOptions o = defaults();
     o.presetName = QStringLiteral("LLVM");
     o.preserveBraces = false;
     o.pointerAlignment = PointerAlign::RightStar;
     o.indentSwitchCase = false;
     o.indentNamespaces = false;
-    o.indentAccessModifiers = false;
+    o.accessModifierIndent = 0;
     o.columnLimit = 80;
     return o;
 }
 
 FormatOptions FormatOptions::presetGoogle()
 {
+    // Source: Google C++ Style Guide and getGoogleStyle(LK_Cpp).
     FormatOptions o = presetLLVM();
     o.presetName = QStringLiteral("Google");
     o.indentSwitchCase = true;
     o.pointerAlignment = PointerAlign::LeftStar;
+    o.accessModifierIndent = 1;
     o.keepOneLineStatements = true;
     return o;
 }
 
 FormatOptions FormatOptions::presetAllman()
 {
+    // Brace placement per Allman convention; namespace body indent is a convention (no official spec).
     FormatOptions o = defaults();
     o.presetName = QStringLiteral("Allman");
     o.preserveBraces = false;
@@ -1481,6 +1718,7 @@ FormatOptions FormatOptions::presetAllman()
     o.braceWrap.else_ = BraceWrap::Break;
     o.braceWrap.catch_ = BraceWrap::Break;
     o.indentClasses = true;
+    o.indentNamespaces = true;
     return o;
 }
 
@@ -1489,58 +1727,98 @@ FormatOptions FormatOptions::presetAttach()
     FormatOptions o = defaults();
     o.presetName = QStringLiteral("Attach");
     o.preserveBraces = false;
+    o.indentNamespaces = true;
     return o;
 }
 
 FormatOptions FormatOptions::presetLinux()
 {
-    FormatOptions o = presetAttach();
+    // Source: Linux kernel Documentation/process/coding-style.rst (C rules; function brace next
+    // line, control/struct braces attached, 'case' aligned with 'switch', '*' by name, 80 cols).
+    FormatOptions o = defaults();
     o.presetName = QStringLiteral("Linux");
+    o.preserveBraces = false;
     o.braceWrap.function = BraceWrap::Break;
-    o.braceWrap.namespace_ = BraceWrap::Break;
+    o.braceWrap.control = BraceWrap::Attach;
+    o.braceWrap.namespace_ = BraceWrap::Attach;
     o.braceWrap.extern_ = BraceWrap::Attach;
-    o.braceWrap.class_ = BraceWrap::Break;
+    o.braceWrap.class_ = BraceWrap::Attach;
     o.braceWrap.enum_ = BraceWrap::Attach;
+    o.braceWrap.else_ = BraceWrap::Attach;
+    o.braceWrap.catch_ = BraceWrap::Attach;
+    o.pointerAlignment = PointerAlign::RightStar;
+    o.indentSwitchCase = false;
+    o.columnLimit = 80;
     return o;
 }
 
 FormatOptions FormatOptions::presetStroustrup()
 {
-    FormatOptions o = presetLinux();
+    // Source: Bjarne Stroustrup's C++ Style and Technique FAQ layout example and BS_Stroustrup
+    // (class/control braces attached, function brace next line, else/catch on new line, int* p).
+    FormatOptions o = defaults();
     o.presetName = QStringLiteral("Stroustrup");
+    o.preserveBraces = false;
+    o.braceWrap.function = BraceWrap::Break;
+    o.braceWrap.control = BraceWrap::Attach;
     o.braceWrap.namespace_ = BraceWrap::Attach;
+    o.braceWrap.extern_ = BraceWrap::Attach;
     o.braceWrap.class_ = BraceWrap::Attach;
     o.braceWrap.enum_ = BraceWrap::Attach;
     o.braceWrap.else_ = BraceWrap::Break;
     o.braceWrap.catch_ = BraceWrap::Break;
+    o.pointerAlignment = PointerAlign::LeftStar;
     return o;
 }
 
 FormatOptions FormatOptions::presetMozilla()
 {
-    FormatOptions o = presetLinux();
+    // Source: current mozilla-firefox/firefox .clang-format (BasedOnStyle: Google + overrides).
+    FormatOptions o = presetGoogle();
     o.presetName = QStringLiteral("Mozilla");
-    o.braceWrap.namespace_ = BraceWrap::Attach;
-    o.braceWrap.enum_ = BraceWrap::Break;
+    o.columnLimit = 80;
+    o.preprocessorIndent = PreprocessorIndentMode::AfterHash;
     return o;
 }
 
 FormatOptions FormatOptions::presetWebKit()
 {
-    FormatOptions o = presetLinux();
+    // Source: WebKit Code Style Guidelines and official WebKit .clang-format
+    // (note: official guide and .clang-format use NamespaceIndentation None, unlike clang's preset).
+    FormatOptions o = defaults();
     o.presetName = QStringLiteral("WebKit");
+    o.preserveBraces = false;
+    o.braceWrap.function = BraceWrap::Break;
+    o.braceWrap.control = BraceWrap::Attach;
     o.braceWrap.namespace_ = BraceWrap::Attach;
+    o.braceWrap.extern_ = BraceWrap::Attach;
     o.braceWrap.class_ = BraceWrap::Attach;
     o.braceWrap.enum_ = BraceWrap::Attach;
+    o.braceWrap.else_ = BraceWrap::Attach;
+    o.braceWrap.catch_ = BraceWrap::Attach;
+    o.pointerAlignment = PointerAlign::LeftStar;
+    o.indentSwitchCase = false;
+    o.indentNamespaces = false;
+    o.accessModifierIndent = 0;
+    o.columnLimit = 0;
+    o.spaceBeforeInitListBrace = SpaceMode::Space;
+    o.spaceInsideInitBrace = SpaceMode::Space;
+    o.breakBeforeBinaryOperators = true;
     return o;
 }
 
 FormatOptions FormatOptions::presetMicrosoft()
 {
+    // Source: clang-format getMicrosoftStyle() (Allman-like breaks, 120 cols, PAS_Right,
+    // IndentCaseLabels false, NI_None, AccessModifierOffset -2 on 4-wide body -> 2 cols from class).
     FormatOptions o = presetAllman();
     o.presetName = QStringLiteral("Microsoft");
     o.columnLimit = 120;
-    o.spaceBeforeParenControl = true;
+    o.spaceBeforeParenControl = SpaceMode::Space;
+    o.pointerAlignment = PointerAlign::RightStar;
+    o.indentSwitchCase = false;
+    o.indentNamespaces = false;
+    o.accessModifierIndent = 2;
     return o;
 }
 
@@ -1590,6 +1868,107 @@ QStringView tokenTextView(const LineTokensInput &in, const QSynedit::LineToken &
 }
 
 } // namespace
+
+void buildExprTypeHints(std::shared_ptr<CppParser> parser, const QString &fileName,
+                        const QVector<LineTokensInput> &lines, int lineOffset,
+                        const LineRange &range, SemanticHints &hints, int maxQueries)
+{
+    if (!parser || lines.isEmpty() || maxQueries <= 0)
+        return;
+
+    const int first = std::max(0, range.startLine);
+    const int last = (range.endLine < range.startLine)
+            ? int(lines.size()) - 1
+            : std::min(int(lines.size()) - 1, range.endLine);
+    if (last < first)
+        return;
+
+    int queries = 0;
+    for (int l = first; l <= last && queries < maxQueries; ++l) {
+        const LineTokensInput &in = lines.at(l);
+        if (!in.tokensComplete)
+            continue;
+        QVector<int> nonSpace;
+        nonSpace.reserve(in.tokens.size());
+        for (int ti = 0; ti < in.tokens.size(); ++ti) {
+            if (in.tokens.at(ti).tokenType() != uint8_t(TokenType::Space))
+                nonSpace.append(ti);
+        }
+
+        PStatement scope;
+        bool scopeLookedUp = false;
+        QHash<QString, int> evalCache; // 1 = type, 2 = non-type value, 3 = unresolved
+
+        for (int k = 1; k < nonSpace.size() && queries < maxQueries; ++k) {
+            const int starTi = nonSpace.at(k);
+            const auto &starTok = in.tokens.at(starTi);
+            if (starTok.tokenType() != uint8_t(TokenType::Symbol))
+                continue;
+            const QStringView starSv = tokenTextView(in, starTok, starTi + 1);
+            if (starSv != QLatin1String("*") && starSv != QLatin1String("&")
+                    && starSv != QLatin1String("&&"))
+                continue;
+
+            const int prevK = k - 1;
+            const auto &prevTok = in.tokens.at(nonSpace.at(prevK));
+            if (prevTok.tokenType() != uint8_t(TokenType::Identifier))
+                continue;
+
+            if (prevK >= 1) {
+                const int sepTi = nonSpace.at(prevK - 1);
+                const QStringView sepSv = tokenTextView(in, in.tokens.at(sepTi), sepTi + 1);
+                if (sepSv == QLatin1String(".") || sepSv == QLatin1String("->"))
+                    continue;
+            }
+
+            QString qualText;
+            int c = prevK;
+            while (c >= 0) {
+                const int ti = nonSpace.at(c);
+                if (in.tokens.at(ti).tokenType() != uint8_t(TokenType::Identifier))
+                    break;
+                const QString seg = tokenTextView(in, in.tokens.at(ti), ti + 1).toString();
+                qualText = qualText.isEmpty() ? seg : seg + QLatin1String("::") + qualText;
+                if (c == 0 || qualText.size() > 512)
+                    break;
+                const int sepTi = nonSpace.at(c - 1);
+                const QStringView sepSv = tokenTextView(in, in.tokens.at(sepTi), sepTi + 1);
+                if (sepSv != QLatin1String("::"))
+                    break;
+                c -= 2;
+            }
+            if (qualText.isEmpty())
+                continue;
+
+            const qint64 key = hintKey(l, prevTok.pos);
+            if (hints.identifierIsType.contains(key))
+                continue;
+
+            auto it = evalCache.constFind(qualText);
+            if (it != evalCache.constEnd()) {
+                if (it.value() != 3)
+                    hints.identifierIsType.insert(key, it.value() == 1);
+                continue;
+            }
+
+            if (!scopeLookedUp) {
+                scopeLookedUp = true;
+                scope = parser->findScopeStatement(fileName, lineOffset + l, int(in.text.size()));
+            }
+
+            ++queries;
+            QStringList expr{qualText};
+            const EvalResult res = parser->evalExpression(fileName, expr, scope);
+            if (!res.isValid()) {
+                evalCache.insert(qualText, 3);
+                continue;
+            }
+            const bool isType = (res.kind == EvalStatementKind::Type);
+            evalCache.insert(qualText, isType ? 1 : 2);
+            hints.identifierIsType.insert(key, isType);
+        }
+    }
+}
 
 SemanticHints buildParserSemanticHints(std::shared_ptr<CppParser> parser,
                                        const QString &fileName,
@@ -1777,6 +2156,11 @@ SemanticHints buildParserSemanticHints(std::shared_ptr<CppParser> parser,
         }
 
         if (st->familyMask & FunctionStatement::FamilyBit) {
+            // Also mark function return type identifier (e.g. Foo in Foo f(...)) so
+            // two-identifier headers can be confirmed as declarations.
+            const int nameFi = findIdentNear(r.start.line, -1, st->command);
+            if (nameFi >= 0)
+                markTypeBeforeDeclarator(nameFi);
             const auto *fn = static_cast<const FunctionStatement *>(st.get());
             for (const ParameterInfo &p : fn->parameters) {
                 if (p.name.isEmpty() || !p.position.isValid() || p.position.line >= lineCount)
