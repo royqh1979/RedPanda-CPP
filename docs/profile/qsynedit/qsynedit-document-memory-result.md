@@ -194,3 +194,34 @@
 | `wrapGlyphXReadMs`（全文件像素 X 逐元素读） | 7.38 | **4.37** | **−40.8%** |
 
 迭代对照记录：`operator[]` 未内联（定义在 `.cpp`）时逐元素全量读比基线略慢（`glyphAllMs` 14.88 ms / +9.3%、`wrapGlyphXReadMs` 7.97 ms / +7.7%，约 0.3–0.4 ns/元素的函数调用与三态分支开销）；内联到头文件后读速反超基线 26% 和 41%，因此最终采用内联 `operator[]`。
+
+## 9. 语法状态精简、不可变化与行级 interning 共享（`master` → `aa9fd140`）
+
+候选由两个提交组成：`db860098` 删除 `SyntaxState` 中的 `indents`/`lastUnindent` 及 GLSL/Lua 遗留 push/pop 栈（`sizeof(SyntaxState)` 80B→56B，`sizeof(CppSyntaxState)` 128B→104B）；`aa9fd140` 拆分可变工作态 `SyntaxStateData`/`CppSyntaxStateData` 与 `const` 字段不可变快照 `SyntaxState`/`CppSyntaxState`，并将 `CppSyntaxer::getState()` 与 `shiftStateByPrevLevelDelta()` 的快照统一走 `internSnapshot`（全字段哈希 + `weak_ptr` 桶按全字段相等比较去重，每 4096 次未命中清理过期项）。Release 门禁 7/7 与 Debug 门禁 7/7 均通过（含新增 `test_syntax_state_immutable_and_shared`）。工具同第 1–8 节（`run_doc_mem_perf.py --refs master HEAD`，miniaudio.h，95,845 行，5 轮交替中位数）。
+
+背景事实：`setContents` 内部已调用一次 `reparseAll()`（加载即完成全量解析并写入每行 `mTokens` 和 `mSyntaxState`），故 `loadPrivDelta` 已是“文本 + token + 行尾语法状态”的真实加载内存；探针随后手动再跑一次 `reparseAll()` 测得的 `parsePrivDelta` 是“已解析文档二次重解析”的内存。miniaudio.h 上全快照字段互不相同的状态值只有 **6,771 个**（行数的 **7.1%**），interning 后 9.58 万行共享这 6,771 个不可变实例。
+
+### 内存（MB，5 轮交替中位数）
+
+| 指标 | `master`（`355fbebd`） | 候选（`aa9fd140`） | 变化 |
+|---|---:|---:|---:|
+| `loadPrivDelta`（真实加载后） | 60.37 | **35.50** | **−24.87（−41.21%）** |
+| `loadWsDelta` | 58.86 | **34.56** | −24.30（−41.28%） |
+| `parsePrivDelta`（再次 `reparseAll` 后） | 75.85 | **35.50** | **−40.35（−53.20%）** |
+| `wrapAllPrivDelta` | 95.82 | **57.00** | **−38.82（−40.51%）** |
+| `wrapAllWsDelta` | 93.59 | **55.57** | −38.02（−40.62%） |
+
+分解说明：二次 `reparseAll` 的 PrivateBytes 净增在基线中为 **+15.48 MB**（57.14→72.62 的同源码关组实测为 +15.48 MB），原因是重建 9.58 万个独立 `make_shared` 状态对象与 `blockEvents` COW 分离小缓冲，旧块碎在堆中未及时退回 OS；候选二次 `reparseAll` 净增为 **0.00 MB**（所有行命中 interning 表中原有实例，`mTokens` 经 swap 复用原缓冲）。
+
+同源码环境变量开关原型在 `db860098`（已删 `indents`、未开 interning）上的 7 轮 A/B 交叉验证（基线 `basePriv` 两组均为 16.53 MB）确认分解：仅删 `indents` 使 `loadPrivDelta` 60.37→57.14 MB（约 −3.2 MB）；仅开启 interning 使 `loadPrivDelta` 57.14→**35.49 MB**（再省 **21.65 MB / −37.9%**，开组 7 次极差 <0.1 MB），并将二次 `reparseAll` 耗时中位数从 108.82 ms 降到 84.41 ms（−22.4%）。
+
+### 性能（ms，5 轮交替中位数，`master` vs `HEAD`）
+
+| 指标 | `master` | 候选 | 变化 |
+|---|---:|---:|---:|
+| `setContentsMs`（冷加载+全量解析） | 125.50 | **121.22** | −3.41% |
+| `reparseMs`（已解析文档二次重解析） | 89.10 | **71.17** | **−20.12%** |
+| `put400ParseMs` | 0.62 | 0.59 | −4.84% |
+| `brace40EditsMs` | 0.07 | 0.07 | 0.00% |
+| `insDel4kMs` | 1418.25 | 1437.68 | +1.37%（区间内重叠，噪声级） |
+| `wrap20kMs` | 1310.64 | 1314.85 | +0.32% |
