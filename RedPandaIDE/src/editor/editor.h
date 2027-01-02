@@ -49,6 +49,10 @@ class QMimeData;
 class CodeCompletionSettings;
 class ColorManager;
 class IconsManager;
+namespace CodeFormat {
+struct FormatOptions;
+}
+
 namespace QSynedit {
 class Exporter;
 }
@@ -195,6 +199,7 @@ public:
     QString getPreviousWordAtPositionForSuggestion(const QSynedit::CharPos& p,
                                                    QSynedit::TokenType &tokenType);
     void reformat(bool doReparse=true);
+    void reformatSelection(bool doReparse=true);
     void trimTrailingSpaces();
     void checkSyntaxInBack();
     void gotoDeclaration(const QSynedit::CharPos& pos);
@@ -490,6 +495,8 @@ private:
     int previousIdChars(const QSynedit::CharPos &pos);
 
 private:
+    void reformatImpl(bool doReparse, bool selectionOnly);
+    CodeFormat::FormatOptions effectiveFormatOptions() const;
     bool mInited;
     QDateTime mBackupTime;
     QFile* mBackupFile;
@@ -623,6 +630,7 @@ public:
     void setIconsManager(IconsManager *newIconsManager);
 
 protected:
+    void autoFormatLineRange(int firstLine, int lastLine, bool singleLineOnly) override;
     // QWidget interface
     void wheelEvent(QWheelEvent *event) override;
     void focusInEvent(QFocusEvent *event) override;

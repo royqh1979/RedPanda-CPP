@@ -171,6 +171,7 @@ target_ui_classes(RedPandaIDE
     src/settingsdialog/environmentshortcutwidget
     src/settingsdialog/executorgeneralwidget
     src/settingsdialog/executorproblemsetwidget
+    src/settingsdialog/autoformatwidget
     src/settingsdialog/formattergeneralwidget
     src/settingsdialog/languageasmgenerationwidget
     src/settingsdialog/projectcompileparamaterswidget
@@ -448,6 +449,7 @@ target_moc_classes(test-widgets
     )
 target_ui_classes(test-widgets
     src/settingsdialog/editorcolorschemewidget
+    src/settingsdialog/autoformatwidget
     src/settingsdialog/formattergeneralwidget
     )
 target_include_directories(test-widgets PRIVATE

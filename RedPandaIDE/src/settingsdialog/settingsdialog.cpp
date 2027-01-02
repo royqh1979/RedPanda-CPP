@@ -43,6 +43,7 @@
 #include "executorproblemsetwidget.h"
 #include "debuggeneralwidget.h"
 #include "formattergeneralwidget.h"
+#include "autoformatwidget.h"
 #include "languageasmgenerationwidget.h"
 #include "projectgeneralwidget.h"
 #include "projectfileswidget.h"
@@ -180,6 +181,9 @@ PSettingsDialog SettingsDialog::optionDialog(ColorManager *colorManager, IconsMa
     dialog->addWidget(widget);
 
     widget = new EditorGeneralWidget(tr("General"),tr("Editor"),iconsManager);
+    dialog->addWidget(widget);
+
+    widget = new AutoFormatWidget(colorManager, tr("Auto Format"),tr("Editor"),iconsManager);
     dialog->addWidget(widget);
 
     widget = new EditorFontWidget(tr("Font"),tr("Editor"),iconsManager);

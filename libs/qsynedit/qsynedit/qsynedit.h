@@ -388,6 +388,9 @@ public:
     void setSelText(const QString& text);
 
     void replaceLine(int line, const QString& lineText) { processCommand(EditCommand::ReplaceLine, line, lineText);};
+    // Replace content of lines [firstLine, lastLine] (no trailing newline) without
+    // auto-indent; merges into the caller's outer beginEditing undo block.
+    void replaceLineSpan(int firstLine, int lastLine, const QString &newText);
 
     int searchReplace(const QString& searchText, const QString& replaceWith,
                       const CharPos & scopeBegin,
@@ -658,6 +661,8 @@ public:
 
     const PIndenter &indenter() const;
     void setIndenter(const PIndenter &newFormatter);
+    void setInputFormatOptions(const InputFormatOptions &options);
+    InputFormatOptions inputFormatOptions() const { return mInputFormatOptions; }
 
     void setPaintHighlightTokensPreparer(PaintHighlightTokensPreparer preparer);
 signals:
@@ -680,6 +685,8 @@ protected:
     virtual void onGutterGetText(int line, QString& text);
     virtual void onGutterPaint(QPainter& painter, int line, int x, int y);
     virtual void onPaint(QPainter& painter);
+    // Called inside the active edit/undo block for InputFormatAction::AutoFormat.
+    virtual void autoFormatLineRange(int firstLine, int lastLine, bool singleLineOnly);
 protected:
     int clientWidth() const;
     int clientHeight() const;
@@ -1086,6 +1093,7 @@ private:
     int mWheelAccumulatedDeltaY;
 
     PIndenter mIndenter;
+    InputFormatOptions mInputFormatOptions;
     PaintHighlightTokensPreparer mPaintHighlightTokensPreparer;
     GlyphPostionsListCache mGlyphPostionCacheForInputMethod;
     bool mDragging;

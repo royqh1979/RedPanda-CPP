@@ -3326,6 +3326,12 @@ void QSynEdit::doBreakLine()
     if (mReadOnly)
         return;
     normalizeVirtualCaretForEditing();
+    const bool savedAutoIndentOption = mOptions.testFlag(EditorOption::AutoIndent);
+    if (!mInputFormatOptions.onEnter || mInputFormatOptions.action == InputFormatAction::KeepUnchanged)
+        mOptions.setFlag(EditorOption::AutoIndent, false);
+    auto restoreAutoIndentOpt = finally([this, savedAutoIndentOption] {
+        mOptions.setFlag(EditorOption::AutoIndent, savedAutoIndentOption);
+    });
     if (!mUndoing)
         beginEditing();
     auto action = finally([this] {
@@ -3433,6 +3439,14 @@ void QSynEdit::doBreakLine()
     }
     setCaretPos(CharPos{(int)indentSpacesForRightLineText.length(),mCaretLine + 1});
     updateLastCaretX();
+    if (!mUndoing && mInputFormatOptions.onEnter
+            && mInputFormatOptions.action == InputFormatAction::AutoFormat
+            && mOptions.testFlag(EditorOption::AutoIndent)
+            && notInComment) {
+        const int completedLine = mCaretLine - 1;
+        if (completedLine >= 0)
+            autoFormatLineRange(completedLine, completedLine, true);
+    }
 }
 
 void QSynEdit::doTabKey()
@@ -3996,8 +4010,29 @@ void QSynEdit::doPasteFromClipboard()
     QString text = clipboard->text();
     if (text.isEmpty())
         return;
+
+    const bool autoIndentMaster = mOptions.testFlag(EditorOption::AutoIndent);
+    const bool isColumnPaste = (mActiveSelectionMode == SelectionMode::Column);
+    const bool doPasteAutoFormat = autoIndentMaster && mInputFormatOptions.onPaste
+            && mInputFormatOptions.action == InputFormatAction::AutoFormat && !isColumnPaste;
+
+    const int firstLine = hasSelContent()
+            ? std::min(selBegin().line, selEnd().line) : caretPos().line;
+    const bool savedAutoIndentOption = autoIndentMaster;
+    if (!autoIndentMaster || !mInputFormatOptions.onPaste
+            || mInputFormatOptions.action == InputFormatAction::KeepUnchanged)
+        mOptions.setFlag(EditorOption::AutoIndent, false);
+    auto restoreAutoIndentOpt = finally([this, savedAutoIndentOption] {
+        mOptions.setFlag(EditorOption::AutoIndent, savedAutoIndentOption);
+    });
+
     beginEditing();
     doSetSelTextPrimitive(splitStrings(text));
+    if (doPasteAutoFormat && !mUndoing) {
+        const int lastLine = caretPos().line;
+        if (lastLine >= firstLine)
+            autoFormatLineRange(firstLine, lastLine, false);
+    }
     endEditing();
 }
 
@@ -5098,6 +5133,15 @@ const PIndenter &QSynEdit::indenter() const
 void QSynEdit::setIndenter(const PIndenter &newFormatter)
 {
     mIndenter = newFormatter;
+}
+
+void QSynEdit::setInputFormatOptions(const InputFormatOptions &options)
+{
+    mInputFormatOptions = options;
+}
+
+void QSynEdit::autoFormatLineRange(int, int, bool)
+{
 }
 
 const QDateTime &QSynEdit::lastModifyTime() const
@@ -8862,6 +8906,22 @@ void QSynEdit::setSelLength(int len)
 void QSynEdit::setSelText(const QString &text)
 {
     doSetSelText(text);
+}
+
+void QSynEdit::replaceLineSpan(int firstLine, int lastLine, const QString &newText)
+{
+    if (mReadOnly || firstLine < 0 || lastLine < firstLine || lastLine >= mDocument->count())
+        return;
+    beginEditing();
+    auto endGuard = finally([this] { endEditing(); });
+    const bool savedAutoIndent = mOptions.testFlag(EditorOption::AutoIndent);
+    mOptions.setFlag(EditorOption::AutoIndent, false);
+    auto restoreOptGuard = finally([this, savedAutoIndent] {
+        mOptions.setFlag(EditorOption::AutoIndent, savedAutoIndent);
+    });
+    const int lastLineLen = int(mDocument->getLine(lastLine).length());
+    setSelBeginEnd(CharPos{0, firstLine}, CharPos{lastLineLen, lastLine});
+    setSelText(newText);
 }
 
 void QSynEdit::doReplaceLine(int line, const QString &lineText)

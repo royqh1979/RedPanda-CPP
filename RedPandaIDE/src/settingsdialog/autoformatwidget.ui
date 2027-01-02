@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>AutoFormatWidget</class>
+ <widget class="QWidget" name="AutoFormatWidget">
+  <layout class="QVBoxLayout" name="verticalLayout">
+   <item>
+    <widget class="QCheckBox" name="chkAutoIndent">
+     <property name="text">
+      <string>Auto indent</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QGroupBox" name="grpTriggers">
+     <property name="title">
+      <string>Triggers and action</string>
+     </property>
+     <layout class="QVBoxLayout" name="grpTriggersLayout">
+      <item>
+       <widget class="QCheckBox" name="chkOnEnter">
+        <property name="text">
+         <string>On Enter (line break)</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QCheckBox" name="chkOnPaste">
+        <property name="text">
+         <string>On Paste</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <layout class="QHBoxLayout" name="actionRowLayout">
+        <item>
+         <widget class="QLabel" name="labelAction">
+          <property name="text">
+           <string>Action on selected triggers:</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QComboBox" name="cbAction"/>
+        </item>
+        <item>
+         <spacer name="horizontalSpacer">
+          <property name="orientation">
+           <enum>Qt::Horizontal</enum>
+          </property>
+         </spacer>
+        </item>
+       </layout>
+      </item>
+      <item>
+       <widget class="QLabel" name="labelHint">
+        <property name="text">
+         <string>On Enter, Auto indent indents the new line only, Auto format also formats the completed line above. On Paste, the action applies to the pasted lines. Unchecked triggers leave the text unchanged. Typing {, }, : keeps its normal auto indent while the master switch is on.</string>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <spacer name="verticalSpacer">
+     <property name="orientation">
+      <enum>Qt::Vertical</enum>
+     </property>
+    </spacer>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

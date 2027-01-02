@@ -37,6 +37,9 @@
       </property>
       <item>
        <widget class="QCheckBox" name="chkAutoIndent">
+        <property name="toolTip">
+         <string>Enter/Paste triggers and action are configured in Options - Editor - Auto Format</string>
+        </property>
         <property name="text">
          <string>Auto Indent</string>
         </property>

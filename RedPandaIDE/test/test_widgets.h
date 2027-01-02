@@ -36,6 +36,7 @@ private slots:
     void cleanupTestCase();
     void init();
     void test_reformat_shares_default_indent_options();
+    void test_input_format_options_widget();
     void test_code_completion_inherited_access();
     void test_code_completion_complex_keyword();
     void test_code_completion_labels();

@@ -84,6 +84,18 @@ enum class IndentStyleType {
     Spaces
 };
 
+enum class InputFormatAction {
+    AutoIndent = 0,
+    AutoFormat = 1,
+    KeepUnchanged = 2
+};
+
+struct InputFormatOptions {
+    bool onEnter = true;
+    bool onPaste = true;
+    InputFormatAction action = InputFormatAction::AutoFormat;
+};
+
 enum class ProgrammingLanguage {
     DecideBySuffix,
     Composition,

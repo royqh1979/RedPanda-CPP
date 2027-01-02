@@ -31,6 +31,8 @@ public:
     void setDefaultNewlineType(const QString &value);
     bool autoIndent() const;
     void setAutoIndent(bool value);
+    QSynedit::InputFormatOptions inputFormatOptions() const;
+    void setInputFormatOptions(const QSynedit::InputFormatOptions &options);
     bool addIndent() const;
     void setAddIndent(bool addIndent);
 
@@ -323,6 +325,7 @@ private:
     //General
     // indents
     bool mAutoIndent;
+    QSynedit::InputFormatOptions mInputFormatOptions;
     QSynedit::IndentStyleType mDefaultIndentType = QSynedit::IndentStyleType::Tab;
     int mDefaultIndentWidth = 4;
     int mTabWidth;

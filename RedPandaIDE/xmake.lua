@@ -238,6 +238,7 @@ target("RedPandaIDE")
         "src/settingsdialog/environmentshortcutwidget",
         "src/settingsdialog/executorgeneralwidget",
         "src/settingsdialog/executorproblemsetwidget",
+        "src/settingsdialog/autoformatwidget",
         "src/settingsdialog/formattergeneralwidget",
         "src/settingsdialog/languageasmgenerationwidget",
         "src/settingsdialog/projectcompileparamaterswidget",

@@ -6,10 +6,11 @@
 
 - 内置 C/C++ 代码重排引擎在主程序侧 `RedPandaIDE/src/formatter/codeformatter.{h,cpp}`（`namespace CodeFormat`），是纯函数式批处理排版器；不在 QSynEdit 库中。
 - QSynEdit 原有 auto-indent 类已更名为 `Indenter`/`CppIndenter`/`PIndenter`（`libs/qsynedit/qsynedit/formatter/indenter.*`、`cppindenter.*`），只负责敲代码时的自动缩进 `calcIndentSpaces`；批量重排不复用 `Indenter` 实例，两者只共享编辑器缩进参数。
-- `Editor::reformat(bool doReparse)` 是唯一调用入口：菜单 `MainWindow::on_actionReformat_Code_triggered` 调 `reformat()`（默认 `doReparse=true`），`save()`/`saveAs()` 在 `autoFormatWhenSaved` 时调 `reformat(false)`。
+- 手动重排入口：`Editor::reformat(bool doReparse=true)`（菜单 `Reformat Code`（快捷键 `Ctrl+Shift+A`）、`save()`/`saveAs()` 的 `autoFormatWhenSaved` 调 `reformat(false)`）与 `Editor::reformatSelection(bool doReparse=true)`（菜单/右键 `Reformat Selection`）。两者共用私有 `reformatImpl`。
+- 交互式自动排版入口：QSynEdit 在回车换行与粘贴命令末尾调用受保护虚函数 `QSynEdit::autoFormatLineRange(int firstLine, int lastLine, bool singleLineOnly)`（基类默认空实现），由 `Editor` 覆写调用 `CodeFormat` FSM，不经过 `Editor::reformat` 的全文替换路径。
 - 外部 astyle 旁路已移除：`src/reformatter/*`、`FormatterPathWidget`、`EnvironmentSettings::AStylePath`、`EditorManager::createReformatterForEditor`/`setGetReformatterFunc`、`ASTYLE_PROGRAM` 宏均已删除；发行版打包脚本中的 astyle 依赖尚未在本功能范围内清理。
 
-## 2. 调用链与数据流（`Editor::reformat`）
+## 2. 手动重排调用链与数据流（`reformat` / `reformatSelection`）
 
 1. 前置守卫：`readOnly()`、无 `document()`、无 `syntaxer()` 或 `syntaxer()->language() != ProgrammingLanguage::CPP` 时直接返回。不要求 `indenter()` 非空（重排本身不调用 `Indenter`）。
 2. 快照输入：在 `QSynedit::Document::LockGuard` 单次持锁下遍历全部行，调用 `doc->getLineTokenSnapshot(i)` 取得 `text`、`tokens` 与 `cacheable`（作为 `LineTokensInput::tokensComplete`），并记录 `contentVersion()`。`tokensComplete=false` 的行 FSM 完全不改写。
@@ -18,12 +19,56 @@
    - `indentFromEditor=false`：用全局默认缩进（`EditorSettings::defaultIndentType()`/`defaultIndentWidth()`/`tabWidth()`），即与新建文件的默认缩进设置完全同源。
    - `applyIndentSettings` 把 `continuationIndent` 置为 `indentWidth`；**Tab 模式下 `indentWidth`（一级缩进列数 `mStep`）取 `tabWidth` 而非 Spaces 的 `indentWidth` 参数**（`Document::setIndentStyle` 不改 `tabSize()`，auto indent 的 `indentStepWidth()` 在 Tab 下也是取 `tabSize()`），保证 Tab 下一级缩进恰好一个 Tab 列宽，与 `indentString`/`genSpaces` 的 Tab 折算一致。
 4. 语义提示快照：当 `opt.useParserSemantics && mParser && !mParser->parsing() && !mModifiedYetNotReparse` 时调用 `buildParserSemanticHints(mParser, filename(), lines)`；否则 `req.hints = nullptr` 走纯 token FSM。
-5. 行范围：有选区内容（`hasSelContent()`）时取 `[min(selectionBeginLine, selectionEndLine), max(...)]`（0 基闭区间）写入 `LineRange`；无选区时 `LineRange{0, -1}` 表示全文。范围外行不做空白替换。
+5. 行范围：`reformatImpl` 的 `selectionOnly` 为 true（`reformatSelection`）时要求 `hasSelContent()` 否则直接返回；`selectionOnly` 为 false（`reformat`）时有选区则排选区、无选区排全文。选区行范围取规范化后的 `[a.line, b.line]`，若末端 `b.ch == 0 && b.line > a.line`（选到下一行第 0 列）则末行减 1 排除下一行，写入 `LineRange`（0 基闭区间）。范围外行不做空白替换。
 6. 计算与回写：`formatLines(req)` 生成 `TextReplacement` 列表，`applyReplacementsToLines(lines, edits)` 拼成 `newContent`（行分隔 `\n`）。先复核 `doc->contentVersion()` 未变；只有当 `newContent` 与快照原文逐行 `\n` 拼接结果不同才调用 `QSynEdit::replaceContent(newContent)`——内容未变时不重写 Document、不产生空 undo、不把文档标脏。
 7. `QSynEdit::replaceContent` 只产生一条 `ReplaceContent` undo，内部保留 caret/topLine 并做单次文档 setText/reparse。断点、书签集合不做 toggle 恢复、不主动增删。
 8. 重解析：若 `doReparse && mReparseRequestCount` 未变，则调用 `reparse()`、`checkSyntaxInBack()`、`reparseTodo()`；`reparse()`/`checkSyntaxInBack()` 自身遵守 `mAutoReparseEnabled`。`save(force, doReparse)` 末尾在 `doReparse && isVisible()` 且期间未触发重解析时也会补一次 `reparse()`。整个重排过程不切换 `autoReparseEnabled`。
 
-## 3. FSM 排版模型与不变式
+## 3. 输入/粘贴触发策略与局部自动排版
+
+### 配置模型与持久化（`InputFormatOptions`）
+
+- 在现有 Auto Indent 体系上扩展：主开关沿用 `EditorSettings::autoIndent()` / `EditorOption::AutoIndent`（默认 true），新增 QSynEdit 命名空间下的小结构 `QSynedit::InputFormatOptions`（定义于 `qsynedit/types.h`）：
+  - `onEnter`（默认 true）、`onPaste`（默认 true）：触发时机，可多选；未勾选的时机不执行任何动作。
+  - `action`（`InputFormatAction`：`AutoIndent = 0` 自动缩进、`AutoFormat = 1` 自动排版、`KeepUnchanged = 2` 不变）：所有勾选时机共用的动作，**默认 `AutoFormat`**（因此回车与粘贴自动排版默认均开启；主开关 `autoIndent` 关闭时一律不变）。
+- 持久化在 `EditorSettings` 的 `Editor` 组：`input_format_on_enter`、`input_format_on_paste`、`input_format_action`（`qBound` 0..2 防越界枚举）。
+- 同步路径：`Editor::applySettings()` 调 `QSynEdit::setInputFormatOptions(mEditorSettings->inputFormatOptions())` 推送到视图。`QSynEdit::inputFormatOptions()` / `setInputFormatOptions` 为公开接口（测试可直接设置）。
+
+### 触发执行点（QSynEdit 内部，与触发命令共用外层 undo 块）
+
+- **回车 `doBreakLine`**：
+  - `onEnter=false` 或动作 `KeepUnchanged`（或主开关 `autoIndent` 本就 false）：仅在本次 `doBreakLine` 期间临时把 `EditorOption::AutoIndent` 置 false（`finally` 恢复原标志），新行不做自动缩进、不排版上一行。
+  - 动作 `AutoIndent`：完全走原有回车自动缩进。
+  - 动作 `AutoFormat`：先正常执行原有回车自动缩进（新行拿到缩进、光标落到新行），末尾在 `notInComment`（不在未闭合注释/字符串内）且主开关开启时，以刚结束的上一行号 `mCaretLine - 1` 调 `autoFormatLineRange(..., true)`。`mOptions` 的恢复 guard 在函数末尾才析构，因此光标行号已更新。
+- **粘贴 `doPasteFromClipboard`**：
+  - 主开关开且 `onPaste=true` 且动作 `AutoIndent`：保留原逐行 `CppIndenter` 粘贴缩进，不调用排版钩子。
+  - 主开关开且 `onPaste=true` 且动作 `AutoFormat` 且非列模式：保留原逐行 `CppIndenter` 自动缩进完成插入，再在目标范围 `[首行..caretPos().line]` 上调 `autoFormatLineRange(..., false)` 做行内空格与缩进的 FSM 精修（基类 `QSynEdit` 钩子为空实现时退化为纯原 auto-indent，因此独立 `QSynEdit` 的既有粘贴行为完全不变），再 `endEditing()`。
+  - 其余（`KeepUnchanged`/`onPaste=false`/主开关关/列模式粘贴）：插入期间临时关 `AutoIndent` 原样插入。旧右键菜单 `Paste indentation`（临时 `setAutoIndent(false)`）因主开关为 false 继续原样插入，行为兼容。
+- 单字符 `{`、`}`、`:` 等键入时的行首自动缩进仍由原逻辑与主开关控制，不在 `onEnter`/`onPaste` 两个触发时机内。
+
+### `Editor::autoFormatLineRange`（局部、快路径、光标映射）
+
+- 前置守卫：只读、无 document/syntaxer 或非 C++ 语言直接返回；不使用 parser 语义 hints（避免每次输入交互都 freeze parser，保持微秒级延迟）。
+- 上下文窗口：取 `[max(0, firstLine - 200), min(count-1, lastLine + 1)]` 作为 `req.lines` 快照 token，同时把 `req.lineRange` 设为 `[firstLine-winStart, lastLine-winStart]`。上方上下文行给 FSM 提供括号栈缩进基准（解决单独传一行时缩进被算成 0 的问题），而 FSM 三层 Piece A/B/C 编辑区间严格只落在 `lineInRange` 内，上下文行与下一行绝不改动。
+- `singleLineOnly=true`（回车场景）强制 `preserveBraces=true` 与 `ReflowMode::KeepUserBreaks`，并检查输出行数不变：回车自动排版只调整刚结束行的缩进和行内空白，绝不额外拆行/并行。
+- 目标片段提取：`applyReplacementsToLines` 得到窗口输出文本后，按输出各行起始偏移截取第一个目标行到目标末行末尾的子串 `outSpan`（不含尾换行）。由于所有编辑都在目标区间内部（Piece B 要求相邻两行都在范围内），窗口外的行在输出文本与最终文档中逐行对齐。
+- 光标映射：用 `mapOffsetThroughEdits` 把原光标在窗口原文中的偏移按替换区间映射到输出文本偏移，再换算成 `(winStart + outLine, ch)` 得到最终文档中的精确光标列行（粘贴后光标仍跟在粘贴内容后，而不是跳到最后行尾）。
+- 写入与撤销：若 `outSpan` 与目标行原拼接文本相同则直接返回（不产生空修改/脏标记）；否则调用 `QSynEdit::replaceLineSpan(firstLine, lastLine, outSpan)`（QSynEdit 公开方法，内部临时关 `AutoIndent` 用 `setSelText` 局部替换行内容，不触发全文 `replaceContent`/`reparseAll`）再 `setCaretPos(mappedCaret)`。钩子本身在外层 `doBreakLine`/`doPasteFromClipboard` 的 `beginEditing` 块内执行，因此排版与本次回车/粘贴合并为**一次 undo**。
+
+### 设置页（Editor 组 → Auto Format）
+
+- 新页面 `AutoFormatWidget`（`src/settingsdialog/autoformatwidget.{h,cpp,ui}`），在 `SettingsDialog::optionDialog` 注册在 **Editor** 组、名称 `tr("Auto Format")`，位置紧挨 `Editor General`（`tr("Auto Format")`, `tr("Editor")`）。
+- 控件：`chkAutoIndent` 主开关（读写同一个 `EditorSettings::autoIndent`，与 Editor General 的 `chkAutoIndent` 经 `showEvent -> load()` 保持同步）、触发时机复选框 `chkOnEnter`/`chkOnPaste`、动作下拉 `cbAction`（用 `itemData` 存 `InputFormatAction` 整数值，不依赖下拉顺序），提示标签说明各动作含义与未勾选时机不变。主开关取消勾选时禁用整个触发组。
+- `doSave()` 写回 `autoIndent` 与 `inputFormatOptions` 后调 `editor().save()`，并在 `pMainWindow` 非空时调 `updateEditorSettings()`（内部 `mEditorManager->applySettings()` 把所有已打开编辑器的 `InputFormatOptions` 立即刷新）。`Editor General` 的 `chkAutoIndent` 加了 tooltip 指向 `Options - Editor - Auto Format`。
+- 默认设置下，新建编辑器自动缩进主开关默认开、`onEnter`/`onPaste` 默认开、动作默认 `AutoFormat`。
+
+### 格式化选中区域命令（Reformat Selection）
+
+- `MainWindow` 新增 `actionReformat_Selection`（文本 `Reformat Selection`，无默认快捷键），放在 Code 菜单 `actionReformat_Code` 下方和编辑器右键菜单 `Reformat Code` 下方（不加入工具栏，避免挤占图标栏）。
+- 槽 `on_actionReformat_Selection_triggered` 调 `e->reformatSelection()`（默认 `doReparse=true`）。无编辑器分支禁用；有编辑器时与右键菜单均要求 C/C++ 后缀文件且 `hasSelContent()` 才启用；`reformatSelection` 自身在无选区时也是 no-op。
+- 回写沿用 `QSynEdit::replaceContent`（选区跨多行排版需要时整条替换），结果只有一条 `ReplaceContent` undo，保留 caret 与 topLine，断点/书签集合不做 toggle。
+
+## 4. FSM 排版模型与不变式
 
 ### 不变式（测试强制断言）
 
@@ -43,7 +88,7 @@
 - **Piece A（行首缩进）**：`[0, cur.start)`，仅当与 Piece B 不冲突（Piece B 未插入空格连接）时发出；缩进宽度来自 `computeIndent` 的块栈与缩进开关（`indentNamespaces`/`indentClasses`/`indentSwitchCase`/`indentAccessModifiers`/`indentPreprocessor`），`indentType` 由 `useTabs` 决定，续行缩进由 `continuationIndent`/`alignAfterOpenBracket` 决定。字符串/字符/注释开头的行首空白不改。
 - **Piece C（行内空白）**：仅当 `!prev.dir && !cur.dir` 且区间为水平空白时发出，区间 `[prev.end, cur.start)`。`decideInline` 处理指针/引用对齐（`PointerAlign` 三种：`LeftStar`=`int* p`、`MiddleStar`=`int * p`、`RightStar`=`int *p`）、单目/后缀运算符、二元运算符、`::`、模板尖括号保守判断、括号内空格、初始化列表花括号、逗号/分号/冒号、注释相邻空白（相邻 Comment 强制 Keep）、`columnLimit`/`ReflowMode` 超限折行。`canNoSpace` 防止去空格后重词法化成另一个 token（标识符粘连、`++` 合并、`/` 拼接成注释等）。
 
-## 4. Parser 语义提示（`SemanticHints` 与 `buildParserSemanticHints`）
+## 5. Parser 语义提示（`SemanticHints` 与 `buildParserSemanticHints`）
 
 ### 结构与作用
 
@@ -68,7 +113,7 @@
 - `#include` 头文件不存在：parser 预处理器记录缺失 include 但可继续解析后续声明时，仍提取能匹配到真实 token 的提示；匹配不到的位置回退 FSM 启发式。
 - 语法错误（未闭合括号、`(` 未配对、多余 `}`）：括号配对失败的 scope 不写 `{` hint；未闭合 `(` 可能使后续行 continuation 缩进变大，但 token 序列不变、仅空白替换的不变式始终成立，未出错行的常规空格规范化照常完成。
 
-## 5. 设置、预设与持久化
+## 6. 设置、预设与持久化
 
 - `FormatOptions` 字段与默认值见 `codeformatter.h`；`defaults()`（预设名 `Red Panda`，`preserveBraces=true`）、`presetLLVM()`、`presetGoogle()`、`presetAllman()`、`presetAttach()`、`presetLinux()`、`presetStroustrup()`、`presetMozilla()`、`presetWebKit()`、`presetMicrosoft()`。
 - `CodeFormatterSettings`（组名 `CodeFormatter`）持久化 `format_version=1` 与 `format_*` 键；`format_version < 1` 时按旧 `brace_style`（`FormatterBraceStyle` 0..16，与 `types.h` 枚举顺序一致）映射到最接近的预设，并读取旧 `indent_namespaces`/`indent_cases`/`indent_modifiers`/`align_pointer_style`/`break_max_code_length`/`max_code_length`，`presetName` 置为 `"Custom"`。
@@ -76,7 +121,7 @@
 - 设置页缩进控件行为：`chkIndentFromEditor`（Follow document indent style）只控制重排是否跟随当前文档缩进；旁边的共享默认 Tab 与宽度控件始终可编辑，Tab 勾选时禁用宽度输入框（与 `EditorMiscWidget` 一致），修改它们只更新预览和共享默认值，不把花括号预设名改成 `Custom`。`SettingsWidget::showEvent` 每次显示都会 `load()`，因此两个设置页之间切换会自动重读共享默认值，不会用旧控件值覆盖。`FormatterGeneralWidget::doSave()` 先 `editor().save()` 保存共享默认缩进，再 `codeFormatter().save()`。
 - 设置页 `FormatterGeneralWidget`（`src/settingsdialog/formattergeneralwidget.*`）：预设下拉 + 常用缩进/指针对齐/空格/单行块开关 + `editDemo` 本地实时预览（250 ms `QTimer` 去抖，预览直接本地跑 `formatLines` 不启动外部进程）。`doSave()` 调 `setFormatOptions` 后必须调 `codeFormatter().save()` 落盘。
 
-## 6. 测试位置与验证
+## 7. 测试位置与验证
 
 - `test-editor` / `TestCodeFormatter`（`RedPandaIDE/test/test_codeformatter.{h,cpp}`，18 个用例，含 `test_apply_indent_settings_mapping` 验证 Tab 步长取 `tabWidth` 及对应排版结果）：基础/预设、花括号、初始化列表/lambda/指针、for 分号/预处理/注释、无花括号控制体缩进、`tokensComplete=false` 行不动、行范围限制、列宽折行、合成 hints、跨预设不变式与幂等，以及：
   - `test_pointer_decl_vs_multiplication_semantic_hints`；
@@ -86,3 +131,8 @@
 - `test-editor` / `TestEditorManagerReparse`：`test_reformat_and_save_reparse_once_without_switch`（reparse 次数、`autoReparse` 不切换、无变化不重写 Document、保存格式化只重解析一次）与 `test_reformat_with_missing_header_and_syntax_errors`（`Editor` 端到端：缺失头文件+语法错误下带 parser 与无 parser 两条路径、单步 undo 精确恢复原文、token 序列不变）。
 - `test-editor` / `TestEditorDisplay::test_reformat_restores_view_state`：排版改变空白后 caret 与滚动位置保持。
 - `test-widgets` / `TestWidgets::test_reformat_shares_default_indent_options`：验证 `Editor::reformat` 在 `indentFromEditor=false` 时取共享全局默认 Spaces 宽度而非文档宽度、在 `indentFromEditor=true` 时取文档宽度、Tab 全局默认忽略过期的 Spaces 宽度而用 `tabWidth` 生成 `\t`；并验证 `FormatterGeneralWidget` 与 `EditorSettings` 默认值双向读写、跨页重载刷新及 ini 中无重复 `format_use_tabs`/`format_indent_width` 键。
+- `test-editor` / `TestEditorManagerReparse` 新增：
+  - `test_reformat_selection_only_formats_selected_lines`：选区行范围只排选中行、选区末端第 0 列排除下一行、无选区 no-op、一次 undo 恢复。
+  - `test_auto_format_line_on_enter_and_policy`：新 `EditorSettings` 默认值、上下文窗口下 4 空格缩进保持与单行不拆行、回车+排版一次 undo 恢复、真实 parser + autoReparse 下回车自动排版完成、动作 `AutoIndent`/`KeepUnchanged`、未勾选 `onEnter`、主开关关闭、非 CPP syntaxer（配套正确 indenter 夹具）均不改上一行。
+  - `test_auto_format_on_paste_and_policy`：默认粘贴自动排版（含函数内缩进、光标落在粘贴块内、一次 undo 恢复）；`KeepUnchanged`/`onPaste=false`/主开关关闭三种原样粘贴。
+- `test-widgets` / `TestWidgets::test_input_format_options_widget`：`AutoFormatWidget` 控件加载与保存到 `EditorSettings` 与 `Editor/input_format_*` ini 键、主开关切换组禁用、重载刷新。

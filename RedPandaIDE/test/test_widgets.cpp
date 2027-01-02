@@ -39,10 +39,13 @@
 #include "src/settings.h"
 #include "src/settingsdialog/editorcolorschemewidget.h"
 #include "src/settingsdialog/formattergeneralwidget.h"
+#include "src/settingsdialog/autoformatwidget.h"
 #include "src/settings/codeformattersettings.h"
 #include "src/settings/editorsettings.h"
 #include "src/utils.h"
 #include <QCheckBox>
+#include <QComboBox>
+#include <QGroupBox>
 #include <QSettings>
 #include <QSpinBox>
 #include "src/widgets/classbrowser.h"
@@ -59,6 +62,10 @@ IconsManager *MainWindow::iconsManager() const
 }
 
 void MainWindow::updateEditorColorSchemes()
+{
+}
+
+void MainWindow::updateEditorSettings()
 {
 }
 
@@ -289,6 +296,55 @@ void TestWidgets::init()
     }, [](const QString &) { return 1; });
     mParser->addProjectFile(mMainFile);
     parseFileBlockingForTest(mParser, mMainFile, "");
+}
+
+void TestWidgets::test_input_format_options_widget()
+{
+    const bool oldAutoIndent = pSettings->editor().autoIndent();
+    const QSynedit::InputFormatOptions oldPol = pSettings->editor().inputFormatOptions();
+    auto restore = finally([&] {
+        pSettings->editor().setAutoIndent(oldAutoIndent);
+        pSettings->editor().setInputFormatOptions(oldPol);
+        pSettings->editor().save();
+    });
+    Q_UNUSED(restore);
+
+    AutoFormatWidget w(nullptr, QStringLiteral("Auto Format"), QStringLiteral("Editor"), nullptr);
+    w.load();
+    auto *chkMaster = w.findChild<QCheckBox *>(QStringLiteral("chkAutoIndent"));
+    auto *chkEnter = w.findChild<QCheckBox *>(QStringLiteral("chkOnEnter"));
+    auto *chkPaste = w.findChild<QCheckBox *>(QStringLiteral("chkOnPaste"));
+    auto *cbAction = w.findChild<QComboBox *>(QStringLiteral("cbAction"));
+    auto *grp = w.findChild<QGroupBox *>(QStringLiteral("grpTriggers"));
+    QVERIFY(chkMaster && chkEnter && chkPaste && cbAction && grp);
+
+    chkMaster->setChecked(true);
+    QVERIFY(grp->isEnabled());
+    chkEnter->setChecked(false);
+    chkPaste->setChecked(true);
+    cbAction->setCurrentIndex(cbAction->findData(int(QSynedit::InputFormatAction::KeepUnchanged)));
+    w.save();
+
+    const QSynedit::InputFormatOptions saved = pSettings->editor().inputFormatOptions();
+    QVERIFY(!saved.onEnter);
+    QVERIFY(saved.onPaste);
+    QCOMPARE(saved.action, QSynedit::InputFormatAction::KeepUnchanged);
+    QVERIFY(pSettings->editor().autoIndent());
+
+    QSettings ini(QStringLiteral("test-widgets.ini"), QSettings::IniFormat);
+    QCOMPARE(ini.value(QStringLiteral("Editor/input_format_on_enter")).toBool(), false);
+    QCOMPARE(ini.value(QStringLiteral("Editor/input_format_on_paste")).toBool(), true);
+    QCOMPARE(ini.value(QStringLiteral("Editor/input_format_action")).toInt(),
+             int(QSynedit::InputFormatAction::KeepUnchanged));
+
+    // Toggling master off disables trigger group; load() refreshes from shared settings.
+    chkMaster->setChecked(false);
+    QVERIFY(!grp->isEnabled());
+    w.load();
+    QVERIFY(chkMaster->isChecked());
+    QVERIFY(grp->isEnabled());
+    QVERIFY(!chkEnter->isChecked());
+    QCOMPARE(cbAction->currentData().toInt(), int(QSynedit::InputFormatAction::KeepUnchanged));
 }
 
 void TestWidgets::test_reformat_shares_default_indent_options()

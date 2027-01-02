@@ -53,6 +53,18 @@ void EditorSettings::setAutoIndent(bool value)
     mAutoIndent = value;
 }
 
+QSynedit::InputFormatOptions EditorSettings::inputFormatOptions() const
+{
+    return mInputFormatOptions;
+}
+
+void EditorSettings::setInputFormatOptions(const QSynedit::InputFormatOptions &options)
+{
+    mInputFormatOptions = options;
+    if (int(mInputFormatOptions.action) < 0 || int(mInputFormatOptions.action) > 2)
+        mInputFormatOptions.action = QSynedit::InputFormatAction::AutoFormat;
+}
+
 QColor EditorSettings::caretColor() const
 {
     return mCaretColor;
@@ -938,6 +950,9 @@ void EditorSettings::doSave()
 
     // indents
     saveValue("auto_indent", mAutoIndent);
+    saveValue("input_format_on_enter", mInputFormatOptions.onEnter);
+    saveValue("input_format_on_paste", mInputFormatOptions.onPaste);
+    saveValue("input_format_action", int(mInputFormatOptions.action));
     saveValue("default_indent_type", mDefaultIndentType == QSynedit::IndentStyleType::Spaces
               ? QStringLiteral("Spaces") : QStringLiteral("Tab"));
     saveValue("default_indent_width", mDefaultIndentWidth);
@@ -1076,6 +1091,11 @@ void EditorSettings::doLoad()
 
     // indents
     mAutoIndent = boolValue("auto_indent", true);
+    mInputFormatOptions.onEnter = boolValue("input_format_on_enter", true);
+    mInputFormatOptions.onPaste = boolValue("input_format_on_paste", true);
+    mInputFormatOptions.action = static_cast<QSynedit::InputFormatAction>(
+                qBound(0, intValue("input_format_action",
+                                   int(QSynedit::InputFormatAction::AutoFormat)), 2));
     const QString defaultIndentTypeStr = stringValue("default_indent_type", QString());
     if (defaultIndentTypeStr == QLatin1String("Spaces")) {
         mDefaultIndentType = QSynedit::IndentStyleType::Spaces;
