@@ -113,9 +113,8 @@ target_moc_classes(RedPandaIDE
     src/refactor/cpprefactor
     # problems
     src/problems/competitivecompenionhandler
-    # reformatter
-    src/reformatter/basereformatter
-    src/reformatter/astyleformatter
+    # code formatter
+    src/formatter/codeformatter
     # settings dialog
     src/settingsdialog/settingswidget
     # widgets
@@ -173,7 +172,6 @@ target_ui_classes(RedPandaIDE
     src/settingsdialog/executorgeneralwidget
     src/settingsdialog/executorproblemsetwidget
     src/settingsdialog/formattergeneralwidget
-    src/settingsdialog/formatterpathwidget
     src/settingsdialog/languageasmgenerationwidget
     src/settingsdialog/projectcompileparamaterswidget
     src/settingsdialog/projectcompilerwidget
@@ -291,7 +289,7 @@ target_qt_plain_cpp(test-editor
     src/iconsmanager
     src/systemconsts
     src/compiler/compilerinfo
-    src/reformatter/basereformatter
+    src/formatter/codeformatter
     )
 
 target_sources(test-editor PRIVATE test/test_editor_manager_stubs.cpp)
@@ -300,7 +298,6 @@ target_moc_classes(test-editor
     src/editor/editor
     src/editormanager
     src/caretlist
-    src/reformatter/astyleformatter
     src/settings/codeformattersettings
     src/settings/environmentsettings
 
@@ -315,6 +312,7 @@ target_moc_classes(test-editor
     src/codesnippetsmanager
     #test
     test/test_cppexpressionextractor
+    test/test_codeformatter
     test/test_editor_base
     test/test_editor_display
     test/test_editor_general
@@ -422,7 +420,7 @@ target_qt_plain_cpp(test-widgets
     src/iconsmanager
     src/systemconsts
     src/compiler/compilerinfo
-    src/reformatter/basereformatter
+    src/formatter/codeformatter
     src/todoparser
     test/test_compilersettings
     )
@@ -643,7 +641,7 @@ target_qt_plain_cpp(test-refactor
     src/iconsmanager
     src/systemconsts
     src/compiler/compilerinfo
-    src/reformatter/basereformatter
+    src/formatter/codeformatter
     test/test_cpprefactor
     test/test_refactor_stubs)
 

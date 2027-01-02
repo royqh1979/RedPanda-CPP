@@ -5,12 +5,11 @@
 #include <QTest>
 #include "test_editor_manager_reparse.h"
 #include "src/editormanager.h"
-#include "src/reformatter/basereformatter.h"
 #include "src/settings.h"
 #include "src/settings/codecompletionsettings.h"
 #include "src/settings/editorsettings.h"
 #include <qsynedit/syntaxer/cpp.h>
-#include <qsynedit/formatter/cppformatter.h>
+#include <qsynedit/formatter/cppindenter.h>
 
 extern QVector<CppParser *> g_reconfiguredParsersForTest;
 
@@ -90,7 +89,7 @@ Editor *TestEditorManagerReparse::addEditor(const QString &fileName, const QStri
     editor->setCodeCompletionSettings(mCompletionSettings);
     editor->setColorManager(mColorManager.get());
     editor->setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor->setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor->setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor->applySettings();
     editor->setFilename(fileName);
     editor->setFileType(FileType::CppSource, false);
@@ -181,7 +180,7 @@ void TestEditorManagerReparse::test_auto_reparse_switch_blocks_all_reparse_paths
     editor->setCodeCompletionSettings(mCompletionSettings);
     editor->setColorManager(mColorManager.get());
     editor->setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor->setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor->setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor->applySettings();
     editor->setFilename("auto_switch.cpp");
     parser->setOnGetFileStream([ed = editor.get()](const QString &file, QStringList &buffer, int &version) {
@@ -225,24 +224,6 @@ void TestEditorManagerReparse::test_auto_reparse_switch_blocks_all_reparse_paths
 }
 
 namespace {
-class AppendingReformatter : public BaseReformatter {
-public:
-    QString refomat(const QString &content, QString &, bool &isOk) override
-    {
-        isOk = true;
-        return content + "\nint reformatted_line;\n";
-    }
-};
-
-class SingleLineReformatter : public BaseReformatter {
-public:
-    QString refomat(const QString &, QString &, bool &isOk) override
-    {
-        isOk = true;
-        return "int single_replaced;";
-    }
-};
-
 std::unique_ptr<CppParser> makeEditorParser(Editor *editor)
 {
     auto parser = std::make_unique<CppParser>();
@@ -280,16 +261,13 @@ void TestEditorManagerReparse::test_reformat_and_save_reparse_once_without_switc
     editor.setCodeCompletionSettings(mCompletionSettings);
     editor.setColorManager(mColorManager.get());
     editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor.applySettings();
     editor.setFilename(path);
     editor.setFileType(FileType::CppSource, false);
-    editor.setGetReformatterFunc([](Editor *) {
-        return std::make_unique<AppendingReformatter>();
-    });
     PCppParser parser = makeEditorParser(&editor);
     editor.setCppParser(parser);
-    loadAndParseBaseline(&editor, parser.get(), {"int a;"});
+    loadAndParseBaseline(&editor, parser.get(), {"int a=1;"});
 
     const bool oldAutoFormat = mEditorSettings->autoFormatWhenSaved();
     mEditorSettings->setAutoFormatWhenSaved(false);
@@ -297,36 +275,35 @@ void TestEditorManagerReparse::test_reformat_and_save_reparse_once_without_switc
         mEditorSettings->setAutoFormatWhenSaved(oldAutoFormat);
     });
     QSignalSpy started(parser.get(), &CppParser::parseStarted);
+    int expectedReparses = 0;
 
+    // doReparse=false on a single-line whitespace-only format does not force reparse
+    // and must not toggle autoReparse off/on.
     editor.reformat(false);
-    QVERIFY(editor.content().join('\n').contains("reformatted_line"));
-    QTRY_COMPARE(started.count(), 1);
-    QTRY_VERIFY(!parser->parsing());
-    QThread::msleep(40);
+    QVERIFY(editor.content().join('\n').contains("int a = 1;"));
+    QThread::msleep(60);
     QCoreApplication::processEvents();
-    QCOMPARE(started.count(), 1);
+    QCOMPARE(started.count(), expectedReparses);
     QVERIFY(editor.autoReparseEnabled());
 
     editor.reformat(true);
-    QTRY_COMPARE(started.count(), 2);
+    ++expectedReparses;
+    QTRY_COMPARE(started.count(), expectedReparses);
     QTRY_VERIFY(!parser->parsing());
     QThread::msleep(40);
     QCoreApplication::processEvents();
-    QCOMPARE(started.count(), 2);
+    QCOMPARE(started.count(), expectedReparses);
 
     editor.setAutoReparseEnabled(false);
     editor.reformat(true);
     QThread::msleep(60);
     QCoreApplication::processEvents();
-    QCOMPARE(started.count(), 2);
+    QCOMPARE(started.count(), expectedReparses);
     QVERIFY(!editor.autoReparseEnabled());
     editor.setAutoReparseEnabled(true);
 
-    loadAndParseBaseline(&editor, parser.get(), {"int a;"});
+    loadAndParseBaseline(&editor, parser.get(), {"int a=1;"});
     started.clear();
-    editor.setGetReformatterFunc([](Editor *) {
-        return std::make_unique<SingleLineReformatter>();
-    });
     QSignalSpy syntaxSpy(&editor, &Editor::syntaxCheckRequested);
     editor.reformat(true);
     QTRY_COMPARE(started.count(), 1);
@@ -337,19 +314,22 @@ void TestEditorManagerReparse::test_reformat_and_save_reparse_once_without_switc
     QCOMPARE(syntaxSpy.count(), 1);
     QVERIFY(editor.autoReparseEnabled());
 
-    editor.setGetReformatterFunc([](Editor *) {
-        return std::make_unique<AppendingReformatter>();
-    });
+    // Reformatting already-formatted text must not rewrite the document.
+    const int versionBeforeNoop = editor.document()->contentVersion();
+    editor.reformat(false);
+    QCOMPARE(editor.document()->contentVersion(), versionBeforeNoop);
+
     mEditorSettings->setAutoFormatWhenSaved(true);
+    loadAndParseBaseline(&editor, parser.get(), {"int a=1;"});
     started.clear();
     editor.save(true, false);
-    QTRY_COMPARE(started.count(), 1);
-    QTRY_VERIFY(!parser->parsing());
-    QThread::msleep(40);
+    QVERIFY(editor.content().join('\n').contains("int a = 1;"));
+    QThread::msleep(60);
     QCoreApplication::processEvents();
-    QCOMPARE(started.count(), 1);
+    QCOMPARE(started.count(), 0);
     QVERIFY(editor.autoReparseEnabled());
 
+    loadAndParseBaseline(&editor, parser.get(), {"int a=2;"});
     started.clear();
     editor.show();
     editor.save(true, true);
@@ -362,6 +342,76 @@ void TestEditorManagerReparse::test_reformat_and_save_reparse_once_without_switc
     editor.setCppParser(nullptr);
 }
 
+namespace {
+QStringList nonSpaceTokensForText(const QString &text)
+{
+    QStringList tokens;
+    QSynedit::CppSyntaxer syn;
+    const QStringList lines = text.split(QLatin1Char('\n'), Qt::KeepEmptyParts);
+    for (int i = 0; i < lines.size(); ++i) {
+        syn.setLine(i, lines.at(i), size_t(i) + 1);
+        while (!syn.eol()) {
+            int pos = 0, len = 0;
+            syn.currentCacheTokenMeta(pos, len);
+            if (len > 0 && syn.getTokenType() != QSynedit::TokenType::Space)
+                tokens.append(lines.at(i).mid(pos, len));
+            syn.next();
+        }
+    }
+    return tokens;
+}
+}
+
+void TestEditorManagerReparse::test_reformat_with_missing_header_and_syntax_errors()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString path = tmp.filePath("broken_reformat.cpp");
+    const QStringList lines{
+        QStringLiteral("#include \"definitely_missing_header_987654.h\""),
+        QStringLiteral("int a=1;"),
+        QStringLiteral("void broken( {"),
+        QStringLiteral("int x=(2+3;"),
+        QStringLiteral("}}"),
+        QStringLiteral("int y=4;"),
+    };
+    QVERIFY(writeTestSource(path, lines));
+
+    Editor editor;
+    editor.setEditorSettings(mEditorSettings.get());
+    editor.setCodeCompletionSettings(mCompletionSettings);
+    editor.setColorManager(mColorManager.get());
+    editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
+    editor.applySettings();
+    editor.setFilename(path);
+    editor.setFileType(FileType::CppSource, false);
+    PCppParser parser = makeEditorParser(&editor);
+    editor.setCppParser(parser);
+
+    // After parsing a file with a missing include and syntax errors: parser snapshot
+    // hints path must be best-effort and never block or corrupt tokens.
+    loadAndParseBaseline(&editor, parser.get(), lines);
+    const QStringList tokensBefore = nonSpaceTokensForText(editor.text());
+    editor.reformat(true);
+    QTRY_VERIFY(!parser->parsing());
+    QString formattedWithParser = editor.text();
+    QVERIFY(formattedWithParser.contains(QStringLiteral("int y = 4;")));
+    QCOMPARE(nonSpaceTokensForText(formattedWithParser), tokensBefore);
+
+    // Full-content replacement produces a single undo entry restoring exact text.
+    editor.setAutoReparseEnabled(false);
+    editor.undo();
+    QCOMPARE(editor.content(), lines);
+    editor.setAutoReparseEnabled(true);
+
+    // With no parser available at all, reformat still falls back to token FSM.
+    editor.setCppParser(nullptr);
+    editor.reformat(false);
+    QVERIFY(editor.text().contains(QStringLiteral("int a = 1;")));
+    QCOMPARE(nonSpaceTokensForText(editor.text()), tokensBefore);
+}
+
 void TestEditorManagerReparse::test_multi_line_modified_auto_reparse_frequency()
 {
     Editor editor;
@@ -369,7 +419,7 @@ void TestEditorManagerReparse::test_multi_line_modified_auto_reparse_frequency()
     editor.setCodeCompletionSettings(mCompletionSettings);
     editor.setColorManager(mColorManager.get());
     editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor.applySettings();
     editor.setFilename("multi_line_flag.cpp");
     editor.setFileType(FileType::CppSource, false);
@@ -421,7 +471,7 @@ void TestEditorManagerReparse::test_trim_trailing_spaces_no_reparse()
     editor.setCodeCompletionSettings(mCompletionSettings);
     editor.setColorManager(mColorManager.get());
     editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor.applySettings();
     editor.setFilename("trim_spaces.cpp");
     editor.setFileType(FileType::CppSource, false);
@@ -964,7 +1014,7 @@ void TestEditorManagerReparse::test_refresh_analysis_respects_individual_toggles
     editor.setEditorSettings(mEditorSettings.get());
     editor.setCodeCompletionSettings(mCompletionSettings);
     editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor.applySettings();
     editor.setFilename("refresh_triple.cpp");
     PCppParser parser = std::make_shared<CppParser>();

@@ -45,7 +45,8 @@
 - `editor/editor-auto-save-design.md` — 自动备份职责、EditorManager 自动保存及测试环境隔离。
 - `editor/editor-completion-design.md` — 补全词法区域、输入语境、声明名分析与统一分派。
 - `editor/editor-parser-hint-design.md` — Parser Hint 的完整调用求值、最终绑定签名及回退。
-- `editor/code-reformat-design.md` — 代码重排设计方案（尚未实施）：基于 `CppSyntaxer` token 流驱动的排版 FSM、最小空白区间替换与选区/光标/断点保护、可选 `CppParser` 语义快照辅助。
+- `editor/code-reformat-design.md` — 现行内置 C/C++ 代码重排设计：主程序侧 `CodeFormat` 行 token FSM、三层空白编辑与不变式、`SemanticHints` 快照与 parser 缺失/语法错误回退、单步 `replaceContent` 回写与设置预设。
+- `editor/history/code-reformat-plan-2027-01-02.md` — 内置代码重排实施方案与选型留痕（2027-01-02 已完成并归档）。
 - `editor/history/completion-context-analysis-2026-12-08.md` — 补全语境重构的逐项分析与实施边界。
 - `editor/history/resolved-parser-hint-2026-12-08.md` — Parser Hint 最终绑定签名实施方案。
 

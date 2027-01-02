@@ -26,7 +26,6 @@
 #include "../widgets/codecompletionpopup.h"
 #include "../widgets/headercompletionpopup.h"
 #include "../compiler/compilerinfo.h"
-#include "../reformatter/basereformatter.h"
 
 #define USER_CODE_IN_INSERT_POS "%INSERT%"
 #define USER_CODE_IN_REPL_POS_BEGIN "%REPL_BEGIN%"
@@ -68,7 +67,6 @@ using CanShowEvalTipFunc = std::function<bool ()>;
 using RequestEvalTipFunc = std::function<bool (Editor *, const QString &)>;
 using EvalTipReadyCallback = std::function<void (Editor *)>;
 using GetCompilerTypeForEditorFunc = std::function<CompilerType (const Editor *)>;
-using GetReformatterFunc = std::function<std::unique_ptr<BaseReformatter>(Editor *)>;
 // answers "is this editor's file in the current project"; injected by
 // EditorManager at creation - unset means never in-project (tests)
 using InProjectQueryFunc = std::function<bool (const Editor *)>;
@@ -339,9 +337,6 @@ public:
     void setGetCompilerTypeForEditorFunc(const GetCompilerTypeForEditorFunc &newGetCompilerTypeForEditorFunc);
 #endif
 
-    const GetReformatterFunc &getReformatterFunc() const;
-    void setGetReformatterFunc(const GetReformatterFunc &newGetReformatterFunc);
-
     const GetMacroVarsFunc &getMacroVarsFunc() const;
     void setGetMacroVarsFunc(const GetMacroVarsFunc &newGetMacroVarsFunc);
 
@@ -575,7 +570,6 @@ private:
     CanShowEvalTipFunc mCanShowEvalTipFunc;
     RequestEvalTipFunc mRequestEvalTipFunc;
     EvalTipReadyCallback mEvalTipReadyCallback;
-    GetReformatterFunc mGetReformatterFunc;
     GetMacroVarsFunc mGetMacroVarsFunc;
     InProjectQueryFunc mInProjectQueryFunc;
 #ifdef ENABLE_SDCC

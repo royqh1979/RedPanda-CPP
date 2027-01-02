@@ -17,7 +17,7 @@
 #ifndef SYNTAXERMANAGER_H
 #define SYNTAXERMANAGER_H
 #include "qsynedit/syntaxer/syntaxer.h"
-#include "qsynedit/formatter/formatter.h"
+#include "qsynedit/formatter/indenter.h"
 #include "utils/file.h"
 
 class SyntaxerManager
@@ -29,9 +29,9 @@ public:
     static QSynedit::PSyntaxer getSyntaxer(FileType fileType) {
         return getSyntaxer(getLanguage(fileType));
     }
-    static QSynedit::PFormatter getFormatter(QSynedit::ProgrammingLanguage language);
-    static QSynedit::PFormatter getFormatter(FileType fileType) {
-        return getFormatter(getLanguage(fileType));
+    static QSynedit::PIndenter getIndenter(QSynedit::ProgrammingLanguage language);
+    static QSynedit::PIndenter getIndenter(FileType fileType) {
+        return getIndenter(getLanguage(fileType));
     }
     static QSynedit::ProgrammingLanguage getLanguage(FileType fileType);
     static QSynedit::PSyntaxer copy(QSynedit::PSyntaxer syntaxer);

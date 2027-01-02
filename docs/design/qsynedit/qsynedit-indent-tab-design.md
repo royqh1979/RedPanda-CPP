@@ -39,7 +39,7 @@ glyphWidth = tabWidth - currentPixelX % tabWidth
 
 自动缩进先算目标视觉列再生成文本：
 
-- `CppFormatter` 在参考行 `leftSpaces` 基础上新增一级时加 `indentStepWidth()`（`Spaces` 为 `x`，`Tab` 为 `T`），括号对齐 `+1`、注释 `*` 对齐 `+2` 等对齐偏移不变；
+- `CppIndenter` 在参考行 `leftSpaces` 基础上新增一级时加 `indentStepWidth()`（`Spaces` 为 `x`，`Tab` 为 `T`），括号对齐 `+1`、注释 `*` 对齐 `+2` 等对齐偏移不变；
 - `genSpaces(charCount)`：`Spaces` 输出 `charCount` 个空格；`Tab` 输出 `charCount / T` 个 `\t` 加 `charCount % T` 个空格。所有 `genSpaces` 调用点都在 autoindent 路径（换行 `doBreakLine`、输入 `:`/`*`/`{`/`}`/`#` 的 `doInputStr` 自动重排、多行粘贴 `doInsertTextByNormalMode`）。
 - `loadContent`/`setText` 本身不生成缩进也不改缩进风格；插入代码模板走上述编辑/缩进路径。
 

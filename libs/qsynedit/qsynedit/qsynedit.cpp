@@ -2318,8 +2318,8 @@ int QSynEdit::calcIndentSpaces(int line, const QString& lineText, bool addIndent
     line = std::min(line, mDocument->count());
     if (line<=0)
         return 0;
-    if (mFormatter) {
-        return mFormatter->calcIndentSpaces(line,lineText,addIndent,this,cache);
+    if (mIndenter) {
+        return mIndenter->calcIndentSpaces(line,lineText,addIndent,this,cache);
     }
     // find the first non-empty preceeding line
     int startLine = line-1;
@@ -2343,8 +2343,8 @@ bool QSynEdit::shouldRecalcIndent(int line)
 {
     if (!mOptions.testFlag(EditorOption::AutoIndent))
         return false;
-    if (mFormatter) {
-        return mFormatter->shouldRecalcIndent(line,this);
+    if (mIndenter) {
+        return mIndenter->shouldRecalcIndent(line,this);
     }
     return true;
 }
@@ -5090,14 +5090,14 @@ void QSynEdit::onVScrolled(int value)
 }
 
 
-const PFormatter &QSynEdit::formatter() const
+const PIndenter &QSynEdit::indenter() const
 {
-    return mFormatter;
+    return mIndenter;
 }
 
-void QSynEdit::setFormatter(const PFormatter &newFormatter)
+void QSynEdit::setIndenter(const PIndenter &newFormatter)
 {
-    mFormatter = newFormatter;
+    mIndenter = newFormatter;
 }
 
 const QDateTime &QSynEdit::lastModifyTime() const

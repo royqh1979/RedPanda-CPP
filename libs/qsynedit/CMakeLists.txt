@@ -18,8 +18,8 @@ set(QSYNEDIT_QT_PLAIN_CPP
     qsynedit/exporter/qtsupportedhtmlexporter
     qsynedit/exporter/rtfexporter
     # formatter
-    qsynedit/formatter/cppformatter
-    qsynedit/formatter/formatter
+    qsynedit/formatter/cppindenter
+    qsynedit/formatter/indenter
     # syntaxer
     qsynedit/syntaxer/asm
     qsynedit/syntaxer/cpp

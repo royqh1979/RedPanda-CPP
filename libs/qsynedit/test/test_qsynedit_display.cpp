@@ -19,7 +19,7 @@
 #include "qsynedit/painter.h"
 #include "qsynedit/glyphcalculator.h"
 #include "qsynedit/syntaxer/cpp.h"
-#include "qsynedit/formatter/cppformatter.h"
+#include "qsynedit/formatter/cppindenter.h"
 #include "qsynedit/wraplayoutjob.h"
 
 namespace QSynedit {
@@ -126,7 +126,7 @@ void TestQSyneditDisplay::initTestCase()
             | QSynedit::EditorOption::SelectWordByDblClick;
     mEdit->setOptions(options);
     mEdit->setSyntaxer(std::make_shared<CppSyntaxer>());
-    mEdit->setFormatter(std::make_shared<CppFormatter>());
+    mEdit->setIndenter(std::make_shared<CppIndenter>());
 
     QFont defaultFont;
     defaultFont.setFamily(defaultMonoFont());

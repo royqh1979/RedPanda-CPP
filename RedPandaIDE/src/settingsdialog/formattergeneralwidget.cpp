@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2020-2022 Roy Qu (royqh1979@gmail.com)
+ * Copyright (C) 2020-2026 Roy Qu (royqh1979@gmail.com)
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -14,34 +14,75 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-#include <qsynedit/document.h>
 #include "formattergeneralwidget.h"
 #include "ui_formattergeneralwidget.h"
 #include "../settings.h"
+#include "../settings/codeformattersettings.h"
+#include <QComboBox>
+#include <QFontDatabase>
+#include <QPlainTextEdit>
+#include <QSignalBlocker>
+#include <qsynedit/syntaxer/cpp.h>
+#include <qsynedit/document.h>
 
-FormatterGeneralWidget::FormatterGeneralWidget(ColorManager *colorManager, const QString& name, const QString& group, IconsManager *iconsManager, QWidget *parent):
-    SettingsWidget(name,group,iconsManager,parent),
+using namespace CodeFormat;
+
+FormatterGeneralWidget::FormatterGeneralWidget(ColorManager *colorManager, const QString &name,
+                                               const QString &group, IconsManager *iconsManager,
+                                               QWidget *parent) :
+    SettingsWidget(name, group, iconsManager, parent),
     ui(new Ui::FormatterGeneralWidget)
 {
+    Q_UNUSED(colorManager);
     ui->setupUi(this);
-    ui->cbBraceStyle->setModel(&mStylesModel);
-    connect(ui->cbBraceStyle, QOverload<int>::of(&QComboBox::currentIndexChanged),
-            this, &FormatterGeneralWidget::onBraceStyleChanged);
-    ui->editDemo->setEditorSettings(&pSettings->editor());
-    ui->editDemo->setColorManager(colorManager);
-    ui->editDemo->applySettings();
-    ui->editDemo->setReadOnly(true);
-    ui->editDemo->setFileType(FileType::CppSource);
-    connect(this, &SettingsWidget::settingsChanged,
-               this, &FormatterGeneralWidget::updateDemo);
+    ui->editDemo->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
 
-    connect(ui->chkSqueezeEmptyLines, &QCheckBox::toggled,
-            ui->spinSqueezeEmptyLines, &QSpinBox::setEnabled);
+    ui->cbPreset->addItem(tr("Red Panda (Keep braces)"));
+    ui->cbPreset->addItem(QStringLiteral("LLVM"));
+    ui->cbPreset->addItem(QStringLiteral("Google"));
+    ui->cbPreset->addItem(QStringLiteral("Allman"));
+    ui->cbPreset->addItem(QStringLiteral("Attach (Java)"));
+    ui->cbPreset->addItem(QStringLiteral("Linux"));
+    ui->cbPreset->addItem(QStringLiteral("Stroustrup"));
+    ui->cbPreset->addItem(QStringLiteral("Mozilla"));
+    ui->cbPreset->addItem(QStringLiteral("WebKit"));
+    ui->cbPreset->addItem(QStringLiteral("Microsoft"));
+    ui->cbPreset->addItem(tr("Custom"));
 
-    ui->cbMinConditionalIndent->addItem(tr("No minimal indent"),0);
-    ui->cbMinConditionalIndent->addItem(tr("Indent at least one additional indent"),1);
-    ui->cbMinConditionalIndent->addItem(tr("Indent at least two additional indents"),2);
-    ui->cbMinConditionalIndent->addItem(tr("Indent at least one-half an additional indent."),3);
+    ui->cbPointerAlign->addItem(QStringLiteral("int* p"));
+    ui->cbPointerAlign->addItem(QStringLiteral("int * p"));
+    ui->cbPointerAlign->addItem(QStringLiteral("int *p"));
+
+    mDemoTimer.setSingleShot(true);
+    mDemoTimer.setInterval(250);
+    connect(&mDemoTimer, &QTimer::timeout, this, &FormatterGeneralWidget::updateDemo);
+
+    connect(ui->cbPreset, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &FormatterGeneralWidget::onPresetChanged);
+    const QList<QWidget*> inputs{
+        ui->chkPreserveBraces, ui->chkIndentFromEditor, ui->chkUseTabs,
+        ui->spinIndentWidth, ui->cbPointerAlign, ui->spinColumnLimit,
+        ui->chkIndentNamespaces, ui->chkIndentSwitchCase, ui->chkSpaceBeforeParen,
+        ui->chkKeepOneLineBlocks, ui->chkKeepOneLineStatements, ui->chkUseParserSemantics
+    };
+    for (QWidget *w : inputs) {
+        if (auto *cb = qobject_cast<QCheckBox*>(w)) {
+            connect(cb, &QCheckBox::toggled, this, [this](bool) {
+                syncPresetName();
+                scheduleDemo();
+            });
+        } else if (auto *sb = qobject_cast<QSpinBox*>(w)) {
+            connect(sb, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int) {
+                syncPresetName();
+                scheduleDemo();
+            });
+        } else if (auto *combo = qobject_cast<QComboBox*>(w)) {
+            connect(combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
+                syncPresetName();
+                scheduleDemo();
+            });
+        }
+    }
 }
 
 FormatterGeneralWidget::~FormatterGeneralWidget()
@@ -49,394 +90,152 @@ FormatterGeneralWidget::~FormatterGeneralWidget()
     delete ui;
 }
 
-void FormatterGeneralWidget::onBraceStyleChanged()
-{
-    PFormatterStyleItem item = mStylesModel.getStyle(ui->cbBraceStyle->currentIndex());
-    if (item) {
-        ui->lblBraceStyle->setText(item->description);
-    }
-}
-
 void FormatterGeneralWidget::doLoad()
 {
-    CodeFormatterSettings& format = pSettings->codeFormatter();
-    for (int i=0;i<mStylesModel.rowCount(QModelIndex());i++) {
-        PFormatterStyleItem item = mStylesModel.getStyle(i);
-        if (item->style == format.braceStyle()) {
-            ui->cbBraceStyle->setCurrentIndex(i);
-            break;
-        }
-    }
-    if (format.indentStyle() == FormatterIndentType::fitSpace) {
-        ui->rbIndentSpaces->setChecked(true);
-    } else {
-        ui->rbIndentTabs->setChecked(true);
-    }
-    ui->spinTabSize->setValue(format.tabWidth());
-    ui->chkAttachNamespaces->setChecked(format.attachNamespaces());
-    ui->chkAttachClasses->setChecked(format.attachClasses());
-    ui->chkAttachInline->setChecked(format.attachInlines());
-    ui->chkAttachExternC->setChecked(format.attachExternC());
-    ui->chkAttachClosingWhile->setChecked(format.attachClosingWhile());
-    ui->chkIndentClasses->setChecked(format.indentClasses());
-    ui->chkIndentModifiers->setChecked(format.indentModifiers());
-    ui->chkIndentSwiches->setChecked(format.indentSwitches());
-    ui->chkIndentCases->setChecked(format.indentCases());
-    ui->chkIndentNamespaces->setChecked(format.indentNamespaces());
-    ui->chkIndentAfterParens->setChecked(format.indentAfterParens());
-    ui->spinIndentContinuation->setValue(format.indentContinuation());
-    ui->chkIndentLabels->setChecked(format.indentLabels());
-    ui->chkIndentPreprocBlock->setChecked(format.indentPreprocBlock());
-    ui->chkIndentPreprocCond->setChecked(format.indentPreprocCond());
-    ui->chkIndentPreprocDefine->setChecked(format.indentPreprocDefine());
-    ui->chkIndentCol1Comments->setChecked(format.indentCol1Comments());
-    int index=ui->cbMinConditionalIndent->findData(format.minConditionalIndent());
-    ui->cbMinConditionalIndent->setCurrentIndex(index);
-    ui->spinMaxContinuationIndent->setValue(format.maxContinuationIndent());
-    ui->chkBreakBlocks->setChecked(format.breakBlocks());
-    ui->chkBreakBlocksAll->setChecked(format.breakBlocksAll());
-    ui->chkPadOper->setChecked(format.padOper());
-    ui->chkPadComma->setChecked(format.padComma());
-    ui->chkPadParen->setChecked(format.padParen());
-    ui->chkPadParenOut->setChecked(format.padParenOut());
-    ui->chkPadFirstParenOut->setChecked(format.padFirstParenOut());
-    ui->chkPadParenIn->setChecked(format.padParenIn());
-    ui->chkPadHeader->setChecked(format.padHeader());
-    ui->chkUnpadParen->setChecked(format.unpadParen());
-    ui->chkDeleteEmptyLines->setChecked(format.deleteEmptyLines());
-    ui->chkFillEmptyLines->setChecked(format.fillEmptyLines());
-    ui->chkSqueezeEmptyLines->setChecked(format.squeezeLines());
-    ui->spinSqueezeEmptyLines->setEnabled(format.squeezeLines());
-    ui->spinSqueezeEmptyLines->setValue(format.squeezeLinesNumber());
-    ui->chkSqueezeWhitespace->setChecked(format.squeezeWhitespace());
-    switch(format.alignPointerStyle()) {
-    case FormatterOperatorAlign::foaNone:
-        ui->rbAlignPointNone->setChecked(true);
-        break;
-    case FormatterOperatorAlign::foaType:
-        ui->rbAlignPointType->setChecked(true);
-        break;
-    case FormatterOperatorAlign::foaMiddle:
-        ui->rbAlignPointerMiddle->setChecked(true);
-        break;
-    case FormatterOperatorAlign::foaName:
-        ui->rbAlignPointerName->setChecked(true);
-        break;
-    }
-    switch(format.alignReferenceStyle()) {
-    case FormatterOperatorAlign::foaNone:
-        ui->rbAlignReferenceNone->setChecked(true);
-        break;
-    case FormatterOperatorAlign::foaType:
-        ui->rbAlignReferenceType->setChecked(true);
-        break;
-    case FormatterOperatorAlign::foaMiddle:
-        ui->rbAlignReferenceMiddle->setChecked(true);
-        break;
-    case FormatterOperatorAlign::foaName:
-        ui->rbAlignReferenceName->setChecked(true);
-        break;
-    }
-    ui->chkBreakClosingBraces->setChecked(format.breakClosingBraces());
-    ui->chkBreakElseIf->setChecked(format.breakElseIf());
-    ui->chkBreakOneLineHeaders->setChecked(format.breakOneLineHeaders());
-    ui->chkAddBraces->setChecked(format.addBraces());
-    ui->chkAddOneLineBraces->setChecked(format.addOneLineBraces());
-    ui->chkRemoveBraces->setChecked(format.removeBraces());
-    ui->chkBreakReturnType->setChecked(format.breakReturnType());
-    ui->chkBreakReturnTypeDecl->setChecked(format.breakReturnTypeDecl());
-    ui->chkAttachReturnType->setChecked(format.attachReturnType());
-    ui->chkAttachReturnTypeDecl->setChecked(format.attachReturnTypeDecl());
-    ui->chkKeepOneLineBlocks->setChecked(format.keepOneLineBlocks());
-    ui->chkKeepOneLineStatements->setChecked(format.keepOneLineStatements());
-    ui->chkConvertTabs->setChecked(format.convertTabs());
-    ui->chkCloseTemplates->setChecked(format.closeTemplates());
-    ui->chkRemoveCommentPrefix->setChecked(format.removeCommentPrefix());
-    ui->chkBreakMaxCodeLength->setChecked(format.breakMaxCodeLength());
-    ui->spinMaxCodeLength->setValue(format.maxCodeLength());
-    ui->chkBreakAfterLogical->setChecked(format.breakAfterLogical());
+    mLoading = true;
+    mLoadingOptions = pSettings->codeFormatter().formatOptions();
+    applyOptionsToWidgets(mLoadingOptions);
+    mLoading = false;
     updateDemo();
 }
 
 void FormatterGeneralWidget::doSave()
 {
-    CodeFormatterSettings& format = pSettings->codeFormatter();
-    updateCodeFormatter(format);
-    format.save();
+    mLoadingOptions = collectOptions();
+    pSettings->codeFormatter().setFormatOptions(mLoadingOptions);
+    pSettings->codeFormatter().save();
 }
 
-FormatterStyleModel::FormatterStyleModel(QObject *parent):QAbstractListModel(parent)
+void FormatterGeneralWidget::applyOptionsToWidgets(const FormatOptions &opt)
 {
-    mStyles.append(
-                std::make_shared<FormatterStyleItem>(
-                    tr("Default"),
-                    tr("The opening braces will not be changed and closing braces will be broken from the preceding line."),
-                    FormatterBraceStyle::fbsDefault)
-                );
-    mStyles.append(
-                std::make_shared<FormatterStyleItem>(
-                    tr("Allman"),
-                    tr("Broken braces."),
-                    FormatterBraceStyle::fbsAllman)
-                );
-    mStyles.append(
-                std::make_shared<FormatterStyleItem>(
-                    tr("Java"),
-                    tr("Attached braces."),
-                    FormatterBraceStyle::fbsJava)
-                );
-    mStyles.append(
-                std::make_shared<FormatterStyleItem>(
-                    tr("K&R"),
-                    tr("Linux braces."),
-                    FormatterBraceStyle::fbsKR)
-                );
-    mStyles.append(
-                std::make_shared<FormatterStyleItem>(
-                    tr("Stroustrup"),
-                    tr("Linux braces, with broken closing headers."),
-                    FormatterBraceStyle::fbsStroustrup)
-                );
-    mStyles.append(
-                std::make_shared<FormatterStyleItem>(
-                    tr("Whitesmith"),
-                    tr("Broken, indented braces.")
-                    + " "
-                    +tr("Indented class blocks and switch blocks."),
-                    FormatterBraceStyle::fbsWitesmith)
-                );
-    mStyles.append(
-                std::make_shared<FormatterStyleItem>(
-                    tr("VTK"),
-                    tr("Broken, indented braces except for the opening braces."),
-                    FormatterBraceStyle::fbsVtk)
-                );
-    mStyles.append(
-                std::make_shared<FormatterStyleItem>(
-                    tr("Ratliff"),
-                    tr("Attached, indented braces."),
-                    FormatterBraceStyle::fbsRatliff)
-                );
-    mStyles.append(
-                std::make_shared<FormatterStyleItem>(
-                    tr("GNU"),
-                    tr("Broken braces, indented blocks."),
-                    FormatterBraceStyle::fbsGNU)
-                );
-    mStyles.append(
-                std::make_shared<FormatterStyleItem>(
-                    tr("Linux"),
-                    tr("Linux braces, minimum conditional indent is one-half indent."),
-                    FormatterBraceStyle::fbsLinux)
-                );
-    mStyles.append(
-                std::make_shared<FormatterStyleItem>(
-                    tr("Horstmann"),
-                    tr("Run-in braces, indented switches."),
-                    FormatterBraceStyle::fbsHorstmann)
-                );
-    mStyles.append(
-                std::make_shared<FormatterStyleItem>(
-                    tr("One True Brace"),
-                    tr("Linux braces, add braces to all conditionals."),
-                    FormatterBraceStyle::fbs1TBS)
-                );
-    mStyles.append(
-                std::make_shared<FormatterStyleItem>(
-                    tr("Google"),
-                    tr("Attached braces, indented class modifiers."),
-                    FormatterBraceStyle::fbsGoogle)
-                );
-    mStyles.append(
-                std::make_shared<FormatterStyleItem>(
-                    tr("Mozilla"),
-                    tr("Linux braces, with broken braces for structs and enums, and attached braces for namespaces."),
-                    FormatterBraceStyle::fbsMozilla)
-                );
-    mStyles.append(
-                std::make_shared<FormatterStyleItem>(
-                    tr("Webkit"),
-                    tr("Linux braces, with attached closing headers."),
-                    FormatterBraceStyle::fbsWebkit)
-                );
-    mStyles.append(
-                std::make_shared<FormatterStyleItem>(
-                    tr("Pico"),
-                    tr("Run-in opening braces and attached closing braces.")
-                    +" "+
-                    tr("Uses keep one line blocks and keep one line statements."),
-                    FormatterBraceStyle::fbsPico)
-                );
-    mStyles.append(
-                std::make_shared<FormatterStyleItem>(
-                    tr("Lisp"),
-                    tr("Attached opening braces and attached closing braces.")
-                    +" "+
-                    tr("Uses keep one line statements."),
-                    FormatterBraceStyle::fbsLisp)
-                );
+    int presetIdx = ui->cbPreset->count() - 1;
+    const QString p = opt.presetName;
+    if (p == QLatin1String("Red Panda")) presetIdx = 0;
+    else if (p == QLatin1String("LLVM")) presetIdx = 1;
+    else if (p == QLatin1String("Google")) presetIdx = 2;
+    else if (p == QLatin1String("Allman")) presetIdx = 3;
+    else if (p == QLatin1String("Attach")) presetIdx = 4;
+    else if (p == QLatin1String("Linux")) presetIdx = 5;
+    else if (p == QLatin1String("Stroustrup")) presetIdx = 6;
+    else if (p == QLatin1String("Mozilla")) presetIdx = 7;
+    else if (p == QLatin1String("WebKit")) presetIdx = 8;
+    else if (p == QLatin1String("Microsoft")) presetIdx = 9;
+
+    const QSignalBlocker b1(ui->cbPreset);
+    ui->cbPreset->setCurrentIndex(presetIdx);
+    ui->chkPreserveBraces->setChecked(opt.preserveBraces);
+    ui->chkIndentFromEditor->setChecked(opt.indentFromEditor);
+    ui->chkUseTabs->setChecked(opt.useTabs);
+    ui->spinIndentWidth->setValue(opt.indentWidth);
+    ui->cbPointerAlign->setCurrentIndex(int(opt.pointerAlignment));
+    ui->spinColumnLimit->setValue(opt.columnLimit);
+    ui->chkIndentNamespaces->setChecked(opt.indentNamespaces);
+    ui->chkIndentSwitchCase->setChecked(opt.indentSwitchCase);
+    ui->chkSpaceBeforeParen->setChecked(opt.spaceBeforeParenControl);
+    ui->chkKeepOneLineBlocks->setChecked(opt.keepOneLineBlocks);
+    ui->chkKeepOneLineStatements->setChecked(opt.keepOneLineStatements);
+    ui->chkUseParserSemantics->setChecked(opt.useParserSemantics);
+    ui->chkUseTabs->setEnabled(!opt.indentFromEditor);
+    ui->spinIndentWidth->setEnabled(!opt.indentFromEditor);
 }
 
-int FormatterStyleModel::rowCount(const QModelIndex &) const
+FormatOptions FormatterGeneralWidget::collectOptions() const
 {
-    return mStyles.count();
+    FormatOptions opt = mLoadingOptions;
+    opt.preserveBraces = ui->chkPreserveBraces->isChecked();
+    opt.indentFromEditor = ui->chkIndentFromEditor->isChecked();
+    opt.useTabs = ui->chkUseTabs->isChecked();
+    opt.indentWidth = ui->spinIndentWidth->value();
+    opt.tabWidth = ui->spinIndentWidth->value();
+    opt.continuationIndent = opt.indentWidth;
+    opt.pointerAlignment = static_cast<PointerAlign>(ui->cbPointerAlign->currentIndex());
+    opt.columnLimit = ui->spinColumnLimit->value();
+    opt.indentNamespaces = ui->chkIndentNamespaces->isChecked();
+    opt.indentSwitchCase = ui->chkIndentSwitchCase->isChecked();
+    opt.spaceBeforeParenControl = ui->chkSpaceBeforeParen->isChecked();
+    opt.keepOneLineBlocks = ui->chkKeepOneLineBlocks->isChecked();
+    opt.keepOneLineStatements = ui->chkKeepOneLineStatements->isChecked();
+    opt.useParserSemantics = ui->chkUseParserSemantics->isChecked();
+    return opt;
 }
 
-QVariant FormatterStyleModel::data(const QModelIndex &index, int role) const
+void FormatterGeneralWidget::syncPresetName()
 {
-    if (!index.isValid())
-        return QVariant();
-    int row = index.row();
-    if (row<0 || row>=mStyles.count())
-        return QVariant();
-    PFormatterStyleItem item = mStyles[row];
-    switch (role) {
-    case Qt::DisplayRole:
-        return item->name;
-    case Qt::ToolTipRole:
-        return item->description;
+    if (mLoading)
+        return;
+    mLoadingOptions = collectOptions();
+    mLoadingOptions.presetName = QStringLiteral("Custom");
+    const QSignalBlocker b(ui->cbPreset);
+    ui->cbPreset->setCurrentIndex(ui->cbPreset->count() - 1);
+    ui->chkUseTabs->setEnabled(!ui->chkIndentFromEditor->isChecked());
+    ui->spinIndentWidth->setEnabled(!ui->chkIndentFromEditor->isChecked());
+}
+
+void FormatterGeneralWidget::onPresetChanged(int index)
+{
+    if (mLoading)
+        return;
+    FormatOptions opt;
+    switch (index) {
+    case 0: opt = FormatOptions::defaults(); break;
+    case 1: opt = FormatOptions::presetLLVM(); break;
+    case 2: opt = FormatOptions::presetGoogle(); break;
+    case 3: opt = FormatOptions::presetAllman(); break;
+    case 4: opt = FormatOptions::presetAttach(); break;
+    case 5: opt = FormatOptions::presetLinux(); break;
+    case 6: opt = FormatOptions::presetStroustrup(); break;
+    case 7: opt = FormatOptions::presetMozilla(); break;
+    case 8: opt = FormatOptions::presetWebKit(); break;
+    case 9: opt = FormatOptions::presetMicrosoft(); break;
+    default: scheduleDemo(); return;
     }
-    return QVariant();
+    if (ui->chkIndentFromEditor->isChecked())
+        opt.indentFromEditor = true;
+    mLoadingOptions = opt;
+    mLoading = true;
+    applyOptionsToWidgets(opt);
+    mLoading = false;
+    updateDemo();
 }
 
-PFormatterStyleItem FormatterStyleModel::getStyle(const QModelIndex &index)
+void FormatterGeneralWidget::scheduleDemo()
 {
-    if (index.isValid()) {
-        return getStyle(index.row());
-    } else {
-        return PFormatterStyleItem();
-    }
-}
-
-PFormatterStyleItem FormatterStyleModel::getStyle(int index)
-{
-    if (index<0 || index>=mStyles.count())
-        return PFormatterStyleItem();
-    return mStyles[index];
-}
-
-FormatterStyleItem::FormatterStyleItem(const QString &newName, const QString &newDescription, FormatterBraceStyle newStyle)
-    : name{newName}, description{newDescription}, style{newStyle}
-{
-}
-
-void FormatterGeneralWidget::on_chkBreakMaxCodeLength_stateChanged(int)
-{
-    ui->spinMaxCodeLength->setEnabled(ui->chkBreakMaxCodeLength->isChecked());
-    ui->chkBreakAfterLogical->setEnabled(ui->chkBreakMaxCodeLength->isChecked());
+    if (!mLoading)
+        mDemoTimer.start();
 }
 
 void FormatterGeneralWidget::updateDemo()
 {
-    const QString &astyle = pSettings->environment().AStylePath();
-    if (!fileExists(astyle)) {
-        ui->editDemo->loadContent(Editor::tr("Can't find astyle in \"%1\".").arg(astyle));
-        return;
+    const QString demo = QStringLiteral(
+        "class Demo{public:void run(int* p,std::vector<int> v){if(p&&v.size()>0){for(int i=0;i<v.size();i++){auto f=[&](int x){return x+i;};}}}else{stop();}}};\n"
+        "std::vector<int> make(){return {1,2,3};}");
+    QVector<LineTokensInput> lines;
+    const QStringList parts = demo.split(QLatin1Char('\n'));
+    QSynedit::CppSyntaxer syn;
+    for (int i = 0; i < parts.size(); ++i) {
+        const QString &s = parts.at(i);
+        syn.setLine(i, s, size_t(i) + 1);
+        LineTokensInput in;
+        in.text = s;
+        in.tokensComplete = true;
+        int expected = 0;
+        while (!syn.eol()) {
+            int pos = 0, len = 0;
+            const QSynedit::TokenScanMeta meta = syn.currentCacheTokenMeta(pos, len);
+            if (len == 0) {
+                syn.next();
+                continue;
+            }
+            if (pos != expected)
+                in.tokensComplete = false;
+            in.tokens.append(QSynedit::LineToken::fromScanMeta(pos, meta));
+            expected = pos + len;
+            syn.next();
+        }
+        lines.append(in);
     }
-    QFile file(":/codes/formatdemo.cpp");
-    if (!file.open(QFile::ReadOnly))
-        return;
-    QByteArray content = file.readAll();
-
-    CodeFormatterSettings formatter(nullptr);
-    updateCodeFormatter(formatter);
-    auto [newContent, astyleError, processError] =
-        runAndGetOutput(astyle, extractFileDir(astyle), formatter.getArguments(), content, true);
-    QString display;
-    if (!processError.isEmpty())
-        display += processError + '\n';
-    if (!astyleError.isEmpty()) {
-#ifdef Q_OS_WIN
-        display += QString::fromLocal8Bit(astyleError) + '\n';
-#else
-        display += QString::fromUtf8(astyleError) + '\n';
-#endif
-    }
-    display += newContent;
-    ui->editDemo->loadContent(display);
+    FormatRequest req;
+    req.lines = lines;
+    req.options = mLoadingOptions;
+    ui->editDemo->setPlainText(applyReplacementsToLines(lines, formatLines(req)));
 }
-
-void FormatterGeneralWidget::updateCodeFormatter(CodeFormatterSettings &format)
-{
-    PFormatterStyleItem item = mStylesModel.getStyle(ui->cbBraceStyle->currentIndex());
-    if (item)
-        format.setBraceStyle(item->style);
-    if (ui->rbIndentSpaces->isChecked()) {
-        format.setIndentStyle(FormatterIndentType::fitSpace);
-    } else {
-        format.setIndentStyle(FormatterIndentType::fitTab);
-    }
-    format.setTabWidth(ui->spinTabSize->value());
-    format.setAttachNamespaces(ui->chkAttachNamespaces->isChecked());
-    format.setAttachClasses(ui->chkAttachClasses->isChecked());
-    format.setAttachInlines(ui->chkAttachInline->isChecked());
-    format.setAttachExternC(ui->chkAttachExternC->isChecked());
-    format.setAttachClosingWhile(ui->chkAttachClosingWhile->isChecked());
-    format.setIndentClasses(ui->chkIndentClasses->isChecked());
-    format.setIndentModifiers(ui->chkIndentModifiers->isChecked());
-    format.setIndentSwitches(ui->chkIndentSwiches->isChecked());
-    format.setIndentCases(ui->chkIndentCases->isChecked());
-    format.setIndentNamespaces(ui->chkIndentNamespaces->isChecked());
-    format.setIndentAfterParens(ui->chkIndentAfterParens->isChecked());
-    format.setIndentContinuation(ui->spinIndentContinuation->value());
-    format.setIndentLabels(ui->chkIndentLabels->isChecked());
-    format.setIndentPreprocBlock(ui->chkIndentPreprocBlock->isChecked());
-    format.setIndentPreprocCond(ui->chkIndentPreprocCond->isChecked());
-    format.setIndentPreprocDefine(ui->chkIndentPreprocDefine->isChecked());
-    format.setIndentCol1Comments(ui->chkIndentCol1Comments->isChecked());
-    format.setMinConditionalIndent(ui->cbMinConditionalIndent->currentData().toInt());
-    format.setMaxContinuationIndent(ui->spinMaxContinuationIndent->value());
-    format.setBreakBlocks(ui->chkBreakBlocks->isChecked());
-    format.setBreakBlocksAll(ui->chkBreakBlocksAll->isChecked());
-    format.setPadOper(ui->chkPadOper->isChecked());
-    format.setPadComma(ui->chkPadComma->isChecked());
-    format.setPadParen(ui->chkPadParen->isChecked());
-    format.setPadParenOut(ui->chkPadParenOut->isChecked());
-    format.setPadFirstParenOut(ui->chkPadFirstParenOut->isChecked());
-    format.setPadParenIn(ui->chkPadParenIn->isChecked());
-    format.setPadHeader(ui->chkPadHeader->isChecked());
-    format.setUnpadParen(ui->chkUnpadParen->isChecked());
-    format.setDeleteEmptyLines(ui->chkDeleteEmptyLines->isChecked());
-    format.setFillEmptyLines(ui->chkFillEmptyLines->isChecked());
-    format.setSqueezeLines(ui->chkSqueezeEmptyLines->isChecked());
-    format.setSqueezeLinesNumber(ui->spinSqueezeEmptyLines->value());
-    format.setSqueezeWhitespace(ui->chkSqueezeWhitespace->isChecked());
-
-    if (ui->rbAlignPointNone->isChecked()) {
-        format.setAlignPointerStyle(FormatterOperatorAlign::foaNone);
-    } else if (ui->rbAlignPointType->isChecked()) {
-        format.setAlignPointerStyle(FormatterOperatorAlign::foaType);
-    } else if (ui->rbAlignPointerMiddle->isChecked()) {
-        format.setAlignPointerStyle(FormatterOperatorAlign::foaMiddle);
-    } else if (ui->rbAlignPointerName->isChecked()) {
-        format.setAlignPointerStyle(FormatterOperatorAlign::foaName);
-    }
-    if (ui->rbAlignReferenceNone->isChecked()) {
-        format.setAlignReferenceStyle(FormatterOperatorAlign::foaNone);
-    } else if (ui->rbAlignReferenceType->isChecked()) {
-        format.setAlignReferenceStyle(FormatterOperatorAlign::foaType);
-    } else if (ui->rbAlignReferenceMiddle->isChecked()) {
-        format.setAlignReferenceStyle(FormatterOperatorAlign::foaMiddle);
-    } else if (ui->rbAlignReferenceName->isChecked()) {
-        format.setAlignReferenceStyle(FormatterOperatorAlign::foaName);
-    }
-    format.setBreakClosingBraces(ui->chkBreakClosingBraces->isChecked());
-    format.setBreakElseIf(ui->chkBreakElseIf->isChecked());
-    format.setBreakOneLineHeaders(ui->chkBreakOneLineHeaders->isChecked());
-    format.setAddBraces(ui->chkAddBraces->isChecked());
-    format.setAddOneLineBraces(ui->chkAddOneLineBraces->isChecked());
-    format.setRemoveBraces(ui->chkRemoveBraces->isChecked());
-    format.setBreakReturnType(ui->chkBreakReturnType->isChecked());
-    format.setBreakReturnTypeDecl(ui->chkBreakReturnTypeDecl->isChecked());
-    format.setAttachReturnType(ui->chkAttachReturnType->isChecked());
-    format.setAttachReturnTypeDecl(ui->chkAttachReturnTypeDecl->isChecked());
-    format.setKeepOneLineBlocks(ui->chkKeepOneLineBlocks->isChecked());
-    format.setKeepOneLineStatements(ui->chkKeepOneLineStatements->isChecked());
-    format.setConvertTabs(ui->chkConvertTabs->isChecked());
-    format.setCloseTemplates(ui->chkCloseTemplates->isChecked());
-    format.setRemoveCommentPrefix(ui->chkRemoveCommentPrefix->isChecked());
-    format.setBreakMaxCodeLength(ui->chkBreakMaxCodeLength->isChecked());
-    format.setMaxCodeLength(ui->spinMaxCodeLength->value());
-    format.setBreakAfterLogical(ui->chkBreakAfterLogical->isChecked());
-}
-

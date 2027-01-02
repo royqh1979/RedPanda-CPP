@@ -54,8 +54,6 @@ public:
     QString terminalPath() const;
     void setTerminalPath(const QString &terminalPath);
 
-    QString AStylePath() const;
-    void setAStylePath(const QString &aStylePath);
 
     QString terminalArgumentsPattern() const;
     void setTerminalArgumentsPattern(const QString &argsPattern);
@@ -106,7 +104,6 @@ private:
 
     QString mDefaultOpenFolder;
     QString mTerminalPath;
-    QString mAStylePath;
     QString mTerminalArgumentsPattern;
 
     bool mUseCustomTerminal;

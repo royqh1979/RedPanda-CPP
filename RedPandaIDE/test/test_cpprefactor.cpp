@@ -10,7 +10,7 @@
 #include "src/editor/editor.h"
 #include "src/syntaxermanager.h"
 #include "src/iconsmanager.h"
-#include <qsynedit/formatter/cppformatter.h>
+#include <qsynedit/formatter/cppindenter.h>
 #include <qsynedit/syntaxer/cpp.h>
 #include <qt_utils/charsetinfo.h>
 #include "src/parser/parserutils.h"
@@ -76,7 +76,7 @@ std::shared_ptr<Editor> TestCppRefactor::makeEditor(const QString &fileName)
     editor->setColorManager(mColorManager.get());
     editor->setFilename(fileName);
     editor->setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor->setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor->setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor->applySettings();
     editor->setFileType(FileType::CppSource);
     editor->loadContent(mFiles.value(fileName));

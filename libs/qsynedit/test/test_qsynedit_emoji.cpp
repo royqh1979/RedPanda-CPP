@@ -6,7 +6,7 @@
 #include "qsynedit/qsynedit.h"
 #include "qsynedit/document.h"
 #include "qsynedit/syntaxer/textfile.h"
-#include "qsynedit/formatter/cppformatter.h"
+#include "qsynedit/formatter/cppindenter.h"
 
 namespace QSynedit {
 

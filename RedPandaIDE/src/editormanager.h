@@ -26,7 +26,6 @@
 #include <functional>
 #include "utils.h"
 #include "editor/editor.h"
-#include "reformatter/astyleformatter.h"
 
 class MainWindow;
 class Project;
@@ -146,8 +145,6 @@ public:
 
     PCppParser createParserForEditor(Editor *editor);
     void updateParserForEditor(Editor *editor);
-
-    std::unique_ptr<BaseReformatter> createReformatterForEditor(Editor *);
 
     using AutoSaveCondition = std::function<bool()>;
     using AutoSaveClock = std::function<QDateTime()>;

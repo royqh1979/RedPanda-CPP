@@ -1,5 +1,7 @@
 Red Panda C++ Version 4.0
 
+  - enhancement: Replace external astyle code formatting with a built-in C/C++ formatter driven by cached line tokens (non-whitespace tokens are never modified), offering Red Panda/LLVM/Google/Allman/Attach/Linux/Stroustrup/Mozilla/WebKit/Microsoft presets with live settings preview, keeping document line-break/style and selection ranges, writing results as one undo step, and using optional best-effort parser semantic hints (such as telling `A*B` pointer declarations apart from multiplication) with automatic pure-token fallback when the parser is busy, unavailable, or the file has missing headers or syntax errors.
+
   - enhancement: Cut large-file line syntax-state memory by removing legacy per-line indent stacks from SyntaxState and storing immutable C++ syntax states shared by value (interned snapshots), also speeding up repeated full reparses.
 
   - enhancement: Pack WrapLayout per-glyph pixel start positions and painter/input-method glyph position lists at 1 byte per entry (2 bytes when positions exceed 255, 4 bytes beyond 65535) via PackedIntList, and share a single COW `{0}` initial QVector buffer for single-segment segment-start lists, cutting cached wrap layout memory without position-array unpacking.

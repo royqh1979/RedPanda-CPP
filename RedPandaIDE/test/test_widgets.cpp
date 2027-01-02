@@ -44,7 +44,7 @@
 #include "src/widgets/linenumbertexteditor.h"
 #include "src/widgets/functiontooltipwidget.h"
 #include "src/widgets/searchresultview.h"
-#include <qsynedit/formatter/cppformatter.h>
+#include <qsynedit/formatter/cppindenter.h>
 #include <qsynedit/syntaxer/cpp.h>
 
 IconsManager *MainWindow::iconsManager() const
@@ -607,7 +607,7 @@ void TestWidgets::test_goto_standard_library_string()
     editor.setColorManager(mColorManager.get());
     editor.setFilename(main);
     editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor.applySettings();
     editor.setFileType(FileType::CppSource);
     editor.loadContent(content);
@@ -662,7 +662,7 @@ void TestWidgets::test_goto_standard_library_conditional_alias()
     editor.setColorManager(mColorManager.get());
     editor.setFilename(header);
     editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor.applySettings();
     editor.setFileType(FileType::CppSource);
     editor.loadContent(content);
@@ -844,7 +844,7 @@ void TestWidgets::test_standard_library_template_consumers()
     editor.setColorManager(mColorManager.get());
     editor.setFilename(main);
     editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor.applySettings();
     editor.setFileType(FileType::CppSource);
     editor.loadContent(content);
@@ -1347,7 +1347,7 @@ void TestWidgets::test_goto_class_declaration_and_definition()
     editor.setColorManager(mColorManager.get());
     editor.setFilename(mMainFile);
     editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor.applySettings();
     editor.setFileType(FileType::CppSource);
     editor.loadContent(mMainContent);
@@ -1384,7 +1384,7 @@ void TestWidgets::test_goto_constructor_declaration_and_definition()
     editor.setColorManager(mColorManager.get());
     editor.setFilename(mMainFile);
     editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor.applySettings();
     editor.setFileType(FileType::CppSource);
     editor.loadContent(mMainContent);
@@ -1496,7 +1496,7 @@ void TestWidgets::test_goto_statement_definitions()
     editor.setColorManager(mColorManager.get());
     editor.setFilename(mMainFile);
     editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor.applySettings();
     editor.setFileType(FileType::CppSource);
     editor.loadContent(mMainContent);
@@ -1598,7 +1598,7 @@ void TestWidgets::test_goto_definition_prefers_current_file()
         editor.setColorManager(mColorManager.get());
         editor.setFilename(mMainFile);
         editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-        editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+        editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
         editor.applySettings();
         editor.setFileType(FileType::CppSource);
         editor.loadContent(mMainContent);
@@ -1625,7 +1625,7 @@ void TestWidgets::test_ctrl_hover_uses_pointing_hand_cursor()
     editor.setColorManager(mColorManager.get());
     editor.setFilename(mMainFile);
     editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor.applySettings();
     editor.setFileType(FileType::CppSource);
     editor.loadContent(mMainContent);
@@ -1650,7 +1650,7 @@ void TestWidgets::test_function_tip_class()
     editor.setColorManager(mColorManager.get());
     editor.setFilename(mMainFile);
     editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor.applySettings();
     editor.setFileType(FileType::CppSource);
     editor.loadContent(mMainContent);
@@ -1711,7 +1711,7 @@ void TestWidgets::test_function_tip_filters_and_ranks_overloads()
     editor.setColorManager(mColorManager.get());
     editor.setFilename(fileName);
     editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor.applySettings();
     editor.setFileType(FileType::CppSource);
     editor.loadContent(content);
@@ -1886,7 +1886,7 @@ void TestWidgets::test_function_tip_function_pointer_and_typedef()
     editor.setColorManager(mColorManager.get());
     editor.setFilename(fileName);
     editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor.applySettings();
     editor.setFileType(FileType::CppSource);
     editor.loadContent(content);
@@ -1955,7 +1955,7 @@ void TestWidgets::test_rename_class_and_constructor()
     editor.setColorManager(mColorManager.get());
     editor.setFilename(mMainFile);
     editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor.applySettings();
     editor.setFileType(FileType::CppSource);
     editor.loadContent(mMainContent);
@@ -1979,7 +1979,7 @@ void TestWidgets::test_rename_from_constructor()
     editor.setColorManager(mColorManager.get());
     editor.setFilename(mMainFile);
     editor.setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    editor.setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    editor.setIndenter(std::make_shared<QSynedit::CppIndenter>());
     editor.applySettings();
     editor.setFileType(FileType::CppSource);
     editor.loadContent(mMainContent);

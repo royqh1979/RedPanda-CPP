@@ -3,7 +3,6 @@
 #include "src/project.h"
 #include "src/visithistorymanager.h"
 #include "src/debugger/debugger.h"
-#include "src/reformatter/astyleformatter.h"
 #include "src/utils/parser.h"
 #include "src/parser/cppparser.h"
 #include <QVector>

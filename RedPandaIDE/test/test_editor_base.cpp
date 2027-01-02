@@ -10,7 +10,7 @@
 #include <QLocale>
 #include <qt_utils/charsetinfo.h>
 #include <qsynedit/syntaxer/cpp.h>
-#include <qsynedit/formatter/cppformatter.h>
+#include <qsynedit/formatter/cppindenter.h>
 
 TestEditorBase::TestEditorBase(QObject *parent):
     QObject{parent}
@@ -36,7 +36,7 @@ void TestEditorBase::init_editor()
     mEditor->setEditorSettings(mEditorSettings.get());
     mEditor->setColorManager(mColorManager.get());
     mEditor->setSyntaxer(std::make_shared<QSynedit::CppSyntaxer>());
-    mEditor->setFormatter(std::make_shared<QSynedit::CppFormatter>());
+    mEditor->setIndenter(std::make_shared<QSynedit::CppIndenter>());
     mEditor->applySettings();
 }
 

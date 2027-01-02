@@ -78,31 +78,6 @@ void EnvironmentSettings::doLoad()
 
     checkAndSetTerminal();
 
-    mAStylePath = stringValue("astyle_path","");
-    if (mAStylePath.isEmpty()
-            /* compatibily for old configuration */
-        || ( mAStylePath == getFilePath(mDirSettings->appLibexecDir(), "astyle"))
-            ) {
-        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-        QString path = env.value("PATH");
-        QStringList pathList = path.split(PATH_SEPARATOR);
-        pathList = QStringList{
-            mDirSettings->appLibexecDir(),
-        } + pathList;
-
-        foreach (const QString& folder, pathList) {
-            QDir dir{folder};
-            QFileInfo fileInfo{dir.absoluteFilePath(ASTYLE_PROGRAM)};
-            if (fileInfo.exists()) {
-                mAStylePath = fileInfo.absoluteFilePath();
-                break;
-            }
-        }
-    } else {
-        mAStylePath = replacePrefix(mAStylePath, "%*APP_LIBEXEC_DIR*%", mDirSettings->appLibexecDir());
-        // replace app dir for backward compatibility
-        mAStylePath = replacePrefix(mAStylePath, "%*APP_DIR*%", mDirSettings->appDir());
-    }
 
     mHideNonSupportFilesInFileView=boolValue("hide_non_support_files_file_view",true);
     mOpenFilesInSingleInstance = boolValue("open_files_in_single_instance",false);
@@ -166,19 +141,6 @@ QString EnvironmentSettings::terminalPath() const
 void EnvironmentSettings::setTerminalPath(const QString &terminalPath)
 {
     mTerminalPath = terminalPath;
-}
-
-QString EnvironmentSettings::AStylePath() const
-{
-    QString path = mAStylePath;
-    if (path.isEmpty())
-        path = getFilePath(mDirSettings->appLibexecDir(),ASTYLE_PROGRAM);
-    return path;
-}
-
-void EnvironmentSettings::setAStylePath(const QString &aStylePath)
-{
-    mAStylePath = aStylePath;
 }
 
 QString EnvironmentSettings::terminalArgumentsPattern() const
@@ -371,7 +333,6 @@ bool EnvironmentSettings::isTerminalValid()
 void EnvironmentSettings::doSave()
 {
     QString terminalPath = replacePrefix(mTerminalPath, mDirSettings->appLibexecDir(), "%*APP_LIBEXEC_DIR*%");
-    QString astylePath = replacePrefix(mAStylePath, mDirSettings->appLibexecDir(), "%*APP_LIBEXEC_DIR*%");
 
     //Appearance
     saveValue("theme", mTheme);
@@ -392,7 +353,6 @@ void EnvironmentSettings::doSave()
 #ifdef Q_OS_WINDOWS
     saveValue("use_custom_terminal",mUseCustomTerminal);
 #endif
-    saveValue("astyle_path",astylePath);
 
     saveValue("hide_non_support_files_file_view",mHideNonSupportFilesInFileView);
     saveValue("open_files_in_single_instance",mOpenFilesInSingleInstance);

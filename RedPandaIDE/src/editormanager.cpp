@@ -91,8 +91,6 @@ Editor* EditorManager::newEditor(const QString& filename, const QByteArray& enco
                                            std::placeholders::_1, std::placeholders::_2));
         e->setEvalTipReadyCallback(std::bind(&EditorManager::onEditorTipEvalValueReady,
                                              this, std::placeholders::_1));
-        e->setGetReformatterFunc(std::bind(&EditorManager::createReformatterForEditor,
-                                           this, std::placeholders::_1));
         e->setGetMacroVarsFunc(std::bind(&MainWindow::macroVariables,
                                          mw));
         e->setInProjectQueryFunc(std::bind(&EditorManager::isProjectFile,
@@ -853,14 +851,6 @@ PCppParser EditorManager::createParserForEditor(Editor *editor)
         }
     }
     return nullptr;
-}
-
-std::unique_ptr<BaseReformatter> EditorManager::createReformatterForEditor(Editor *)
-{
-    const QString &astyle = pSettings->environment().AStylePath();
-    QStringList args = pSettings->codeFormatter().getArguments();
-    return std::make_unique<AStyleReformatter>(astyle,args,
-                                               std::bind(&MainWindow::logToolsOutput, pMainWindow, std::placeholders::_1));
 }
 
 QTabWidget *EditorManager::leftPageWidget() const

@@ -21,6 +21,7 @@ private slots:
     void test_batch_update_reparses_only_final_editor();
     void test_auto_reparse_switch_blocks_all_reparse_paths();
     void test_reformat_and_save_reparse_once_without_switch();
+    void test_reformat_with_missing_header_and_syntax_errors();
     void test_multi_line_modified_auto_reparse_frequency();
     void test_trim_trailing_spaces_no_reparse();
     void test_begin_update_restores_saved_auto_reparse_states();

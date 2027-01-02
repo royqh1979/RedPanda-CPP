@@ -1,0 +1,134 @@
+/*
+ * Copyright (C) 2020-2026 Roy Qu (royqh1979@gmail.com)
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+#ifndef CODE_FORMATTER_H
+#define CODE_FORMATTER_H
+
+#include <QString>
+#include <QHash>
+#include <QVector>
+#include <memory>
+
+class CppParser;
+#include <qsynedit/document.h>
+
+namespace CodeFormat {
+
+enum class BraceWrap { Attach, Break };
+enum class ReflowMode { KeepUserBreaks, ReflowToColumnLimit };
+enum class PointerAlign { LeftStar, MiddleStar, RightStar }; // int* p / int * p / int *p
+
+struct BraceWrapRules {
+    BraceWrap function = BraceWrap::Attach;
+    BraceWrap control = BraceWrap::Attach;
+    BraceWrap namespace_ = BraceWrap::Attach;
+    BraceWrap extern_ = BraceWrap::Attach;
+    BraceWrap class_ = BraceWrap::Attach;
+    BraceWrap enum_ = BraceWrap::Attach;
+    BraceWrap else_ = BraceWrap::Attach;
+    BraceWrap catch_ = BraceWrap::Attach;
+};
+
+struct FormatOptions {
+    QString presetName = QStringLiteral("Red Panda");
+    bool preserveBraces = true;
+    BraceWrapRules braceWrap;
+    bool indentFromEditor = true;
+    bool useTabs = false;
+    int indentWidth = 4;
+    int tabWidth = 4;
+    int continuationIndent = 4;
+    bool alignAfterOpenBracket = true;
+    bool indentAccessModifiers = false;
+    bool indentNamespaces = false;
+    bool indentClasses = true;
+    bool indentSwitchCase = true;
+    bool indentPreprocessor = false;
+    int columnLimit = 100;
+    ReflowMode reflowMode = ReflowMode::KeepUserBreaks;
+    PointerAlign pointerAlignment = PointerAlign::LeftStar;
+    bool spaceBeforeParenControl = true;
+    bool spaceInsideParens = false;
+    bool spaceBeforeInitListBrace = false;
+    bool keepOneLineBlocks = false;
+    bool keepOneLineStatements = true;
+    bool useParserSemantics = true;
+
+    static FormatOptions defaults();
+    static FormatOptions presetLLVM();
+    static FormatOptions presetGoogle();
+    static FormatOptions presetAllman();
+    static FormatOptions presetAttach();
+    static FormatOptions presetLinux();
+    static FormatOptions presetStroustrup();
+    static FormatOptions presetMozilla();
+    static FormatOptions presetWebKit();
+    static FormatOptions presetMicrosoft();
+};
+
+struct LineRange {
+    int startLine = 0;
+    int endLine = -1; // 0-based inclusive range; endLine < startLine means full document
+};
+
+struct LineTokensInput {
+    QString text;
+    QVector<QSynedit::LineToken> tokens;
+    bool tokensComplete = true;
+};
+
+// Value-only semantic hints extracted by the caller (e.g. from a frozen CppParser).
+// Keys are hintKey(line, ch) in LineTokensInput line/column coordinates.
+enum class HintBraceKind : uint8_t { Function = 1, Control = 2, Namespace = 3, Extern = 4, Class = 5, Enum = 6, InitList = 7 };
+
+inline qint64 hintKey(int line, int ch)
+{
+    return (qint64(line) << 32) | quint32(ch);
+}
+
+struct SemanticHints {
+    QHash<qint64, uint8_t> braceKinds;     // value = HintBraceKind for '{' tokens
+    QHash<qint64, bool> identifierIsType;  // true = type name, false = value/expression identifier
+};
+
+// Replacement range with QSynedit::CharPos (.line, .ch); newText newlines use '\n'.
+struct TextReplacement {
+    QSynedit::CharPos from;
+    QSynedit::CharPos to;
+    QString newText;
+};
+
+struct FormatRequest {
+    QVector<LineTokensInput> lines;
+    LineRange lineRange;
+    FormatOptions options;
+    const SemanticHints *hints = nullptr;
+};
+
+// Runs the token-stream FSM over supplied line contents and token lists. Edits only
+// cover whitespace between non-whitespace tokens; non-whitespace tokens never change.
+QVector<TextReplacement> formatLines(const FormatRequest &req);
+// Best-effort hints from CppParser::statementList(); freezes the parser internally
+// (unfreezing on scope exit) and returns empty hints if parser is null or busy.
+// Caller must only pass hints built for matching current document content.
+SemanticHints buildParserSemanticHints(std::shared_ptr<CppParser> parser,
+                                       const QString &fileName,
+                                       const QVector<LineTokensInput> &lines);
+QString applyReplacementsToLines(const QVector<LineTokensInput> &lines,
+                                 const QVector<TextReplacement> &edits);
+
+}
+#endif // CODE_FORMATTER_H

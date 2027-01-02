@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2020-2022 Roy Qu (royqh1979@gmail.com)
+ * Copyright (C) 2020-2026 Roy Qu (royqh1979@gmail.com)
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -17,66 +17,43 @@
 #ifndef FORMATTERGENERALWIDGET_H
 #define FORMATTERGENERALWIDGET_H
 
-#include <QAbstractListModel>
-#include <QWidget>
 #include "settingswidget.h"
-#include "../utils.h"
-#include "../settings.h"
+#include "../formatter/codeformatter.h"
+#include <QTimer>
 
 namespace Ui {
 class FormatterGeneralWidget;
 }
 
-struct FormatterStyleItem {
-    QString name;
-    QString description;
-    FormatterBraceStyle style;
-    explicit FormatterStyleItem(const QString& newName,
-                                const QString& newDescription,
-                                FormatterBraceStyle newStyle);
-};
-using PFormatterStyleItem = std::shared_ptr<FormatterStyleItem>;
-
-class FormatterStyleModel : public QAbstractListModel{
-    Q_OBJECT
-    // QAbstractItemModel interface
-public:
-    explicit FormatterStyleModel(QObject *parent=nullptr);
-    int rowCount(const QModelIndex &parent) const override;
-    QVariant data(const QModelIndex &index, int role) const override;
-    PFormatterStyleItem getStyle(const QModelIndex &index);
-    PFormatterStyleItem getStyle(int index);
-private:
-    QList<PFormatterStyleItem> mStyles;
-};
-
 class ColorManager;
+
 class FormatterGeneralWidget : public SettingsWidget
 {
     Q_OBJECT
 
 public:
-    explicit FormatterGeneralWidget(ColorManager *colorManager, const QString& name, const QString& group,IconsManager *iconsManager,  QWidget *parent = nullptr);
+    explicit FormatterGeneralWidget(ColorManager *colorManager, const QString &name, const QString &group,
+                                    IconsManager *iconsManager, QWidget *parent = nullptr);
     ~FormatterGeneralWidget();
+
 private slots:
-    void onBraceStyleChanged();
-
-    void on_chkBreakMaxCodeLength_stateChanged(int arg1);
-
     void updateDemo();
-private:
-    void updateCodeFormatter(CodeFormatterSettings& format);
+    void onPresetChanged(int index);
+    void scheduleDemo();
 
 private:
     Ui::FormatterGeneralWidget *ui;
-    FormatterStyleModel mStylesModel;
+    QTimer mDemoTimer;
+    CodeFormat::FormatOptions mLoadingOptions;
+    bool mLoading = false;
 
-    // SettingsWidget interface
+    CodeFormat::FormatOptions collectOptions() const;
+    void applyOptionsToWidgets(const CodeFormat::FormatOptions &opt);
+    void syncPresetName();
+
 protected:
     void doLoad() override;
     void doSave() override;
-
-    // SettingsWidget interface
 };
 
 #endif // FORMATTERGENERALWIDGET_H

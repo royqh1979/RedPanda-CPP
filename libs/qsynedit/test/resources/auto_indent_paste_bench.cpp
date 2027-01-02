@@ -6,11 +6,11 @@
 #include <algorithm>
 #include "qsynedit/qsynedit.h"
 #include "qsynedit/syntaxer/cpp.h"
-#include "qsynedit/formatter/cppformatter.h"
+#include "qsynedit/formatter/cppindenter.h"
 
 using namespace QSynedit;
 
-class TimingFormatter : public CppFormatter
+class TimingFormatter : public CppIndenter
 {
 public:
     long long calcCalls = 0;
@@ -23,13 +23,13 @@ public:
     {
         QElapsedTimer t;
         t.start();
-        int r = CppFormatter::calcIndentSpaces(line, lineText, addIndent, editor, cache);
+        int r = CppIndenter::calcIndentSpaces(line, lineText, addIndent, editor, cache);
         calcNs += t.nsecsElapsed();
         calcCalls++;
         return r;
     }
 
-    ProgrammingLanguage supportLanguage() override { return CppFormatter::supportLanguage(); }
+    ProgrammingLanguage supportLanguage() override { return CppIndenter::supportLanguage(); }
 };
 
 static void runCase(const char *tag, const QString &blockText, bool autoInd)
@@ -41,7 +41,7 @@ static void runCase(const char *tag, const QString &blockText, bool autoInd)
         edit.setOptions(QSynedit::EditorOption::GroupUndo
                         | (autoInd ? QSynedit::EditorOption::AutoIndent : QSynedit::EditorOption(0)));
         edit.setSyntaxer(std::make_shared<CppSyntaxer>());
-        edit.setFormatter(tf);
+        edit.setIndenter(tf);
         edit.setTabSize(4);
         edit.loadContent(QStringList{QStringLiteral("void target() {"), QStringLiteral("    int base = 0;"), QStringLiteral("}")});
         edit.setCaretPos(CharPos{0, 2});

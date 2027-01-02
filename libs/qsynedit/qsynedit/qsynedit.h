@@ -41,7 +41,7 @@
 #include "keystrokes.h"
 #include "searcher/documentsearchsession.h"
 #include "syntaxer/syntaxer.h"
-#include "formatter/formatter.h"
+#include "formatter/indenter.h"
 
 namespace QSynedit {
 
@@ -656,8 +656,8 @@ public:
 
     const QDateTime &lastModifyTime() const;
 
-    const PFormatter &formatter() const;
-    void setFormatter(const PFormatter &newFormatter);
+    const PIndenter &indenter() const;
+    void setIndenter(const PIndenter &newFormatter);
 
     void setPaintHighlightTokensPreparer(PaintHighlightTokensPreparer preparer);
 signals:
@@ -1085,7 +1085,7 @@ private:
     int mWheelAccumulatedDeltaX;
     int mWheelAccumulatedDeltaY;
 
-    PFormatter mFormatter;
+    PIndenter mIndenter;
     PaintHighlightTokensPreparer mPaintHighlightTokensPreparer;
     GlyphPostionsListCache mGlyphPostionCacheForInputMethod;
     bool mDragging;

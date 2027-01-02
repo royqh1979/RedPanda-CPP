@@ -23,8 +23,8 @@ target("qsynedit")
         "qsynedit/exporter/qtsupportedhtmlexporter.cpp",
         "qsynedit/exporter/rtfexporter.cpp",
         -- formatter
-        "qsynedit/formatter/cppformatter.cpp",
-        "qsynedit/formatter/formatter.cpp",
+        "qsynedit/formatter/cppindenter.cpp",
+        "qsynedit/formatter/indenter.cpp",
         -- syntaxer
         "qsynedit/syntaxer/asm.cpp",
         "qsynedit/syntaxer/cpp.cpp",

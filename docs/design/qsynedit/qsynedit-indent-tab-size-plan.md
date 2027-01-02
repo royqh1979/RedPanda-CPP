@@ -130,7 +130,7 @@ HTML/RTF 导出目前使用独立的 exporter 构造参数，不属于 QSynEdit 
 
 以下位置由 `tabSize()` 改为 `indentSize()`：
 
-- `CppFormatter` 增加一层缩进的计算；
+- `CppIndenter` 增加一层缩进的计算；
 - `QSynEdit::leftSpaces()` 对行首 Tab 的计宽；
 - `QSynEdit::getLineIndent()`；
 - `QSynEdit::genSpaces()` 生成缩进文本的规则；

@@ -38,7 +38,6 @@
 #define SDCC_PROGRAM   "sdcc.exe"
 #define PACKIHX_PROGRAM   "packihx.exe"
 #define MAKEBIN_PROGRAM   "makebin.exe"
-#define ASTYLE_PROGRAM     "astyle.exe"
 # if MAKE_INTERFACE == MAKE_INTERFACE_mingw32
 #  define MAKE_PROGRAM    "mingw32-make.exe"
 #  define CLEAN_PROGRAM   "del /q /f"
@@ -70,7 +69,6 @@
 #define SDCC_PROGRAM   "sdcc"
 #define PACKIHX_PROGRAM   "packihx"
 #define MAKEBIN_PROGRAM   "makebin"
-#define ASTYLE_PROGRAM     "astyle"
 #endif
 
 #define DEV_PROJECT_EXT "dev"

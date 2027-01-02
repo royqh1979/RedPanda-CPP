@@ -1,16 +1,16 @@
-#ifndef QSYNEDIT_CPPFORMATTER_H
-#define QSYNEDIT_CPPFORMATTER_H
+#ifndef QSYNEDIT_CPPINDENTER_H
+#define QSYNEDIT_CPPINDENTER_H
 
-#include "formatter.h"
+#include "indenter.h"
 
 namespace QSynedit {
 class Document;
 struct LineTokenList;
 typedef std::shared_ptr<Document> PDocument;
-class CppFormatter : public Formatter
+class CppIndenter : public Indenter
 {
 public:
-    CppFormatter();
+    CppIndenter();
 
     // IndentCalculator interface
 public:
