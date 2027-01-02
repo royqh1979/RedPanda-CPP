@@ -31,6 +31,24 @@ bool writeTestSource(const QString &path, const QStringList &lines)
     file.close();
     return true;
 }
+// Synchronously detaches and quiesces parser on the GUI thread before Editor/shared_ptr release,
+// also on early Qt Test failure returns.
+struct EditorParserScopeGuard {
+    Editor *editor = nullptr;
+    PCppParser parser;
+    ~EditorParserScopeGuard() {
+        if (editor && parser) {
+            editor->setAutoReparseEnabled(false);
+            editor->setCppParser(nullptr);
+        }
+        if (parser) {
+            parser->stopParsing();
+            parser->resetForReuse();
+            parser->setOnGetFileStream(nullptr, nullptr);
+        }
+    }
+};
+
 }
 
 void TestEditorManagerReparse::init()
@@ -199,6 +217,7 @@ void TestEditorManagerReparse::test_auto_reparse_switch_blocks_all_reparse_paths
         return true;
     }, [](const QString &) { return 0; });
     editor->setCppParser(parser);
+    EditorParserScopeGuard parserScopeGuard{editor.get(), parser};
 
     const bool oldParseTodos = mEditorSettings->parseTodos();
     mEditorSettings->setParseTodos(true);
@@ -232,14 +251,17 @@ void TestEditorManagerReparse::test_auto_reparse_switch_blocks_all_reparse_paths
 }
 
 namespace {
-std::unique_ptr<CppParser> makeEditorParser(Editor *editor)
+std::unique_ptr<CppParser> makeEditorParser(const std::shared_ptr<Editor> &editorHolder)
 {
     auto parser = std::make_unique<CppParser>();
-    parser->setOnGetFileStream([editor](const QString &file, QStringList &buffer, int &version) {
-        if (file != editor->filename())
+    // Weak guard keeps Editor/Document alive for the duration of a background callback;
+    // if Editor is released, later callbacks return false without dereferencing it.
+    parser->setOnGetFileStream([weakEd = std::weak_ptr<Editor>(editorHolder)](const QString &file, QStringList &buffer, int &version) {
+        auto e = weakEd.lock();
+        if (!e || file != e->filename())
             return false;
-        buffer = editor->content();
-        version = editor->document()->contentVersion();
+        buffer = e->content();
+        version = e->document()->contentVersion();
         return true;
     }, [](const QString &) { return 0; });
     return parser;
@@ -264,7 +286,8 @@ void TestEditorManagerReparse::test_reformat_and_save_reparse_once_without_switc
     const QString path = tmp.filePath("reformat.cpp");
     QVERIFY(writeTestSource(path, {"int a;"}));
 
-    Editor editor;
+    auto editorHolder = std::make_shared<Editor>();
+    Editor &editor = *editorHolder;
     editor.setEditorSettings(mEditorSettings.get());
     editor.setCodeCompletionSettings(mCompletionSettings);
     editor.setColorManager(mColorManager.get());
@@ -273,8 +296,9 @@ void TestEditorManagerReparse::test_reformat_and_save_reparse_once_without_switc
     editor.applySettings();
     editor.setFilename(path);
     editor.setFileType(FileType::CppSource, false);
-    PCppParser parser = makeEditorParser(&editor);
+    PCppParser parser = makeEditorParser(editorHolder);
     editor.setCppParser(parser);
+    EditorParserScopeGuard parserScopeGuard{&editor, parser};
     loadAndParseBaseline(&editor, parser.get(), {"int a=1;"});
 
     const bool oldAutoFormat = mEditorSettings->autoFormatWhenSaved();
@@ -385,7 +409,8 @@ void TestEditorManagerReparse::test_reformat_with_missing_header_and_syntax_erro
     };
     QVERIFY(writeTestSource(path, lines));
 
-    Editor editor;
+    auto editorHolder = std::make_shared<Editor>();
+    Editor &editor = *editorHolder;
     editor.setEditorSettings(mEditorSettings.get());
     editor.setCodeCompletionSettings(mCompletionSettings);
     editor.setColorManager(mColorManager.get());
@@ -394,8 +419,9 @@ void TestEditorManagerReparse::test_reformat_with_missing_header_and_syntax_erro
     editor.applySettings();
     editor.setFilename(path);
     editor.setFileType(FileType::CppSource, false);
-    PCppParser parser = makeEditorParser(&editor);
+    PCppParser parser = makeEditorParser(editorHolder);
     editor.setCppParser(parser);
+    EditorParserScopeGuard parserScopeGuard{&editor, parser};
 
     // After parsing a file with a missing include and syntax errors: parser snapshot
     // hints path must be best-effort and never block or corrupt tokens.
@@ -418,6 +444,9 @@ void TestEditorManagerReparse::test_reformat_with_missing_header_and_syntax_erro
     editor.reformat(false);
     QVERIFY(editor.text().contains(QStringLiteral("int a = 1;")));
     QCOMPARE(nonSpaceTokensForText(editor.text()), tokensBefore);
+    editor.setAutoReparseEnabled(false);
+    editor.setCppParser(nullptr);
+    parser->stopParsing();
 }
 
 
@@ -536,6 +565,7 @@ void TestEditorManagerReparse::test_auto_format_line_on_enter_and_policy()
             return true;
         }, [](const QString &) { return 0; });
         editor->setCppParser(parser);
+        EditorParserScopeGuard parserScopeGuard{editor.get(), parser};
         editor->setAutoReparseEnabled(true);
         loadAndParseBaseline(editor.get(), parser.get(), {QStringLiteral("int a=1;")});
         editor->setCaretPos(QSynedit::CharPos{editor->lineText(0).size(), 0});
@@ -951,6 +981,7 @@ void TestEditorManagerReparse::test_reformat_selection_edges_and_reparse()
             return true;
         }, [](const QString &) { return 0; });
         editor->setCppParser(parser);
+        EditorParserScopeGuard parserScopeGuard{editor.get(), parser};
         editor->setAutoReparseEnabled(true);
         loadAndParseBaseline(editor.get(), parser.get(), {
             QStringLiteral("int a=1;"), QStringLiteral("int b=2;"), QStringLiteral("int c=3;")
@@ -1002,6 +1033,7 @@ void TestEditorManagerReparse::test_enter_auto_format_eval_type_hints_unparsed()
         return true;
     }, [](const QString &) { return 0; });
     editor->setCppParser(parser);
+    EditorParserScopeGuard parserScopeGuard{editor.get(), parser};
     editor->setAutoReparseEnabled(true);
     loadAndParseBaseline(editor.get(), parser.get(), {
         QStringLiteral("namespace ns { struct Foo { int x; }; const int MAX = 10; }"),
@@ -1133,7 +1165,8 @@ void TestEditorManagerReparse::test_special_char_and_drop_scenarios()
 
 void TestEditorManagerReparse::test_multi_line_modified_auto_reparse_frequency()
 {
-    Editor editor;
+    auto editorHolder = std::make_shared<Editor>();
+    Editor &editor = *editorHolder;
     editor.setEditorSettings(mEditorSettings.get());
     editor.setCodeCompletionSettings(mCompletionSettings);
     editor.setColorManager(mColorManager.get());
@@ -1142,8 +1175,9 @@ void TestEditorManagerReparse::test_multi_line_modified_auto_reparse_frequency()
     editor.applySettings();
     editor.setFilename("multi_line_flag.cpp");
     editor.setFileType(FileType::CppSource, false);
-    PCppParser parser = makeEditorParser(&editor);
+    PCppParser parser = makeEditorParser(editorHolder);
     editor.setCppParser(parser);
+    EditorParserScopeGuard parserScopeGuard{&editor, parser};
     loadAndParseBaseline(&editor, parser.get(), {"int a;", "int b;", "int c;"});
 
     QSignalSpy started(parser.get(), &CppParser::parseStarted);
@@ -1185,7 +1219,8 @@ void TestEditorManagerReparse::test_multi_line_modified_auto_reparse_frequency()
 
 void TestEditorManagerReparse::test_trim_trailing_spaces_no_reparse()
 {
-    Editor editor;
+    auto editorHolder = std::make_shared<Editor>();
+    Editor &editor = *editorHolder;
     editor.setEditorSettings(mEditorSettings.get());
     editor.setCodeCompletionSettings(mCompletionSettings);
     editor.setColorManager(mColorManager.get());
@@ -1194,8 +1229,9 @@ void TestEditorManagerReparse::test_trim_trailing_spaces_no_reparse()
     editor.applySettings();
     editor.setFilename("trim_spaces.cpp");
     editor.setFileType(FileType::CppSource, false);
-    PCppParser parser = makeEditorParser(&editor);
+    PCppParser parser = makeEditorParser(editorHolder);
     editor.setCppParser(parser);
+    EditorParserScopeGuard parserScopeGuard{&editor, parser};
     loadAndParseBaseline(&editor, parser.get(), {"int a;   ", "int b;   ", "int c;  "});
 
     QSignalSpy started(parser.get(), &CppParser::parseStarted);
