@@ -64,6 +64,7 @@ private:
     QSpinBox *mColumnLimitSpin = nullptr;
     QCheckBox *mUseParserCheck = nullptr;
     QCheckBox *mBreakBeforeOpsCheck = nullptr;
+    QCheckBox *mAlignAssignCheck = nullptr;
 
     QCheckBox *mPreserveBraces = nullptr;
     QGroupBox *mWrapGroup = nullptr;

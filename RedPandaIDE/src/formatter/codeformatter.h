@@ -78,6 +78,7 @@ struct FormatOptions {
     int tabWidth = 4;
     int continuationIndent = 4;
     bool alignAfterOpenBracket = true;
+    bool alignConsecutiveAssignments = false; // align '=' columns across adjacent assignment lines
     // Access label columns relative to the enclosing 'class' keyword's column
     // (0 = flush with class, 1 = one space in as in Google style).
     int accessModifierIndent = 0;

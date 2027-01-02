@@ -33,6 +33,8 @@ private slots:
     void test_short_and_special_cross_combination_invariants();
 
     void test_authoritative_preset_values();
+    void test_official_style_examples();
+    void test_enum_and_assign_alignment_edge_cases();
     void test_new_spacing_pp_access_and_wrap_options();
 
     void test_space_modes_keep_add_remove();

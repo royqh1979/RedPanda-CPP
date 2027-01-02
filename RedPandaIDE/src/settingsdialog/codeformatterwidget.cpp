@@ -183,6 +183,10 @@ void CodeFormatterWidget::setupGeneralTab()
     mColumnLimitSpin->setRange(0, 500);
     form->addRow(tr("Column limit"), mColumnLimitSpin);
 
+    mAlignAssignCheck = new QCheckBox(tr("Align consecutive assignment '=' signs"), this);
+    mAlignAssignCheck->setObjectName(QStringLiteral("chkAlignConsecutiveAssignments"));
+    form->addRow(mAlignAssignCheck);
+
     mBreakBeforeOpsCheck = new QCheckBox(tr("Break before binary operators when wrapping"), this);
     mBreakBeforeOpsCheck->setObjectName(QStringLiteral("chkBreakBeforeBinaryOperators"));
     form->addRow(mBreakBeforeOpsCheck);
@@ -201,6 +205,7 @@ void CodeFormatterWidget::setupGeneralTab()
             [this](int) { onStyleEdited(); });
     connect(mUseParserCheck, &QCheckBox::toggled, this, [this](bool) { onNonStyleEdited(); });
     connect(mBreakBeforeOpsCheck, &QCheckBox::toggled, this, [this](bool) { onStyleEdited(); });
+    connect(mAlignAssignCheck, &QCheckBox::toggled, this, [this](bool) { onStyleEdited(); });
 }
 
 void CodeFormatterWidget::setupBracesTab()
@@ -484,6 +489,7 @@ void CodeFormatterWidget::applyWidgets()
     mColumnLimitSpin->setEnabled(mOptions.reflowMode == ReflowMode::ReflowToColumnLimit);
     mUseParserCheck->setChecked(mOptions.useParserSemantics);
     mBreakBeforeOpsCheck->setChecked(mOptions.breakBeforeBinaryOperators);
+    mAlignAssignCheck->setChecked(mOptions.alignConsecutiveAssignments);
 
     mPreserveBraces->setChecked(mOptions.preserveBraces);
     mWrapGroup->setEnabled(!mOptions.preserveBraces);
@@ -539,6 +545,7 @@ FormatOptions CodeFormatterWidget::collectOptions() const
     opt.columnLimit = mColumnLimitSpin->value();
     opt.useParserSemantics = mUseParserCheck->isChecked();
     opt.breakBeforeBinaryOperators = mBreakBeforeOpsCheck->isChecked();
+    opt.alignConsecutiveAssignments = mAlignAssignCheck->isChecked();
 
     opt.preserveBraces = mPreserveBraces->isChecked();
     opt.shortBlockRule = static_cast<ShortLineRule>(mShortBlockCombo->currentData().toInt());

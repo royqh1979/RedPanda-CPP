@@ -286,8 +286,16 @@ public:
             int lineIndent = computeIndent(stack, stmt, i, lineBlockBase(stack));
             if (pairAct == ActNone && firstOnLine && i > 0 && !cur.dir && mToks[i - 1].line != cur.line) {
                 const FTok &prevT = mToks[i - 1];
-                const bool prevEndsCont = !prevT.dir
-                        && (prevT.kind == kK(LineTokenKind::Comma)
+                const bool curIsClose = (cur.kind == kK(LineTokenKind::RParen)
+                        || cur.kind == kK(LineTokenKind::RBracket)
+                        || cur.kind == kK(LineTokenKind::RBrace));
+                bool commaInBracket = false;
+                if (prevT.kind == kK(LineTokenKind::Comma) && !stack.isEmpty()) {
+                    const FrameType ft = stack.last().type;
+                    commaInBracket = (ft == FrameType::Paren || ft == FrameType::Bracket);
+                }
+                const bool prevEndsCont = !prevT.dir && !curIsClose
+                        && (commaInBracket
                             || (isBinarySymbolOp(prevT)
                                 && !(prevT.role & (RolePointer | RoleUnary))));
                 const bool curStartsOp = isBinarySymbolOp(cur)
@@ -298,6 +306,8 @@ public:
             const int prevIndex = (i > 0) ? i - 1 : -1;
             if (pairAct == ActNewlineCont)
                 lineIndent = lineBlockBase(stack) + mContIndent;
+            else if (pairAct == ActNewlineColonAlign)
+                lineIndent = lineBlockBase(stack) + mContIndent + 2;
 
 
             // Piece B: cross-line break whitespace from prev.end to cur line col 0
@@ -337,7 +347,8 @@ public:
                 const uint8_t act = mPairAct[prevIndex];
                 if (act == ActInline)
                     bDec = SpaceDecision{true, mPairGap.value(prevIndex)};
-                else if (act == ActNewlineBlock || act == ActNewlineCont)
+                else if (act == ActNewlineBlock || act == ActNewlineCont
+                         || act == ActNewlineColonAlign)
                     bDec = SpaceDecision{true, QStringLiteral("\n")};
                 else if (act == ActBlank)
                     bDec = SpaceDecision{true, QStringLiteral("\n\n")};
@@ -427,7 +438,8 @@ public:
                         const uint8_t act = mPairAct[prevIndex];
                         if (act == ActInline)
                             cDec = SpaceDecision{true, mPairGap.value(prevIndex)};
-                        else if (act == ActNewlineBlock || act == ActNewlineCont)
+                        else if (act == ActNewlineBlock || act == ActNewlineCont
+                                 || act == ActNewlineColonAlign)
                             cDec = SpaceDecision{true, QStringLiteral("\n") + indentString(lineIndent)};
                         else if (act == ActBlank)
                             cDec = SpaceDecision{true, QStringLiteral("\n\n") + indentString(lineIndent)};
@@ -510,7 +522,8 @@ private:
     int mContIndent = 4;
     QVector<int> mPpLineDepth;
     enum BoundaryAction : uint8_t {
-        ActNone = 0, ActInline = 1, ActNewlineBlock = 2, ActNewlineCont = 5, ActBlank = 4
+        ActNone = 0, ActInline = 1, ActNewlineBlock = 2, ActNewlineCont = 5, ActBlank = 4,
+        ActNewlineColonAlign = 6
     };
     QVector<uint8_t> mPairAct;   // indexed by left token index; boundary between pi and pi+1
     QVector<QString> mPairGap;   // horizontal whitespace for ActInline
@@ -1194,16 +1207,17 @@ private:
                             continue;
                         }
                         if (tk.kind == kK(LineTokenKind::Semicolon))
-                            setBlockAct(k, ActNewlineCont);
+                            setBlockAct(k, ActNewlineBlock);
                     }
                 }
                 continue;
             }
             // Merge: only simple bodies fitting within the line budget; commit atomically.
-            if (!cleanForMerge(open, close))
+            if (!cleanForMerge(open, close) || open < 1 || !lineInRange(mToks[open - 1].line))
                 continue;
             QVector<QPair<int, QString>> gaps;
-            gaps.reserve(close - open);
+            gaps.reserve(close - open + 1);
+            gaps.append(qMakePair(open - 1, QStringLiteral(" "))); // merge block brace onto header line
             for (int pi = open; pi < close; ++pi) {
                 QString g;
                 if (pi == open)
@@ -1287,7 +1301,8 @@ private:
                     continue;
 
                 int bodyOpen = -1;
-                for (int k = c + 1; k < n && k < c + 250; ++k) {
+                int k = c + 1;
+                for (; k < n && k < c + 250; ++k) {
                     const FTok &tk = mToks[k];
                     if (tk.kind == kK(LineTokenKind::LBrace) && (tk.role & RoleBlockBrace)) {
                         bodyOpen = k;
@@ -1298,10 +1313,14 @@ private:
                         k = tk.match;
                         continue;
                     }
-                    if (tk.kind == kK(LineTokenKind::Semicolon))
+                    if (tk.kind == kK(LineTokenKind::Semicolon)) {
+                        bodyOpen = k;
                         break;
+                    }
                 }
-                if (bodyOpen < 0 || !inRangeSpan(beforeColon, bodyOpen))
+                if (bodyOpen < 0 && k >= n)
+                    bodyOpen = n;
+                if (bodyOpen < 0 || !inRangeSpan(beforeColon, std::min(bodyOpen, n - 1)))
                     continue;
 
                 QVector<int> commas;
@@ -1333,8 +1352,10 @@ private:
                     setInline(pi, inlineGap(pi));
                     const uint8_t r = role.value(relIdx(pi));
                     if (mode == CtorInitBreak::BeforeColon) {
-                        if (pi == beforeColon || r == 3)
+                        if (pi == beforeColon)
                             setBlockAct(pi, ActNewlineCont);
+                        else if (r == 3)
+                            setBlockAct(pi, ActNewlineColonAlign);
                         else if (pi == c)
                             setInline(pi, QStringLiteral(" "));
                     } else if (mode == CtorInitBreak::BeforeComma) {
@@ -1932,11 +1953,239 @@ QVector<int> buildIncompletePrefix(const QVector<LineTokensInput> &lines)
 
 } // namespace
 
+namespace {
+
+void applyConsecutiveAssignAlignment(const FormatRequest &req, QVector<TextReplacement> &edits)
+{
+    const int lineCount = req.lines.size();
+    if (lineCount < 2)
+        return;
+
+    QVector<qint64> origPrefix(lineCount + 1, 0);
+    for (int i = 0; i < lineCount; ++i)
+        origPrefix[i + 1] = origPrefix[i] + req.lines[i].text.size() + 1;
+
+    const QString outJoined = applyReplacementsToLines(req.lines, edits);
+    const QStringList outLines = outJoined.split(QLatin1Char('\n'), Qt::KeepEmptyParts);
+    QVector<qint64> outPrefix(outLines.size() + 1, 0);
+    for (int i = 0; i < outLines.size(); ++i)
+        outPrefix[i + 1] = outPrefix[i] + outLines[i].size() + 1;
+
+    const int tabW = std::max(1, req.options.tabWidth);
+    auto mapOff = [&](qint64 off) -> qint64 {
+        qint64 curOrig = 0, outPos = 0;
+        for (const TextReplacement &r : edits) {
+            const qint64 a = origPrefix[r.from.line] + r.from.ch;
+            const qint64 b = origPrefix[r.to.line] + r.to.ch;
+            if (b < off || (b == off && a < b)) {
+                outPos += (a - curOrig) + r.newText.size();
+                curOrig = b;
+            } else {
+                break;
+            }
+        }
+        return outPos + (off - curOrig);
+    };
+    auto displayColAt = [&](qint64 outOff) -> int {
+        outOff = qBound<qint64>(0, outOff, outPrefix.last());
+        int ln = int(std::upper_bound(outPrefix.constBegin(), outPrefix.constEnd(), outOff)
+                     - outPrefix.constBegin()) - 1;
+        ln = qBound(0, ln, int(outLines.size()) - 1);
+        int col = 0;
+        const int chars = int(qBound<qint64>(0, outOff - outPrefix[ln], outLines[ln].size()));
+        for (int i = 0; i < chars; ++i) {
+            if (outLines[ln].at(i) == QLatin1Char('\t'))
+                col += tabW - (col % tabW);
+            else
+                ++col;
+        }
+        return col;
+    };
+
+    auto outLineOf = [&](qint64 outOff) -> int {
+        outOff = qBound<qint64>(0, outOff, outPrefix.last());
+        int ln = int(std::upper_bound(outPrefix.constBegin(), outPrefix.constEnd(), outOff)
+                     - outPrefix.constBegin()) - 1;
+        return qBound(0, ln, int(outLines.size()) - 1);
+    };
+
+    const int r0 = (req.lineRange.endLine < req.lineRange.startLine)
+            ? 0 : std::max(0, req.lineRange.startLine);
+    const int r1 = (req.lineRange.endLine < req.lineRange.startLine)
+            ? lineCount - 1 : std::min(lineCount - 1, req.lineRange.endLine);
+
+    struct Cand {
+        bool valid = false;
+        int prevEnd = 0;   // local offset on this line
+        int eqStart = 0;   // local offset on this line
+        bool blockEdge = false;
+        int depthStart = 0;
+        int eqOutLine = -1;
+    };
+    QVector<Cand> cands(lineCount);
+    int braceDepth = 0;
+    for (int l = 0; l < lineCount; ++l) {
+        const int depthAtLineStart = braceDepth;
+        const LineTokensInput &in = req.lines[l];
+        struct Tok { int pos = 0; int end = 0; uint8_t type = 0; QStringView sv; };
+        QVector<Tok> ts;
+        for (int ti = 0; ti < in.tokens.size(); ++ti) {
+            const auto &lt = in.tokens.at(ti);
+            if (lt.tokenType() == uint8_t(QSynedit::TokenType::Space))
+                continue;
+            const int end = (ti + 1 < in.tokens.size())
+                    ? in.tokens.at(ti + 1).pos : int(in.text.size());
+            if (lt.pos < 0 || end < lt.pos || end > in.text.size())
+                continue;
+            Tok t;
+            t.pos = lt.pos;
+            t.end = end;
+            t.type = lt.tokenType();
+            t.sv = QStringView(in.text.constData() + t.pos, t.end - t.pos);
+            ts.append(t);
+        }
+        for (const Tok &t : ts) {
+            if (t.sv == QLatin1String("{")) ++braceDepth;
+            else if (t.sv == QLatin1String("}")) --braceDepth;
+        }
+        if (!in.tokensComplete || ts.isEmpty() || l < r0 || l > r1)
+            continue;
+        if (ts.first().type == uint8_t(QSynedit::TokenType::Preprocessor)
+                || ts.first().type == uint8_t(QSynedit::TokenType::Comment)
+                || in.text.trimmed().startsWith(QLatin1Char('#')))
+            continue;
+
+        Cand c;
+        c.depthStart = depthAtLineStart;
+        c.blockEdge = (ts.first().sv == QLatin1String("{") || ts.last().sv == QLatin1String("}"));
+        int parenDepth = 0, eqCount = 0, eqK = -1;
+        for (int k = 0; k < ts.size(); ++k) {
+            const QStringView s = ts[k].sv;
+            if (s == QLatin1String("(") || s == QLatin1String("[") || s == QLatin1String("{"))
+                ++parenDepth;
+            else if (s == QLatin1String(")") || s == QLatin1String("]") || s == QLatin1String("}"))
+                parenDepth = std::max(0, parenDepth - 1);
+            else if (parenDepth == 0 && s == QLatin1String("=")
+                     && ts[k].type == uint8_t(QSynedit::TokenType::Symbol)) {
+                ++eqCount;
+                eqK = k;
+            }
+        }
+        if (eqCount != 1 || eqK <= 0 || eqK + 1 >= ts.size())
+            continue;
+        const QStringView prevSv = ts[eqK - 1].sv;
+        if (ts[eqK - 1].type != uint8_t(QSynedit::TokenType::Identifier)
+                && prevSv != QLatin1String(")") && prevSv != QLatin1String("]"))
+            continue;
+        if (ts[eqK + 1].sv == QLatin1String("default") || ts[eqK + 1].sv == QLatin1String("delete"))
+            continue;
+        const int prevEnd = ts[eqK - 1].end;
+        const int eqStart = ts[eqK].pos;
+        if (eqStart < prevEnd || !isHorizontalWs(in.text, prevEnd, eqStart))
+            continue;
+        c.valid = true;
+        c.prevEnd = prevEnd;
+        c.eqStart = eqStart;
+        cands[l] = c;
+    }
+
+    // Compute every candidate line's LHS end column from the ORIGINAL Phase-1 edits and
+    // ORIGINAL output snapshot before mutating any edits for padding.
+    QVector<int> baseLhsCol(lineCount, -1);
+    for (int l = 0; l < lineCount; ++l) {
+        if (!cands[l].valid)
+            continue;
+        const qint64 lhsOut = mapOff(origPrefix[l] + cands[l].prevEnd);
+        const qint64 eqOut = mapOff(origPrefix[l] + cands[l].eqStart);
+        // Align only candidates whose '=' and its LHS end stay on the same output line
+        // after Phase-1 edits (e.g. short-function Merge joined input lines onto one line).
+        if (outLineOf(lhsOut) == outLineOf(eqOut)) {
+            baseLhsCol[l] = displayColAt(lhsOut);
+            cands[l].eqOutLine = outLineOf(eqOut);
+        } else {
+            cands[l].valid = false;
+        }
+    }
+
+    QVector<int> group; // line indices
+    auto flushGroup = [&]() {
+        if (group.size() < 2) {
+            group.clear();
+            return;
+        }
+        QVector<int> lhsCols;
+        for (int l : group)
+            lhsCols.append(baseLhsCol[l]);
+        int target = 0;
+        for (int col : lhsCols)
+            target = std::max(target, col + 1);
+        for (int i = 0; i < group.size(); ++i) {
+            const int l = group[i];
+            const int gaLine = cands[l].prevEnd, gbLine = cands[l].eqStart;
+            const qint64 ga = origPrefix[l] + gaLine;
+            const qint64 gb = origPrefix[l] + gbLine;
+            const QString want(target - lhsCols[i], QLatin1Char(' '));
+            bool merged = false;
+            int insertIdx = int(edits.size());
+            for (int ei = 0; ei < edits.size(); ++ei) {
+                const qint64 a = origPrefix[edits[ei].from.line] + edits[ei].from.ch;
+                const qint64 b = origPrefix[edits[ei].to.line] + edits[ei].to.ch;
+                if (a == ga && b == gb) {
+                    edits[ei].newText = want;
+                    merged = true;
+                    break;
+                }
+                if (a >= gb) {
+                    insertIdx = ei;
+                    break;
+                }
+            }
+            if (!merged) {
+                // Only insert when no existing edit overlaps (ga, gb).
+                bool freeGap = true;
+                for (const TextReplacement &r : edits) {
+                    const qint64 a = origPrefix[r.from.line] + r.from.ch;
+                    const qint64 b = origPrefix[r.to.line] + r.to.ch;
+                    if (b > ga && a < gb) { freeGap = false; break; }
+                }
+                if (freeGap) {
+                    const TextReplacement nr{CharPos(gaLine, l), CharPos(gbLine, l), want};
+                    if (insertIdx < 0 || insertIdx > edits.size())
+                        insertIdx = int(edits.size());
+                    edits.insert(insertIdx, nr);
+                }
+            }
+        }
+        group.clear();
+    };
+
+    for (int l = 0; l < lineCount; ++l) {
+        if (cands[l].valid) {
+            const bool contPrev = !group.isEmpty()
+                    && cands[group.last()].eqOutLine + 1 == cands[l].eqOutLine
+                    && cands[group.last()].depthStart == cands[l].depthStart
+                    && !cands[l].blockEdge
+                    && !cands[group.last()].blockEdge;
+            if (!contPrev)
+                flushGroup();
+            group.append(l);
+        } else {
+            flushGroup();
+        }
+    }
+    flushGroup();
+}
+
+} // namespace
+
 QVector<TextReplacement> formatLines(const FormatRequest &req)
 {
     const QVector<int> incompPrefix = buildIncompletePrefix(req.lines);
     BatchFSM fsm(req, incompPrefix);
-    return fsm.run();
+    QVector<TextReplacement> edits = fsm.run();
+    if (req.options.alignConsecutiveAssignments)
+        applyConsecutiveAssignAlignment(req, edits);
+    return edits;
 }
 
 QVector<LineTokensInput> scanTextForFormat(const QString &text)

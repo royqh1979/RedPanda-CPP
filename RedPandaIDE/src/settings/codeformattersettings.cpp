@@ -85,6 +85,7 @@ void CodeFormatterSettings::doLoad()
     mOptions.braceWrap.catch_ = static_cast<BraceWrap>(intValue("format_wrap_catch", int(mOptions.braceWrap.catch_)));
     mOptions.indentFromEditor = boolValue("format_indent_from_editor", mOptions.indentFromEditor);
     mOptions.alignAfterOpenBracket = boolValue("format_align_after_paren", mOptions.alignAfterOpenBracket);
+    mOptions.alignConsecutiveAssignments = boolValue("format_align_consecutive_assignments", false);
     mOptions.accessModifierIndent = qBound(0, intValue("format_access_indent_cols",
                 boolValue("format_indent_access", false) ? mOptions.indentWidth : 0), 64);
     mOptions.indentNamespaces = boolValue("format_indent_ns", mOptions.indentNamespaces);
@@ -151,6 +152,7 @@ void CodeFormatterSettings::doSave()
     saveValue("format_wrap_catch", int(mOptions.braceWrap.catch_));
     saveValue("format_indent_from_editor", mOptions.indentFromEditor);
     saveValue("format_align_after_paren", mOptions.alignAfterOpenBracket);
+    saveValue("format_align_consecutive_assignments", mOptions.alignConsecutiveAssignments);
     saveValue("format_access_indent_cols", mOptions.accessModifierIndent);
     saveValue("format_indent_ns", mOptions.indentNamespaces);
     saveValue("format_indent_class", mOptions.indentClasses);

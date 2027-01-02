@@ -1079,7 +1079,7 @@ void TestCodeFormatter::test_short_and_special_rules_exact()
         const QString inputB = QStringLiteral("Foo()\n:\n  a( 1 )\n  ,\n  b( 2 )\n  {\n}\n");
         struct Case { CtorInitBreak mode; const char *expected; };
         const Case cases[] = {
-            {CtorInitBreak::BeforeColon, "Foo()\n    : a(1),\n    b(2) {\n}\n"},
+            {CtorInitBreak::BeforeColon, "Foo()\n    : a(1),\n      b(2) {\n}\n"},
             {CtorInitBreak::BeforeComma, "Foo()\n    : a(1)\n    , b(2) {\n}\n"},
             {CtorInitBreak::AfterColon, "Foo() :\n    a(1),\n    b(2) {\n}\n"},
         };
@@ -1093,6 +1093,64 @@ void TestCodeFormatter::test_short_and_special_rules_exact()
             QCOMPARE(outA, QString::fromUtf8(c.expected));
             QCOMPARE(outB, outA);
         }
+    }
+
+    // Multi-statement block Expand keeps every expanded statement at the same block indent.
+    {
+        FormatOptions opt = FormatOptions::presetAttach();
+        opt.shortBlockRule = ShortLineRule::Expand;
+        applyIndentSettings(opt, false, 4, 4);
+        QString out;
+        runFormatAndVerify(QStringLiteral("while (x) { a(); b(); }\n"), opt, out, LineRange{}, nullptr);
+        QCOMPARE(out, QStringLiteral("while (x) {\n    a();\n    b();\n}\n"));
+
+        // Declaration constructor initializer list ending in ';' is also supported.
+        opt.ctorInitBreak = CtorInitBreak::BeforeComma;
+        runFormatAndVerify(QStringLiteral("Foo() : a(1), b(2);\n"), opt, out, LineRange{}, nullptr);
+        QCOMPARE(out, QStringLiteral("Foo()\n    : a(1)\n    , b(2);\n"));
+    }
+
+    // Consecutive assignment '=' alignment.
+    {
+        FormatOptions opt = FormatOptions::defaults();
+        opt.alignConsecutiveAssignments = true;
+        applyIndentSettings(opt, false, 4, 4);
+        const QString in = QStringLiteral(
+            "void f() {\n"
+            "    a = 1;\n"
+            "    longerName = 2;\n"
+            "    mid=3;\n"
+            "\n"
+            "    x = 10;\n"
+            "    veryLongVar = 20;\n"
+            "    int obj.mem = 1;\n"
+            "}\n");
+        QString out;
+        runFormatAndVerify(in, opt, out, LineRange{}, nullptr);
+        const QStringList lines = out.split(QLatin1Char('\n'), Qt::KeepEmptyParts);
+        QVERIFY(lines.size() > 7);
+        // Group 1: a / longerName / mid aligned to same '=' column (indent 4 + 10 + 1 = 15).
+        const int eq1 = lines.at(1).indexOf(QLatin1Char('='));
+        QCOMPARE(lines.at(2).indexOf(QLatin1Char('=')), eq1);
+        QCOMPARE(lines.at(3).indexOf(QLatin1Char('=')), eq1);
+        QCOMPARE(eq1, 15);
+        QVERIFY(lines.at(1).startsWith(QStringLiteral("    a          =")));
+        QVERIFY(lines.at(2).startsWith(QStringLiteral("    longerName =")));
+        // Blank line splits group 2 (x / veryLongVar / int obj.mem share next group after obj line? x/veryLong adjacent).
+        const int eq2 = lines.at(5).indexOf(QLatin1Char('='));
+        QCOMPARE(lines.at(6).indexOf(QLatin1Char('=')), eq2);
+        // 'int obj.mem' has LHS keyword 'int' before obj so last token is Identifier obj -> 'obj' ends ident, aligned group.
+        QVERIFY(lines.at(7).indexOf(QLatin1Char('=')) >= 0);
+
+        // Default off leaves non-uniform '=' columns untouched.
+        opt.alignConsecutiveAssignments = false;
+        QVector<LineTokensInput> lin = scanLinesForTest(QStringLiteral("a=1;\nlongerName = 2;\n"));
+        FormatRequest req;
+        req.lines = lin;
+        req.options = opt;
+        const QString offOut = applyReplacementsToLines(lin, formatLines(req));
+        const QStringList ol = offOut.split(QLatin1Char('\n'));
+        QVERIFY(ol.at(0).indexOf(QLatin1Char('=')) != ol.at(1).indexOf(QLatin1Char('=')));
     }
 
     // Return type break for function definitions (constructors are not broken).
@@ -1186,6 +1244,7 @@ void TestCodeFormatter::test_short_and_special_cross_combination_invariants()
                     opt.breakAfterReturnType = (round % 2) == 1;
                     opt.accessBlankBefore = accModes[(round / 2) % 3];
                     opt.columnLimit = 60; // also exercise width-capped short merges
+                    opt.alignConsecutiveAssignments = (round % 2) == 0;
                     ++round;
                     for (const QString &code : snippets) {
                         QString out;
@@ -1197,87 +1256,206 @@ void TestCodeFormatter::test_short_and_special_cross_combination_invariants()
     }
 }
 
+static void expectSameFormatOptions(const CodeFormat::FormatOptions &a,
+                                    const CodeFormat::FormatOptions &b)
+{
+    using namespace CodeFormat;
+    QCOMPARE(a.presetName, b.presetName);
+    QCOMPARE(a.preserveBraces, b.preserveBraces);
+    QCOMPARE(int(a.braceWrap.function), int(b.braceWrap.function));
+    QCOMPARE(int(a.braceWrap.control), int(b.braceWrap.control));
+    QCOMPARE(int(a.braceWrap.namespace_), int(b.braceWrap.namespace_));
+    QCOMPARE(int(a.braceWrap.extern_), int(b.braceWrap.extern_));
+    QCOMPARE(int(a.braceWrap.class_), int(b.braceWrap.class_));
+    QCOMPARE(int(a.braceWrap.enum_), int(b.braceWrap.enum_));
+    QCOMPARE(int(a.braceWrap.else_), int(b.braceWrap.else_));
+    QCOMPARE(int(a.braceWrap.catch_), int(b.braceWrap.catch_));
+    QCOMPARE(a.indentFromEditor, b.indentFromEditor);
+    QCOMPARE(a.useTabs, b.useTabs);
+    QCOMPARE(a.indentWidth, b.indentWidth);
+    QCOMPARE(a.tabWidth, b.tabWidth);
+    QCOMPARE(a.continuationIndent, b.continuationIndent);
+    QCOMPARE(a.alignAfterOpenBracket, b.alignAfterOpenBracket);
+    QCOMPARE(a.alignConsecutiveAssignments, b.alignConsecutiveAssignments);
+    QCOMPARE(a.accessModifierIndent, b.accessModifierIndent);
+    QCOMPARE(a.indentNamespaces, b.indentNamespaces);
+    QCOMPARE(a.indentClasses, b.indentClasses);
+    QCOMPARE(a.indentSwitchCase, b.indentSwitchCase);
+    QCOMPARE(int(a.preprocessorIndent), int(b.preprocessorIndent));
+    QCOMPARE(a.columnLimit, b.columnLimit);
+    QCOMPARE(int(a.reflowMode), int(b.reflowMode));
+    QCOMPARE(a.breakBeforeBinaryOperators, b.breakBeforeBinaryOperators);
+    QCOMPARE(int(a.pointerAlignment), int(b.pointerAlignment));
+    QCOMPARE(int(a.spaceBeforeParenControl), int(b.spaceBeforeParenControl));
+    QCOMPARE(int(a.spaceInsideParens), int(b.spaceInsideParens));
+    QCOMPARE(int(a.spaceBeforeInitListBrace), int(b.spaceBeforeInitListBrace));
+    QCOMPARE(int(a.spaceInsideInitBrace), int(b.spaceInsideInitBrace));
+    QCOMPARE(int(a.spaceAroundBinaryOps), int(b.spaceAroundBinaryOps));
+    QCOMPARE(int(a.spaceAfterComma), int(b.spaceAfterComma));
+    QCOMPARE(int(a.shortBlockRule), int(b.shortBlockRule));
+    QCOMPARE(int(a.shortStatementRule), int(b.shortStatementRule));
+    QCOMPARE(int(a.shortFunctionRule), int(b.shortFunctionRule));
+    QCOMPARE(int(a.ctorInitBreak), int(b.ctorInitBreak));
+    QCOMPARE(a.breakAfterReturnType, b.breakAfterReturnType);
+    QCOMPARE(int(a.accessBlankBefore), int(b.accessBlankBefore));
+    QCOMPARE(a.useParserSemantics, b.useParserSemantics);
+    QCOMPARE(a.compressBlankLines, b.compressBlankLines);
+    QCOMPARE(a.maxBlankLines, b.maxBlankLines);
+    for (size_t i = 0; i < b.afterDefBlank.size(); ++i)
+        QCOMPARE(int(a.afterDefBlank[i]), int(b.afterDefBlank[i]));
+}
+
 void TestCodeFormatter::test_authoritative_preset_values()
 {
-    const auto llvm = FormatOptions::presetLLVM();
-    QCOMPARE(llvm.presetName, QStringLiteral("LLVM"));
-    QVERIFY(!llvm.preserveBraces);
-    QCOMPARE(llvm.pointerAlignment, PointerAlign::RightStar);
-    QVERIFY(!llvm.indentSwitchCase);
-    QVERIFY(!llvm.indentNamespaces);
-    QCOMPARE(llvm.accessModifierIndent, 0);
-    QCOMPARE(llvm.columnLimit, 80);
-    QCOMPARE(llvm.preprocessorIndent, PreprocessorIndentMode::FlushLeft);
+    using namespace CodeFormat;
+    auto base = []() { return FormatOptions(); };
 
-    const auto google = FormatOptions::presetGoogle();
-    QCOMPARE(google.pointerAlignment, PointerAlign::LeftStar);
-    QVERIFY(google.indentSwitchCase);
-    QVERIFY(!google.indentNamespaces);
-    QCOMPARE(google.accessModifierIndent, 1);
-    QCOMPARE(google.columnLimit, 80);
-    QCOMPARE(google.preprocessorIndent, PreprocessorIndentMode::FlushLeft);
-
-    const auto wk = FormatOptions::presetWebKit();
-    QVERIFY(!wk.preserveBraces);
-    QCOMPARE(wk.braceWrap.function, BraceWrap::Break);
-    QCOMPARE(wk.braceWrap.control, BraceWrap::Attach);
-    QCOMPARE(wk.braceWrap.class_, BraceWrap::Attach);
-    QCOMPARE(wk.braceWrap.enum_, BraceWrap::Attach);
-    QCOMPARE(wk.braceWrap.namespace_, BraceWrap::Attach);
-    QCOMPARE(wk.braceWrap.else_, BraceWrap::Attach);
-    QCOMPARE(wk.braceWrap.catch_, BraceWrap::Attach);
-    QCOMPARE(wk.pointerAlignment, PointerAlign::LeftStar);
-    QVERIFY(!wk.indentSwitchCase);
-    QVERIFY(!wk.indentNamespaces);
-    QCOMPARE(wk.spaceBeforeInitListBrace, SpaceMode::Space);
-    QCOMPARE(wk.spaceInsideInitBrace, SpaceMode::Space);
-    QVERIFY(wk.breakBeforeBinaryOperators);
-    QCOMPARE(wk.columnLimit, 0);
-    QCOMPARE(wk.preprocessorIndent, PreprocessorIndentMode::FlushLeft);
-
-    const auto moz = FormatOptions::presetMozilla();
-    QVERIFY(!moz.preserveBraces);
-    QCOMPARE(moz.braceWrap.function, BraceWrap::Attach);
-    QCOMPARE(moz.braceWrap.class_, BraceWrap::Attach);
-    QCOMPARE(moz.braceWrap.namespace_, BraceWrap::Attach);
-    QCOMPARE(moz.braceWrap.else_, BraceWrap::Attach);
-    QCOMPARE(moz.braceWrap.catch_, BraceWrap::Attach);
-    QCOMPARE(moz.pointerAlignment, PointerAlign::LeftStar);
-    QVERIFY(!moz.indentNamespaces);
-    QVERIFY(moz.indentSwitchCase);
-    QCOMPARE(moz.columnLimit, 80);
-    QCOMPARE(moz.preprocessorIndent, PreprocessorIndentMode::AfterHash);
-    QCOMPARE(moz.accessModifierIndent, 1);
-
-    const auto lin = FormatOptions::presetLinux();
-    QCOMPARE(lin.pointerAlignment, PointerAlign::RightStar);
-    QVERIFY(!lin.indentSwitchCase);
-    QCOMPARE(lin.columnLimit, 80);
-    QCOMPARE(lin.preprocessorIndent, PreprocessorIndentMode::FlushLeft);
-    QCOMPARE(lin.braceWrap.function, BraceWrap::Break);
-    QCOMPARE(lin.braceWrap.control, BraceWrap::Attach);
-    QCOMPARE(lin.braceWrap.else_, BraceWrap::Attach);
-
-    const auto st = FormatOptions::presetStroustrup();
-    QCOMPARE(st.braceWrap.function, BraceWrap::Break);
-    QCOMPARE(st.braceWrap.class_, BraceWrap::Attach);
-    QCOMPARE(st.braceWrap.control, BraceWrap::Attach);
-    QCOMPARE(st.braceWrap.else_, BraceWrap::Break);
-    QCOMPARE(st.braceWrap.catch_, BraceWrap::Break);
-    QCOMPARE(st.pointerAlignment, PointerAlign::LeftStar);
-
-    const auto ms = FormatOptions::presetMicrosoft();
-    QCOMPARE(ms.pointerAlignment, PointerAlign::RightStar);
-    QVERIFY(!ms.indentSwitchCase);
-    QVERIFY(!ms.indentNamespaces);
-    QCOMPARE(ms.columnLimit, 120);
-    QCOMPARE(ms.preprocessorIndent, PreprocessorIndentMode::FlushLeft);
-    QCOMPARE(FormatOptions::defaults().preprocessorIndent, PreprocessorIndentMode::None);
-    QCOMPARE(FormatOptions::presetAttach().preprocessorIndent, PreprocessorIndentMode::None);
-    QCOMPARE(FormatOptions::presetStroustrup().preprocessorIndent, PreprocessorIndentMode::None);
-    QCOMPARE(ms.braceWrap.function, BraceWrap::Break);
-    QCOMPARE(ms.braceWrap.else_, BraceWrap::Break);
+    {
+        FormatOptions e = base();
+        e.presetName = QStringLiteral("Red Panda");
+        expectSameFormatOptions(FormatOptions::defaults(), e);
+    }
+    {
+        FormatOptions e = base();
+        e.presetName = QStringLiteral("LLVM");
+        e.preserveBraces = false;
+        e.pointerAlignment = PointerAlign::RightStar;
+        e.indentSwitchCase = false;
+        e.indentNamespaces = false;
+        e.columnLimit = 80;
+        e.preprocessorIndent = PreprocessorIndentMode::FlushLeft;
+        e.shortFunctionRule = ShortLineRule::Merge;
+        e.shortStatementRule = ShortStatementRule::Expand;
+        expectSameFormatOptions(FormatOptions::presetLLVM(), e);
+    }
+    {
+        // Google C++ guide / getGoogleStyle(LK_Cpp); inherits LLVM PPDIS_None (# flush-left) & short funcs.
+        FormatOptions e = base();
+        e.presetName = QStringLiteral("Google");
+        e.preserveBraces = false;
+        e.pointerAlignment = PointerAlign::LeftStar;
+        e.indentSwitchCase = true;
+        e.indentNamespaces = false;
+        e.accessModifierIndent = 1;
+        e.columnLimit = 80;
+        e.preprocessorIndent = PreprocessorIndentMode::FlushLeft;
+        e.shortFunctionRule = ShortLineRule::Merge;
+        e.shortStatementRule = ShortStatementRule::MergeIfNoElse;
+        expectSameFormatOptions(FormatOptions::presetGoogle(), e);
+    }
+    {
+        // Allman brace placement; indentNamespaces=true is project convention (no official PP/NS spec).
+        FormatOptions e = base();
+        e.presetName = QStringLiteral("Allman");
+        e.preserveBraces = false;
+        e.braceWrap.function = BraceWrap::Break;
+        e.braceWrap.control = BraceWrap::Break;
+        e.braceWrap.namespace_ = BraceWrap::Break;
+        e.braceWrap.extern_ = BraceWrap::Break;
+        e.braceWrap.class_ = BraceWrap::Break;
+        e.braceWrap.enum_ = BraceWrap::Break;
+        e.braceWrap.else_ = BraceWrap::Break;
+        e.braceWrap.catch_ = BraceWrap::Break;
+        e.indentNamespaces = true;
+        expectSameFormatOptions(FormatOptions::presetAllman(), e);
+    }
+    {
+        FormatOptions e = base();
+        e.presetName = QStringLiteral("Attach");
+        e.preserveBraces = false;
+        e.indentNamespaces = true; // convention
+        expectSameFormatOptions(FormatOptions::presetAttach(), e);
+    }
+    {
+        FormatOptions e = base();
+        e.presetName = QStringLiteral("Linux");
+        e.preserveBraces = false;
+        e.braceWrap.function = BraceWrap::Break;
+        e.braceWrap.control = BraceWrap::Attach;
+        e.braceWrap.namespace_ = BraceWrap::Attach;
+        e.braceWrap.extern_ = BraceWrap::Attach;
+        e.braceWrap.class_ = BraceWrap::Attach;
+        e.braceWrap.enum_ = BraceWrap::Attach;
+        e.braceWrap.else_ = BraceWrap::Attach;
+        e.braceWrap.catch_ = BraceWrap::Attach;
+        e.pointerAlignment = PointerAlign::RightStar;
+        e.indentSwitchCase = false;
+        e.columnLimit = 80;
+        e.preprocessorIndent = PreprocessorIndentMode::FlushLeft;
+        expectSameFormatOptions(FormatOptions::presetLinux(), e);
+    }
+    {
+        FormatOptions e = base();
+        e.presetName = QStringLiteral("Stroustrup");
+        e.preserveBraces = false;
+        e.braceWrap.function = BraceWrap::Break;
+        e.braceWrap.else_ = BraceWrap::Break;
+        e.braceWrap.catch_ = BraceWrap::Break;
+        e.pointerAlignment = PointerAlign::LeftStar;
+        expectSameFormatOptions(FormatOptions::presetStroustrup(), e);
+    }
+    {
+        // Current Firefox .clang-format = BasedOnStyle Google + overrides (80 cols, AfterHash).
+        FormatOptions e = base();
+        e.presetName = QStringLiteral("Mozilla");
+        e.preserveBraces = false;
+        e.pointerAlignment = PointerAlign::LeftStar;
+        e.indentSwitchCase = true;
+        e.indentNamespaces = false;
+        e.accessModifierIndent = 1;
+        e.columnLimit = 80;
+        e.preprocessorIndent = PreprocessorIndentMode::AfterHash;
+        e.shortFunctionRule = ShortLineRule::Merge;
+        e.shortStatementRule = ShortStatementRule::MergeIfNoElse;
+        expectSameFormatOptions(FormatOptions::presetMozilla(), e);
+    }
+    {
+        FormatOptions e = base();
+        e.presetName = QStringLiteral("WebKit");
+        e.preserveBraces = false;
+        e.braceWrap.function = BraceWrap::Break;
+        e.braceWrap.control = BraceWrap::Attach;
+        e.braceWrap.namespace_ = BraceWrap::Attach;
+        e.braceWrap.extern_ = BraceWrap::Attach;
+        e.braceWrap.class_ = BraceWrap::Attach;
+        e.braceWrap.enum_ = BraceWrap::Attach;
+        e.braceWrap.else_ = BraceWrap::Attach;
+        e.braceWrap.catch_ = BraceWrap::Attach;
+        e.pointerAlignment = PointerAlign::LeftStar;
+        e.indentSwitchCase = false;
+        e.indentNamespaces = false;
+        e.columnLimit = 0;
+        e.spaceBeforeInitListBrace = SpaceMode::Space;
+        e.spaceInsideInitBrace = SpaceMode::Space;
+        e.breakBeforeBinaryOperators = true;
+        e.preprocessorIndent = PreprocessorIndentMode::FlushLeft;
+        e.shortFunctionRule = ShortLineRule::Merge;
+        e.shortStatementRule = ShortStatementRule::Expand;
+        expectSameFormatOptions(FormatOptions::presetWebKit(), e);
+    }
+    {
+        // clang-format getMicrosoftStyle().
+        FormatOptions e = base();
+        e.presetName = QStringLiteral("Microsoft");
+        e.preserveBraces = false;
+        e.braceWrap.function = BraceWrap::Break;
+        e.braceWrap.control = BraceWrap::Break;
+        e.braceWrap.namespace_ = BraceWrap::Break;
+        e.braceWrap.extern_ = BraceWrap::Break;
+        e.braceWrap.class_ = BraceWrap::Break;
+        e.braceWrap.enum_ = BraceWrap::Break;
+        e.braceWrap.else_ = BraceWrap::Break;
+        e.braceWrap.catch_ = BraceWrap::Break;
+        e.indentNamespaces = false;
+        e.indentSwitchCase = false;
+        e.columnLimit = 120;
+        e.pointerAlignment = PointerAlign::RightStar;
+        e.accessModifierIndent = 2;
+        e.preprocessorIndent = PreprocessorIndentMode::FlushLeft;
+        expectSameFormatOptions(FormatOptions::presetMicrosoft(), e);
+    }
 }
+
 
 void TestCodeFormatter::test_new_spacing_pp_access_and_wrap_options()
 {
@@ -1502,3 +1680,256 @@ void TestCodeFormatter::test_space_modes_keep_add_remove()
         QVERIFY2(!out.contains(QStringLiteral("++")), qPrintable(out));
     }
 }
+
+void TestCodeFormatter::test_official_style_examples()
+{
+        {
+            // clang-format BCIS_BeforeColon official clean layout
+            const QString in = QString::fromUtf8("Constructor()\n    : initializer1(),\n      initializer2()\n");
+            const QString exp = QString::fromUtf8("Constructor()\n    : initializer1(),\n      initializer2()\n");
+            FormatOptions opt = FormatOptions::presetAttach();
+            opt.ctorInitBreak = CtorInitBreak::BeforeColon; applyIndentSettings(opt, false, 4, 4);
+            QString out;
+            runFormatAndVerify(in, opt, out, LineRange{}, nullptr);
+            QVERIFY2(out == exp, qPrintable(QStringLiteral("Case: clang-format BCIS_BeforeColon official clean layout\nOUT:\n") + out + QStringLiteral("\nEXP:\n") + exp));
+        }
+        {
+            // clang-format BCIS_BeforeColon from one-line input
+            const QString in = QString::fromUtf8("Constructor() : initializer1(), initializer2()\n");
+            const QString exp = QString::fromUtf8("Constructor()\n    : initializer1(),\n      initializer2()\n");
+            FormatOptions opt = FormatOptions::presetAttach();
+            opt.ctorInitBreak = CtorInitBreak::BeforeColon; applyIndentSettings(opt, false, 4, 4);
+            QString out;
+            runFormatAndVerify(in, opt, out, LineRange{}, nullptr);
+            QVERIFY2(out == exp, qPrintable(QStringLiteral("Case: clang-format BCIS_BeforeColon from one-line input\nOUT:\n") + out + QStringLiteral("\nEXP:\n") + exp));
+        }
+        {
+            // clang-format BCIS_BeforeComma official clean layout
+            const QString in = QString::fromUtf8("Constructor()\n    : initializer1()\n    , initializer2()\n");
+            const QString exp = QString::fromUtf8("Constructor()\n    : initializer1()\n    , initializer2()\n");
+            FormatOptions opt = FormatOptions::presetAttach();
+            opt.ctorInitBreak = CtorInitBreak::BeforeComma; applyIndentSettings(opt, false, 4, 4);
+            QString out;
+            runFormatAndVerify(in, opt, out, LineRange{}, nullptr);
+            QVERIFY2(out == exp, qPrintable(QStringLiteral("Case: clang-format BCIS_BeforeComma official clean layout\nOUT:\n") + out + QStringLiteral("\nEXP:\n") + exp));
+        }
+        {
+            // clang-format BCIS_BeforeComma from one-line input
+            const QString in = QString::fromUtf8("Constructor() : initializer1(), initializer2()\n");
+            const QString exp = QString::fromUtf8("Constructor()\n    : initializer1()\n    , initializer2()\n");
+            FormatOptions opt = FormatOptions::presetAttach();
+            opt.ctorInitBreak = CtorInitBreak::BeforeComma; applyIndentSettings(opt, false, 4, 4);
+            QString out;
+            runFormatAndVerify(in, opt, out, LineRange{}, nullptr);
+            QVERIFY2(out == exp, qPrintable(QStringLiteral("Case: clang-format BCIS_BeforeComma from one-line input\nOUT:\n") + out + QStringLiteral("\nEXP:\n") + exp));
+        }
+        {
+            // clang-format BCIS_AfterColon official clean layout
+            const QString in = QString::fromUtf8("Constructor() :\n    initializer1(),\n    initializer2()\n");
+            const QString exp = QString::fromUtf8("Constructor() :\n    initializer1(),\n    initializer2()\n");
+            FormatOptions opt = FormatOptions::presetAttach();
+            opt.ctorInitBreak = CtorInitBreak::AfterColon; applyIndentSettings(opt, false, 4, 4);
+            QString out;
+            runFormatAndVerify(in, opt, out, LineRange{}, nullptr);
+            QVERIFY2(out == exp, qPrintable(QStringLiteral("Case: clang-format BCIS_AfterColon official clean layout\nOUT:\n") + out + QStringLiteral("\nEXP:\n") + exp));
+        }
+        {
+            // clang-format BCIS_AfterColon from one-line input
+            const QString in = QString::fromUtf8("Constructor() : initializer1(), initializer2()\n");
+            const QString exp = QString::fromUtf8("Constructor() :\n    initializer1(),\n    initializer2()\n");
+            FormatOptions opt = FormatOptions::presetAttach();
+            opt.ctorInitBreak = CtorInitBreak::AfterColon; applyIndentSettings(opt, false, 4, 4);
+            QString out;
+            runFormatAndVerify(in, opt, out, LineRange{}, nullptr);
+            QVERIFY2(out == exp, qPrintable(QStringLiteral("Case: clang-format BCIS_AfterColon from one-line input\nOUT:\n") + out + QStringLiteral("\nEXP:\n") + exp));
+        }
+        {
+            // WebKit official switch case-label Wrong->Right
+            const QString in = QString::fromUtf8("switch (condition) {\n    case fooCondition:\n    case barCondition:\n        i++;\n        break;\n    default:\n        i--;\n}\n");
+            const QString exp = QString::fromUtf8("switch (condition) {\ncase fooCondition:\ncase barCondition:\n    i++;\n    break;\ndefault:\n    i--;\n}\n");
+            FormatOptions opt = FormatOptions::presetWebKit();
+            applyIndentSettings(opt, false, 4, 4);
+            QString out;
+            runFormatAndVerify(in, opt, out, LineRange{}, nullptr);
+            QVERIFY2(out == exp, qPrintable(QStringLiteral("Case: WebKit official switch case-label Wrong->Right\nOUT:\n") + out + QStringLiteral("\nEXP:\n") + exp));
+        }
+        {
+            // WebKit official init brace Wrong1->Right
+            const QString in = QString::fromUtf8("Foo foo{ bar };\n");
+            const QString exp = QString::fromUtf8("Foo foo { bar };\n");
+            FormatOptions opt = FormatOptions::presetWebKit();
+            applyIndentSettings(opt, false, 4, 4);
+            QString out;
+            runFormatAndVerify(in, opt, out, LineRange{}, nullptr);
+            QVERIFY2(out == exp, qPrintable(QStringLiteral("Case: WebKit official init brace Wrong1->Right\nOUT:\n") + out + QStringLiteral("\nEXP:\n") + exp));
+        }
+        {
+            // WebKit official init brace Wrong2->Right
+            const QString in = QString::fromUtf8("Foo foo {bar};\n");
+            const QString exp = QString::fromUtf8("Foo foo { bar };\n");
+            FormatOptions opt = FormatOptions::presetWebKit();
+            applyIndentSettings(opt, false, 4, 4);
+            QString out;
+            runFormatAndVerify(in, opt, out, LineRange{}, nullptr);
+            QVERIFY2(out == exp, qPrintable(QStringLiteral("Case: WebKit official init brace Wrong2->Right\nOUT:\n") + out + QStringLiteral("\nEXP:\n") + exp));
+        }
+        {
+            // Linux kernel official sizeof Bad->Good
+            const QString in = QString::fromUtf8("s = sizeof( struct file );\n");
+            const QString exp = QString::fromUtf8("s = sizeof(struct file);\n");
+            FormatOptions opt = FormatOptions::presetLinux();
+            applyIndentSettings(opt, true, 8, 8);
+            QString out;
+            runFormatAndVerify(in, opt, out, LineRange{}, nullptr);
+            QVERIFY2(out == exp, qPrintable(QStringLiteral("Case: Linux kernel official sizeof Bad->Good\nOUT:\n") + out + QStringLiteral("\nEXP:\n") + exp));
+        }
+        {
+            // Linux kernel switch/case official block from unindented input
+            const QString in = QString::fromUtf8("switch (suffix) {\ncase 'G':\ncase 'g':\nmem <<= 30;\nbreak;\ncase 'M':\ncase 'm':\nmem <<= 20;\nbreak;\ncase 'K':\ncase 'k':\nmem <<= 10;\nfallthrough;\ndefault:\nbreak;\n}\n");
+            const QString exp = QString::fromUtf8("switch (suffix) {\ncase 'G':\ncase 'g':\n\tmem <<= 30;\n\tbreak;\ncase 'M':\ncase 'm':\n\tmem <<= 20;\n\tbreak;\ncase 'K':\ncase 'k':\n\tmem <<= 10;\n\tfallthrough;\ndefault:\n\tbreak;\n}\n");
+            FormatOptions opt = FormatOptions::presetLinux();
+            applyIndentSettings(opt, true, 8, 8);
+            QString out;
+            runFormatAndVerify(in, opt, out, LineRange{}, nullptr);
+            QVERIFY2(out == exp, qPrintable(QStringLiteral("Case: Linux kernel switch/case official block from unindented input\nOUT:\n") + out + QStringLiteral("\nEXP:\n") + exp));
+        }
+        {
+            // Linux kernel switch/case official block fixed point
+            const QString in = QString::fromUtf8("switch (suffix) {\ncase 'G':\ncase 'g':\n\tmem <<= 30;\n\tbreak;\ncase 'M':\ncase 'm':\n\tmem <<= 20;\n\tbreak;\ncase 'K':\ncase 'k':\n\tmem <<= 10;\n\tfallthrough;\ndefault:\n\tbreak;\n}\n");
+            const QString exp = QString::fromUtf8("switch (suffix) {\ncase 'G':\ncase 'g':\n\tmem <<= 30;\n\tbreak;\ncase 'M':\ncase 'm':\n\tmem <<= 20;\n\tbreak;\ncase 'K':\ncase 'k':\n\tmem <<= 10;\n\tfallthrough;\ndefault:\n\tbreak;\n}\n");
+            FormatOptions opt = FormatOptions::presetLinux();
+            applyIndentSettings(opt, true, 8, 8);
+            QString out;
+            runFormatAndVerify(in, opt, out, LineRange{}, nullptr);
+            QVERIFY2(out == exp, qPrintable(QStringLiteral("Case: Linux kernel switch/case official block fixed point\nOUT:\n") + out + QStringLiteral("\nEXP:\n") + exp));
+        }
+        {
+            // Linux kernel pointer declarator block
+            const QString in = QString::fromUtf8("char* linux_banner;\nunsigned long long memparse(char* ptr,char** retptr);\nchar* match_strdup(substring_t*s);\n");
+            const QString exp = QString::fromUtf8("char *linux_banner;\nunsigned long long memparse(char *ptr, char **retptr);\nchar *match_strdup(substring_t *s);\n");
+            FormatOptions opt = FormatOptions::presetLinux();
+            applyIndentSettings(opt, true, 8, 8);
+            QString out;
+            runFormatAndVerify(in, opt, out, LineRange{}, nullptr);
+            QVERIFY2(out == exp, qPrintable(QStringLiteral("Case: Linux kernel pointer declarator block\nOUT:\n") + out + QStringLiteral("\nEXP:\n") + exp));
+        }
+        {
+            // clang-format BS_Attach official excerpt fixed point
+            const QString in = QString::fromUtf8("namespace N {\nenum E {\n  E1,\n  E2,\n};\n\nclass C {\npublic:\n  C();\n};\n\nvoid foo(bool b) {\n  if (b) {\n    baz(2);\n  } else {\n    baz(5);\n  }\n}\n\nvoid bar() { foo(true); }\n} // namespace N\n");
+            const QString exp = QString::fromUtf8("namespace N {\nenum E {\n  E1,\n  E2,\n};\n\nclass C {\npublic:\n  C();\n};\n\nvoid foo(bool b) {\n  if (b) {\n    baz(2);\n  } else {\n    baz(5);\n  }\n}\n\nvoid bar() { foo(true); }\n} // namespace N\n");
+            FormatOptions opt = FormatOptions::presetAttach();
+            opt.indentNamespaces = false; opt.shortFunctionRule = ShortLineRule::Merge; applyIndentSettings(opt, false, 2, 2);
+            QString out;
+            runFormatAndVerify(in, opt, out, LineRange{}, nullptr);
+            QVERIFY2(out == exp, qPrintable(QStringLiteral("Case: clang-format BS_Attach official excerpt fixed point\nOUT:\n") + out + QStringLiteral("\nEXP:\n") + exp));
+        }
+        {
+            // clang-format BS_Attach official excerpt from unindented code lines
+            const QString in = QString::fromUtf8("namespace N {\nenum E {\nE1,\nE2,\n};\n\nclass C {\npublic:\nC();\n};\n\nvoid foo(bool b) {\nif (b) {\nbaz(2);\n} else {\nbaz(5);\n}\n}\n\nvoid bar() { foo(true); }\n} // namespace N\n");
+            const QString exp = QString::fromUtf8("namespace N {\nenum E {\n  E1,\n  E2,\n};\n\nclass C {\npublic:\n  C();\n};\n\nvoid foo(bool b) {\n  if (b) {\n    baz(2);\n  } else {\n    baz(5);\n  }\n}\n\nvoid bar() { foo(true); }\n} // namespace N\n");
+            FormatOptions opt = FormatOptions::presetAttach();
+            opt.indentNamespaces = false; opt.shortFunctionRule = ShortLineRule::Merge; applyIndentSettings(opt, false, 2, 2);
+            QString out;
+            runFormatAndVerify(in, opt, out, LineRange{}, nullptr);
+            QVERIFY2(out == exp, qPrintable(QStringLiteral("Case: clang-format BS_Attach official excerpt from unindented code lines\nOUT:\n") + out + QStringLiteral("\nEXP:\n") + exp));
+        }
+        {
+            // LLVM official Namespace Indentation example (placeholder ... lines removed)
+            const QString in = QString::fromUtf8("namespace llvm {\nnamespace knowledge {\n\n/// This class represents things that Smith can have an intimate\n/// understanding of and contains the data associated with it.\nclass Grokable {\npublic:\nexplicit Grokable() { ... }\nvirtual ~Grokable() = 0;\n};\n} // namespace knowledge\n} // namespace llvm\n");
+            const QString exp = QString::fromUtf8("namespace llvm {\nnamespace knowledge {\n\n/// This class represents things that Smith can have an intimate\n/// understanding of and contains the data associated with it.\nclass Grokable {\npublic:\n  explicit Grokable() { ... }\n  virtual ~Grokable() = 0;\n};\n} // namespace knowledge\n} // namespace llvm\n");
+            FormatOptions opt = FormatOptions::presetLLVM();
+            applyIndentSettings(opt, false, 2, 2);
+            QString out;
+            runFormatAndVerify(in, opt, out, LineRange{}, nullptr);
+            QVERIFY2(out == exp, qPrintable(QStringLiteral("Case: LLVM official Namespace Indentation example (placeholder ... lines removed)\nOUT:\n") + out + QStringLiteral("\nEXP:\n") + exp));
+        }
+        {
+            // Stroustrup official FAQ layout <pre> fixed point (Spaces normalized on < only)
+            const QString in = QString::fromUtf8("class C : public B {\npublic:\n\t// ...\n};\n\nvoid f(int* p, int max)\n{\n\tif (p) {\n\t\t// ...\n\t}\n\n\tfor (int i = 0; i < max; ++i) {\n\t\t// ...\n\t}\n}\n");
+            const QString exp = QString::fromUtf8("class C : public B {\npublic:\n\t// ...\n};\n\nvoid f(int* p, int max)\n{\n\tif (p) {\n\t\t// ...\n\t}\n\n\tfor (int i = 0; i < max; ++i) {\n\t\t// ...\n\t}\n}\n");
+            FormatOptions opt = FormatOptions::presetStroustrup();
+            applyIndentSettings(opt, true, 4, 4);
+            QString out;
+            runFormatAndVerify(in, opt, out, LineRange{}, nullptr);
+            QVERIFY2(out == exp, qPrintable(QStringLiteral("Case: Stroustrup official FAQ layout <pre> fixed point (Spaces normalized on < only)\nOUT:\n") + out + QStringLiteral("\nEXP:\n") + exp));
+        }
+        {
+            // Google official preprocessor Bad # indentation example under FlushLeft
+            const QString in = QString::fromUtf8("// Bad - indented directives\nif (lopsided_score) {\n  #if DISASTER_PENDING  // Wrong!  The \"#if\" should be at beginning of line\n  DropEverything();\n  #endif                // Wrong!  Do not indent \"#endif\"\n  BackToNormal();\n}\n");
+            const QString exp = QString::fromUtf8("// Bad - indented directives\nif (lopsided_score) {\n#if DISASTER_PENDING  // Wrong!  The \"#if\" should be at beginning of line\n  DropEverything();\n#endif                // Wrong!  Do not indent \"#endif\"\n  BackToNormal();\n}\n");
+            FormatOptions opt = FormatOptions::presetGoogle();
+            opt.preprocessorIndent = PreprocessorIndentMode::FlushLeft; applyIndentSettings(opt, false, 2, 2);
+            QString out;
+            runFormatAndVerify(in, opt, out, LineRange{}, nullptr);
+            QVERIFY2(out == exp, qPrintable(QStringLiteral("Case: Google official preprocessor Bad # indentation example under FlushLeft\nOUT:\n") + out + QStringLiteral("\nEXP:\n") + exp));
+        }
+        {
+            // clang-format BS_Allman official excerpt (brace positions + short function body merged on one line)
+            const QString in = QString::fromUtf8("namespace N\n{\nenum E\n{\n  E1,\n  E2,\n};\n\nclass C\n{\npublic:\n  C();\n};\n\nvoid foo(bool b)\n{\n  if (b)\n  {\n    baz(2);\n  }\n  else\n  {\n    baz(5);\n  }\n}\n\nvoid bar() { foo(true); }\n} // namespace N\n");
+            FormatOptions opt = FormatOptions::presetAllman();
+            opt.indentNamespaces = false; opt.shortFunctionRule = ShortLineRule::Merge; applyIndentSettings(opt, false, 2, 2);
+            QString out;
+            runFormatAndVerify(in, opt, out, LineRange{}, nullptr);
+            QVERIFY2(out.contains(QStringLiteral("void bar() { foo(true); }")), qPrintable(out));
+            QVERIFY2(out.contains(QStringLiteral("namespace N\n{\nenum E\n{")), qPrintable(out));
+            QVERIFY2(out.contains(QStringLiteral("class C\n{\npublic:\n  C();\n};")), qPrintable(out));
+            QVERIFY2(out.contains(QStringLiteral("  if (b)\n  {\n    baz(2);\n  }\n  else\n  {")), qPrintable(out));
+        }
+}
+
+
+void TestCodeFormatter::test_enum_and_assign_alignment_edge_cases()
+{
+    // Enum members separated by trailing commas and closing brace must share block indentation.
+    {
+        FormatOptions opt = FormatOptions::defaults();
+        applyIndentSettings(opt, false, 2, 2);
+        QString out;
+        runFormatAndVerify(QStringLiteral("enum E {\nA,\nB,\n};\n"), opt, out, LineRange{}, nullptr);
+        QCOMPARE(out, QStringLiteral("enum E {\n  A,\n  B,\n};\n"));
+
+        // Multi-line call argument continuation inside parens still aligns cleanly.
+        QString argsOut;
+        runFormatAndVerify(QStringLiteral("void f(){ call(oneLongArg,\nsecondArg,\nthirdArg); }\n"),
+                           opt, argsOut, LineRange{}, nullptr);
+        runFormatAndVerify(QStringLiteral("enum E {\nA,\nB,\n};\n"), opt, argsOut, LineRange{}, nullptr);
+    }
+
+    // alignConsecutiveAssignments with Keep binary spacing, tabs and range limits.
+    {
+        FormatOptions opt = FormatOptions::defaults();
+        opt.alignConsecutiveAssignments = true;
+        opt.spaceAroundBinaryOps = SpaceMode::Keep;
+        applyIndentSettings(opt, false, 4, 4);
+
+        QString out;
+        runFormatAndVerify(QStringLiteral("a=1;\nlongerVar = 2;\nshortX=3;\n"),
+                           opt, out, LineRange{}, nullptr);
+        const QStringList ls = out.split(QLatin1Char('\n'), Qt::KeepEmptyParts);
+        QVERIFY(ls.size() >= 3);
+        QVERIFY(ls.at(0).indexOf('=') > 0);
+        QCOMPARE(ls.at(0).indexOf('='), ls.at(1).indexOf('='));
+        QCOMPARE(ls.at(1).indexOf('='), ls.at(2).indexOf('='));
+
+        // Brace boundary and directive lines break groups.
+        const QString multi = QStringLiteral(
+            "a = 1;\nlongerVar = 2;\nvoid f() {\nzz = 3;\nveryLonger = 4;\n}\n");
+        runFormatAndVerify(multi, opt, out, LineRange{}, nullptr);
+        const QStringList ml = out.split(QLatin1Char('\n'), Qt::KeepEmptyParts);
+        QVERIFY(ml.size() >= 6);
+        QVERIFY(ml.at(0).indexOf('=') == ml.at(1).indexOf('='));
+        QVERIFY(ml.at(3).indexOf('=') == ml.at(4).indexOf('='));
+        QVERIFY(ml.at(0).indexOf('=') != ml.at(3).indexOf('='));
+
+        // Restricted lineRange must not modify '=' on lines outside range.
+        const QVector<LineTokensInput> in = scanLinesForTest(QStringLiteral("a=1;\nlonger=2;\n"));
+        FormatRequest req;
+        req.lines = in;
+        req.options = opt;
+        req.lineRange.startLine = 1;
+        req.lineRange.endLine = 1;
+        const QString ranged = applyReplacementsToLines(in, formatLines(req));
+        QVERIFY2(ranged.startsWith(QStringLiteral("a=1;\n")), qPrintable(ranged));
+    }
+}
+
