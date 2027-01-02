@@ -25,6 +25,8 @@ private slots:
     void test_reformat_selection_only_formats_selected_lines();
     void test_auto_format_line_on_enter_and_policy();
     void test_auto_format_on_paste_and_policy();
+    void test_paste_auto_indent_and_column_paste();
+    void test_reformat_selection_edges_and_reparse();
     void test_enter_and_paste_actions_are_independent();
     void test_enter_auto_format_eval_type_hints_unparsed();
 
