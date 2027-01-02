@@ -2137,8 +2137,6 @@ void CppSyntaxer::resetState()
     mRange.blockLevel = 0;
     mRange.blockStarted = 0;
     mRange.blockEnded = 0;
-    mRange.indents.clear();
-    mRange.lastUnindent=IndentInfo{};
     mRange.hasTrailingSpaces = false;
     mRange.lineFlags = LineFlagNone;
     mLineBraceOwnOpen = 0;

@@ -168,28 +168,12 @@ bool SyntaxState::equalsFields(const SyntaxState &o) const
             && (blockLevel == o.blockLevel)
             && (blockStarted == o.blockStarted)
             && (blockEnded == o.blockEnded)
-            && (lastUnindent == o.lastUnindent)
-            && (indents == o.indents)
             && (blockEvents == o.blockEvents);
 }
 
 bool SyntaxState::equals(const std::shared_ptr<SyntaxState> &s2) const
 {
     return s2 != nullptr && equalsFields(*s2);
-}
-
-IndentInfo SyntaxState::getLastIndent()
-{
-    if (indents.isEmpty())
-        return IndentInfo{};
-    return indents.back();
-}
-
-IndentType SyntaxState::getLastIndentType()
-{
-    if (indents.isEmpty())
-        return IndentType::None;
-    return indents.back().type;
 }
 
 SyntaxState::SyntaxState():

@@ -757,17 +757,6 @@ void TestCppSyntaxer::test_keyword_slice_lookup_variants()
              QStringList({QStringLiteral("else"), QStringLiteral("if")}));
     QCOMPARE(statementKeywords(QStringLiteral("else /*c*/ if (a)")),
              QStringList({QStringLiteral("else"), QStringLiteral("if")}));
-
-    // C++ syntaxer no longer maintains per-state Statement indent stacks
-    QSynedit::CppSyntaxer multiLine;
-    multiLine.setLine(0, "else", 1);
-    multiLine.nextToEol();
-    QSynedit::PSyntaxState line0State = multiLine.getState();
-    QVERIFY(line0State->indents.isEmpty());
-    multiLine.setState(line0State);
-    multiLine.setLine(1, "if (a)", 2);
-    multiLine.nextToEol();
-    QVERIFY(multiLine.getState()->indents.isEmpty());
 }
 
 void TestCppSyntaxer::test_get_token_len_contract()

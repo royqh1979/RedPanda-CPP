@@ -29,30 +29,11 @@
 
 namespace QSynedit {
 
-enum class IndentType {
-    Brace,
-    Parenthesis,
-    Bracket,
-    Statement,
-    Block,
-    None
-};
-
 enum class IndentKeyword : uint8_t {
     None = 0, If, For, Try, Catch, Else, While, Do
 };
 
 QString indentKeywordToString(IndentKeyword keyword);
-
-struct IndentInfo {
-    size_t lineSeq = 0;
-    IndentType type = IndentType::None;
-    IndentKeyword keyword = IndentKeyword::None;
-    bool operator==(const IndentInfo &i2) const {
-        return lineSeq == i2.lineSeq && type == i2.type && keyword == i2.keyword;
-    }
-    bool operator!=(const IndentInfo &i2) const { return !(*this == i2); }
-};
 
 struct BlockDelimiterEvent {
     int ch;
@@ -79,8 +60,6 @@ enum LineStateFlagBits : uint32_t {
 
 struct SyntaxState {
     QVector<BlockDelimiterEvent> blockEvents; // needed by block folding
-    QVector<IndentInfo> indents; // indents stack (needed by auto indent)
-    IndentInfo lastUnindent;
     int state;  // current syntax parsing state
     int blockLevel; // needed by block folding
     int blockStarted;  // needed by block folding
@@ -93,8 +72,6 @@ struct SyntaxState {
 
     bool equalsFields(const SyntaxState &o) const;
     virtual bool equals(const std::shared_ptr<SyntaxState>& s2) const;
-    IndentInfo getLastIndent();
-    IndentType getLastIndentType();
     SyntaxState();
 };
 

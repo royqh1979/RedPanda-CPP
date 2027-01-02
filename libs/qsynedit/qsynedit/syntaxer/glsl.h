@@ -127,8 +127,6 @@ private:
     void unknownProc();
     void xorSymbolProc();
     void processChar();
-    void popIndents(IndentType indentType);
-    void pushIndents(IndentType indentType, size_t lineSeq);
 
 private:
     SyntaxState mRange;
